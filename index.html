@@ -1,0 +1,1762 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>نظام إدارة الصيدلية</title>
+<style>
+/* ألوان حالات الأدوية */
+tr.status-expired td {
+  background-color: #ffe0e0;
+  color: #9b1c1c;
+}
+
+tr.status-expiring td {
+  background-color: #ffebcc;
+  color: #8a4b08;
+}
+
+tr.status-low td {
+  background-color: #fff4bf;
+  color: #725900;
+}
+
+tr.status-normal td {
+  background-color: #e0f5e5;
+  color: #176534;
+}
+/* تنسيق فاتورة الطباعة */
+.invoice-print {
+  direction: rtl;
+  font-family: Arial, sans-serif;
+  color: #000;
+  background: #fff;
+  padding: 20px;
+  max-width: 800px;
+  margin: 20px auto;
+}
+
+.invoice-print h2 {
+  text-align: center;
+  margin-bottom: 8px;
+}
+
+.invoice-print .invoice-info {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  margin: 15px 0;
+}
+
+.invoice-print table {
+  width: 100%;
+  border-collapse: collapse;
+  margin-top: 15px;
+}
+
+.invoice-print th,
+.invoice-print td {
+  border: 1px solid #ccc;
+  padding: 8px;
+  text-align: center;
+}
+
+.invoice-print th {
+  background: #eee;
+}
+
+.invoice-print .invoice-total {
+  text-align: left;
+  font-size: 20px;
+  font-weight: bold;
+  margin-top: 20px;
+}
+
+@media print {
+  body * {
+    visibility: hidden;
+  }
+
+  #invoicePrint,
+  #invoicePrint * {
+    visibility: visible;
+  }
+
+  #invoicePrint {
+    position: absolute;
+    top: 0;
+    right: 0;
+    width: 100%;
+    max-width: none;
+    margin: 0;
+    padding: 10px;
+  }
+
+  .no-print {
+    display: none !important;
+  }
+}
+
+.hidden {
+  display: none !important;
+}
+
+
+#editExpenseModal {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: 350px;
+  max-width: 90%;
+  padding: 25px;
+  background: white;
+  border: 1px solid #ddd;
+  border-radius: 12px;
+  box-shadow: 0 5px 25px rgba(0, 0, 0, 0.25);
+  z-index: 1000;
+  direction: rtl;
+}
+
+#editExpenseModal input,
+#editExpenseModal select,
+#editExpenseModal textarea {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  margin: 8px 0 15px;
+  padding: 10px;
+}
+
+#editExpenseModal button {
+  margin: 5px;
+  padding: 10px 18px;
+  cursor: pointer;
+}
+
+</style>
+</head>
+<body>
+<header>
+  <h1>نظام إدارة الصيدلية</h1>
+  <p>إدارة الصيدلية والمخزون</p>
+</header>
+
+<main>
+  <section id="home">
+    <h2>القائمة الرئيسية</h2>
+    <div class="grid">
+      <div class="card"><h3>🛒 المبيعات</h3><p>بيع الأدوية والفواتير</p><button onclick="openSales()">فتح القسم</button></div>
+      <div class="card"><h3>📋 سجل الفواتير</h3><p>عرض الفواتير السابقة وتفاصيلها</p><button onclick="openSalesHistory()">فتح القسم</button></div>
+      <div class="card"><h3>💊 الأدوية والمخزون</h3><p>إضافة الأدوية ومتابعة الكميات</p><button onclick="openInventory()">فتح القسم</button></div>
+      <div class="card"><h3>📦 المشتريات والموردين</h3><p>متابعة المشتريات</p><button onclick="openSuppliers()">فتح القسم</button></div>
+      <div class="card"><h3>↩️ المرتجعات</h3><p>متابعة المرتجعات</p><button onclick="openReturns()">فتح القسم</button></div>
+      <div class="card"><h3>📊 التقارير والأرباح</h3><p>تقارير الصيدلية</p><button onclick="openReports()">فتح القسم</button></div>
+      <div class="card"><h3>💰 مصروفات الصيدلية</h3><p>تسجيل ومتابعة المصروفات</p><button onclick="openExpenses()">فتح القسم</button></div>
+      <div class="card"><h3>👥 المستخدمون والصلاحيات</h3><p>إدارة المستخدمين</p><button onclick="later()">فتح القسم</button></div>
+    </div>
+  </section>
+
+ <section id="sales" class="hidden">
+  <h2>🛒 المبيعات والفواتير</h2>
+
+  <div class="panel">
+    <label for="salesSearch">ابحث عن الدواء بالاسم أو الباركود</label>
+    <input id="salesSearch" placeholder="اكتب اسم الدواء أو الباركود">
+
+    <label for="salesMedicine">اختار الدواء</label>
+    <select id="salesMedicine">
+      <option value="">اختار الدواء</option>
+    </select>
+
+    <label for="salesQty">الكمية المطلوبة</label>
+    <input id="salesQty" type="number" min="1" step="1" value="1">
+
+    <button type="button" onclick="addSaleItem()">إضافة للفاتورة</button>
+
+    <h3>تفاصيل الفاتورة</h3>
+
+    <table>
+      <thead>
+        <tr>
+          <th>الدواء</th>
+          <th>الكمية</th>
+          <th>سعر الوحدة</th>
+          <th>الإجمالي</th>
+          <th>إجراء</th>
+        </tr>
+      </thead>
+      <tbody id="salesRows"></tbody>
+    </table>
+
+    <h3 id="salesTotal">الإجمالي: 0.00 جنيه</h3>
+
+    <button type="button" onclick="completeSale()">إتمام البيع</button>
+    <button type="button" onclick="showHome()">رجوع للقائمة الرئيسية</button>
+  </div>
+ </section>
+
+ <section id="salesHistory" class="hidden">
+  <h2>📋 سجل الفواتير</h2>
+
+  <div class="panel">
+    <button type="button" onclick="loadSalesHistory()">
+   تحديث الفواتير
+    </button>
+
+    <table>
+      <thead>
+        <tr>
+          <th>رقم الفاتورة</th>
+          <th>التاريخ</th>
+          <th>الإجمالي</th>
+          <th>التفاصيل</th>
+        </tr>
+      </thead>
+      <tbody id="salesHistoryRows"></tbody>
+    </table>
+
+    <button type="button" onclick="showHome()">
+      رجوع للقائمة الرئيسية
+    </button>
+  </div>
+ </section>
+
+<section id="inventory" class="hidden">
+    <button class="back" onclick="showHome()">→ القائمة الرئيسية</button>
+    <h2>💊 الأدوية والمخزون</h2>
+
+ <div class="panel">
+  <h3>إضافة دواء جديد</h3>
+  <form id="medicineForm">
+    <label for="medName">اسم الدواء</label>
+    <input id="medName" required placeholder="مثال: Panadol">
+
+    <label for="medCode">الباركود (اختياري)</label>
+    <input id="medCode" placeholder="اكتب الباركود">
+
+    <label for="medSell">سعر بيع الوحدة بالجنيه</label>
+    <input id="medSell" type="number" min="0" step="0.01" required placeholder="مثال: 15">
+
+    <label for="medMinStock">الحد الأدنى للمخزون</label>
+    <input id="medMinStock" type="number" min="0" step="1" value="10" required>
+
+    <button type="submit">حفظ الدواء</button>
+  </form>
+ </div>
+
+
+    <div class="panel">
+      <h3>قائمة الأدوية</h3>
+      <input id="search" placeholder="ابحث باسم الدواء أو الباركود..." aria-label="بحث عن دواء">
+      <p id="count">عدد الأصناف: 0</p>
+      <div class="table-wrap">
+        <table>
+  <thead>
+    <tr>
+      <th>الدواء</th>
+      <th>الباركود</th>
+      <th>الكمية</th>
+      <th>كمية منتهية</th>
+      <th>الحد الأدنى</th>
+      <th>سعر الشراء</th>
+      <th>سعر البيع</th>
+      <th>تاريخ الصلاحية</th>
+      <th>الحالة</th>
+      <th>إجراء</th>
+    </tr>
+  </thead>
+  <tbody id="medicineRows"></tbody>
+ </table>
+      </div>
+      <p class="notice">دي نسخة أولية؛ لسه هنضيف الصلاحية والتشغيل بالباركود وقاعدة البيانات الاحترافية.</p>
+    </div>
+</section>
+
+<section id="suppliers" class="hidden">
+  <h2>إدارة الموردين</h2>
+  <button onclick="openPurchases()">إدارة المشتريات</button>
+
+  <div class="form-group">
+    <label>اسم المورد</label>
+    <input type="text" id="supplierName" placeholder="اسم المورد">
+
+    <label>رقم الهاتف</label>
+    <input type="text" id="supplierPhone" placeholder="رقم الهاتف">
+
+    <label>العنوان</label>
+    <input type="text" id="supplierAddress" placeholder="العنوان">
+
+    <label>ملاحظات</label>
+    <input type="text" id="supplierNotes" placeholder="ملاحظات">
+
+    <button onclick="addSupplier()">إضافة المورد</button>
+  </div>
+
+  <h3>قائمة الموردين</h3>
+
+  <table>
+    <thead>
+      <tr>
+        <th>اسم المورد</th>
+        <th>الهاتف</th>
+        <th>العنوان</th>
+        <th>ملاحظات</th>
+      </tr>
+    </thead>
+    <tbody id="supplierRows"></tbody>
+  </table>
+</section>
+
+<section id="purchases" class="hidden">
+  <h2>إدارة المشتريات</h2>
+
+  <h3>تسجيل فاتورة شراء جديدة</h3>
+
+  <label>المورد</label>
+  <select id="purchaseSupplier"></select>
+
+  <h3>إضافة صنف للفاتورة</h3>
+
+  <label>الدواء</label>
+  <select id="purchaseMedicine"></select>
+
+  <label>رقم التشغيلة</label>
+  <input type="text" id="batchNumber">
+
+  <label>الكمية</label>
+  <input type="number" id="purchaseQuantity">
+
+  <label>سعر الشراء</label>
+  <input type="number" id="purchasePrice" step="0.01">
+
+  <label>سعر البيع</label>
+  <input type="number" id="purchaseSellingPrice" step="0.01">
+
+  <label>تاريخ الصلاحية</label>
+  <input type="date" id="purchaseExpiry">
+
+  <button onclick="addPurchaseItem()">إضافة الصنف للفاتورة</button>
+
+  <div id="purchaseItems"></div>
+
+  <h3>ملاحظات الفاتورة</h3>
+  <textarea id="purchaseNotes"></textarea>
+
+  <button onclick="completePurchase()">حفظ فاتورة الشراء</button>
+  
+  <hr>
+
+<h3>سجل فواتير الشراء السابقة</h3>
+
+<button onclick="loadPurchaseHistory()">
+  تحديث سجل الفواتير
+</button>
+
+<table>
+  <thead>
+    <tr>
+      <th>رقم الفاتورة</th>
+      <th>المورد</th>
+      <th>عدد الأصناف</th>
+      <th>الإجمالي</th>
+      <th>التاريخ</th>
+      <th>التفاصيل</th>
+    </tr>
+  </thead>
+  <tbody id="purchaseHistoryRows"></tbody>
+</table>
+  <div id="purchaseDetails" class="panel hidden"></div>
+</section>
+
+<section id="returns" class="hidden">
+  <h2>إدارة مرتجعات المبيعات</h2>
+
+  <h3>البحث عن فاتورة البيع</h3>
+
+  <label>رقم الفاتورة</label>
+  <input
+    type="number"
+    id="returnSaleId"
+    min="1"
+    placeholder="أدخل رقم فاتورة البيع"
+  >
+
+  <button onclick="searchReturnSale()">
+    البحث عن الفاتورة
+  </button>
+
+  <div id="returnSaleDetails"></div>
+
+  <h3>سبب المرتجع</h3>
+  <textarea
+    id="returnReason"
+    placeholder="اكتب سبب إرجاع الأصناف"
+  ></textarea>
+
+  <button onclick="completeReturn()">
+    تأكيد المرتجع وإعادة الكمية للمخزون
+  </button>
+
+  <div id="returnMessage"></div>
+</section>
+
+</main>
+
+<script>
+const api = window.pharmacyAPI;
+
+let medicines = [];
+
+async function loadMedicines() {
+  try {
+    medicines = await api.getMedicines();
+    renderMedicines();
+  } catch (error) {
+    alert('حصل خطأ أثناء تحميل الأدوية: ' + error.message);
+  }
+}
+
+function openInventory() {
+  document.getElementById('home').classList.add('hidden');
+  document.getElementById('inventory').classList.remove('hidden');
+  loadMedicines();
+}
+
+function openSuppliers() {
+  document.getElementById('home').classList.add('hidden');
+  document.getElementById('suppliers').classList.remove('hidden');
+  loadSuppliers();
+}
+
+function openPurchases() {
+  document.getElementById('suppliers').classList.add('hidden');
+  document.getElementById('purchases').classList.remove('hidden');
+  loadPurchases();
+  loadPurchaseHistory();
+}
+
+async function loadPurchases() {
+  try {
+    const suppliers = await api.getSuppliers();
+    const medicines = await api.getMedicines();
+
+    const supplierSelect = document.getElementById('purchaseSupplier');
+    const medicineSelect = document.getElementById('purchaseMedicine');
+
+    supplierSelect.innerHTML = '<option value="">اختر المورد</option>';
+    medicineSelect.innerHTML = '<option value="">اختر الدواء</option>';
+
+    suppliers.forEach(supplier => {
+      const option = document.createElement('option');
+      option.value = supplier.id;
+      option.textContent = supplier.name;
+      supplierSelect.appendChild(option);
+    });
+
+    medicines.forEach(medicine => {
+      const option = document.createElement('option');
+      option.value = medicine.id;
+      option.textContent = medicine.name;
+      medicineSelect.appendChild(option);
+    });
+
+  } catch (error) {
+    alert('تعذر تحميل بيانات المشتريات: ' + error.message);
+  }
+}
+
+async function loadPurchaseHistory() {
+  try {
+    const purchases = await api.getPurchases();
+    const rows = document.getElementById('purchaseHistoryRows');
+
+    rows.replaceChildren();
+
+    purchases.forEach(purchase => {
+      const row = document.createElement('tr');
+
+      const values = [
+        purchase.invoice_number ||` #${purchase.id}`,
+        purchase.supplier_name || 'غير محدد',
+        purchase.items_count,
+        Number(purchase.total).toFixed(2) + ' جنيه',
+        purchase.created_at || '—'
+      ];
+
+      values.forEach(value => {
+        const cell = document.createElement('td');
+        cell.textContent = value;
+        row.appendChild(cell);
+      });
+      const actionCell = document.createElement('td');
+const detailsButton = document.createElement('button');
+
+detailsButton.textContent = 'عرض التفاصيل';
+
+detailsButton.addEventListener('click', () => {
+  showPurchaseDetails(purchase.id);
+});
+
+actionCell.appendChild(detailsButton);
+row.appendChild(actionCell);
+
+      rows.appendChild(row);
+    });
+
+  } catch (error) {
+    alert('تعذر تحميل سجل المشتريات: ' + error.message);
+  }
+}
+
+async function showPurchaseDetails(purchaseId) {
+  try {
+    const result = await api.getPurchaseDetails(purchaseId);
+    const container = document.getElementById('purchaseDetails');
+
+    container.replaceChildren();
+    container.classList.remove('hidden');
+
+    const heading = document.createElement('h3');
+    heading.textContent =` تفاصيل فاتورة الشراء #${result.purchase.id}`;
+    container.appendChild(heading);
+
+    const supplier = document.createElement('p');
+    supplier.textContent = 'المورد: ' + (result.purchase.supplier_name || 'غير محدد');
+    container.appendChild(supplier);
+
+    const date = document.createElement('p');
+    date.textContent = 'التاريخ: ' + (result.purchase.created_at || '—');
+    container.appendChild(date);
+
+    const table = document.createElement('table');
+    table.innerHTML = `
+      <thead>
+        <tr>
+          <th>الدواء</th>
+          <th>التشغيلة</th>
+          <th>الكمية</th>
+          <th>سعر الشراء</th>
+          <th>سعر البيع</th>
+          <th>الصلاحية</th>
+        </tr>
+      </thead>
+      <tbody></tbody>
+    ;`
+
+    const tbody = table.querySelector('tbody');
+
+    result.items.forEach(item => {
+      const row = document.createElement('tr');
+
+      [
+        item.medicine_name,
+        item.batch_number || '—',
+        item.quantity,
+        Number(item.purchase_price).toFixed(2),
+        Number(item.selling_price).toFixed(2),
+        item.expiry_date || '—'
+      ].forEach(value => {
+        const cell = document.createElement('td');
+        cell.textContent = value;
+        row.appendChild(cell);
+      });
+
+      tbody.appendChild(row);
+    });
+
+    container.appendChild(table);
+
+    const total = document.createElement('h3');
+    total.textContent = 'إجمالي الفاتورة: ' +
+      Number(result.purchase.total).toFixed(2) + ' جنيه';
+    container.appendChild(total);
+
+  } catch (error) {
+    alert('تعذر عرض تفاصيل الفاتورة: ' + error.message);
+  }
+}
+
+let purchaseCart = [];
+
+function addPurchaseItem() {
+  const medicineSelect = document.getElementById('purchaseMedicine');
+
+  const item = {
+    medicineId: Number(medicineSelect.value),
+    medicineName: medicineSelect.options[medicineSelect.selectedIndex]?.text,
+    batchNumber: document.getElementById('batchNumber').value.trim(),
+    quantity: Number(document.getElementById('purchaseQuantity').value),
+    purchasePrice: Number(document.getElementById('purchasePrice').value),
+    sellingPrice: Number(document.getElementById('purchaseSellingPrice').value),
+    expiryDate: document.getElementById('purchaseExpiry').value
+  };
+
+  if (
+    !item.medicineId ||
+    !item.batchNumber ||
+    !Number.isInteger(item.quantity) ||
+    item.quantity < 1 ||
+    !Number.isFinite(item.purchasePrice) ||
+    item.purchasePrice < 0 ||
+    !Number.isFinite(item.sellingPrice) ||
+    item.sellingPrice < 0 ||
+    !item.expiryDate
+  ) {
+    alert('راجع بيانات الصنف');
+    return;
+  }
+
+  purchaseCart.push(item);
+
+  renderPurchaseCart();
+
+  document.getElementById('batchNumber').value = '';
+  document.getElementById('purchaseQuantity').value = '';
+  document.getElementById('purchasePrice').value = '';
+  document.getElementById('purchaseSellingPrice').value = '';
+  document.getElementById('purchaseExpiry').value = '';
+}
+
+function renderPurchaseCart() {
+  const container = document.getElementById('purchaseItems');
+
+  container.innerHTML = purchaseCart.map((item, index) => `
+    <div>
+      ${item.medicineName}
+      | التشغيلة: ${item.batchNumber}
+      | الكمية: ${item.quantity}
+      | الإجمالي: ${(item.quantity * item.purchasePrice).toFixed(2)} جنيه
+      <button onclick="removePurchaseItem(${index})">حذف</button>
+    </div>
+  `).join('');
+
+  const total = purchaseCart.reduce(
+    (sum, item) => sum + item.quantity * item.purchasePrice,
+    0
+  );
+
+  container.innerHTML += `<h3>إجمالي الفاتورة: ${total.toFixed(2)} جنيه</h3>`;
+}
+
+function removePurchaseItem(index) {
+  purchaseCart.splice(index, 1);
+  renderPurchaseCart();
+}
+
+async function completePurchase() {
+  const supplierId = Number(
+    document.getElementById('purchaseSupplier').value
+  );
+
+  if (!supplierId) {
+    alert('اختر المورد أولاً');
+    return;
+  }
+
+  if (purchaseCart.length === 0) {
+    alert('أضف صنفاً واحداً على الأقل');
+    return;
+  }
+
+  const purchase = {
+    supplierId,
+    items: purchaseCart,
+    notes: document.getElementById('purchaseNotes').value.trim()
+  };
+
+  try {
+    const result = await api.completePurchase(purchase);
+
+    alert(`
+      تم حفظ فاتورة الشراء بنجاح\nرقم الفاتورة: ${result.purchaseId}\nالإجمالي: ${result.total.toFixed(2)} جنيه
+    `);
+
+    purchaseCart = [];
+    renderPurchaseCart();
+
+    document.getElementById('purchaseNotes').value = '';
+    await loadPurchaseHistory();
+
+  } catch (error) {
+    alert('تعذر حفظ فاتورة الشراء: ' + error.message);
+  }
+}
+
+async function loadSuppliers() {
+  try {
+    const suppliers = await api.getSuppliers();
+    const rows = document.getElementById('supplierRows');
+
+    rows.innerHTML = suppliers.map(supplier => `
+      <tr>
+        <td>${supplier.name}</td>
+        <td>${supplier.phone || '-'}</td>
+        <td>${supplier.address || '-'}</td>
+        <td>${supplier.notes || '-'}</td>
+      </tr>
+    `).join('');
+  } catch (error) {
+    alert('تعذر تحميل الموردين: ' + error.message);
+  }
+}
+
+async function addSupplier() {
+  const supplier = {
+    name: document.getElementById('supplierName').value,
+    phone: document.getElementById('supplierPhone').value,
+    address: document.getElementById('supplierAddress').value,
+    notes: document.getElementById('supplierNotes').value
+  };
+
+  try {
+    await api.addSupplier(supplier);
+
+    alert('تمت إضافة المورد بنجاح');
+
+    document.getElementById('supplierName').value = '';
+    document.getElementById('supplierPhone').value = '';
+    document.getElementById('supplierAddress').value = '';
+    document.getElementById('supplierNotes').value = '';
+
+    loadSuppliers();
+  } catch (error) {
+    alert('تعذرت إضافة المورد: ' + error.message);
+  }
+}
+
+async function openSales() {
+  document.getElementById('home').classList.add('hidden');
+  document.getElementById('inventory').classList.add('hidden');
+  document.getElementById('sales').classList.remove('hidden');
+
+  try {
+    medicines = await api.getMedicines();
+
+    const select = document.getElementById('salesMedicine');
+    select.replaceChildren();
+
+    const defaultOption = document.createElement('option');
+    defaultOption.value = '';
+    defaultOption.textContent = 'اختار الدواء';
+    select.appendChild(defaultOption);
+
+    medicines.forEach(medicine => {
+      const option = document.createElement('option');
+      option.value = medicine.id;
+      option.textContent =` ${medicine.name} — المتاح: ${medicine.quantity} — السعر: ${Number(medicine.selling_price).toFixed(2)} جنيه `; 
+      select.appendChild(option);
+    });
+  } catch (error) {
+    alert('حصل خطأ أثناء تحميل الأدوية: ' + error.message);
+  }
+}
+
+document.getElementById('salesSearch').addEventListener('input', function () {
+  const query = this.value.trim().toLowerCase();
+  const select = document.getElementById('salesMedicine');
+
+  select.replaceChildren();
+
+  const defaultOption = document.createElement('option');
+  defaultOption.value = '';
+  defaultOption.textContent = 'اختار الدواء';
+  select.appendChild(defaultOption);
+
+  medicines
+    .filter(m =>
+      m.name.toLowerCase().includes(query) ||
+      (m.barcode || '').toLowerCase().includes(query)
+    )
+    .forEach(m => {
+      const option = document.createElement('option');
+      option.value = m.id;
+      option.textContent = ` ${m.name} — المتاح: ${m.quantity} — السعر: ${Number(m.selling_price).toFixed(2)} جنيه ` ;
+      select.appendChild(option);
+    });
+});
+
+let saleItems = [];
+
+function addSaleItem() {
+  const medicineId = Number(
+    document.getElementById('salesMedicine').value
+  );
+
+  const quantity = Number(
+    document.getElementById('salesQty').value
+  );
+
+  const medicine = medicines.find(m => m.id === medicineId);
+
+  if (!medicine) {
+    alert('اختار دواء الأول.');
+    return;
+  }
+
+  if (!Number.isInteger(quantity) || quantity < 1) {
+    alert('اكتب كمية صحيحة.');
+    return;
+  }
+
+  const existing = saleItems.find(
+    item => item.id === medicine.id
+  );
+
+  const totalQuantity = quantity + (existing ? existing.quantity : 0);
+
+  if (totalQuantity > medicine.quantity) {
+    alert('الكمية المطلوبة أكبر من المتاح في المخزون.');
+    return;
+  }
+
+  if (existing) {
+    existing.quantity += quantity;
+  } else {
+    saleItems.push({
+      id: medicine.id,
+      name: medicine.name,
+      price: Number(medicine.selling_price),
+      quantity
+    });
+  }
+
+  renderSaleItems();
+}
+
+function renderSaleItems() {
+  const rows = document.getElementById('salesRows');
+  rows.replaceChildren();
+
+  let total = 0;
+
+  saleItems.forEach((item, index) => {
+    const row = document.createElement('tr');
+    const itemTotal = item.price * item.quantity;
+    total += itemTotal;
+
+    [
+      item.name,
+      item.quantity,
+      item.price.toFixed(2),
+      itemTotal.toFixed(2)
+    ].forEach(value => {
+      const cell = document.createElement('td');
+      cell.textContent = value;
+      row.appendChild(cell);
+    });
+
+    const actionCell = document.createElement('td');
+    const removeButton = document.createElement('button');
+    removeButton.textContent = 'إزالة';
+
+    removeButton.addEventListener('click', () => {
+      saleItems.splice(index, 1);
+      renderSaleItems();
+    });
+
+    actionCell.appendChild(removeButton);
+    row.appendChild(actionCell);
+    rows.appendChild(row);
+  });
+
+  document.getElementById('salesTotal').textContent =
+    'الإجمالي: ' + total.toFixed(2) + ' جنيه';
+}
+
+
+
+function showHome() {
+  document.getElementById('home').classList.remove('hidden');
+  document.getElementById('inventory').classList.add('hidden');
+  document.getElementById('sales').classList.add('hidden');
+  document.getElementById('salesHistory').classList.add('hidden');
+  document.getElementById('pharmacySettings').classList.add('hidden');
+  document.getElementById('reports').classList.add('hidden');
+  document.getElementById('expenses').classList.add('hidden');
+}
+
+function later() {
+  alert('القسم ده لسه هنبنيه في الخطوات الجاية.');
+}
+
+function openReturns() {
+  document.querySelectorAll('section').forEach(section => {
+    section.classList.add('hidden');
+  });
+
+  document.getElementById('home').classList.add('hidden');
+  document.getElementById('returns').classList.remove('hidden');
+}
+
+document.getElementById('medicineForm').addEventListener('submit', async function(event) {
+  event.preventDefault();
+
+ const medicine = {
+  name: document.getElementById('medName').value.trim(),
+  barcode: document.getElementById('medCode').value.trim(),
+  selling_price: Number(document.getElementById('medSell').value),
+  min_stock: Number(document.getElementById('medMinStock').value)
+ };
+
+ if (
+  !medicine.name ||
+  !Number.isFinite(medicine.selling_price) ||
+  medicine.selling_price < 0 ||
+  !Number.isInteger(medicine.min_stock) ||
+  medicine.min_stock < 0
+ ) {
+  alert('راجع اسم الدواء وسعر البيع والحد الأدنى للمخزون.');
+  return;
+ }
+
+  try {
+    await api.addMedicine(medicine);
+    this.reset();
+    await loadMedicines();
+    alert('تم حفظ الدواء في قاعدة البيانات بنجاح.');
+  } catch (error) {
+    alert('تعذر حفظ الدواء. ممكن يكون الباركود مسجل قبل كده.\n' + error.message);
+  }
+});
+
+function renderMedicines() {
+  const query = document.getElementById('search').value.trim().toLowerCase();
+  const rows = document.getElementById('medicineRows');
+
+  rows.replaceChildren();
+
+  const filtered = medicines.filter(m =>
+    (m.name || '').toLowerCase().includes(query) ||
+    (m.barcode || '').toLowerCase().includes(query)
+  );
+
+  filtered.forEach(m => {
+    const row = document.createElement('tr');
+
+    const expiry = m.expiry_date || '';
+    const today = new Date().toISOString().slice(0, 10);
+    const expiryLimit = new Date(Date.now() + 30 * 86400000)
+      .toISOString().slice(0, 10);
+
+    let status = 'طبيعي';
+
+    if (m.expired_quantity > 0) {
+     status = 'يوجد منتهي الصلاحية';
+     } else if (expiry && expiry <= expiryLimit) {
+     status = 'قرب انتهاء الصلاحية';
+     } else if (
+      m.quantity - m.expired_quantity <= m.min_stock
+     ) {
+      status = 'المخزون منخفض';
+    }
+
+    row.className =
+      status === 'يوجد منتهي الصلاحية' ? 'status-expired' :
+      status === 'قرب انتهاء الصلاحية' ? 'status-expiring' :
+      status === 'المخزون منخفض' ? 'status-low' :
+      'status-normal';
+
+    const values = [
+     m.name,
+     m.barcode || '—',
+     m.quantity,
+     m.expired_quantity,
+     m.min_stock,
+     '—',
+     Number(m.selling_price).toFixed(2),
+     expiry || 'غير محدد',
+     status
+    ];
+
+    values.forEach(value => {
+      const cell = document.createElement('td');
+      cell.textContent = value;
+      row.appendChild(cell);
+    });
+
+    const actionCell = document.createElement('td');
+    const deleteButton = document.createElement('button');
+
+    deleteButton.textContent = 'حذف';
+    deleteButton.className = 'delete';
+
+    deleteButton.addEventListener('click', async () => {
+      if (!confirm('متأكد إنك عايز تحذف الدواء؟')) return;
+
+      try {
+        await api.deleteMedicine(m.id);
+        await loadMedicines();
+      } catch (error) {
+        alert('تعذر حذف الدواء: ' + error.message);
+      }
+    });
+
+    actionCell.appendChild(deleteButton);
+    row.appendChild(actionCell);
+    rows.appendChild(row);
+  });
+
+  document.getElementById('count').textContent =
+    'عدد الأصناف: ' + medicines.length +
+    ' | نتائج البحث: ' + filtered.length;
+}
+
+document.getElementById('search').addEventListener('input', renderMedicines);
+
+loadMedicines();
+
+async function completeSale() {
+  if (saleItems.length === 0) {
+    alert('الفاتورة فارغة. أضف دواء أولاً.');
+    return;
+  }
+
+  try {
+    const result = await api.completeSale(
+      saleItems.map(item => ({
+        id: item.id,
+        quantity: item.quantity
+      }))
+    );
+
+    alert(`
+      تم البيع بنجاح!\n +
+      رقم الفاتورة: ${result.saleId}\n +
+      الإجمالي: ${Number(result.total).toFixed(2)} جنيه
+   ` );
+
+    saleItems = [];
+    renderSaleItems();
+
+    await loadMedicines();
+    await openSales();
+
+  } catch (error) {
+    alert('تعذر إتمام البيع: ' + error.message);
+  }
+}
+
+async function openSalesHistory() {
+  document.getElementById('home').classList.add('hidden');
+  document.getElementById('inventory').classList.add('hidden');
+  document.getElementById('sales').classList.add('hidden');
+  document.getElementById('salesHistory').classList.remove('hidden');
+
+  await loadSalesHistory();
+}
+
+function openExpenses() {
+  document.getElementById('home').classList.add('hidden');
+  document.getElementById('inventory').classList.add('hidden');
+  document.getElementById('sales').classList.add('hidden');
+  document.getElementById('salesHistory').classList.add('hidden');
+  document.getElementById('pharmacySettings').classList.add('hidden');
+  document.getElementById('reports').classList.add('hidden');
+  document.getElementById('expenses').classList.remove('hidden');
+  loadExpenses();
+}
+
+
+function escapeHTML(value) {
+  return String(value ?? '').replace(/[&<>"']/g, char => {
+    const entities = {
+      '&': '&amp;',
+      '<': '&lt;',
+      '>': '&gt;',
+      '"': '&quot;',
+      "'": '&#39;'
+    };
+
+    return entities[char];
+  });
+}
+
+
+async function loadExpenses() {
+  try {
+    const expenses = await api.getExpenses();
+    const list = document.getElementById('expensesList');
+
+    if (expenses.length === 0) {
+      list.innerHTML = '<tr><td colspan="4">لا توجد مصروفات مسجلة</td></tr>';
+      return;
+    }
+
+    list.innerHTML = expenses.map(expense => `
+      <tr>
+        <td>${escapeHTML(expense.title)}</td>
+        <td>${escapeHTML(expense.category)}</td>
+        <td>${Number(expense.amount).toFixed(2)} جنيه</td>
+        <td>${escapeHTML(expense.created_at)}</td>
+        <td><button onclick="editExpense(${Number(expense.id)})"> تعديل</button><button onclick="deleteExpense(${Number(expense.id)})"> حذف</button></td>
+      </tr>
+    `).join('');
+
+  } catch (error) {
+    alert('تعذر تحميل المصروفات: ' + error.message);
+  }
+}
+
+async function openReports() {
+  document.getElementById('home').classList.add('hidden');
+  document.getElementById('inventory').classList.add('hidden');
+  document.getElementById('sales').classList.add('hidden');
+  document.getElementById('salesHistory').classList.add('hidden');
+  document.getElementById('pharmacySettings').classList.add('hidden');
+  document.getElementById('reports').classList.remove('hidden');
+
+  await loadProfitReport();
+}
+
+
+async function loadSalesHistory() {
+  try {
+    const rows = document.getElementById('salesHistoryRows');
+
+    if (!rows) {
+      alert('مش لاقي جدول الفواتير في الصفحة');
+      return;
+    }
+
+    rows.replaceChildren();
+
+    const sales = await api.getSales();
+
+
+
+    if (sales.length === 0) {
+      const row = document.createElement('tr');
+      const cell = document.createElement('td');
+      cell.colSpan = 4;
+      cell.textContent = 'لا توجد فواتير محفوظة حتى الآن';
+      row.appendChild(cell);
+      rows.appendChild(row);
+      return;
+    }
+
+    sales.forEach(sale => {
+      const row = document.createElement('tr');
+
+      const values = [
+        sale.id,
+        sale.created_at,
+       ` ${Number(sale.total).toFixed(2)} جنيه
+      `];
+
+      values.forEach(value => {
+        const cell = document.createElement('td');
+        cell.textContent = value;
+        row.appendChild(cell);
+      });
+
+      const actionCell = document.createElement('td');
+      const button = document.createElement('button');
+      button.textContent = 'عرض التفاصيل';
+      button.addEventListener('click', () => {
+
+  showSaleDetails(sale.id);
+});
+
+      actionCell.appendChild(button);
+      row.appendChild(actionCell);
+      rows.appendChild(row);
+    });
+  } catch (error) {
+    alert('تعذر تحميل الفواتير: ' + error.message);
+  }
+}
+
+async function showSaleDetails(saleId) {
+  try {
+    const details = await api.getSaleDetails(Number(saleId));
+
+    console.log('Sale ID:', saleId);
+    console.log('Details:', details);
+
+    if (!details || details.length === 0) {
+      alert('الفاتورة لا تحتوي على أصناف محفوظة.');
+      return;
+    }
+
+    await showPrintableInvoice(saleId, details);
+
+    console.log('تم استدعاء عرض الفاتورة');
+
+  } catch (error) {
+    console.error(error);
+    alert('تعذر عرض التفاصيل: ' + error.message);
+  }
+}
+async function showPrintableInvoice(saleId, details) {
+
+   
+  const sales = await api.getSales();
+
+  const settings = JSON.parse(
+  localStorage.getItem('pharmacySettings') || '{}'
+);
+
+document.getElementById('printPharmacyName').textContent =
+  settings.name || 'اسم الصيدلية';
+
+document.getElementById('printPharmacyAddress').textContent =
+  settings.address || 'غير مسجل';
+
+document.getElementById('printPharmacyPhone').textContent =
+  settings.phone || 'غير مسجل';
+  
+  const sale = sales.find(item => Number(item.id) === Number(saleId));
+  
+  if (!sale) {
+    alert('مش لاقي بيانات الفاتورة');
+    return;
+  }
+
+  document.getElementById('printInvoiceId').textContent = sale.id;
+  document.getElementById('printInvoiceDate').textContent = sale.created_at;
+  document.getElementById('printInvoiceTotal').textContent =
+    Number(sale.total).toFixed(2);
+
+  const tbody = document.getElementById('printInvoiceItems');
+ 
+  tbody.replaceChildren();
+
+  details.forEach(item => {
+    const row = document.createElement('tr');
+
+    [
+      item.medicine_name,
+      item.quantity,
+      Number(item.unit_price).toFixed(2) + ' جنيه',
+      Number(item.line_total).toFixed(2) + ' جنيه'
+    ].forEach(value => {
+      const cell = document.createElement('td');
+      cell.textContent = value;
+      row.appendChild(cell);
+    });
+
+    tbody.appendChild(row);
+  });
+   const invoice = document.getElementById('invoicePrint');
+
+   
+
+   if (invoice) {
+     invoice.style.display = 'block';
+     invoice.style.visibility = 'visible';
+     invoice.style.opacity = '1';
+     invoice.scrollIntoView({ behavior: 'smooth' });
+    }
+
+}
+
+function savePharmacySettings() {
+  const settings = {
+    name: document.getElementById('settingPharmacyName').value.trim(),
+    address: document.getElementById('settingPharmacyAddress').value.trim(),
+    phone: document.getElementById('settingPharmacyPhone').value.trim()
+  };
+
+  localStorage.setItem('pharmacySettings', JSON.stringify(settings));
+  alert('تم حفظ بيانات الصيدلية');
+}
+
+function loadPharmacySettings() {
+  const settings = JSON.parse(
+    localStorage.getItem('pharmacySettings') || '{}'
+  );
+
+  document.getElementById('settingPharmacyName').value = settings.name || '';
+  document.getElementById('settingPharmacyAddress').value = settings.address || '';
+  document.getElementById('settingPharmacyPhone').value = settings.phone || '';
+}
+
+document.addEventListener('DOMContentLoaded', loadPharmacySettings);
+
+
+async function addExpense() {
+  const title = document.getElementById('expenseTitle').value.trim();
+  const amount = Number(document.getElementById('expenseAmount').value);
+  const category = document.getElementById('expenseCategory').value;
+  const notes = document.getElementById('expenseNotes').value.trim();
+
+  if (!title || !Number.isFinite(amount) || amount <= 0) {
+    alert('اكتب اسم المصروف ومبلغ صحيح');
+    return;
+  }
+
+  try {
+    await api.addExpense({
+      title,
+      amount,
+      category,
+      notes
+    });
+
+    await loadExpenses();
+
+    alert('تم حفظ المصروف بنجاح');
+
+    document.getElementById('expenseTitle').value = '';
+    document.getElementById('expenseAmount').value = '';
+    document.getElementById('expenseNotes').value = '';
+
+  } catch (error) {
+    alert('تعذر حفظ المصروف: ' + error.message);
+  }
+}
+
+
+async function loadProfitReport() {
+  try {
+    const period = document.getElementById('reportPeriod').value;
+    const report = await api.getProfitReport(period);
+
+    document.getElementById('reportInvoices').textContent =
+      report.invoice_count;
+
+    document.getElementById('reportSales').textContent =
+      Number(report.total_sales).toFixed(2);
+
+    document.getElementById('reportCost').textContent =
+      Number(report.total_cost).toFixed(2);
+
+    document.getElementById('reportUncostedSales').textContent =
+      Number(report.uncosted_sales).toFixed(2);
+
+    document.getElementById('reportProfit').textContent =
+      Number(report.gross_profit).toFixed(2);
+
+   document.getElementById('reportExpenses').textContent =
+      Number(report.total_expenses).toFixed(2);
+
+   document.getElementById('reportNetProfit').textContent =
+      Number(report.net_profit).toFixed(2);
+
+  } catch (error) {
+    alert('تعذر تحميل تقرير الأرباح: ' + error.message);
+  }
+}
+
+async function deleteExpense(id) {
+  const confirmed = confirm('هل أنت متأكد من حذف هذا المصروف؟');
+
+  if (!confirmed) return;
+
+  try {
+    await api.deleteExpense(id);
+    await loadExpenses();
+
+    alert('تم حذف المصروف بنجاح');
+
+  } catch (error) {
+    alert('تعذر حذف المصروف: ' + error.message);
+  }
+}
+
+async function editExpense(id) {
+  try {
+    const expenses = await api.getExpenses();
+    const expense = expenses.find(item => Number(item.id) === Number(id));
+
+    if (!expense) {
+      alert('المصروف غير موجود');
+      return;
+    }
+
+    document.getElementById('editExpenseId').value = expense.id;
+    document.getElementById('editExpenseTitle').value = expense.title;
+    document.getElementById('editExpenseAmount').value = expense.amount;
+    document.getElementById('editExpenseCategory').value = expense.category;
+    document.getElementById('editExpenseNotes').value = expense.notes || '';
+
+    document.getElementById('editExpenseModal').classList.remove('hidden');
+
+  } catch (error) {
+    alert('تعذر فتح المصروف: ' + error.message);
+  }
+}
+
+
+async function saveExpenseEdit() {
+  const id = Number(document.getElementById('editExpenseId').value);
+  const title = document.getElementById('editExpenseTitle').value.trim();
+  const amount = Number(document.getElementById('editExpenseAmount').value);
+  const category = document.getElementById('editExpenseCategory').value;
+  const notes = document.getElementById('editExpenseNotes').value.trim();
+
+  if (!title || !Number.isFinite(amount) || amount <= 0) {
+    alert('اكتب اسم المصروف ومبلغ صحيح');
+    return;
+  }
+
+  try {
+    await api.updateExpense({ id, title, amount, category, notes });
+
+    closeExpenseEdit();
+    await loadExpenses();
+
+    alert('تم تعديل المصروف بنجاح');
+  } catch (error) {
+    alert('تعذر تعديل المصروف: ' + error.message);
+  }
+}
+
+function closeExpenseEdit() {
+  document.getElementById('editExpenseModal').classList.add('hidden');
+}
+
+async function searchReturnSale() {
+  const saleId = Number(
+    document.getElementById('returnSaleId').value
+  );
+
+  const container = document.getElementById('returnSaleDetails');
+  const message = document.getElementById('returnMessage');
+
+  container.replaceChildren();
+  message.textContent = '';
+
+  if (!Number.isInteger(saleId) || saleId < 1) {
+    message.textContent = 'أدخل رقم فاتورة صحيح.';
+    return;
+  }
+
+  try {
+    const result = await api.getSaleReturnDetails(saleId);
+
+    window.currentReturnSaleData = result;
+
+    const heading = document.createElement('h3');
+    heading.textContent =
+     ` فاتورة البيع رقم ${result.sale.id}`;
+    container.appendChild(heading);
+
+    const info = document.createElement('p');
+    info.textContent =
+     ` إجمالي الفاتورة: ${Number(result.sale.total).toFixed(2)} جنيه `;
+    container.appendChild(info);
+
+    const table = document.createElement('table');
+
+    table.innerHTML = `
+      <thead>
+        <tr>
+          <th>اسم الدواء</th>
+          <th>الكمية المباعة</th>
+          <th>سبق إرجاعها</th>
+          <th>المتاح للإرجاع</th>
+          <th>سعر الوحدة</th>
+          <th>كمية المرتجع</th>
+        </tr>
+      </thead>
+      <tbody></tbody>
+    `;
+
+    const tbody = table.querySelector('tbody');
+
+    result.items.forEach(item => {
+      const row = document.createElement('tr');
+
+      const values = [
+        item.medicine_name,
+        item.quantity,
+        item.returned_quantity,
+        item.remaining_quantity,
+        Number(item.unit_price).toFixed(2)
+      ];
+
+      values.forEach(value => {
+        const cell = document.createElement('td');
+        cell.textContent = value;
+        row.appendChild(cell);
+      });
+
+      const inputCell = document.createElement('td');
+      const quantityInput = document.createElement('input');
+
+      quantityInput.type = 'number';
+      quantityInput.min = '0';
+      quantityInput.max = String(item.remaining_quantity);
+      quantityInput.value = '0';
+      quantityInput.dataset.saleItemId = String(item.id);
+      quantityInput.style.width = '80px';
+
+      if (item.remaining_quantity === 0) {
+        quantityInput.disabled = true;
+      }
+
+      inputCell.appendChild(quantityInput);
+      row.appendChild(inputCell);
+      tbody.appendChild(row);
+    });
+
+    container.appendChild(table);
+
+    if (result.items.every(item => item.remaining_quantity === 0)) {
+      message.textContent = 'تم إرجاع جميع أصناف هذه الفاتورة بالفعل.';
+    }
+
+  } catch (error) {
+    window.currentReturnSaleData = null;
+    message.textContent = 'تعذر البحث: ' + error.message;
+  }
+}
+
+async function completeReturn() {
+  const result = window.currentReturnSaleData;
+  const message = document.getElementById('returnMessage');
+
+  if (!result) {
+    message.textContent = 'ابحث عن فاتورة البيع أولاً.';
+    return;
+  }
+
+  const inputs = document.querySelectorAll(
+    '#returnSaleDetails input[data-sale-item-id]'
+  );
+
+  const items = [];
+
+  for (const input of inputs) {
+    const quantity = Number(input.value);
+    const saleItemId = Number(input.dataset.saleItemId);
+
+    if (!Number.isInteger(quantity) || quantity < 0) {
+      message.textContent = 'راجع كميات المرتجع.';
+      return;
+    }
+
+    if (quantity > Number(input.max)) {
+      message.textContent = 'الكمية المرتجعة أكبر من المتاح.';
+      return;
+    }
+
+    if (quantity > 0) {
+      items.push({
+        saleItemId,
+        quantity
+      });
+    }
+  }
+
+  if (items.length === 0) {
+    message.textContent = 'حدد كمية واحدة على الأقل للإرجاع.';
+    return;
+  }
+
+  const totalRefund = items.reduce((sum, item) => {
+    const saleItem = result.items.find(
+      i => i.id === item.saleItemId
+    );
+
+    return sum + item.quantity * saleItem.unit_price;
+  }, 0);
+
+  const confirmed = confirm(
+   ` قيمة المبلغ المسترد: ${totalRefund.toFixed(2)} جنيه\nهل تريد تأكيد المرتجع؟
+  `);
+
+  if (!confirmed) return;
+
+  const reason = document.getElementById('returnReason').value;
+
+  try {
+    const response = await api.returnSale({
+      saleId: result.sale.id,
+      items,
+      reason
+    });
+
+    message.textContent =`
+      تم تسجيل المرتجع بنجاح. المبلغ المسترد: ${response.totalRefund.toFixed(2)}  جنيه`;
+
+    document.getElementById('returnReason').value = '';
+
+    await searchReturnSale();
+
+    message.textContent =`
+      تم تسجيل المرتجع بنجاح. المبلغ المسترد: ${response.totalRefund.toFixed(2)} جنيه`;
+
+  } catch (error) {
+    message.textContent = 'تعذر تسجيل المرتجع: ' + error.message;
+  }
+}
+
+</script>
+
+<button type="button" class="no-print" onclick="
+  const s = document.getElementById('pharmacySettings');
+  if (s.dataset.open === 'yes') {
+    s.style.setProperty('display', 'none', 'important');
+    s.dataset.open = 'no';
+  } else {
+    s.style.setProperty('display', 'block', 'important');
+    s.dataset.open = 'yes';
+  }
+">
+  إعدادات الصيدلية
+</button>
+
+<section id="pharmacySettings" class="panel no-print" style="display: none !important;">
+  <h3>إعدادات الصيدلية</h3>
+
+  <label>اسم الصيدلية</label>
+  <input id="settingPharmacyName" type="text" placeholder="اسم الصيدلية">
+
+  <label>العنوان</label>
+  <input id="settingPharmacyAddress" type="text" placeholder="عنوان الصيدلية">
+
+  <label>رقم التليفون</label>
+  <input id="settingPharmacyPhone" type="text" placeholder="رقم التليفون">
+
+  <button type="button" onclick="savePharmacySettings()">
+    حفظ بيانات الصيدلية
+  </button>
+</section>
+
+<!-- شاشة طباعة الفاتورة -->
+<section id="invoicePrint" class="invoice-print" style="display: none;">
+  <h2 id="printPharmacyName">اسم الصيدلية</h2>
+  <p style="text-align: center;">العنوان: <span id="printPharmacyAddress">__</span></p>
+  <p style="text-align: center;">تليفون: <span id="printPharmacyPhone">__</span></p>
+  <hr>
+
+  <div class="invoice-info">
+    <p>رقم الفاتورة: <span id="printInvoiceId"></span></p>
+    <p>التاريخ: <span id="printInvoiceDate"></span></p>
+  </div>
+
+  <table>
+    <thead>
+      <tr>
+        <th>اسم الدواء</th>
+        <th>الكمية</th>
+        <th>سعر الوحدة</th>
+        <th>الإجمالي</th>
+      </tr>
+    </thead>
+    <tbody id="printInvoiceItems"></tbody>
+  </table>
+
+  <div class="invoice-total">
+    الإجمالي: <span id="printInvoiceTotal">0.00</span> جنيه
+  </div>
+
+  <div class="no-print">
+    <button type="button" onclick="window.print()">طباعة الفاتورة</button>
+    <button type="button" onclick="document.getElementById('invoicePrint').style.display='none'">
+      إغلاق الفاتورة
+    </button>
+  </div>
+  <p style="text-align: center; margin-top: 30px;">
+  شكرًا لزيارتكم — نتمنى لكم دوام الصحة
+  </p>
+</section>
+
+<section id="reports" class="hidden">
+  <h2>📊 تقارير الصيدلية والأرباح</h2>
+
+  <div class="panel">
+
+    <label for="reportPeriod">الفترة الزمنية:</label>
+    <select id="reportPeriod" onchange="loadProfitReport()">
+      <option value="all">كل الفترات</option>
+      <option value="today">اليوم</option>
+      <option value="week">آخر 7 أيام</option>
+      <option value="month">الشهر الحالي</option>
+    </select>
+    
+    <button onclick="loadProfitReport()">تحديث التقرير</button>
+
+    <p>عدد الفواتير: <strong id="reportInvoices">0</strong></p>
+    <p>إجمالي المبيعات: <strong id="reportSales">0.00</strong> جنيه</p>
+    <p>تكلفة البضاعة: <strong id="reportCost">0.00</strong> جنيه</p>
+    <p> مبيعات بتكلفة غير مسجلة: <strong id="reportUncostedSales">0.00</strong> جنيه</p>
+    <p>إجمالي الربح: <strong id="reportProfit">0.00</strong> جنيه</p>
+    <p>إجمالي المصروفات: <strong id="reportExpenses">0.00</strong> جنيه</p>
+    <p>صافي الربح: <strong id="reportNetProfit">0.00</strong> جنيه</p>
+
+    <button onclick="showHome()">رجوع للقائمة الرئيسية</button>
+  </div>
+</section>
+
+<section id="expenses" class="hidden">
+  <h2>💰 مصروفات الصيدلية</h2>
+
+  <div class="panel">
+    <label>اسم المصروف:</label>
+    <input id="expenseTitle" type="text" placeholder="مثال: فاتورة الكهرباء">
+
+    <label>المبلغ بالجنيه:</label>
+    <input id="expenseAmount" type="number" min="0.01" step="0.01">
+
+    <label>التصنيف:</label>
+    <select id="expenseCategory">
+      <option value="إيجار">إيجار</option>
+      <option value="كهرباء">كهرباء</option>
+      <option value="مياه">مياه</option>
+      <option value="مرتبات">مرتبات</option>
+      <option value="صيانة">صيانة</option>
+      <option value="أخرى">أخرى</option>
+    </select>
+
+    <label>ملاحظات:</label>
+    <textarea id="expenseNotes" placeholder="ملاحظات اختيارية"></textarea>
+
+    <button onclick="addExpense()">حفظ المصروف</button>
+    <button onclick="showHome()">رجوع للقائمة الرئيسية</button>
+  </div>
+
+  <div class="panel">
+  <h3>سجل المصروفات</h3>
+
+  <table>
+    <thead>
+      <tr>
+        <th>اسم المصروف</th>
+        <th>التصنيف</th>
+        <th>المبلغ</th>
+        <th>التاريخ</th>
+      </tr>
+    </thead>
+    <tbody id="expensesList">
+      <tr>
+        <td colspan="4">لا توجد مصروفات مسجلة</td>
+      </tr>
+    </tbody>
+  </table>
+</div>
+</section>
+
+<div id="editExpenseModal" class="hidden">
+  <h3>تعديل المصروف</h3>
+
+  <input type="hidden" id="editExpenseId">
+
+  <label>اسم المصروف:</label>
+  <input id="editExpenseTitle" type="text">
+
+  <label>المبلغ:</label>
+  <input id="editExpenseAmount" type="number" min="0.01" step="0.01">
+
+  <label>التصنيف:</label>
+  <select id="editExpenseCategory">
+    <option value="إيجار">إيجار</option>
+    <option value="كهرباء">كهرباء</option>
+    <option value="مياه">مياه</option>
+    <option value="مرتبات">مرتبات</option>
+    <option value="صيانة">صيانة</option>
+    <option value="أخرى">أخرى</option>
+  </select>
+
+  <label>ملاحظات:</label>
+  <textarea id="editExpenseNotes"></textarea>
+
+  <button onclick="saveExpenseEdit()">حفظ التعديل</button>
+  <button onclick="closeExpenseEdit()">إلغاء</button>
+</div>
+
+</body>
+</html>
