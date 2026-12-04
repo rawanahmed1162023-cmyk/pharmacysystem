@@ -275,6 +275,46 @@ tr.status-normal td {
       </div>
       <p class="notice">دي نسخة أولية؛ لسه هنضيف الصلاحية والتشغيل بالباركود وقاعدة البيانات الاحترافية.</p>
     </div>
+
+    <div class="panel">
+      <h3>🧮 الجرد وتسوية المخزون</h3>
+
+      <label for="countBatch">التشغيلة</label>
+      <select id="countBatch">
+        <option value="">اختر التشغيلة</option>
+      </select>
+
+      <label for="countQuantity">العدد الفعلي في المخزون</label>
+      <input id="countQuantity" type="number" min="0" step="1">
+
+      <label for="countReason">سبب التسوية (مطلوب عند وجود فرق)</label>
+      <input id="countReason" placeholder="مثال: جرد دوري / كسر / فقد">
+
+      <button type="button" id="applyCountBtn">
+        تسجيل الجرد وتسوية الكمية
+      </button>
+
+      <div id="countMessage"></div>
+
+      <h3>سجل الجرد والتسويات</h3>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>الدواء</th>
+              <th>التشغيلة</th>
+              <th>كمية النظام</th>
+              <th>العدد الفعلي</th>
+              <th>الفرق</th>
+              <th>السبب</th>
+              <th>التاريخ</th>
+            </tr>
+          </thead>
+          <tbody id="inventoryCountsRows"></tbody>
+        </table>
+      </div>
+    </div>
 </section>
 
 <section id="suppliers" class="hidden">
@@ -371,6 +411,36 @@ tr.status-normal td {
   <tbody id="purchaseHistoryRows"></tbody>
 </table>
   <div id="purchaseDetails" class="panel hidden"></div>
+
+  <hr>
+
+  <h3>مرتجعات المشتريات (إرجاع للمورد)</h3>
+
+  <label>رقم فاتورة الشراء</label>
+  <input
+    type="number"
+    id="purchaseReturnPurchaseId"
+    min="1"
+    placeholder="أدخل رقم فاتورة الشراء"
+  >
+
+  <button type="button" id="searchPurchaseReturnBtn">
+    البحث عن الفاتورة
+  </button>
+
+  <div id="purchaseReturnDetails"></div>
+
+  <h3>سبب المرتجع</h3>
+  <textarea
+    id="purchaseReturnReason"
+    placeholder="اكتب سبب إرجاع الأصناف للمورد"
+  ></textarea>
+
+  <button type="button" id="completePurchaseReturnBtn">
+    تأكيد المرتجع وخصم الكمية من المخزون
+  </button>
+
+  <div id="purchaseReturnMessage"></div>
 </section>
 
 <section id="returns" class="hidden">
@@ -431,6 +501,7 @@ function openInventory() {
   document.getElementById('home').classList.add('hidden');
   document.getElementById('inventory').classList.remove('hidden');
   loadMedicines();
+  loadInventoryCountPanel();
 }
 
 function openSuppliers() {
@@ -1620,6 +1691,311 @@ async function completeReturn() {
     message.textContent = 'تعذر تسجيل المرتجع: ' + error.message;
   }
 }
+
+// ---------------------------------------------------------------------------
+// مرتجعات المشتريات
+// ---------------------------------------------------------------------------
+
+async function searchPurchaseReturn() {
+  const purchaseId = Number(
+    document.getElementById('purchaseReturnPurchaseId').value
+  );
+
+  const container = document.getElementById('purchaseReturnDetails');
+  const message = document.getElementById('purchaseReturnMessage');
+
+  container.replaceChildren();
+  message.textContent = '';
+
+  if (!Number.isInteger(purchaseId) || purchaseId < 1) {
+    message.textContent = 'أدخل رقم فاتورة شراء صحيح.';
+    return;
+  }
+
+  try {
+    const result = await api.getPurchaseReturnDetails(purchaseId);
+
+    window.currentPurchaseReturnData = result;
+
+    const heading = document.createElement('h3');
+    heading.textContent =
+      `فاتورة الشراء رقم ${result.purchase.id}`;
+    container.appendChild(heading);
+
+    const info = document.createElement('p');
+    info.textContent =
+      `المورد: ${result.purchase.supplier_name || 'غير محدد'} — إجمالي الفاتورة: ${Number(result.purchase.total).toFixed(2)} جنيه`;
+    container.appendChild(info);
+
+    const table = document.createElement('table');
+
+    table.innerHTML = `
+      <thead>
+        <tr>
+          <th>اسم الدواء</th>
+          <th>التشغيلة</th>
+          <th>الكمية المشتراة</th>
+          <th>سبق إرجاعها</th>
+          <th>المتبقي للإرجاع</th>
+          <th>كمية التشغيلة الحالية</th>
+          <th>سعر الشراء</th>
+          <th>كمية المرتجع</th>
+        </tr>
+      </thead>
+      <tbody></tbody>
+    `;
+
+    const tbody = table.querySelector('tbody');
+
+    result.items.forEach(item => {
+      const row = document.createElement('tr');
+
+      const values = [
+        item.medicine_name,
+        item.batch_number || '—',
+        item.purchased_quantity,
+        item.returned_quantity,
+        item.remaining_quantity,
+        item.batch_quantity,
+        Number(item.purchase_price).toFixed(2)
+      ];
+
+      values.forEach(value => {
+        const cell = document.createElement('td');
+        cell.textContent = value;
+        row.appendChild(cell);
+      });
+
+      const inputCell = document.createElement('td');
+      const quantityInput = document.createElement('input');
+
+      quantityInput.type = 'number';
+      quantityInput.min = '0';
+      quantityInput.max = String(item.returnable_quantity);
+      quantityInput.value = '0';
+      quantityInput.dataset.purchaseItemId = String(item.id);
+      quantityInput.style.width = '80px';
+
+      if (item.returnable_quantity === 0) {
+        quantityInput.disabled = true;
+      }
+
+      inputCell.appendChild(quantityInput);
+      row.appendChild(inputCell);
+      tbody.appendChild(row);
+    });
+
+    container.appendChild(table);
+
+    if (result.items.every(item => item.returnable_quantity === 0)) {
+      message.textContent =
+        'لا توجد كميات قابلة للإرجاع في هذه الفاتورة (إما أُرجعت بالكامل أو بِيعت).';
+    }
+
+  } catch (error) {
+    window.currentPurchaseReturnData = null;
+    message.textContent = 'تعذر البحث: ' + error.message;
+  }
+}
+
+async function completePurchaseReturn() {
+  const result = window.currentPurchaseReturnData;
+  const message = document.getElementById('purchaseReturnMessage');
+
+  if (!result) {
+    message.textContent = 'ابحث عن فاتورة الشراء أولاً.';
+    return;
+  }
+
+  const inputs = document.querySelectorAll(
+    '#purchaseReturnDetails input[data-purchase-item-id]'
+  );
+
+  const items = [];
+
+  for (const input of inputs) {
+    const quantity = Number(input.value);
+    const purchaseItemId = Number(input.dataset.purchaseItemId);
+
+    if (!Number.isInteger(quantity) || quantity < 0) {
+      message.textContent = 'راجع كميات المرتجع.';
+      return;
+    }
+
+    if (quantity > Number(input.max)) {
+      message.textContent =
+        'الكمية المرتجعة أكبر من المتاح للإرجاع.';
+      return;
+    }
+
+    if (quantity > 0) {
+      items.push({
+        purchaseItemId,
+        quantity
+      });
+    }
+  }
+
+  if (items.length === 0) {
+    message.textContent = 'حدد كمية واحدة على الأقل للإرجاع.';
+    return;
+  }
+
+  const totalRefund = items.reduce((sum, item) => {
+    const purchaseItem = result.items.find(
+      i => i.id === item.purchaseItemId
+    );
+
+    return sum + item.quantity * purchaseItem.purchase_price;
+  }, 0);
+
+  const confirmed = confirm(
+    `قيمة المبلغ المسترد من المورد: ${totalRefund.toFixed(2)} جنيه\nهل تريد تأكيد المرتجع؟`
+  );
+
+  if (!confirmed) return;
+
+  const reason = document.getElementById('purchaseReturnReason').value;
+
+  try {
+    const response = await api.returnPurchase({
+      purchaseId: result.purchase.id,
+      items,
+      reason
+    });
+
+    document.getElementById('purchaseReturnReason').value = '';
+
+    await searchPurchaseReturn();
+
+    message.textContent =
+      `تم تسجيل مرتجع الشراء بنجاح. المبلغ المسترد: ${response.totalRefund.toFixed(2)} جنيه`;
+
+  } catch (error) {
+    message.textContent = 'تعذر تسجيل المرتجع: ' + error.message;
+  }
+}
+
+document.getElementById('searchPurchaseReturnBtn')
+  .addEventListener('click', searchPurchaseReturn);
+
+document.getElementById('completePurchaseReturnBtn')
+  .addEventListener('click', completePurchaseReturn);
+
+// ---------------------------------------------------------------------------
+// الجرد وتسوية المخزون
+// ---------------------------------------------------------------------------
+
+async function loadInventoryCountPanel() {
+  try {
+    const batches = await api.getInventoryBatches();
+    const select = document.getElementById('countBatch');
+
+    select.replaceChildren();
+
+    const defaultOption = document.createElement('option');
+    defaultOption.value = '';
+    defaultOption.textContent = 'اختر التشغيلة';
+    select.appendChild(defaultOption);
+
+    batches.forEach(batch => {
+      const option = document.createElement('option');
+      option.value = batch.id;
+      option.textContent =
+        `${batch.medicine_name} — تشغيلة ${batch.batch_number} — الكمية: ${batch.quantity} — الصلاحية: ${batch.expiry_date}`;
+      select.appendChild(option);
+    });
+
+    const counts = await api.getInventoryCounts();
+    const rows = document.getElementById('inventoryCountsRows');
+
+    rows.replaceChildren();
+
+    if (counts.length === 0) {
+      const row = document.createElement('tr');
+      const cell = document.createElement('td');
+      cell.colSpan = 7;
+      cell.textContent = 'لا توجد عمليات جرد مسجلة حتى الآن';
+      row.appendChild(cell);
+      rows.appendChild(row);
+      return;
+    }
+
+    counts.forEach(count => {
+      const row = document.createElement('tr');
+
+      const values = [
+        count.medicine_name,
+        count.batch_number || '—',
+        count.system_quantity,
+        count.counted_quantity,
+        count.difference > 0
+          ? `+${count.difference}`
+          : String(count.difference),
+        count.reason || '—',
+        count.created_at || '—'
+      ];
+
+      values.forEach(value => {
+        const cell = document.createElement('td');
+        cell.textContent = value;
+        row.appendChild(cell);
+      });
+
+      rows.appendChild(row);
+    });
+
+  } catch (error) {
+    document.getElementById('countMessage').textContent =
+      'تعذر تحميل بيانات الجرد: ' + error.message;
+  }
+}
+
+async function applyInventoryCount() {
+  const message = document.getElementById('countMessage');
+  const batchId = Number(document.getElementById('countBatch').value);
+  const countedQuantity = Number(
+    document.getElementById('countQuantity').value
+  );
+  const reason = document.getElementById('countReason').value.trim();
+
+  message.textContent = '';
+
+  if (!Number.isInteger(batchId) || batchId < 1) {
+    message.textContent = 'اختر التشغيلة أولاً.';
+    return;
+  }
+
+  if (!Number.isInteger(countedQuantity) || countedQuantity < 0) {
+    message.textContent = 'اكتب عددًا فعليًا صحيحًا (صفر أو أكثر).';
+    return;
+  }
+
+  try {
+    const result = await api.adjustInventory({
+      batchId,
+      countedQuantity,
+      reason
+    });
+
+    message.textContent =
+      result.difference === 0
+        ? `تم تسجيل الجرد لـ ${result.medicineName}: لا يوجد فرق (الكمية ${result.countedQuantity}).`
+        : `تمت التسوية لـ ${result.medicineName}: كمية النظام ${result.systemQuantity} ← العدد الفعلي ${result.countedQuantity} (الفرق ${result.difference > 0 ? '+' : ''}${result.difference}).`;
+
+    document.getElementById('countQuantity').value = '';
+    document.getElementById('countReason').value = '';
+
+    await loadInventoryCountPanel();
+    await loadMedicines();
+
+  } catch (error) {
+    message.textContent = 'تعذر تسجيل الجرد: ' + error.message;
+  }
+}
+
+document.getElementById('applyCountBtn')
+  .addEventListener('click', applyInventoryCount);
 
 </script>
 
