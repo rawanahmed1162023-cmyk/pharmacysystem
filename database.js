@@ -326,6 +326,64 @@ db.exec(`
   ON cashbox_transactions(created_at);
 `);
 
+// جداول المرحلة 3أ: المستخدمون وسجل العمليات. الإنشاء بـ
+// CREATE TABLE IF NOT EXISTS آمن على القواعد القديمة والجديدة معًا.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS users (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    username TEXT UNIQUE NOT NULL,
+    display_name TEXT NOT NULL,
+    password_hash TEXT NOT NULL,
+    role TEXT NOT NULL CHECK(role IN ('owner', 'morning', 'evening')),
+    is_active INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT DEFAULT CURRENT_TIMESTAMP
+  );
+
+  CREATE TABLE IF NOT EXISTS audit_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER,
+    username TEXT,
+    action TEXT NOT NULL,
+    entity TEXT,
+    entity_id INTEGER,
+    details TEXT,
+    created_at TEXT DEFAULT CURRENT_TIMESTAMP
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_audit_log_created
+  ON audit_log(created_at);
+
+  CREATE INDEX IF NOT EXISTS idx_audit_log_user
+  ON audit_log(user_id);
+`);
+
+// أعمدة created_by (المرحلة 3أ): تُضاف هنا في نهاية الملف — بعد أن تكون
+// كل الجداول المستهدفة قد أُنشئت أعلاه في نفس هذا الملف — وبفحص
+// PRAGMA قبل كل ALTER، فتعمل على القواعد القديمة والجديدة دون كسر.
+// تبقى user_version = 1 كما في سابقة المرحلة 2ب: كل عناصر هذه المرحلة
+// تُطبَّق بشكل آمن ومتكرر (idempotent) عند كل بدء تشغيل.
+const createdByTables = [
+  'sales',
+  'purchases',
+  'expenses',
+  'sale_returns',
+  'purchase_returns',
+  'inventory_counts',
+  'cashbox_transactions'
+];
+
+for (const tableName of createdByTables) {
+  const tableColumns = db.prepare(
+    'PRAGMA table_info(' + tableName + ')'
+  ).all();
+
+  if (!tableColumns.some(column => column.name === 'created_by')) {
+    db.exec(
+      'ALTER TABLE ' + tableName + ' ADD COLUMN created_by INTEGER'
+    );
+  }
+}
+
 // ترقيم إصدار المخطط: كل ما سبق (إنشاء الجداول وفحوص الأعمدة) هو الإصدار 1
 // ويعمل كما هو على القواعد القديمة. أي تغيير مستقبلي في بنية قاعدة البيانات
 // يجب أن يضيف خطوة Migration جديدة هنا ويرفع user_version إلى الرقم التالي،

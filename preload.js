@@ -83,4 +83,37 @@ contextBridge.exposeInMainWorld('pharmacyAPI', {
  addManualTreasury: (data) =>
   ipcRenderer.invoke('treasury:addManual', data),
 
+ getAuthStatus: () =>
+  ipcRenderer.invoke('auth:status'),
+
+ getCurrentUser: () =>
+  ipcRenderer.invoke('auth:getCurrentUser'),
+
+ setupOwner: (data) =>
+  ipcRenderer.invoke('auth:setupOwner', data),
+
+ login: (data) =>
+  ipcRenderer.invoke('auth:login', data),
+
+ logout: () =>
+  ipcRenderer.invoke('auth:logout'),
+
+ changePassword: (data) =>
+  ipcRenderer.invoke('auth:changePassword', data),
+
+ listUsers: () =>
+  ipcRenderer.invoke('users:list'),
+
+ createUser: (data) =>
+  ipcRenderer.invoke('users:create', data),
+
+ setUserActive: (data) =>
+  ipcRenderer.invoke('users:setActive', data),
+
+ resetUserPassword: (data) =>
+  ipcRenderer.invoke('users:resetPassword', data),
+
+ getAuditLog: (limit) =>
+  ipcRenderer.invoke('audit:getLog', limit),
+
 });

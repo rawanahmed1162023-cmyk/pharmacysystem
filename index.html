@@ -140,21 +140,58 @@ tr.status-normal td {
 <header>
   <h1>نظام إدارة الصيدلية</h1>
   <p>إدارة الصيدلية والمخزون</p>
+  <div id="userBar" class="hidden">
+    <span id="currentUserLabel"></span>
+    <button type="button" id="changePasswordBtn">تغيير كلمة المرور</button>
+    <button type="button" id="logoutBtn">تسجيل الخروج</button>
+  </div>
 </header>
 
 <main>
-  <section id="home">
+  <section id="loginScreen" class="hidden">
+    <h2>🔐 تسجيل الدخول</h2>
+    <div class="panel">
+      <label for="loginUsername">اسم المستخدم</label>
+      <input id="loginUsername" type="text">
+
+      <label for="loginPassword">كلمة المرور</label>
+      <input id="loginPassword" type="password">
+
+      <button type="button" id="loginBtn">دخول</button>
+      <div id="loginMessage"></div>
+    </div>
+  </section>
+
+  <section id="setupScreen" class="hidden">
+    <h2>👤 إعداد حساب المالك (أول تشغيل)</h2>
+    <div class="panel">
+      <label for="setupUsername">اسم المستخدم</label>
+      <input id="setupUsername" type="text">
+
+      <label for="setupDisplayName">الاسم المعروض</label>
+      <input id="setupDisplayName" type="text">
+
+      <label for="setupPassword">كلمة المرور (4 أحرف على الأقل)</label>
+      <input id="setupPassword" type="password">
+
+      <button type="button" id="setupOwnerBtn">إنشاء حساب المالك</button>
+      <div id="setupMessage"></div>
+    </div>
+  </section>
+
+  <section id="home" class="hidden">
     <h2>القائمة الرئيسية</h2>
     <div class="grid">
-      <div class="card"><h3>🛒 المبيعات</h3><p>بيع الأدوية والفواتير</p><button onclick="openSales()">فتح القسم</button></div>
-      <div class="card"><h3>📋 سجل الفواتير</h3><p>عرض الفواتير السابقة وتفاصيلها</p><button onclick="openSalesHistory()">فتح القسم</button></div>
-      <div class="card"><h3>💊 الأدوية والمخزون</h3><p>إضافة الأدوية ومتابعة الكميات</p><button onclick="openInventory()">فتح القسم</button></div>
-      <div class="card"><h3>📦 المشتريات والموردين</h3><p>متابعة المشتريات</p><button onclick="openSuppliers()">فتح القسم</button></div>
-      <div class="card"><h3>↩️ المرتجعات</h3><p>متابعة المرتجعات</p><button onclick="openReturns()">فتح القسم</button></div>
-      <div class="card"><h3>📊 التقارير والأرباح</h3><p>تقارير الصيدلية</p><button onclick="openReports()">فتح القسم</button></div>
-      <div class="card"><h3>💰 مصروفات الصيدلية</h3><p>تسجيل ومتابعة المصروفات</p><button onclick="openExpenses()">فتح القسم</button></div>
-      <div class="card"><h3>🏦 الخزينة</h3><p>رصيد الخزينة وحركات القبض والصرف</p><button onclick="openTreasury()">فتح القسم</button></div>
-      <div class="card"><h3>👥 المستخدمون والصلاحيات</h3><p>إدارة المستخدمين</p><button onclick="later()">فتح القسم</button></div>
+      <div class="card" data-perm="sales:create"><h3>🛒 المبيعات</h3><p>بيع الأدوية والفواتير</p><button onclick="openSales()">فتح القسم</button></div>
+      <div class="card" data-perm="sales:view"><h3>📋 سجل الفواتير</h3><p>عرض الفواتير السابقة وتفاصيلها</p><button onclick="openSalesHistory()">فتح القسم</button></div>
+      <div class="card" data-perm="medicines:view"><h3>💊 الأدوية والمخزون</h3><p>إضافة الأدوية ومتابعة الكميات</p><button onclick="openInventory()">فتح القسم</button></div>
+      <div class="card" data-perm="suppliers:view"><h3>📦 المشتريات والموردين</h3><p>متابعة المشتريات</p><button onclick="openSuppliers()">فتح القسم</button></div>
+      <div class="card" data-perm="sales:return"><h3>↩️ المرتجعات</h3><p>متابعة المرتجعات</p><button onclick="openReturns()">فتح القسم</button></div>
+      <div class="card" data-perm="reports:view"><h3>📊 التقارير والأرباح</h3><p>تقارير الصيدلية</p><button onclick="openReports()">فتح القسم</button></div>
+      <div class="card" data-perm="expenses:view"><h3>💰 مصروفات الصيدلية</h3><p>تسجيل ومتابعة المصروفات</p><button onclick="openExpenses()">فتح القسم</button></div>
+      <div class="card" data-perm="treasury:view"><h3>🏦 الخزينة</h3><p>رصيد الخزينة وحركات القبض والصرف</p><button onclick="openTreasury()">فتح القسم</button></div>
+      <div class="card" data-perm="users:manage"><h3>👥 المستخدمون والصلاحيات</h3><p>إدارة المستخدمين</p><button onclick="openUsers()">فتح القسم</button></div>
+      <div class="card" data-perm="audit:view"><h3>📜 سجل العمليات</h3><p>من فعل ماذا ومتى</p><button onclick="openAudit()">فتح القسم</button></div>
     </div>
   </section>
 
@@ -227,7 +264,7 @@ tr.status-normal td {
     <button class="back" onclick="showHome()">→ القائمة الرئيسية</button>
     <h2>💊 الأدوية والمخزون</h2>
 
- <div class="panel">
+ <div class="panel" id="medicineAddPanel">
   <h3>إضافة دواء جديد</h3>
   <form id="medicineForm">
     <label for="medName">اسم الدواء</label>
@@ -277,7 +314,7 @@ tr.status-normal td {
       <p class="notice">دي نسخة أولية؛ لسه هنضيف الصلاحية والتشغيل بالباركود وقاعدة البيانات الاحترافية.</p>
     </div>
 
-    <div class="panel">
+    <div class="panel" id="inventoryCountPanel">
       <h3>🧮 الجرد وتسوية المخزون</h3>
 
       <label for="countBatch">التشغيلة</label>
@@ -322,7 +359,7 @@ tr.status-normal td {
   <h2>إدارة الموردين</h2>
   <button onclick="openPurchases()">إدارة المشتريات</button>
 
-  <div class="form-group">
+  <div class="form-group" id="supplierAddPanel">
     <label>اسم المورد</label>
     <input type="text" id="supplierName" placeholder="اسم المورد">
 
@@ -413,6 +450,7 @@ tr.status-normal td {
 </table>
   <div id="purchaseDetails" class="panel hidden"></div>
 
+  <div id="purchaseReturnPanel">
   <hr>
 
   <h3>مرتجعات المشتريات (إرجاع للمورد)</h3>
@@ -442,6 +480,7 @@ tr.status-normal td {
   </button>
 
   <div id="purchaseReturnMessage"></div>
+  </div>
 </section>
 
 <section id="returns" class="hidden">
@@ -957,10 +996,326 @@ function showHome() {
   document.getElementById('reports').classList.add('hidden');
   document.getElementById('expenses').classList.add('hidden');
   document.getElementById('treasury').classList.add('hidden');
+  document.getElementById('users').classList.add('hidden');
+  document.getElementById('audit').classList.add('hidden');
+  document.getElementById('loginScreen').classList.add('hidden');
+  document.getElementById('setupScreen').classList.add('hidden');
 }
 
 function later() {
   alert('القسم ده لسه هنبنيه في الخطوات الجاية.');
+}
+
+// ===== المرحلة 3أ: تسجيل الدخول والصلاحيات في الواجهة =====
+// الإخفاء هنا بصري فقط؛ الفرض الحقيقي للصلاحيات في العملية الرئيسية.
+let currentUserInfo = null;
+let currentPermissions = [];
+
+function hasPerm(permission) {
+  return currentPermissions.includes(permission);
+}
+
+function roleName(role) {
+  return role === 'owner'
+    ? 'المالك'
+    : role === 'morning'
+      ? 'وردية صباحية'
+      : role === 'evening'
+        ? 'وردية مسائية'
+        : role;
+}
+
+const APP_SECTION_IDS = [
+  'home', 'sales', 'salesHistory', 'inventory', 'suppliers',
+  'purchases', 'returns', 'reports', 'expenses', 'treasury',
+  'users', 'audit'
+];
+
+function hideAppSections() {
+  APP_SECTION_IDS.forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.classList.add('hidden');
+  });
+}
+
+function applyRoleVisibility() {
+  document.querySelectorAll('[data-perm]').forEach(el => {
+    el.classList.toggle(
+      'hidden',
+      !hasPerm(el.getAttribute('data-perm'))
+    );
+  });
+
+  const panelPermissions = [
+    ['medicineAddPanel', 'medicines:add'],
+    ['supplierAddPanel', 'suppliers:add'],
+    ['purchaseReturnPanel', 'purchases:return'],
+    ['inventoryCountPanel', 'inventory:adjust'],
+    ['expenseAddPanel', 'expenses:add'],
+    ['treasuryManualPanel', 'treasury:manual']
+  ];
+
+  panelPermissions.forEach(([id, permission]) => {
+    const el = document.getElementById(id);
+    if (el) el.classList.toggle('hidden', !hasPerm(permission));
+  });
+}
+
+function onLoggedIn(user) {
+  currentUserInfo = user;
+  currentPermissions = user.permissions || [];
+
+  document.getElementById('loginScreen').classList.add('hidden');
+  document.getElementById('setupScreen').classList.add('hidden');
+  document.getElementById('currentUserLabel').textContent =
+    '👤 ' + user.display_name + ' — ' + roleName(user.role);
+  document.getElementById('userBar').classList.remove('hidden');
+
+  applyRoleVisibility();
+  showHome();
+  loadMedicines();
+}
+
+async function initAuth() {
+  try {
+    const status = await api.getAuthStatus();
+
+    if (!status.hasUsers) {
+      hideAppSections();
+      document.getElementById('loginScreen').classList.add('hidden');
+      document.getElementById('setupScreen').classList.remove('hidden');
+      return;
+    }
+
+    if (!status.currentUser) {
+      hideAppSections();
+      document.getElementById('setupScreen').classList.add('hidden');
+      document.getElementById('loginScreen').classList.remove('hidden');
+      return;
+    }
+
+    onLoggedIn(status.currentUser);
+  } catch (error) {
+    alert('تعذر التحقق من حالة تسجيل الدخول: ' + error.message);
+  }
+}
+
+async function doLogin() {
+  const message = document.getElementById('loginMessage');
+
+  try {
+    const user = await api.login({
+      username: document.getElementById('loginUsername').value.trim(),
+      password: document.getElementById('loginPassword').value
+    });
+
+    document.getElementById('loginPassword').value = '';
+    message.textContent = '';
+    onLoggedIn(user);
+  } catch (error) {
+    message.textContent = error.message;
+  }
+}
+
+async function doSetupOwner() {
+  const message = document.getElementById('setupMessage');
+
+  try {
+    await api.setupOwner({
+      username: document.getElementById('setupUsername').value.trim(),
+      displayName:
+        document.getElementById('setupDisplayName').value.trim(),
+      password: document.getElementById('setupPassword').value
+    });
+
+    message.textContent = '';
+    alert('تم إنشاء حساب المالك بنجاح. سجل الدخول الآن.');
+    document.getElementById('setupScreen').classList.add('hidden');
+    document.getElementById('loginScreen').classList.remove('hidden');
+  } catch (error) {
+    message.textContent = error.message;
+  }
+}
+
+async function doLogout() {
+  try {
+    await api.logout();
+  } catch (error) {
+    // تجاهل: الخروج المحلي يتم على أي حال
+  }
+
+  currentUserInfo = null;
+  currentPermissions = [];
+
+  document.getElementById('userBar').classList.add('hidden');
+  hideAppSections();
+  document.getElementById('setupScreen').classList.add('hidden');
+  document.getElementById('loginScreen').classList.remove('hidden');
+}
+
+async function doChangePassword() {
+  const currentPassword = prompt('كلمة المرور الحالية:');
+  if (currentPassword === null) return;
+
+  const newPassword = prompt('كلمة المرور الجديدة (4 أحرف على الأقل):');
+  if (newPassword === null) return;
+
+  try {
+    await api.changePassword({ currentPassword, newPassword });
+    alert('تم تغيير كلمة المرور بنجاح');
+  } catch (error) {
+    alert(error.message);
+  }
+}
+
+document.getElementById('loginBtn')
+  .addEventListener('click', doLogin);
+document.getElementById('setupOwnerBtn')
+  .addEventListener('click', doSetupOwner);
+document.getElementById('logoutBtn')
+  .addEventListener('click', doLogout);
+document.getElementById('changePasswordBtn')
+  .addEventListener('click', doChangePassword);
+
+function openUsers() {
+  hideAppSections();
+  document.getElementById('users').classList.remove('hidden');
+  loadUsers();
+}
+
+async function loadUsers() {
+  const rows = document.getElementById('usersRows');
+  rows.replaceChildren();
+
+  try {
+    const users = await api.listUsers();
+
+    users.forEach(user => {
+      const row = document.createElement('tr');
+
+      const values = [
+        user.username,
+        user.display_name,
+        roleName(user.role),
+        user.is_active ? 'نشط' : 'معطّل',
+        user.created_at || '—'
+      ];
+
+      values.forEach(value => {
+        const cell = document.createElement('td');
+        cell.textContent = value;
+        row.appendChild(cell);
+      });
+
+      const actionCell = document.createElement('td');
+
+      if (user.role !== 'owner') {
+        const toggleButton = document.createElement('button');
+        toggleButton.textContent = user.is_active
+          ? 'تعطيل'
+          : 'تفعيل';
+        toggleButton.addEventListener('click', async () => {
+          try {
+            await api.setUserActive({
+              id: user.id,
+              isActive: !user.is_active
+            });
+            await loadUsers();
+          } catch (error) {
+            alert(error.message);
+          }
+        });
+        actionCell.appendChild(toggleButton);
+
+        const resetButton = document.createElement('button');
+        resetButton.textContent = 'إعادة تعيين كلمة المرور';
+        resetButton.addEventListener('click', async () => {
+          const newPassword = prompt(
+            'كلمة المرور الجديدة للمستخدم ' + user.username + ':'
+          );
+          if (newPassword === null) return;
+
+          try {
+            await api.resetUserPassword({
+              id: user.id,
+              newPassword
+            });
+            alert('تمت إعادة تعيين كلمة المرور');
+          } catch (error) {
+            alert(error.message);
+          }
+        });
+        actionCell.appendChild(resetButton);
+      }
+
+      row.appendChild(actionCell);
+      rows.appendChild(row);
+    });
+  } catch (error) {
+    alert('تعذر تحميل المستخدمين: ' + error.message);
+  }
+}
+
+async function doCreateUser() {
+  const message = document.getElementById('usersMessage');
+
+  try {
+    await api.createUser({
+      username: document.getElementById('newUsername').value.trim(),
+      displayName:
+        document.getElementById('newUserDisplayName').value.trim(),
+      password: document.getElementById('newUserPassword').value,
+      role: document.getElementById('newUserRole').value
+    });
+
+    message.textContent = 'تم إنشاء المستخدم بنجاح';
+    document.getElementById('newUsername').value = '';
+    document.getElementById('newUserDisplayName').value = '';
+    document.getElementById('newUserPassword').value = '';
+    await loadUsers();
+  } catch (error) {
+    message.textContent = error.message;
+  }
+}
+
+function openAudit() {
+  hideAppSections();
+  document.getElementById('audit').classList.remove('hidden');
+  loadAudit();
+}
+
+async function loadAudit() {
+  const rows = document.getElementById('auditRows');
+  rows.replaceChildren();
+
+  try {
+    const entries = await api.getAuditLog(200);
+
+    entries.forEach(entry => {
+      const row = document.createElement('tr');
+
+      const values = [
+        entry.created_at || '—',
+        entry.username || '—',
+        entry.action,
+        entry.entity || '—',
+        entry.entity_id === null || entry.entity_id === undefined
+          ? '—'
+          : entry.entity_id,
+        entry.details || '—'
+      ];
+
+      values.forEach(value => {
+        const cell = document.createElement('td');
+        cell.textContent = value;
+        row.appendChild(cell);
+      });
+
+      rows.appendChild(row);
+    });
+  } catch (error) {
+    alert('تعذر تحميل سجل العمليات: ' + error.message);
+  }
 }
 
 function openReturns() {
@@ -1075,7 +1430,9 @@ function renderMedicines() {
       }
     });
 
-    actionCell.appendChild(archiveButton);
+    if (hasPerm('medicines:archive')) {
+      actionCell.appendChild(archiveButton);
+    }
 
     const deleteButton = document.createElement('button');
 
@@ -1093,7 +1450,9 @@ function renderMedicines() {
       }
     });
 
-    actionCell.appendChild(deleteButton);
+    if (hasPerm('medicines:delete')) {
+      actionCell.appendChild(deleteButton);
+    }
     row.appendChild(actionCell);
     rows.appendChild(row);
   });
@@ -1108,7 +1467,7 @@ document.getElementById('search').addEventListener('input', renderMedicines);
 document.getElementById('showArchivedMedicines')
   .addEventListener('change', loadMedicines);
 
-loadMedicines();
+initAuth();
 
 async function completeSale() {
   if (saleItems.length === 0) {
@@ -1300,7 +1659,7 @@ async function loadExpenses() {
         <td>${escapeHTML(expense.category)}</td>
         <td>${Number(expense.amount).toFixed(2)} جنيه</td>
         <td>${escapeHTML(expense.created_at)}</td>
-        <td><button onclick="editExpense(${Number(expense.id)})"> تعديل</button><button onclick="deleteExpense(${Number(expense.id)})"> حذف</button></td>
+        <td>${hasPerm('expenses:manage') ? '<button onclick="editExpense(' + Number(expense.id) + ')"> تعديل</button><button onclick="deleteExpense(' + Number(expense.id) + ')"> حذف</button>' : ''}</td>
       </tr>
     `).join('');
 
@@ -2209,7 +2568,7 @@ document.getElementById('applyCountBtn')
 <section id="expenses" class="hidden">
   <h2>💰 مصروفات الصيدلية</h2>
 
-  <div class="panel">
+  <div class="panel" id="expenseAddPanel">
     <label>اسم المصروف:</label>
     <input id="expenseTitle" type="text" placeholder="مثال: فاتورة الكهرباء">
 
@@ -2267,7 +2626,7 @@ document.getElementById('applyCountBtn')
     <button onclick="showHome()">رجوع للقائمة الرئيسية</button>
   </div>
 
-  <div class="panel">
+  <div class="panel" id="treasuryManualPanel">
     <h3>تسجيل حركة يدوية</h3>
 
     <label>الاتجاه:</label>
@@ -2308,6 +2667,76 @@ document.getElementById('applyCountBtn')
   </div>
 </section>
 
+<section id="users" class="hidden">
+  <h2>👥 إدارة المستخدمين</h2>
+
+  <div class="panel">
+    <h3>إنشاء حساب وردية جديد</h3>
+
+    <label>اسم المستخدم:</label>
+    <input id="newUsername" type="text">
+
+    <label>الاسم المعروض:</label>
+    <input id="newUserDisplayName" type="text">
+
+    <label>كلمة المرور (4 أحرف على الأقل):</label>
+    <input id="newUserPassword" type="password">
+
+    <label>الوردية:</label>
+    <select id="newUserRole">
+      <option value="morning">صباحية</option>
+      <option value="evening">مسائية</option>
+    </select>
+
+    <button type="button" id="createUserBtn">إنشاء المستخدم</button>
+    <div id="usersMessage"></div>
+  </div>
+
+  <div class="panel">
+    <h3>المستخدمون الحاليون</h3>
+
+    <table>
+      <thead>
+        <tr>
+          <th>اسم المستخدم</th>
+          <th>الاسم المعروض</th>
+          <th>الدور</th>
+          <th>الحالة</th>
+          <th>تاريخ الإنشاء</th>
+          <th>إجراءات</th>
+        </tr>
+      </thead>
+      <tbody id="usersRows"></tbody>
+    </table>
+
+    <button onclick="showHome()">رجوع للقائمة الرئيسية</button>
+  </div>
+</section>
+
+<section id="audit" class="hidden">
+  <h2>📜 سجل العمليات</h2>
+
+  <div class="panel">
+    <button type="button" id="refreshAuditBtn">تحديث السجل</button>
+
+    <table>
+      <thead>
+        <tr>
+          <th>التاريخ</th>
+          <th>المستخدم</th>
+          <th>العملية</th>
+          <th>الكيان</th>
+          <th>رقمه</th>
+          <th>التفاصيل</th>
+        </tr>
+      </thead>
+      <tbody id="auditRows"></tbody>
+    </table>
+
+    <button onclick="showHome()">رجوع للقائمة الرئيسية</button>
+  </div>
+</section>
+
 <div id="editExpenseModal" class="hidden">
   <h3>تعديل المصروف</h3>
 
@@ -2335,6 +2764,14 @@ document.getElementById('applyCountBtn')
   <button onclick="saveExpenseEdit()">حفظ التعديل</button>
   <button onclick="closeExpenseEdit()">إلغاء</button>
 </div>
+
+<script>
+// ربط أزرار قسمي المستخدمين وسجل العمليات (يقعان بعد السكربت الرئيسي)
+document.getElementById('createUserBtn')
+  .addEventListener('click', doCreateUser);
+document.getElementById('refreshAuditBtn')
+  .addEventListener('click', loadAudit);
+</script>
 
 </body>
 </html>

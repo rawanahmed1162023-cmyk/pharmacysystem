@@ -1,5 +1,6 @@
 const { app, BrowserWindow, ipcMain } = require('electron');
 const path = require('path');
+const crypto = require('crypto');
 
 let db;
 
@@ -43,7 +44,497 @@ function recordCashbox(direction, source, referenceId, amount, notes) {
   );
 }
 
+// ===== المرحلة 3أ: المستخدمون والصلاحيات وسجل العمليات =====
+// تخزين كلمة المرور: الصيغة "scrypt:<saltHex>:<hashHex>" — هاش scrypt
+// من مكتبة Node المدمجة (crypto) مع ملح عشوائي 16 بايت لكل مستخدم
+// وهاش 64 بايت، والمقارنة بـ timingSafeEqual. لا مكتبات خارجية جديدة.
+function hashPassword(password) {
+  const salt = crypto.randomBytes(16);
+  const hash = crypto.scryptSync(password, salt, 64);
+  return 'scrypt:' + salt.toString('hex') + ':' + hash.toString('hex');
+}
+
+function verifyPassword(password, stored) {
+  try {
+    const parts = String(stored || '').split(':');
+
+    if (parts.length !== 3 || parts[0] !== 'scrypt') {
+      return false;
+    }
+
+    const salt = Buffer.from(parts[1], 'hex');
+    const expected = Buffer.from(parts[2], 'hex');
+
+    if (expected.length === 0) {
+      return false;
+    }
+
+    const actual = crypto.scryptSync(password, salt, expected.length);
+
+    return crypto.timingSafeEqual(actual, expected);
+  } catch (error) {
+    return false;
+  }
+}
+
+// جلسة واحدة في ذاكرة العملية الرئيسية فقط (تطبيق جهاز واحد)؛
+// لا توجد جلسة بعد إعادة تشغيل البرنامج حتى يسجل المستخدم دخوله.
+let currentUser = null;
+
+// مصفوفة الصلاحيات — تُفرض هنا في العملية الرئيسية في بداية كل
+// Handler، وإخفاء عناصر الواجهة مجرد تجميل لا يُعتمد عليه.
+// المالك (owner) يملك كل الصلاحيات.
+// الورديات (morning/evening) مسموح لها: البيع، مرتجع البيع، عرض
+// الأدوية والمخزون، عرض الموردين، إنشاء المشتريات وعرضها، عرض
+// المصروفات فقط.
+// وممنوع عليها: إضافة/تعديل/حذف المصروفات، تقارير الأرباح، الخزينة
+// (عرضًا وإدخالًا يدويًا)، إدارة المستخدمين، سجل العمليات، الجرد
+// والتسوية، مرتجعات المشتريات، إضافة/حذف/أرشفة الأدوية، إضافة
+// الموردين، والنسخ الاحتياطي (backup:manage — للمالك، تُفعَّل
+// عمليًا في المرحلة 3ب).
+const SHIFT_PERMISSIONS = [
+  'medicines:view',
+  'sales:create',
+  'sales:view',
+  'sales:return',
+  'suppliers:view',
+  'purchases:create',
+  'purchases:view',
+  'expenses:view'
+];
+
+const ALL_PERMISSIONS = [
+  'medicines:view',
+  'medicines:add',
+  'medicines:delete',
+  'medicines:archive',
+  'sales:create',
+  'sales:view',
+  'sales:return',
+  'suppliers:view',
+  'suppliers:add',
+  'purchases:create',
+  'purchases:view',
+  'purchases:return',
+  'expenses:view',
+  'expenses:add',
+  'expenses:manage',
+  'reports:view',
+  'treasury:view',
+  'treasury:manual',
+  'inventory:adjust',
+  'users:manage',
+  'audit:view',
+  'backup:manage'
+];
+
+const ROLE_PERMISSIONS = {
+  owner: ALL_PERMISSIONS,
+  morning: SHIFT_PERMISSIONS,
+  evening: SHIFT_PERMISSIONS
+};
+
+function permissionsForRole(role) {
+  return (ROLE_PERMISSIONS[role] || []).slice();
+}
+
+function hasPermission(user, permission) {
+  if (!user) {
+    return false;
+  }
+
+  return permissionsForRole(user.role).includes(permission);
+}
+
+function publicUser(user) {
+  if (!user) {
+    return null;
+  }
+
+  return {
+    id: user.id,
+    username: user.username,
+    display_name: user.display_name,
+    role: user.role,
+    permissions: permissionsForRole(user.role)
+  };
+}
+
+function requireLogin() {
+  if (!currentUser) {
+    throw new Error('يجب تسجيل الدخول أولًا');
+  }
+
+  return currentUser;
+}
+
+function requirePermission(permission) {
+  const user = requireLogin();
+
+  if (!hasPermission(user, permission)) {
+    throw new Error('هذه العملية غير مسموحة لحساب الوردية');
+  }
+
+  return user;
+}
+
+const insertAudit = db.prepare(`
+  INSERT INTO audit_log (
+    user_id, username, action, entity, entity_id, details
+  )
+  VALUES (?, ?, ?, ?, ?, ?)
+`);
+
+// تسجيل عملية مهمة في سجل العمليات. عند استدعائها من داخل معاملة
+// (Transaction) عملية مالية تُسجَّل معها وتفشل أو تنجح معها.
+function logAudit(action, entity, entityId, details, user) {
+  const actor = user || currentUser;
+
+  insertAudit.run(
+    actor ? actor.id : null,
+    actor ? actor.username : null,
+    action,
+    entity || null,
+    entityId === undefined || entityId === null
+      ? null
+      : entityId,
+    details || null
+  );
+}
+
+// ختم صف منشأ حديثًا بمعرف المستخدم الحالي في عمود created_by.
+// يتم بـ UPDATE داخل نفس معاملة الإنشاء (لا يغيّر عبارات INSERT
+// القائمة)، واسم الجدول قيمة داخلية ثابتة من الكود فقط.
+function stampCreatedBy(table, id) {
+  if (!currentUser || !id) {
+    return;
+  }
+
+  db.prepare(
+    'UPDATE ' + table + ' SET created_by = ? WHERE id = ?'
+  ).run(currentUser.id, id);
+}
+
+function validateUserFields(data) {
+  const username = data && typeof data.username === 'string'
+    ? data.username.trim()
+    : '';
+
+  const displayName = data && typeof data.displayName === 'string'
+    ? data.displayName.trim()
+    : '';
+
+  const password = data && typeof data.password === 'string'
+    ? data.password
+    : '';
+
+  if (!username || !displayName || password.length < 4) {
+    throw new Error(
+      'بيانات المستخدم غير صحيحة: اسم المستخدم والاسم المعروض ' +
+      'مطلوبان وكلمة المرور 4 أحرف على الأقل'
+    );
+  }
+
+  return { username, displayName, password };
+}
+
+ipcMain.handle('auth:status', () => {
+  const count = db.prepare(
+    'SELECT COUNT(*) AS count FROM users'
+  ).get().count;
+
+  return {
+    hasUsers: count > 0,
+    currentUser: publicUser(currentUser)
+  };
+});
+
+ipcMain.handle('auth:getCurrentUser', () => {
+  return publicUser(currentUser);
+});
+
+ipcMain.handle('auth:setupOwner', (event, data) => {
+  const count = db.prepare(
+    'SELECT COUNT(*) AS count FROM users'
+  ).get().count;
+
+  if (count > 0) {
+    throw new Error('تم إعداد حساب المالك من قبل ولا يمكن إعداده مرة أخرى');
+  }
+
+  const fields = validateUserFields(data);
+
+  const result = db.prepare(`
+    INSERT INTO users (username, display_name, password_hash, role)
+    VALUES (?, ?, ?, 'owner')
+  `).run(
+    fields.username,
+    fields.displayName,
+    hashPassword(fields.password)
+  );
+
+  const owner = {
+    id: Number(result.lastInsertRowid),
+    username: fields.username,
+    display_name: fields.displayName,
+    role: 'owner'
+  };
+
+  logAudit(
+    'setup_owner',
+    'users',
+    owner.id,
+    'إعداد حساب المالك لأول مرة',
+    owner
+  );
+
+  // الإعداد لا يسجل الدخول تلقائيًا؛ يسجل المالك دخوله بنفسه أول مرة.
+  return { success: true, user: publicUser(owner) };
+});
+
+ipcMain.handle('auth:login', (event, data) => {
+  const username = data && typeof data.username === 'string'
+    ? data.username.trim()
+    : '';
+
+  const password = data && typeof data.password === 'string'
+    ? data.password
+    : '';
+
+  if (!username || !password) {
+    throw new Error('اسم المستخدم وكلمة المرور مطلوبان');
+  }
+
+  const user = db.prepare(
+    'SELECT * FROM users WHERE username = ?'
+  ).get(username);
+
+  if (!user || !verifyPassword(password, user.password_hash)) {
+    throw new Error('اسم المستخدم أو كلمة المرور غير صحيحة');
+  }
+
+  if (user.is_active !== 1) {
+    throw new Error('هذا الحساب معطّل، راجع مالك النظام');
+  }
+
+  currentUser = {
+    id: user.id,
+    username: user.username,
+    display_name: user.display_name,
+    role: user.role
+  };
+
+  logAudit('login', 'users', user.id, 'تسجيل دخول');
+
+  return publicUser(currentUser);
+});
+
+ipcMain.handle('auth:logout', () => {
+  if (currentUser) {
+    logAudit('logout', 'users', currentUser.id, 'تسجيل خروج');
+  }
+
+  currentUser = null;
+
+  return { success: true };
+});
+
+ipcMain.handle('auth:changePassword', (event, data) => {
+  const user = requireLogin();
+
+  if (
+    !data ||
+    typeof data.currentPassword !== 'string' ||
+    typeof data.newPassword !== 'string' ||
+    data.newPassword.length < 4
+  ) {
+    throw new Error(
+      'بيانات كلمة المرور غير صحيحة: كلمة المرور الجديدة 4 أحرف على الأقل'
+    );
+  }
+
+  const row = db.prepare(
+    'SELECT * FROM users WHERE id = ?'
+  ).get(user.id);
+
+  if (!row || !verifyPassword(data.currentPassword, row.password_hash)) {
+    throw new Error('كلمة المرور الحالية غير صحيحة');
+  }
+
+  db.prepare(
+    'UPDATE users SET password_hash = ? WHERE id = ?'
+  ).run(hashPassword(data.newPassword), user.id);
+
+  logAudit(
+    'change_password',
+    'users',
+    user.id,
+    'تغيير كلمة المرور الخاصة'
+  );
+
+  return { success: true };
+});
+
+ipcMain.handle('users:list', () => {
+  requirePermission('users:manage');
+
+  return db.prepare(`
+    SELECT
+      id, username, display_name, role, is_active, created_at
+    FROM users
+    ORDER BY id ASC
+  `).all();
+});
+
+ipcMain.handle('users:create', (event, data) => {
+  requirePermission('users:manage');
+
+  const fields = validateUserFields(data);
+
+  if (!data || (data.role !== 'morning' && data.role !== 'evening')) {
+    throw new Error(
+      'يمكن إنشاء حسابات ورديات فقط (صباحية أو مسائية) — يوجد مالك واحد للنظام'
+    );
+  }
+
+  let result;
+
+  try {
+    result = db.prepare(`
+      INSERT INTO users (username, display_name, password_hash, role)
+      VALUES (?, ?, ?, ?)
+    `).run(
+      fields.username,
+      fields.displayName,
+      hashPassword(fields.password),
+      data.role
+    );
+  } catch (error) {
+    if (String(error.message).includes('UNIQUE')) {
+      throw new Error('اسم المستخدم مستخدم من قبل');
+    }
+
+    throw error;
+  }
+
+  const newId = Number(result.lastInsertRowid);
+
+  logAudit(
+    'user_create',
+    'users',
+    newId,
+    'إنشاء مستخدم وردية: ' + fields.username + ' (' + data.role + ')'
+  );
+
+  return { success: true, id: newId };
+});
+
+ipcMain.handle('users:setActive', (event, data) => {
+  const actor = requirePermission('users:manage');
+
+  if (
+    !data ||
+    !Number.isInteger(data.id) ||
+    data.id < 1 ||
+    typeof data.isActive !== 'boolean'
+  ) {
+    throw new Error('بيانات تفعيل المستخدم غير صحيحة');
+  }
+
+  if (data.id === actor.id) {
+    throw new Error('لا يمكنك تعطيل حسابك الحالي');
+  }
+
+  const target = db.prepare(
+    'SELECT id, username, role FROM users WHERE id = ?'
+  ).get(data.id);
+
+  if (!target) {
+    throw new Error('المستخدم غير موجود');
+  }
+
+  if (target.role === 'owner') {
+    throw new Error('لا يمكن تعطيل حساب المالك');
+  }
+
+  const result = db.prepare(
+    'UPDATE users SET is_active = ? WHERE id = ?'
+  ).run(data.isActive ? 1 : 0, data.id);
+
+  if (result.changes !== 1) {
+    throw new Error('المستخدم غير موجود');
+  }
+
+  logAudit(
+    data.isActive ? 'user_activate' : 'user_deactivate',
+    'users',
+    data.id,
+    (data.isActive ? 'تفعيل مستخدم: ' : 'تعطيل مستخدم: ') +
+      target.username
+  );
+
+  return { success: true };
+});
+
+ipcMain.handle('users:resetPassword', (event, data) => {
+  requirePermission('users:manage');
+
+  if (
+    !data ||
+    !Number.isInteger(data.id) ||
+    data.id < 1 ||
+    typeof data.newPassword !== 'string' ||
+    data.newPassword.length < 4
+  ) {
+    throw new Error(
+      'بيانات إعادة تعيين كلمة المرور غير صحيحة: كلمة المرور 4 أحرف على الأقل'
+    );
+  }
+
+  const result = db.prepare(
+    'UPDATE users SET password_hash = ? WHERE id = ?'
+  ).run(hashPassword(data.newPassword), data.id);
+
+  if (result.changes !== 1) {
+    throw new Error('المستخدم غير موجود');
+  }
+
+  logAudit(
+    'user_reset_password',
+    'users',
+    data.id,
+    'إعادة تعيين كلمة مرور مستخدم'
+  );
+
+  return { success: true };
+});
+
+ipcMain.handle('audit:getLog', (event, limit) => {
+  requirePermission('audit:view');
+
+  let effectiveLimit = 100;
+
+  if (limit !== undefined && limit !== null) {
+    if (!Number.isInteger(limit) || limit < 1) {
+      throw new Error('حد عدد سجلات العمليات غير صحيح');
+    }
+
+    effectiveLimit = Math.min(limit, 200);
+  }
+
+  return db.prepare(`
+    SELECT
+      id, user_id, username, action, entity, entity_id, details,
+      created_at
+    FROM audit_log
+    ORDER BY id DESC
+    LIMIT ?
+  `).all(effectiveLimit);
+});
+
 ipcMain.handle('medicines:getAll', (event, options) => {
+  requirePermission('medicines:view');
+
   const includeArchived = !!(
     options && options.includeArchived === true
   );
@@ -92,6 +583,8 @@ ipcMain.handle('medicines:getAll', (event, options) => {
   
 
 ipcMain.handle('medicines:add', (event, medicine) => {
+  requirePermission('medicines:add');
+
   if (
     !medicine ||
     typeof medicine.name !== 'string' ||
@@ -133,6 +626,8 @@ ipcMain.handle('medicines:add', (event, medicine) => {
 });
 
 ipcMain.handle('medicines:delete', (event, id) => {
+  requirePermission('medicines:delete');
+
   if (!Number.isInteger(id) || id < 1) {
     throw new Error('رقم الدواء غير صحيح');
   }
@@ -173,6 +668,8 @@ ipcMain.handle('medicines:delete', (event, id) => {
 });
 
 ipcMain.handle('medicines:setArchived', (event, data) => {
+  requirePermission('medicines:archive');
+
   if (
     !data ||
     !Number.isInteger(data.id) ||
@@ -192,6 +689,13 @@ ipcMain.handle('medicines:setArchived', (event, data) => {
     throw new Error('الدواء غير موجود');
   }
 
+  logAudit(
+    data.archived ? 'medicine_archive' : 'medicine_unarchive',
+    'medicines',
+    data.id,
+    data.archived ? 'أرشفة دواء' : 'إلغاء أرشفة دواء'
+  );
+
   return {
     success: true,
     id: data.id,
@@ -200,6 +704,8 @@ ipcMain.handle('medicines:setArchived', (event, data) => {
 });
 
 ipcMain.handle('sales:complete', (event, items) => {
+    requirePermission('sales:create');
+
     if (!Array.isArray(items) || items.length === 0) {
       throw new Error('الفاتورة فارغة');
     }
@@ -292,6 +798,8 @@ ipcMain.handle('sales:complete', (event, items) => {
 
       const saleId = Number(result.lastInsertRowid);
 
+      stampCreatedBy('sales', saleId);
+
       const insertItem = db.prepare(`
        INSERT INTO sale_items (
         sale_id,
@@ -360,6 +868,13 @@ ipcMain.handle('sales:complete', (event, items) => {
         recordCashbox('in', 'sale', saleId, total);
       }
 
+      logAudit(
+        'sale_create',
+        'sales',
+        saleId,
+        'فاتورة بيع بإجمالي ' + total
+      );
+
       return { saleId, total };
     });
 
@@ -367,6 +882,8 @@ ipcMain.handle('sales:complete', (event, items) => {
 });
 
 ipcMain.handle('sales:return', (event, data) => {
+  requirePermission('sales:return');
+
   if (
     !data ||
     !Number.isInteger(data.saleId) ||
@@ -554,9 +1071,19 @@ ipcMain.handle('sales:return', (event, data) => {
       WHERE id = ?
     `).run(totalRefund, returnId);
 
+    stampCreatedBy('sale_returns', returnId);
+
     if (totalRefund > 0) {
       recordCashbox('out', 'sale_return', returnId, totalRefund);
     }
+
+    logAudit(
+      'sale_return',
+      'sale_returns',
+      returnId,
+      'مرتجع بيع لفاتورة ' + data.saleId +
+        ' بمبلغ مسترد ' + totalRefund
+    );
 
     return {
       success: true,
@@ -570,6 +1097,8 @@ ipcMain.handle('sales:return', (event, data) => {
 
 
 ipcMain.handle('sales:getAll', () => {
+    requirePermission('sales:view');
+
     return db.prepare(`
       SELECT id, total, created_at
       FROM sales
@@ -578,6 +1107,8 @@ ipcMain.handle('sales:getAll', () => {
 });
 
 ipcMain.handle('sales:getReturnDetails', (event, saleId) => {
+  requirePermission('sales:return');
+
   if (!Number.isInteger(saleId) || saleId < 1) {
     throw new Error('رقم الفاتورة غير صحيح');
   }
@@ -621,6 +1152,8 @@ ipcMain.handle('sales:getReturnDetails', (event, saleId) => {
 });
 
 ipcMain.handle('expenses:add', (event, expense) => {
+  requirePermission('expenses:add');
+
   const title = String(expense.title || '').trim();
   const amount = Number(expense.amount);
   const category = String(expense.category || '').trim();
@@ -638,7 +1171,16 @@ ipcMain.handle('expenses:add', (event, expense) => {
 
     const expenseId = Number(result.lastInsertRowid);
 
+    stampCreatedBy('expenses', expenseId);
+
     recordCashbox('out', 'expense', expenseId, amount, title);
+
+    logAudit(
+      'expense_add',
+      'expenses',
+      expenseId,
+      'مصروف: ' + title + ' — ' + amount
+    );
 
     return expenseId;
   });
@@ -647,6 +1189,8 @@ ipcMain.handle('expenses:add', (event, expense) => {
 });
 
 ipcMain.handle('expenses:getAll', () => {
+  requirePermission('expenses:view');
+
   return db.prepare(`
     SELECT *
     FROM expenses
@@ -655,6 +1199,8 @@ ipcMain.handle('expenses:getAll', () => {
 });
 
 ipcMain.handle('expenses:delete', (event, id) => {
+  requirePermission('expenses:manage');
+
   const expenseId = Number(id);
 
   if (!Number.isInteger(expenseId) || expenseId <= 0) {
@@ -691,6 +1237,13 @@ ipcMain.handle('expenses:delete', (event, id) => {
       expense.amount,
       'عكس مصروف محذوف: ' + expense.title
     );
+
+    logAudit(
+      'expense_delete',
+      'expenses',
+      expenseId,
+      'حذف مصروف: ' + expense.title + ' — ' + expense.amount
+    );
   });
 
   deleteExpense();
@@ -699,6 +1252,8 @@ ipcMain.handle('expenses:delete', (event, id) => {
 });
 
 ipcMain.handle('expenses:update', (event, expense) => {
+  requirePermission('expenses:manage');
+
   const id = Number(expense.id);
   const title = String(expense.title || '').trim();
   const amount = Number(expense.amount);
@@ -752,6 +1307,13 @@ ipcMain.handle('expenses:update', (event, expense) => {
         'تسوية نقص مبلغ مصروف: ' + title
       );
     }
+
+    logAudit(
+      'expense_update',
+      'expenses',
+      id,
+      'تعديل مصروف: ' + title + ' — ' + amount
+    );
   });
 
   updateExpense();
@@ -761,6 +1323,8 @@ ipcMain.handle('expenses:update', (event, expense) => {
 
 
 ipcMain.handle('reports:getProfit', (event, period) => {
+  requirePermission('reports:view');
+
   let dateFilter = '';
   let expenseDateFilter = '';
   let returnDateFilter = '';
@@ -911,6 +1475,8 @@ ipcMain.handle('reports:getProfit', (event, period) => {
 });
 
 ipcMain.handle('sales:getDetails', (event, saleId) => {
+  requirePermission('sales:view');
+
   saleId = Number(saleId);
 
   if (!Number.isInteger(saleId) || saleId < 1) {
@@ -931,6 +1497,8 @@ ipcMain.handle('sales:getDetails', (event, saleId) => {
 
 
 ipcMain.handle('suppliers:getAll', () => {
+  requirePermission('suppliers:view');
+
   return db.prepare(`
     SELECT *
     FROM suppliers
@@ -939,6 +1507,8 @@ ipcMain.handle('suppliers:getAll', () => {
 });
 
 ipcMain.handle('suppliers:add', (event, supplier) => {
+  requirePermission('suppliers:add');
+
   if (!supplier || !supplier.name || !supplier.name.trim()) {
     throw new Error('اسم المورد مطلوب');
   }
@@ -960,6 +1530,8 @@ ipcMain.handle('suppliers:add', (event, supplier) => {
 });
 
 ipcMain.handle('purchases:complete', (event, purchase) => {
+  requirePermission('purchases:create');
+
   if (
     !purchase ||
     !Number.isInteger(purchase.supplierId) ||
@@ -1017,6 +1589,8 @@ ipcMain.handle('purchases:complete', (event, purchase) => {
 
     const purchaseId = Number(result.lastInsertRowid);
 
+    stampCreatedBy('purchases', purchaseId);
+
     for (const item of purchase.items) {
       const batchResult = db.prepare(`
         INSERT INTO batches (
@@ -1071,6 +1645,13 @@ ipcMain.handle('purchases:complete', (event, purchase) => {
       recordCashbox('out', 'purchase', purchaseId, total);
     }
 
+    logAudit(
+      'purchase_create',
+      'purchases',
+      purchaseId,
+      'فاتورة شراء بإجمالي ' + total
+    );
+
     return { success: true, purchaseId, total };
   });
 
@@ -1078,6 +1659,8 @@ ipcMain.handle('purchases:complete', (event, purchase) => {
 });
 
 ipcMain.handle('purchases:getAll', () => {
+  requirePermission('purchases:view');
+
   return db.prepare(`
     SELECT
       p.id,
@@ -1095,6 +1678,8 @@ ipcMain.handle('purchases:getAll', () => {
 });
 
 ipcMain.handle('purchases:getDetails', (event, purchaseId) => {
+  requirePermission('purchases:view');
+
   if (!Number.isInteger(purchaseId) || purchaseId < 1) {
     throw new Error('رقم الفاتورة غير صحيح');
   }
@@ -1127,6 +1712,8 @@ ipcMain.handle('purchases:getDetails', (event, purchaseId) => {
 });
 
 ipcMain.handle('purchases:return', (event, data) => {
+  requirePermission('purchases:return');
+
   if (
     !data ||
     !Number.isInteger(data.purchaseId) ||
@@ -1276,9 +1863,19 @@ ipcMain.handle('purchases:return', (event, data) => {
       WHERE id = ?
     `).run(totalRefund, returnId);
 
+    stampCreatedBy('purchase_returns', returnId);
+
     if (totalRefund > 0) {
       recordCashbox('in', 'purchase_return', returnId, totalRefund);
     }
+
+    logAudit(
+      'purchase_return',
+      'purchase_returns',
+      returnId,
+      'مرتجع شراء لفاتورة ' + data.purchaseId +
+        ' بمبلغ مسترد ' + totalRefund
+    );
 
     return {
       success: true,
@@ -1291,6 +1888,8 @@ ipcMain.handle('purchases:return', (event, data) => {
 });
 
 ipcMain.handle('purchases:getReturnDetails', (event, purchaseId) => {
+  requirePermission('purchases:return');
+
   if (!Number.isInteger(purchaseId) || purchaseId < 1) {
     throw new Error('رقم الفاتورة غير صحيح');
   }
@@ -1354,6 +1953,8 @@ ipcMain.handle('purchases:getReturnDetails', (event, purchaseId) => {
 });
 
 ipcMain.handle('inventory:adjust', (event, data) => {
+  requirePermission('inventory:adjust');
+
   if (
     !data ||
     !Number.isInteger(data.batchId) ||
@@ -1420,6 +2021,21 @@ ipcMain.handle('inventory:adjust', (event, data) => {
       throw new Error('تعذر تحديث كمية التشغيلة');
     }
 
+    const countId = Number(countResult.lastInsertRowid);
+
+    stampCreatedBy('inventory_counts', countId);
+
+    logAudit(
+      'inventory_adjust',
+      'inventory_counts',
+      countId,
+      'جرد تشغيلة ' + batch.batch_number +
+        ' للدواء ' + batch.medicine_name +
+        ': نظام ' + systemQuantity +
+        ' / فعلي ' + data.countedQuantity +
+        ' / فرق ' + difference
+    );
+
     return {
       success: true,
       countId: Number(countResult.lastInsertRowid),
@@ -1434,6 +2050,8 @@ ipcMain.handle('inventory:adjust', (event, data) => {
 });
 
 ipcMain.handle('inventory:getCounts', () => {
+  requirePermission('inventory:adjust');
+
   return db.prepare(`
     SELECT
       ic.id,
@@ -1456,6 +2074,8 @@ ipcMain.handle('inventory:getCounts', () => {
 });
 
 ipcMain.handle('inventory:getBatches', () => {
+  requirePermission('inventory:adjust');
+
   return db.prepare(`
     SELECT
       b.id,
@@ -1471,6 +2091,8 @@ ipcMain.handle('inventory:getBatches', () => {
 });
 
 ipcMain.handle('treasury:getSummary', () => {
+  requirePermission('treasury:view');
+
   const totals = db.prepare(`
     SELECT
       COALESCE(SUM(
@@ -1513,6 +2135,8 @@ ipcMain.handle('treasury:getSummary', () => {
 });
 
 ipcMain.handle('treasury:getTransactions', (event, limit) => {
+  requirePermission('treasury:view');
+
   let effectiveLimit = 100;
 
   if (limit !== undefined && limit !== null) {
@@ -1539,6 +2163,8 @@ ipcMain.handle('treasury:getTransactions', (event, limit) => {
 });
 
 ipcMain.handle('treasury:addManual', (event, data) => {
+  requirePermission('treasury:manual');
+
   if (
     !data ||
     (data.direction !== 'in' && data.direction !== 'out') ||
@@ -1558,7 +2184,21 @@ ipcMain.handle('treasury:addManual', (event, data) => {
     data.notes.trim()
   );
 
-  return { success: true, id: Number(result.lastInsertRowid) };
+  const transactionId = Number(result.lastInsertRowid);
+
+  stampCreatedBy('cashbox_transactions', transactionId);
+
+  logAudit(
+    'treasury_manual',
+    'cashbox_transactions',
+    transactionId,
+    'حركة خزينة يدوية ' +
+      (data.direction === 'in' ? 'قبض' : 'صرف') +
+      ' بمبلغ ' + data.amount +
+      ': ' + data.notes.trim()
+  );
+
+  return { success: true, id: transactionId };
 });
 
 
