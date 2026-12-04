@@ -74,4 +74,13 @@ contextBridge.exposeInMainWorld('pharmacyAPI', {
  getInventoryBatches: () =>
   ipcRenderer.invoke('inventory:getBatches'),
 
+ getTreasurySummary: () =>
+  ipcRenderer.invoke('treasury:getSummary'),
+
+ getTreasuryTransactions: (limit) =>
+  ipcRenderer.invoke('treasury:getTransactions', limit),
+
+ addManualTreasury: (data) =>
+  ipcRenderer.invoke('treasury:addManual', data),
+
 });

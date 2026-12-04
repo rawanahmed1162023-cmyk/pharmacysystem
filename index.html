@@ -153,6 +153,7 @@ tr.status-normal td {
       <div class="card"><h3>↩️ المرتجعات</h3><p>متابعة المرتجعات</p><button onclick="openReturns()">فتح القسم</button></div>
       <div class="card"><h3>📊 التقارير والأرباح</h3><p>تقارير الصيدلية</p><button onclick="openReports()">فتح القسم</button></div>
       <div class="card"><h3>💰 مصروفات الصيدلية</h3><p>تسجيل ومتابعة المصروفات</p><button onclick="openExpenses()">فتح القسم</button></div>
+      <div class="card"><h3>🏦 الخزينة</h3><p>رصيد الخزينة وحركات القبض والصرف</p><button onclick="openTreasury()">فتح القسم</button></div>
       <div class="card"><h3>👥 المستخدمون والصلاحيات</h3><p>إدارة المستخدمين</p><button onclick="later()">فتح القسم</button></div>
     </div>
   </section>
@@ -955,6 +956,7 @@ function showHome() {
   document.getElementById('pharmacySettings').classList.add('hidden');
   document.getElementById('reports').classList.add('hidden');
   document.getElementById('expenses').classList.add('hidden');
+  document.getElementById('treasury').classList.add('hidden');
 }
 
 function later() {
@@ -1157,6 +1159,113 @@ function openExpenses() {
   document.getElementById('reports').classList.add('hidden');
   document.getElementById('expenses').classList.remove('hidden');
   loadExpenses();
+}
+
+function openTreasury() {
+  document.getElementById('home').classList.add('hidden');
+  document.getElementById('inventory').classList.add('hidden');
+  document.getElementById('sales').classList.add('hidden');
+  document.getElementById('salesHistory').classList.add('hidden');
+  document.getElementById('pharmacySettings').classList.add('hidden');
+  document.getElementById('reports').classList.add('hidden');
+  document.getElementById('expenses').classList.add('hidden');
+  document.getElementById('treasury').classList.remove('hidden');
+
+  const addButton = document.getElementById('treasuryAddBtn');
+  if (addButton && !addButton.dataset.wired) {
+    addButton.addEventListener('click', addManualTreasuryTransaction);
+    addButton.dataset.wired = '1';
+  }
+
+  loadTreasury();
+}
+
+const TREASURY_SOURCE_LABELS = {
+  sale: 'بيع',
+  sale_return: 'مرتجع بيع',
+  purchase: 'شراء',
+  purchase_return: 'مرتجع شراء',
+  expense: 'مصروف',
+  expense_reversal: 'عكس مصروف محذوف',
+  expense_adjustment: 'تسوية مصروف',
+  manual: 'حركة يدوية'
+};
+
+async function loadTreasury() {
+  try {
+    const summary = await api.getTreasurySummary();
+    const transactions = await api.getTreasuryTransactions(200);
+
+    document.getElementById('treasuryBalance').textContent =
+      Number(summary.balance).toFixed(2);
+    document.getElementById('treasuryTodayIn').textContent =
+      Number(summary.today_in).toFixed(2);
+    document.getElementById('treasuryTodayOut').textContent =
+      Number(summary.today_out).toFixed(2);
+    document.getElementById('treasuryCount').textContent =
+      summary.transactions_count;
+
+    const rows = document.getElementById('treasuryRows');
+    rows.replaceChildren();
+
+    if (transactions.length === 0) {
+      const row = document.createElement('tr');
+      const cell = document.createElement('td');
+      cell.colSpan = 6;
+      cell.textContent = 'لا توجد حركات خزينة مسجلة حتى الآن';
+      row.appendChild(cell);
+      rows.appendChild(row);
+      return;
+    }
+
+    transactions.forEach(tx => {
+      const row = document.createElement('tr');
+
+      const values = [
+        tx.created_at || '—',
+        tx.direction === 'in' ? 'داخل' : 'خارج',
+        TREASURY_SOURCE_LABELS[tx.source] || tx.source,
+        tx.reference_id === null || tx.reference_id === undefined
+          ? '—'
+          : '#' + tx.reference_id,
+        Number(tx.amount).toFixed(2) + ' جنيه',
+        tx.notes || '—'
+      ];
+
+      values.forEach(value => {
+        const cell = document.createElement('td');
+        cell.textContent = value;
+        row.appendChild(cell);
+      });
+
+      rows.appendChild(row);
+    });
+  } catch (error) {
+    alert('تعذر تحميل بيانات الخزينة: ' + error.message);
+  }
+}
+
+async function addManualTreasuryTransaction() {
+  const direction = document.getElementById('treasuryDirection').value;
+  const amount = Number(document.getElementById('treasuryAmount').value);
+  const notes = document.getElementById('treasuryNotes').value.trim();
+
+  if (!Number.isFinite(amount) || amount <= 0 || !notes) {
+    alert('اكتب مبلغًا صحيحًا وبيانًا للحركة.');
+    return;
+  }
+
+  try {
+    await api.addManualTreasury({ direction, amount, notes });
+
+    document.getElementById('treasuryAmount').value = '';
+    document.getElementById('treasuryNotes').value = '';
+
+    await loadTreasury();
+    alert('تم حفظ حركة الخزينة بنجاح');
+  } catch (error) {
+    alert('تعذر حفظ حركة الخزينة: ' + error.message);
+  }
 }
 
 
@@ -2143,6 +2252,60 @@ document.getElementById('applyCountBtn')
     </tbody>
   </table>
 </div>
+</section>
+
+<section id="treasury" class="hidden">
+  <h2>🏦 الخزينة</h2>
+
+  <div class="panel">
+    <p>الرصيد الحالي: <strong id="treasuryBalance">0.00</strong> جنيه</p>
+    <p>داخل اليوم: <strong id="treasuryTodayIn">0.00</strong> جنيه</p>
+    <p>خارج اليوم: <strong id="treasuryTodayOut">0.00</strong> جنيه</p>
+    <p>عدد الحركات: <strong id="treasuryCount">0</strong></p>
+
+    <button onclick="loadTreasury()">تحديث الخزينة</button>
+    <button onclick="showHome()">رجوع للقائمة الرئيسية</button>
+  </div>
+
+  <div class="panel">
+    <h3>تسجيل حركة يدوية</h3>
+
+    <label>الاتجاه:</label>
+    <select id="treasuryDirection">
+      <option value="in">داخل (قبض)</option>
+      <option value="out">خارج (صرف)</option>
+    </select>
+
+    <label>المبلغ بالجنيه:</label>
+    <input id="treasuryAmount" type="number" min="0.01" step="0.01">
+
+    <label>البيان (مطلوب):</label>
+    <input id="treasuryNotes" type="text" placeholder="مثال: رأس مال افتتاحي">
+
+    <button type="button" id="treasuryAddBtn">حفظ الحركة</button>
+  </div>
+
+  <div class="panel">
+    <h3>سجل حركات الخزينة</h3>
+
+    <table>
+      <thead>
+        <tr>
+          <th>التاريخ</th>
+          <th>الاتجاه</th>
+          <th>المصدر</th>
+          <th>المرجع</th>
+          <th>المبلغ</th>
+          <th>ملاحظات</th>
+        </tr>
+      </thead>
+      <tbody id="treasuryRows">
+        <tr>
+          <td colspan="6">لا توجد حركات خزينة مسجلة حتى الآن</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
 </section>
 
 <div id="editExpenseModal" class="hidden">

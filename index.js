@@ -22,6 +22,27 @@ function createWindow() {
 app.whenReady().then(() => {
   db = require('./database');
 
+// حركات الخزينة: تُسجَّل دائمًا داخل نفس معاملة (Transaction) العملية
+// المالية الأصلية، فتنجح معها أو تفشل معها ولا توجد حركة بلا عملية.
+// لا تُحذف حركة خزينة ولا تُعدَّل أبدًا؛ التصحيح يكون بحركة عكسية
+// (expense_reversal) أو حركة تسوية بالفرق (expense_adjustment) فقط.
+const insertCashbox = db.prepare(`
+  INSERT INTO cashbox_transactions (
+    direction, source, reference_id, amount, notes
+  )
+  VALUES (?, ?, ?, ?, ?)
+`);
+
+function recordCashbox(direction, source, referenceId, amount, notes) {
+  insertCashbox.run(
+    direction,
+    source,
+    referenceId,
+    amount,
+    notes || null
+  );
+}
+
 ipcMain.handle('medicines:getAll', (event, options) => {
   const includeArchived = !!(
     options && options.includeArchived === true
@@ -335,6 +356,10 @@ ipcMain.handle('sales:complete', (event, items) => {
   }
 }
 
+      if (total > 0) {
+        recordCashbox('in', 'sale', saleId, total);
+      }
+
       return { saleId, total };
     });
 
@@ -529,6 +554,10 @@ ipcMain.handle('sales:return', (event, data) => {
       WHERE id = ?
     `).run(totalRefund, returnId);
 
+    if (totalRefund > 0) {
+      recordCashbox('out', 'sale_return', returnId, totalRefund);
+    }
+
     return {
       success: true,
       returnId,
@@ -601,12 +630,20 @@ ipcMain.handle('expenses:add', (event, expense) => {
     throw new Error( 'بيانات غير صحيحة: ' + JSON.stringify({ title, amount, category }));
   }
 
-  const result = db.prepare(`
-    INSERT INTO expenses (title, amount, category, notes)
-    VALUES (?, ?, ?, ?)
-  `).run(title, amount, category, notes);
+  const addExpense = db.transaction(() => {
+    const result = db.prepare(`
+      INSERT INTO expenses (title, amount, category, notes)
+      VALUES (?, ?, ?, ?)
+    `).run(title, amount, category, notes);
 
-  return { success: true, id: result.lastInsertRowid };
+    const expenseId = Number(result.lastInsertRowid);
+
+    recordCashbox('out', 'expense', expenseId, amount, title);
+
+    return expenseId;
+  });
+
+  return { success: true, id: addExpense() };
 });
 
 ipcMain.handle('expenses:getAll', () => {
@@ -624,14 +661,39 @@ ipcMain.handle('expenses:delete', (event, id) => {
     throw new Error('رقم المصروف غير صحيح');
   }
 
-  const result = db.prepare(`
-    DELETE FROM expenses
+  const expense = db.prepare(`
+    SELECT id, title, amount
+    FROM expenses
     WHERE id = ?
-  `).run(expenseId);
+  `).get(expenseId);
 
-  if (result.changes === 0) {
+  if (!expense) {
     throw new Error('المصروف غير موجود');
   }
+
+  const deleteExpense = db.transaction(() => {
+    const result = db.prepare(`
+      DELETE FROM expenses
+      WHERE id = ?
+    `).run(expenseId);
+
+    if (result.changes === 0) {
+      throw new Error('المصروف غير موجود');
+    }
+
+    // قرار خزينة: لا تُحذف حركة الخزينة الأصلية الخاصة بالمصروف؛
+    // يُسجَّل بدلًا منها حركة عكسية (in) بنفس المبلغ لتصحيح الرصيد
+    // مع بقاء السجل التاريخي كاملًا وقابلًا للتدقيق.
+    recordCashbox(
+      'in',
+      'expense_reversal',
+      expenseId,
+      expense.amount,
+      'عكس مصروف محذوف: ' + expense.title
+    );
+  });
+
+  deleteExpense();
 
   return { success: true };
 });
@@ -647,15 +709,52 @@ ipcMain.handle('expenses:update', (event, expense) => {
     throw new Error('بيانات المصروف غير صحيحة');
   }
 
-  const result = db.prepare(`
-    UPDATE expenses
-    SET title = ?, amount = ?, category = ?, notes = ?
+  const existing = db.prepare(`
+    SELECT id, amount
+    FROM expenses
     WHERE id = ?
-  `).run(title, amount, category, notes, id);
+  `).get(id);
 
-  if (result.changes === 0) {
+  if (!existing) {
     throw new Error('المصروف غير موجود');
   }
+
+  const updateExpense = db.transaction(() => {
+    const result = db.prepare(`
+      UPDATE expenses
+      SET title = ?, amount = ?, category = ?, notes = ?
+      WHERE id = ?
+    `).run(title, amount, category, notes, id);
+
+    if (result.changes === 0) {
+      throw new Error('المصروف غير موجود');
+    }
+
+    // قرار خزينة: لا تُعدَّل حركة الخزينة الأصلية عند تغيّر مبلغ
+    // المصروف؛ تُسجَّل حركة تسوية بالفرق فقط (out عند الزيادة،
+    // in عند النقص) ليبقى السجل التاريخي كما حدث فعلًا.
+    const difference = amount - existing.amount;
+
+    if (difference > 0) {
+      recordCashbox(
+        'out',
+        'expense_adjustment',
+        id,
+        difference,
+        'تسوية زيادة مبلغ مصروف: ' + title
+      );
+    } else if (difference < 0) {
+      recordCashbox(
+        'in',
+        'expense_adjustment',
+        id,
+        -difference,
+        'تسوية نقص مبلغ مصروف: ' + title
+      );
+    }
+  });
+
+  updateExpense();
 
   return { success: true };
 });
@@ -968,6 +1067,10 @@ ipcMain.handle('purchases:complete', (event, purchase) => {
       `).run(item.sellingPrice, item.medicineId);
     }
 
+    if (total > 0) {
+      recordCashbox('out', 'purchase', purchaseId, total);
+    }
+
     return { success: true, purchaseId, total };
   });
 
@@ -1173,6 +1276,10 @@ ipcMain.handle('purchases:return', (event, data) => {
       WHERE id = ?
     `).run(totalRefund, returnId);
 
+    if (totalRefund > 0) {
+      recordCashbox('in', 'purchase_return', returnId, totalRefund);
+    }
+
     return {
       success: true,
       returnId,
@@ -1361,6 +1468,97 @@ ipcMain.handle('inventory:getBatches', () => {
     JOIN medicines m ON m.id = b.medicine_id
     ORDER BY m.name ASC, date(b.expiry_date) ASC, b.id ASC
   `).all();
+});
+
+ipcMain.handle('treasury:getSummary', () => {
+  const totals = db.prepare(`
+    SELECT
+      COALESCE(SUM(
+        CASE WHEN direction = 'in' THEN amount ELSE 0 END
+      ), 0) AS total_in,
+
+      COALESCE(SUM(
+        CASE WHEN direction = 'out' THEN amount ELSE 0 END
+      ), 0) AS total_out,
+
+      COUNT(*) AS transactions_count
+
+    FROM cashbox_transactions
+  `).get();
+
+  const today = db.prepare(`
+    SELECT
+      COALESCE(SUM(
+        CASE WHEN direction = 'in' THEN amount ELSE 0 END
+      ), 0) AS today_in,
+
+      COALESCE(SUM(
+        CASE WHEN direction = 'out' THEN amount ELSE 0 END
+      ), 0) AS today_out
+
+    FROM cashbox_transactions
+    WHERE date(created_at, 'localtime') =
+          date('now', 'localtime')
+  `).get();
+
+  return {
+    balance: totals.total_in - totals.total_out,
+    total_in: totals.total_in,
+    total_out: totals.total_out,
+    today_in: today.today_in,
+    today_out: today.today_out,
+    today_balance: today.today_in - today.today_out,
+    transactions_count: totals.transactions_count
+  };
+});
+
+ipcMain.handle('treasury:getTransactions', (event, limit) => {
+  let effectiveLimit = 100;
+
+  if (limit !== undefined && limit !== null) {
+    if (!Number.isInteger(limit) || limit < 1) {
+      throw new Error('حد عدد الحركات غير صحيح');
+    }
+
+    effectiveLimit = Math.min(limit, 200);
+  }
+
+  return db.prepare(`
+    SELECT
+      id,
+      direction,
+      source,
+      reference_id,
+      amount,
+      notes,
+      created_at
+    FROM cashbox_transactions
+    ORDER BY id DESC
+    LIMIT ?
+  `).all(effectiveLimit);
+});
+
+ipcMain.handle('treasury:addManual', (event, data) => {
+  if (
+    !data ||
+    (data.direction !== 'in' && data.direction !== 'out') ||
+    !Number.isFinite(data.amount) ||
+    data.amount <= 0 ||
+    typeof data.notes !== 'string' ||
+    !data.notes.trim()
+  ) {
+    throw new Error('بيانات حركة الخزينة غير صحيحة: الاتجاه والمبلغ والبيان مطلوبة');
+  }
+
+  const result = insertCashbox.run(
+    data.direction,
+    'manual',
+    null,
+    data.amount,
+    data.notes.trim()
+  );
+
+  return { success: true, id: Number(result.lastInsertRowid) };
 });
 
 

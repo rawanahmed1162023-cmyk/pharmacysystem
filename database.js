@@ -306,6 +306,26 @@ db.exec(`
   ON expenses(created_at);
 `);
 
+// جدول حركات الخزينة (المرحلة 2ب): سجل نقدي تراكمي لا تُحذف حركاته
+// ولا تُعدّل؛ أي تصحيح يتم بحركة عكسية أو تسوية جديدة (انظر index.js).
+// الإنشاء هنا بـ CREATE TABLE IF NOT EXISTS، وهو آمن على القواعد القديمة
+// والجديدة معًا ولا يغيّر أي بنية قائمة، لذلك لا يحتاج رفع user_version
+// وفق قاعدة الترقيم أدناه (الرفع مطلوب عند تغيير بنية موجودة فقط).
+db.exec(`
+  CREATE TABLE IF NOT EXISTS cashbox_transactions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    direction TEXT NOT NULL CHECK(direction IN ('in', 'out')),
+    source TEXT NOT NULL,
+    reference_id INTEGER,
+    amount REAL NOT NULL CHECK(amount > 0),
+    notes TEXT,
+    created_at TEXT DEFAULT CURRENT_TIMESTAMP
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_cashbox_created
+  ON cashbox_transactions(created_at);
+`);
+
 // ترقيم إصدار المخطط: كل ما سبق (إنشاء الجداول وفحوص الأعمدة) هو الإصدار 1
 // ويعمل كما هو على القواعد القديمة. أي تغيير مستقبلي في بنية قاعدة البيانات
 // يجب أن يضيف خطوة Migration جديدة هنا ويرفع user_version إلى الرقم التالي،
