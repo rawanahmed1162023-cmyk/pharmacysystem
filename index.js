@@ -590,18 +590,24 @@ ipcMain.handle('expenses:update', (event, expense) => {
 ipcMain.handle('reports:getProfit', (event, period) => {
   let dateFilter = '';
   let expenseDateFilter = '';
+  let returnDateFilter = '';
 
-  if (period === 'today') {`
-    dateFilter = 
+  if (period === 'today') {
+    dateFilter = `
       AND date(s.created_at, 'localtime') =
           date('now', 'localtime')
-    ;
+    `;
 
-    expenseDateFilter = 
+    expenseDateFilter = `
       AND date(e.created_at, 'localtime') =
           date('now', 'localtime')
-    ;
-  `} else if (period === 'week') {
+    `;
+
+    returnDateFilter = `
+      AND date(sr.created_at, 'localtime') =
+          date('now', 'localtime')
+    `;
+  } else if (period === 'week') {
     dateFilter = `
       AND date(s.created_at, 'localtime') >=
           date('now', 'localtime', '-6 days')
@@ -615,6 +621,13 @@ ipcMain.handle('reports:getProfit', (event, period) => {
       AND date(e.created_at, 'localtime') <=
           date('now', 'localtime')
     `;
+
+    returnDateFilter = `
+      AND date(sr.created_at, 'localtime') >=
+          date('now', 'localtime', '-6 days')
+      AND date(sr.created_at, 'localtime') <=
+          date('now', 'localtime')
+    `;
   } else if (period === 'month') {
     dateFilter = `
       AND strftime('%Y-%m', s.created_at, 'localtime') =
@@ -625,6 +638,11 @@ ipcMain.handle('reports:getProfit', (event, period) => {
       AND strftime('%Y-%m', e.created_at, 'localtime') =
           strftime('%Y-%m', 'now', 'localtime')
    ` ;
+
+    returnDateFilter = `
+      AND strftime('%Y-%m', sr.created_at, 'localtime') =
+          strftime('%Y-%m', 'now', 'localtime')
+    `;
   }
     
 
@@ -671,11 +689,51 @@ ipcMain.handle('reports:getProfit', (event, period) => {
     ${expenseDateFilter}
   `).get();
 
+  const returnsReport = db.prepare(`
+    SELECT
+      (
+        SELECT COALESCE(SUM(sri.line_total), 0)
+        FROM sale_return_items sri
+        JOIN sale_returns sr ON sr.id = sri.sale_return_id
+        WHERE 1 = 1
+        ${returnDateFilter}
+      ) AS total_returns,
+
+      (
+        SELECT COALESCE(SUM(srib.quantity * srib.unit_cost), 0)
+        FROM sale_return_item_batches srib
+        JOIN sale_return_items sri
+          ON sri.id = srib.sale_return_item_id
+        JOIN sale_returns sr ON sr.id = sri.sale_return_id
+        WHERE 1 = 1
+        ${returnDateFilter}
+      ) AS total_return_cost
+  `).get();
+
+  const totalReturns = returnsReport.total_returns;
+  const totalReturnCost = returnsReport.total_return_cost;
+
+  // Net sales / net cost after returns. gross_profit is recalculated
+  // from the net figures while keeping uncosted sales excluded from
+  // profit, exactly as before:
+  // (net_sales - uncosted_sales) - net_cost
+  //   == old gross_profit - total_returns + total_return_cost
+  const netSales = salesReport.total_sales - totalReturns;
+  const netCost = salesReport.total_cost - totalReturnCost;
+  const grossProfit =
+    (netSales - salesReport.uncosted_sales) - netCost;
+
   return {
-    ...salesReport,
+    invoice_count: salesReport.invoice_count,
+    total_sales: netSales,
+    total_cost: netCost,
+    gross_profit: grossProfit,
+    uncosted_sales: salesReport.uncosted_sales,
+    total_returns: totalReturns,
+    total_return_cost: totalReturnCost,
     total_expenses: expenseReport.total_expenses,
     net_profit:
-      salesReport.gross_profit - expenseReport.total_expenses
+      grossProfit - expenseReport.total_expenses
   };
 });
 

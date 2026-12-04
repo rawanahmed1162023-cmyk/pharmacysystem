@@ -1322,6 +1322,12 @@ async function loadProfitReport() {
     document.getElementById('reportCost').textContent =
       Number(report.total_cost).toFixed(2);
 
+    document.getElementById('reportReturns').textContent =
+      Number(report.total_returns || 0).toFixed(2);
+
+    document.getElementById('reportReturnCost').textContent =
+      Number(report.total_return_cost || 0).toFixed(2);
+
     document.getElementById('reportUncostedSales').textContent =
       Number(report.uncosted_sales).toFixed(2);
 
@@ -1671,8 +1677,10 @@ async function completeReturn() {
     <button onclick="loadProfitReport()">تحديث التقرير</button>
 
     <p>عدد الفواتير: <strong id="reportInvoices">0</strong></p>
-    <p>إجمالي المبيعات: <strong id="reportSales">0.00</strong> جنيه</p>
-    <p>تكلفة البضاعة: <strong id="reportCost">0.00</strong> جنيه</p>
+    <p>إجمالي المبيعات (بعد المرتجعات): <strong id="reportSales">0.00</strong> جنيه</p>
+    <p>تكلفة البضاعة (بعد المرتجعات): <strong id="reportCost">0.00</strong> جنيه</p>
+    <p>قيمة المرتجعات: <strong id="reportReturns">0.00</strong> جنيه</p>
+    <p>تكلفة المرتجعات المستردة: <strong id="reportReturnCost">0.00</strong> جنيه</p>
     <p> مبيعات بتكلفة غير مسجلة: <strong id="reportUncostedSales">0.00</strong> جنيه</p>
     <p>إجمالي الربح: <strong id="reportProfit">0.00</strong> جنيه</p>
     <p>إجمالي المصروفات: <strong id="reportExpenses">0.00</strong> جنيه</p>
