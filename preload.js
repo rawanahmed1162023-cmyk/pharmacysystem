@@ -59,5 +59,19 @@ contextBridge.exposeInMainWorld('pharmacyAPI', {
  getPurchaseDetails: (purchaseId) =>
   ipcRenderer.invoke('purchases:getDetails', purchaseId),
 
- 
+ returnPurchase: (data) =>
+  ipcRenderer.invoke('purchases:return', data),
+
+ getPurchaseReturnDetails: (purchaseId) =>
+  ipcRenderer.invoke('purchases:getReturnDetails', purchaseId),
+
+ adjustInventory: (data) =>
+  ipcRenderer.invoke('inventory:adjust', data),
+
+ getInventoryCounts: () =>
+  ipcRenderer.invoke('inventory:getCounts'),
+
+ getInventoryBatches: () =>
+  ipcRenderer.invoke('inventory:getBatches'),
+
 });

@@ -231,4 +231,89 @@ db.exec(`
   ON sale_return_items(sale_item_id);
 `);
 
+db.exec(`
+  CREATE TABLE IF NOT EXISTS purchase_returns (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    purchase_id INTEGER NOT NULL,
+    total_refund REAL NOT NULL DEFAULT 0,
+    reason TEXT,
+    created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+
+    FOREIGN KEY (purchase_id) REFERENCES purchases(id)
+  );
+
+  CREATE TABLE IF NOT EXISTS purchase_return_items (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    purchase_return_id INTEGER NOT NULL,
+    purchase_item_id INTEGER NOT NULL,
+    batch_id INTEGER NOT NULL,
+    quantity INTEGER NOT NULL CHECK (quantity > 0),
+    unit_cost REAL NOT NULL,
+    line_total REAL NOT NULL,
+
+    FOREIGN KEY (purchase_return_id)
+      REFERENCES purchase_returns(id),
+
+    FOREIGN KEY (purchase_item_id)
+      REFERENCES purchase_items(id),
+
+    FOREIGN KEY (batch_id)
+      REFERENCES batches(id)
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_purchase_returns_purchase
+  ON purchase_returns(purchase_id);
+
+  CREATE INDEX IF NOT EXISTS idx_purchase_return_items_purchase_item
+  ON purchase_return_items(purchase_item_id);
+
+  CREATE TABLE IF NOT EXISTS inventory_counts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    medicine_id INTEGER NOT NULL,
+    batch_id INTEGER NOT NULL,
+    counted_quantity INTEGER NOT NULL,
+    system_quantity INTEGER NOT NULL,
+    difference INTEGER NOT NULL,
+    reason TEXT,
+    created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+
+    FOREIGN KEY (medicine_id)
+      REFERENCES medicines(id),
+
+    FOREIGN KEY (batch_id)
+      REFERENCES batches(id)
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_inventory_counts_batch
+  ON inventory_counts(batch_id);
+`);
+
+// فهارس أداء لاستعلامات المخزون والتقارير والسجلات (لا تغيير في بنية الجداول)
+db.exec(`
+  CREATE INDEX IF NOT EXISTS idx_batches_medicine_expiry
+  ON batches(medicine_id, expiry_date);
+
+  CREATE INDEX IF NOT EXISTS idx_sale_items_sale
+  ON sale_items(sale_id);
+
+  CREATE INDEX IF NOT EXISTS idx_purchase_items_purchase
+  ON purchase_items(purchase_id);
+
+  CREATE INDEX IF NOT EXISTS idx_sale_item_batches_sale_item
+  ON sale_item_batches(sale_item_id);
+
+  CREATE INDEX IF NOT EXISTS idx_expenses_created
+  ON expenses(created_at);
+`);
+
+// ترقيم إصدار المخطط: كل ما سبق (إنشاء الجداول وفحوص الأعمدة) هو الإصدار 1
+// ويعمل كما هو على القواعد القديمة. أي تغيير مستقبلي في بنية قاعدة البيانات
+// يجب أن يضيف خطوة Migration جديدة هنا ويرفع user_version إلى الرقم التالي،
+// بدل تعديل الخطوات القائمة.
+const schemaVersion = db.pragma('user_version', { simple: true });
+
+if (schemaVersion < 1) {
+  db.pragma('user_version = 1');
+}
+
 module.exports = db;

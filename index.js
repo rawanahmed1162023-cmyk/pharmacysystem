@@ -1023,6 +1023,346 @@ ipcMain.handle('purchases:getDetails', (event, purchaseId) => {
   return { purchase, items };
 });
 
+ipcMain.handle('purchases:return', (event, data) => {
+  if (
+    !data ||
+    !Number.isInteger(data.purchaseId) ||
+    data.purchaseId < 1 ||
+    !Array.isArray(data.items) ||
+    data.items.length === 0
+  ) {
+    throw new Error('بيانات مرتجع الشراء غير صحيحة');
+  }
+
+  const completePurchaseReturn = db.transaction(() => {
+    const purchase = db.prepare(
+      'SELECT id FROM purchases WHERE id = ?'
+    ).get(data.purchaseId);
+
+    if (!purchase) {
+      throw new Error('فاتورة الشراء غير موجودة');
+    }
+
+    const returnedIds = new Set();
+    let totalRefund = 0;
+
+    const returnRecord = db.prepare(`
+      INSERT INTO purchase_returns (purchase_id, reason)
+      VALUES (?, ?)
+    `).run(
+      data.purchaseId,
+      typeof data.reason === 'string'
+        ? data.reason.trim() || null
+        : null
+    );
+
+    const returnId = Number(returnRecord.lastInsertRowid);
+
+    const getPurchaseItem = db.prepare(`
+      SELECT
+        pi.*,
+        m.name AS medicine_name
+      FROM purchase_items pi
+      JOIN medicines m ON m.id = pi.medicine_id
+      WHERE pi.id = ? AND pi.purchase_id = ?
+    `);
+
+    const getReturnedQuantity = db.prepare(`
+      SELECT COALESCE(SUM(quantity), 0) AS returned_quantity
+      FROM purchase_return_items
+      WHERE purchase_item_id = ?
+    `);
+
+    const getBatch = db.prepare(
+      'SELECT id, quantity FROM batches WHERE id = ?'
+    );
+
+    const insertReturnItem = db.prepare(`
+      INSERT INTO purchase_return_items (
+        purchase_return_id,
+        purchase_item_id,
+        batch_id,
+        quantity,
+        unit_cost,
+        line_total
+      )
+      VALUES (?, ?, ?, ?, ?, ?)
+    `);
+
+    const updateBatch = db.prepare(`
+      UPDATE batches
+      SET quantity = quantity - ?
+      WHERE id = ? AND quantity >= ?
+    `);
+
+    for (const item of data.items) {
+      if (
+        !item ||
+        !Number.isInteger(item.purchaseItemId) ||
+        item.purchaseItemId < 1 ||
+        !Number.isInteger(item.quantity) ||
+        item.quantity < 1 ||
+        returnedIds.has(item.purchaseItemId)
+      ) {
+        throw new Error('بيانات صنف مرتجع الشراء غير صحيحة أو مكررة');
+      }
+
+      returnedIds.add(item.purchaseItemId);
+
+      const purchaseItem = getPurchaseItem.get(
+        item.purchaseItemId,
+        data.purchaseId
+      );
+
+      if (!purchaseItem) {
+        throw new Error('الصنف غير موجود في فاتورة الشراء');
+      }
+
+      const returnedQuantity = Number(
+        getReturnedQuantity.get(purchaseItem.id).returned_quantity
+      );
+
+      const remainingQuantity =
+        purchaseItem.quantity - returnedQuantity;
+
+      if (item.quantity > remainingQuantity) {
+        throw new Error(
+          `الكمية المرتجعة أكبر من الكمية المتبقية من ${purchaseItem.medicine_name}`
+        );
+      }
+
+      const batch = getBatch.get(purchaseItem.batch_id);
+
+      if (!batch) {
+        throw new Error('تشغيلة الصنف غير موجودة');
+      }
+
+      if (item.quantity > batch.quantity) {
+        throw new Error(
+          `لا يمكن إرجاع ${item.quantity} من ${purchaseItem.medicine_name} للمورد: كمية التشغيلة الحالية ${batch.quantity} فقط، ولا يمكن إرجاع ما تم بيعه أو صرفه`
+        );
+      }
+
+      const update = updateBatch.run(
+        item.quantity,
+        purchaseItem.batch_id,
+        item.quantity
+      );
+
+      if (update.changes !== 1) {
+        throw new Error('تعذر خصم الكمية من التشغيلة');
+      }
+
+      const lineTotal = item.quantity * purchaseItem.purchase_price;
+
+      insertReturnItem.run(
+        returnId,
+        purchaseItem.id,
+        purchaseItem.batch_id,
+        item.quantity,
+        purchaseItem.purchase_price,
+        lineTotal
+      );
+
+      totalRefund += lineTotal;
+    }
+
+    db.prepare(`
+      UPDATE purchase_returns
+      SET total_refund = ?
+      WHERE id = ?
+    `).run(totalRefund, returnId);
+
+    return {
+      success: true,
+      returnId,
+      totalRefund
+    };
+  });
+
+  return completePurchaseReturn();
+});
+
+ipcMain.handle('purchases:getReturnDetails', (event, purchaseId) => {
+  if (!Number.isInteger(purchaseId) || purchaseId < 1) {
+    throw new Error('رقم الفاتورة غير صحيح');
+  }
+
+  const purchase = db.prepare(`
+    SELECT
+      p.*,
+      s.name AS supplier_name
+    FROM purchases p
+    LEFT JOIN suppliers s ON s.id = p.supplier_id
+    WHERE p.id = ?
+  `).get(purchaseId);
+
+  if (!purchase) {
+    throw new Error('فاتورة الشراء غير موجودة');
+  }
+
+  const items = db.prepare(`
+    SELECT
+      pi.id,
+      pi.medicine_id,
+      m.name AS medicine_name,
+      pi.batch_id,
+      b.batch_number,
+      pi.quantity AS purchased_quantity,
+
+      COALESCE((
+        SELECT SUM(pri.quantity)
+        FROM purchase_return_items pri
+        WHERE pri.purchase_item_id = pi.id
+      ), 0) AS returned_quantity,
+
+      pi.quantity - COALESCE((
+        SELECT SUM(pri.quantity)
+        FROM purchase_return_items pri
+        WHERE pri.purchase_item_id = pi.id
+      ), 0) AS remaining_quantity,
+
+      COALESCE(b.quantity, 0) AS batch_quantity,
+
+      MIN(
+        pi.quantity - COALESCE((
+          SELECT SUM(pri.quantity)
+          FROM purchase_return_items pri
+          WHERE pri.purchase_item_id = pi.id
+        ), 0),
+        COALESCE(b.quantity, 0)
+      ) AS returnable_quantity,
+
+      pi.purchase_price,
+      pi.expiry_date
+
+    FROM purchase_items pi
+    JOIN medicines m ON m.id = pi.medicine_id
+    LEFT JOIN batches b ON b.id = pi.batch_id
+    WHERE pi.purchase_id = ?
+    ORDER BY pi.id ASC
+  `).all(purchaseId);
+
+  return { purchase, items };
+});
+
+ipcMain.handle('inventory:adjust', (event, data) => {
+  if (
+    !data ||
+    !Number.isInteger(data.batchId) ||
+    data.batchId < 1 ||
+    !Number.isInteger(data.countedQuantity) ||
+    data.countedQuantity < 0
+  ) {
+    throw new Error('بيانات الجرد غير صحيحة');
+  }
+
+  const reason = typeof data.reason === 'string'
+    ? data.reason.trim()
+    : '';
+
+  const applyCount = db.transaction(() => {
+    const batch = db.prepare(`
+      SELECT
+        b.*,
+        m.name AS medicine_name
+      FROM batches b
+      JOIN medicines m ON m.id = b.medicine_id
+      WHERE b.id = ?
+    `).get(data.batchId);
+
+    if (!batch) {
+      throw new Error('التشغيلة غير موجودة');
+    }
+
+    const systemQuantity = batch.quantity;
+    const difference = data.countedQuantity - systemQuantity;
+
+    if (difference !== 0 && !reason) {
+      throw new Error(
+        'سبب التسوية مطلوب عند وجود فرق بين العدد الفعلي وكمية النظام'
+      );
+    }
+
+    const countResult = db.prepare(`
+      INSERT INTO inventory_counts (
+        medicine_id,
+        batch_id,
+        counted_quantity,
+        system_quantity,
+        difference,
+        reason
+      )
+      VALUES (?, ?, ?, ?, ?, ?)
+    `).run(
+      batch.medicine_id,
+      batch.id,
+      data.countedQuantity,
+      systemQuantity,
+      difference,
+      reason || null
+    );
+
+    const update = db.prepare(`
+      UPDATE batches
+      SET quantity = ?
+      WHERE id = ?
+    `).run(data.countedQuantity, batch.id);
+
+    if (update.changes !== 1) {
+      throw new Error('تعذر تحديث كمية التشغيلة');
+    }
+
+    return {
+      success: true,
+      countId: Number(countResult.lastInsertRowid),
+      medicineName: batch.medicine_name,
+      systemQuantity,
+      countedQuantity: data.countedQuantity,
+      difference
+    };
+  });
+
+  return applyCount();
+});
+
+ipcMain.handle('inventory:getCounts', () => {
+  return db.prepare(`
+    SELECT
+      ic.id,
+      ic.medicine_id,
+      m.name AS medicine_name,
+      ic.batch_id,
+      b.batch_number,
+      b.expiry_date,
+      ic.counted_quantity,
+      ic.system_quantity,
+      ic.difference,
+      ic.reason,
+      ic.created_at
+    FROM inventory_counts ic
+    JOIN medicines m ON m.id = ic.medicine_id
+    JOIN batches b ON b.id = ic.batch_id
+    ORDER BY ic.id DESC
+    LIMIT 100
+  `).all();
+});
+
+ipcMain.handle('inventory:getBatches', () => {
+  return db.prepare(`
+    SELECT
+      b.id,
+      b.medicine_id,
+      m.name AS medicine_name,
+      b.batch_number,
+      b.quantity,
+      b.expiry_date
+    FROM batches b
+    JOIN medicines m ON m.id = b.medicine_id
+    ORDER BY m.name ASC, date(b.expiry_date) ASC, b.id ASC
+  `).all();
+});
+
 
 
   createWindow();
