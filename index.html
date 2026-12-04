@@ -192,6 +192,7 @@ tr.status-normal td {
       <div class="card" data-perm="treasury:view"><h3>🏦 الخزينة</h3><p>رصيد الخزينة وحركات القبض والصرف</p><button onclick="openTreasury()">فتح القسم</button></div>
       <div class="card" data-perm="users:manage"><h3>👥 المستخدمون والصلاحيات</h3><p>إدارة المستخدمين</p><button onclick="openUsers()">فتح القسم</button></div>
       <div class="card" data-perm="audit:view"><h3>📜 سجل العمليات</h3><p>من فعل ماذا ومتى</p><button onclick="openAudit()">فتح القسم</button></div>
+      <div class="card" data-perm="backup:manage"><h3>💾 النسخ الاحتياطي</h3><p>حماية البيانات والنسخ الاحتياطي والاستعادة</p><button onclick="openBackup()">فتح القسم</button></div>
     </div>
   </section>
 
@@ -998,6 +999,7 @@ function showHome() {
   document.getElementById('treasury').classList.add('hidden');
   document.getElementById('users').classList.add('hidden');
   document.getElementById('audit').classList.add('hidden');
+  document.getElementById('backup').classList.add('hidden');
   document.getElementById('loginScreen').classList.add('hidden');
   document.getElementById('setupScreen').classList.add('hidden');
 }
@@ -1028,7 +1030,7 @@ function roleName(role) {
 const APP_SECTION_IDS = [
   'home', 'sales', 'salesHistory', 'inventory', 'suppliers',
   'purchases', 'returns', 'reports', 'expenses', 'treasury',
-  'users', 'audit'
+  'users', 'audit', 'backup'
 ];
 
 function hideAppSections() {
@@ -1315,6 +1317,107 @@ async function loadAudit() {
     });
   } catch (error) {
     alert('تعذر تحميل سجل العمليات: ' + error.message);
+  }
+}
+
+// ===== المرحلة 3ب: واجهة النسخ الاحتياطي والاستعادة (للمالك) =====
+function openBackup() {
+  hideAppSections();
+  document.getElementById('backup').classList.remove('hidden');
+  loadBackups();
+}
+
+async function loadBackups() {
+  const rows = document.getElementById('backupRows');
+  rows.replaceChildren();
+
+  try {
+    const files = await api.listAutoBackups();
+
+    if (files.length === 0) {
+      const row = document.createElement('tr');
+      const cell = document.createElement('td');
+      cell.colSpan = 4;
+      cell.textContent = 'لا توجد نسخ محفوظة في مجلد النسخ بعد';
+      row.appendChild(cell);
+      rows.appendChild(row);
+      return;
+    }
+
+    files.forEach(file => {
+      const row = document.createElement('tr');
+
+      const values = [
+        file.name,
+        file.kind === 'pre-restore'
+          ? 'نسخة أمان قبل استعادة'
+          : file.kind === 'auto'
+            ? 'نسخة تلقائية'
+            : 'أخرى',
+        (file.size / 1024).toFixed(1) + ' KB',
+        file.modifiedAt || '—'
+      ];
+
+      values.forEach(value => {
+        const cell = document.createElement('td');
+        cell.textContent = value;
+        row.appendChild(cell);
+      });
+
+      rows.appendChild(row);
+    });
+  } catch (error) {
+    alert('تعذر تحميل قائمة النسخ: ' + error.message);
+  }
+}
+
+async function doManualBackup() {
+  const message = document.getElementById('backupMessage');
+  message.textContent = '';
+
+  try {
+    const result = await api.createManualBackup();
+
+    if (result.canceled) {
+      message.textContent = 'أُلغي إنشاء النسخة الاحتياطية.';
+      return;
+    }
+
+    message.textContent =
+      'تم إنشاء النسخة الاحتياطية والتحقق من سلامتها: ' +
+      result.filePath;
+
+    await loadBackups();
+  } catch (error) {
+    message.textContent = error.message;
+  }
+}
+
+async function doRestoreBackup() {
+  const message = document.getElementById('backupMessage');
+  message.textContent = '';
+
+  const confirmed = confirm(
+    'تحذير: الاستعادة تستبدل البيانات الحالية بالكامل ببيانات ' +
+    'النسخة المختارة. سيأخذ البرنامج نسخة أمان من البيانات ' +
+    'الحالية تلقائيًا قبل الاستبدال، ثم يعيد التشغيل.\n' +
+    'هل تريد المتابعة؟'
+  );
+
+  if (!confirmed) return;
+
+  try {
+    const result = await api.restoreBackup();
+
+    if (result.canceled) {
+      message.textContent = 'أُلغيت الاستعادة.';
+      return;
+    }
+
+    message.textContent =
+      'اكتملت الاستعادة وسيعاد تشغيل البرنامج الآن.';
+  } catch (error) {
+    message.textContent = error.message;
   }
 }
 
@@ -2737,6 +2840,50 @@ document.getElementById('applyCountBtn')
   </div>
 </section>
 
+<section id="backup" class="hidden">
+  <h2>💾 النسخ الاحتياطي وحماية البيانات</h2>
+
+  <div class="panel">
+    <p>
+      النسخ الاحتياطي يتم بطريقة آمنة متوافقة مع وضع WAL، ويأخذ
+      البرنامج نسخة تلقائية واحدة يوميًا (عند بدء التشغيل أو عند
+      الإغلاق) ويحتفظ بآخر 7 نسخ تلقائية.
+    </p>
+
+    <button type="button" id="manualBackupBtn">إنشاء نسخة احتياطية يدوية الآن</button>
+
+    <p>
+      ⚠️ <strong>تحذير:</strong> الاستعادة من ملف تستبدل البيانات
+      الحالية بالكامل ببيانات النسخة المختارة. قبل أي استبدال
+      يأخذ البرنامج نسخة أمان من البيانات الحالية تلقائيًا، ثم
+      يعيد تشغيل البرنامج.
+    </p>
+
+    <button type="button" id="restoreBackupBtn">استعادة من ملف نسخة احتياطية</button>
+    <div id="backupMessage"></div>
+  </div>
+
+  <div class="panel">
+    <h3>النسخ المحفوظة في مجلد النسخ (backups)</h3>
+
+    <button type="button" id="refreshBackupsBtn">تحديث القائمة</button>
+
+    <table>
+      <thead>
+        <tr>
+          <th>اسم الملف</th>
+          <th>النوع</th>
+          <th>الحجم</th>
+          <th>آخر تعديل</th>
+        </tr>
+      </thead>
+      <tbody id="backupRows"></tbody>
+    </table>
+
+    <button onclick="showHome()">رجوع للقائمة الرئيسية</button>
+  </div>
+</section>
+
 <div id="editExpenseModal" class="hidden">
   <h3>تعديل المصروف</h3>
 
@@ -2766,11 +2913,18 @@ document.getElementById('applyCountBtn')
 </div>
 
 <script>
-// ربط أزرار قسمي المستخدمين وسجل العمليات (يقعان بعد السكربت الرئيسي)
+// ربط أزرار أقسام المستخدمين وسجل العمليات والنسخ الاحتياطي
+// (تقع بعد السكربت الرئيسي)
 document.getElementById('createUserBtn')
   .addEventListener('click', doCreateUser);
 document.getElementById('refreshAuditBtn')
   .addEventListener('click', loadAudit);
+document.getElementById('manualBackupBtn')
+  .addEventListener('click', doManualBackup);
+document.getElementById('restoreBackupBtn')
+  .addEventListener('click', doRestoreBackup);
+document.getElementById('refreshBackupsBtn')
+  .addEventListener('click', loadBackups);
 </script>
 
 </body>

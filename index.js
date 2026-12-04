@@ -1,8 +1,31 @@
-const { app, BrowserWindow, ipcMain } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog } = require('electron');
 const path = require('path');
 const crypto = require('crypto');
+const fs = require('fs');
 
 let db;
+let mainWindow = null;
+let dbClosed = false;
+
+// نسخة واحدة فقط من البرنامج (المرحلة 3ب): نسختان على نفس قاعدة
+// البيانات المحلية تعرضان الحركات المتزامنة والنسخ الاحتياطي
+// للخطر. إن لم نحصل على القفل نخرج فورًا قبل إنشاء أي نافذة أو
+// فتح القاعدة، وعند محاولة تشغيل نسخة ثانية نركّز النافذة القائمة.
+const gotSingleInstanceLock = app.requestSingleInstanceLock();
+
+if (!gotSingleInstanceLock) {
+  app.quit();
+}
+
+app.on('second-instance', () => {
+  if (mainWindow) {
+    if (mainWindow.isMinimized()) {
+      mainWindow.restore();
+    }
+
+    mainWindow.focus();
+  }
+});
 
 function createWindow() {
   const win = new BrowserWindow({
@@ -17,10 +40,22 @@ function createWindow() {
     }
   });
 
+  mainWindow = win;
+
+  win.on('closed', () => {
+    if (mainWindow === win) {
+      mainWindow = null;
+    }
+  });
+
   win.loadFile(path.join(__dirname, 'index.html'));
 }
 
 app.whenReady().then(() => {
+  if (!gotSingleInstanceLock) {
+    return;
+  }
+
   db = require('./database');
 
 // حركات الخزينة: تُسجَّل دائمًا داخل نفس معاملة (Transaction) العملية
@@ -2201,7 +2236,544 @@ ipcMain.handle('treasury:addManual', (event, data) => {
   return { success: true, id: transactionId };
 });
 
+// ===== المرحلة 3ب: حماية البيانات والنسخ الاحتياطي والاستعادة =====
+// كل النسخ تتم حصريًا عبر better-sqlite3 backup API ‏(db.backup)
+// وهي الطريقة الوحيدة الآمنة مع وضع WAL: تنسخ نسخة متسقة من
+// القاعدة شاملة ما في ملف -wal. نسخ ملف .db الخام ممنوع تمامًا
+// لأنه قد يفقد آخر معاملات موجودة في -wal فقط.
+const Database = require('better-sqlite3');
 
+// الجداول الأساسية التي يجب أن توجد في أي نسخة صالحة للاستعادة،
+// وتُقارن أعداد صفوفها بين الأصل والنسخة عند إنشاء نسخة يدوية.
+const BACKUP_CORE_TABLES = [
+  'medicines',
+  'batches',
+  'suppliers',
+  'purchases',
+  'purchase_items',
+  'sales',
+  'sale_items',
+  'expenses',
+  'users'
+];
+
+function backupsDir() {
+  const dir = path.join(app.getPath('userData'), 'backups');
+
+  fs.mkdirSync(dir, { recursive: true });
+
+  return dir;
+}
+
+// طابع زمني محلي بصيغة YYYYMMDD-HHmmss لأسماء ملفات النسخ.
+function backupTimestamp(date) {
+  const d = date || new Date();
+  const pad = (n) => String(n).padStart(2, '0');
+
+  return (
+    d.getFullYear() +
+    pad(d.getMonth() + 1) +
+    pad(d.getDate()) +
+    '-' +
+    pad(d.getHours()) +
+    pad(d.getMinutes()) +
+    pad(d.getSeconds())
+  );
+}
+
+// فحص ملف قاعدة بيانات قائم على القرص دون لمس الاتصال الحالي:
+// يفتحه للقراءة فقط ويعيد نتيجة فحص السلامة والجداول الموجودة
+// والمفقودة من الجداول الأساسية وأعداد صفوفها وإصدار المخطط.
+// يرمي خطأ إن لم يكن الملف قاعدة SQLite قابلة للفتح أصلًا.
+function inspectDatabaseFile(filePath) {
+  let other = null;
+
+  try {
+    other = new Database(filePath, {
+      readonly: true,
+      fileMustExist: true
+    });
+
+    const integrity = other.pragma('integrity_check', {
+      simple: true
+    });
+
+    const tables = other
+      .prepare(
+        "SELECT name FROM sqlite_master WHERE type = 'table'"
+      )
+      .all()
+      .map((row) => row.name);
+
+    const counts = {};
+
+    for (const table of BACKUP_CORE_TABLES) {
+      if (tables.includes(table)) {
+        counts[table] = other
+          .prepare('SELECT COUNT(*) AS c FROM ' + table)
+          .get().c;
+      }
+    }
+
+    return {
+      integrity,
+      tables,
+      missing: BACKUP_CORE_TABLES.filter(
+        (table) => !tables.includes(table)
+      ),
+      counts,
+      userVersion: other.pragma('user_version', { simple: true })
+    };
+  } finally {
+    if (other) {
+      other.close();
+    }
+  }
+}
+
+function currentCoreCounts() {
+  const counts = {};
+
+  for (const table of BACKUP_CORE_TABLES) {
+    counts[table] = db
+      .prepare('SELECT COUNT(*) AS c FROM ' + table)
+      .get().c;
+  }
+
+  return counts;
+}
+
+// إنشاء نسخة احتياطية موثّقة في المسار المطلوب: نسخ عبر backup
+// API ثم فتح النسخة والتحقق من سلامتها ومن تطابق أعداد صفوف
+// الجداول الأساسية مع القاعدة الحالية. عند أي فشل تُحذف النسخة
+// الناقصة ويُرمى خطأ، فلا تبقى نسخة فاسدة توهم بأنها سليمة.
+async function createVerifiedBackup(destPath) {
+  try {
+    await db.backup(destPath);
+
+    const info = inspectDatabaseFile(destPath);
+
+    if (info.integrity !== 'ok') {
+      throw new Error(
+        'فشل فحص سلامة النسخة الاحتياطية: ' + info.integrity
+      );
+    }
+
+    const current = currentCoreCounts();
+
+    for (const table of BACKUP_CORE_TABLES) {
+      if (info.counts[table] !== current[table]) {
+        throw new Error(
+          'عدد صفوف جدول ' + table + ' في النسخة (' +
+          info.counts[table] + ') لا يطابق القاعدة الحالية (' +
+          current[table] + ')'
+        );
+      }
+    }
+
+    return info;
+  } catch (error) {
+    try {
+      if (fs.existsSync(destPath)) {
+        fs.unlinkSync(destPath);
+      }
+    } catch (cleanupError) {
+      console.error(
+        'تعذر حذف نسخة احتياطية ناقصة:',
+        destPath,
+        cleanupError
+      );
+    }
+
+    throw error;
+  }
+}
+
+// ملفات النسخ التلقائية فقط (pharmacy-auto-YYYYMMDD-HHmmss.db)
+// مرتبة من الأحدث إلى الأقدم — ترتيب الاسم نفسه زمني.
+function autoBackupFiles(dir) {
+  return fs
+    .readdirSync(dir)
+    .map((name) => {
+      const match = name.match(
+        /^pharmacy-auto-(\d{8})-\d{6}\.db$/
+      );
+
+      return match
+        ? { name, date: match[1], fullPath: path.join(dir, name) }
+        : null;
+    })
+    .filter(Boolean)
+    .sort((a, b) => b.name.localeCompare(a.name));
+}
+
+// الاحتفاظ بآخر 7 نسخ تلقائية (واحدة لكل يوم كحد أقصى) وحذف ما
+// عداها. نسخ الأمان قبل الاستعادة (pre-restore-*) لا تُحذف هنا.
+function pruneAutoBackups(dir) {
+  const files = autoBackupFiles(dir);
+
+  for (const file of files.slice(7)) {
+    try {
+      fs.unlinkSync(file.fullPath);
+    } catch (error) {
+      console.error(
+        'تعذر حذف نسخة تلقائية قديمة:',
+        file.fullPath,
+        error
+      );
+    }
+  }
+}
+
+// نسخة تلقائية واحدة يوميًا كحد أقصى:
+// - عند بدء التشغيل: تُنشأ فقط إن لم توجد نسخة بتاريخ اليوم.
+// - عند الإغلاق النظيف: تُستبدل نسخة اليوم (إن وجدت) بنسخة أحدث
+//   تعكس بيانات نهاية اليوم، أو تُنشأ إن لم توجد.
+// أي فشل هنا لا يمنع تشغيل التطبيق أو إغلاقه أبدًا؛ يُسجَّل في
+// وحدة التحكم، وفي سجل العمليات عند وجود جلسة مسجلة فقط.
+async function runAutoBackup(reason) {
+  try {
+    const dir = backupsDir();
+    const today = backupTimestamp().slice(0, 8);
+    const todaysFiles = autoBackupFiles(dir).filter(
+      (file) => file.date === today
+    );
+
+    if (reason === 'startup' && todaysFiles.length > 0) {
+      return false;
+    }
+
+    if (reason === 'shutdown') {
+      for (const file of todaysFiles) {
+        try {
+          fs.unlinkSync(file.fullPath);
+        } catch (error) {
+          console.error(
+            'تعذر استبدال نسخة اليوم التلقائية:',
+            file.fullPath,
+            error
+          );
+        }
+      }
+    }
+
+    const destPath = path.join(
+      dir,
+      'pharmacy-auto-' + backupTimestamp() + '.db'
+    );
+
+    await db.backup(destPath);
+
+    const info = inspectDatabaseFile(destPath);
+
+    if (info.integrity !== 'ok') {
+      try {
+        fs.unlinkSync(destPath);
+      } catch (error) {
+        console.error(
+          'تعذر حذف نسخة تلقائية فاسدة:',
+          destPath,
+          error
+        );
+      }
+
+      console.error(
+        'فشل فحص سلامة النسخة التلقائية:',
+        info.integrity
+      );
+
+      return false;
+    }
+
+    pruneAutoBackups(dir);
+
+    if (currentUser) {
+      try {
+        logAudit(
+          'backup_auto',
+          'backup',
+          null,
+          'نسخة احتياطية تلقائية (' +
+            (reason === 'shutdown' ? 'عند الإغلاق' : 'عند بدء التشغيل') +
+            '): ' + path.basename(destPath)
+        );
+      } catch (auditError) {
+        console.error(
+          'تعذر تسجيل النسخة التلقائية في سجل العمليات:',
+          auditError
+        );
+      }
+    }
+
+    return true;
+  } catch (error) {
+    console.error('فشل النسخ الاحتياطي التلقائي:', error);
+
+    return false;
+  }
+}
+
+// إغلاق آمن لاتصال القاعدة مرة واحدة فقط: نقطة حفظ WAL كاملة
+// (TRUNCATE) ثم إغلاق. يُستخدم عند الإغلاق النظيف وقبل استبدال
+// ملف القاعدة في الاستعادة.
+function closeDatabase() {
+  if (dbClosed || !db) {
+    return;
+  }
+
+  dbClosed = true;
+
+  try {
+    db.pragma('wal_checkpoint(TRUNCATE)');
+  } catch (error) {
+    console.error('فشل wal_checkpoint عند الإغلاق:', error);
+  }
+
+  try {
+    db.close();
+  } catch (error) {
+    console.error('فشل إغلاق قاعدة البيانات:', error);
+  }
+}
+
+ipcMain.handle('backup:createManual', async () => {
+  requirePermission('backup:manage');
+
+  const defaultName =
+    'pharmacy-backup-' + backupTimestamp().slice(0, 13) + '.db';
+
+  const result = await dialog.showSaveDialog(mainWindow, {
+    title: 'حفظ نسخة احتياطية من قاعدة البيانات',
+    defaultPath: defaultName,
+    filters: [
+      { name: 'قاعدة بيانات SQLite', extensions: ['db'] }
+    ]
+  });
+
+  if (result.canceled || !result.filePath) {
+    return { canceled: true };
+  }
+
+  const destPath = result.filePath;
+
+  try {
+    await createVerifiedBackup(destPath);
+  } catch (error) {
+    console.error('فشل إنشاء نسخة احتياطية يدوية:', error);
+
+    throw new Error(
+      'فشل إنشاء النسخة الاحتياطية: ' + error.message
+    );
+  }
+
+  logAudit(
+    'backup_create',
+    'backup',
+    null,
+    'نسخة احتياطية يدوية موثقة: ' + destPath
+  );
+
+  return { success: true, filePath: destPath };
+});
+
+ipcMain.handle('backup:listAuto', () => {
+  requirePermission('backup:manage');
+
+  const dir = backupsDir();
+
+  return fs
+    .readdirSync(dir)
+    .filter((name) => name.endsWith('.db'))
+    .map((name) => {
+      const stat = fs.statSync(path.join(dir, name));
+
+      return {
+        name,
+        kind: name.startsWith('pre-restore-')
+          ? 'pre-restore'
+          : name.startsWith('pharmacy-auto-')
+            ? 'auto'
+            : 'other',
+        size: stat.size,
+        modifiedAt: stat.mtime.toISOString()
+      };
+    })
+    .sort((a, b) => b.name.localeCompare(a.name));
+});
+
+ipcMain.handle('backup:restore', async () => {
+  requirePermission('backup:manage');
+
+  const result = await dialog.showOpenDialog(mainWindow, {
+    title: 'اختيار ملف نسخة احتياطية للاستعادة',
+    properties: ['openFile'],
+    filters: [
+      { name: 'قاعدة بيانات SQLite', extensions: ['db'] }
+    ]
+  });
+
+  if (result.canceled || !result.filePaths.length) {
+    return { canceled: true };
+  }
+
+  const sourcePath = result.filePaths[0];
+
+  // تحقق مسبق كامل من الملف المختار قبل لمس القاعدة الحالية:
+  // أي فشل في هذه المرحلة يبقي البيانات الحالية سليمة كما هي.
+  let info;
+
+  try {
+    info = inspectDatabaseFile(sourcePath);
+  } catch (error) {
+    console.error('تعذر فحص ملف الاستعادة:', error);
+
+    throw new Error(
+      'الملف المختار ليس قاعدة بيانات SQLite صالحة للاستعادة'
+    );
+  }
+
+  if (info.integrity !== 'ok') {
+    throw new Error(
+      'الملف المختار تالف (فشل فحص السلامة: ' + info.integrity +
+      ') ولا يمكن استعادته'
+    );
+  }
+
+  if (info.missing.length > 0) {
+    throw new Error(
+      'الملف المختار ليس نسخة من قاعدة بيانات هذا النظام؛ ' +
+      'جداول أساسية مفقودة: ' + info.missing.join(', ')
+    );
+  }
+
+  const currentVersion = db.pragma('user_version', {
+    simple: true
+  });
+
+  if (info.userVersion > currentVersion) {
+    throw new Error(
+      'إصدار مخطط الملف المختار (' + info.userVersion +
+      ') أحدث من إصدار البرنامج الحالي (' + currentVersion +
+      ') ولا يمكن استعادته'
+    );
+  }
+
+  // نسخة أمان موثقة من القاعدة الحالية قبل أي استبدال، حتى يمكن
+  // الرجوع إليها إن حدث أي خطأ لاحق.
+  const dir = backupsDir();
+  const safetyPath = path.join(
+    dir,
+    'pre-restore-' + backupTimestamp() + '.db'
+  );
+
+  try {
+    await createVerifiedBackup(safetyPath);
+  } catch (error) {
+    console.error('فشل إنشاء نسخة الأمان قبل الاستعادة:', error);
+
+    throw new Error(
+      'تعذر إنشاء نسخة أمان من البيانات الحالية، ' +
+      'فأُلغيت الاستعادة حفاظًا عليها: ' + error.message
+    );
+  }
+
+  logAudit(
+    'backup_restore',
+    'backup',
+    null,
+    'استعادة قاعدة البيانات من: ' + sourcePath +
+      ' — نسخة أمان قبل الاستعادة: ' + safetyPath
+  );
+
+  // من هنا لا عودة عبر الـ Handlers: نغلق الاتصال ونستبدل الملف
+  // ثم نعيد تشغيل التطبيق ليفتح القاعدة المستعادة من الصفر.
+  const dbFilePath = db.__dbPath;
+
+  closeDatabase();
+
+  try {
+    const tmpPath = dbFilePath + '.restore-tmp';
+
+    fs.copyFileSync(sourcePath, tmpPath);
+
+    try {
+      fs.renameSync(tmpPath, dbFilePath);
+    } catch (renameError) {
+      fs.copyFileSync(tmpPath, dbFilePath);
+      fs.unlinkSync(tmpPath);
+    }
+
+    // حذف بقايا ملفي WAL/SHM الخاصة بالقاعدة السابقة بعد
+    // الإغلاق والاستبدال، حتى لا تُقرأ مع القاعدة المستعادة.
+    for (const suffix of ['-wal', '-shm']) {
+      const sidecar = dbFilePath + suffix;
+
+      if (fs.existsSync(sidecar)) {
+        fs.unlinkSync(sidecar);
+      }
+    }
+  } catch (error) {
+    console.error(
+      'فشل استبدال ملف القاعدة أثناء الاستعادة:',
+      error
+    );
+
+    // محاولة أخيرة لإبقاء البرنامج قابلًا للعمل: إعادة نسخة
+    // الأمان مكان القاعدة، ثم إعادة التشغيل في الحالتين.
+    try {
+      fs.copyFileSync(safetyPath, dbFilePath);
+    } catch (rollbackError) {
+      console.error(
+        'فشل أيضًا استرجاع نسخة الأمان:',
+        rollbackError
+      );
+    }
+
+    app.relaunch();
+    app.quit();
+
+    throw new Error(
+      'حدث خطأ أثناء استبدال ملف قاعدة البيانات؛ ' +
+      'أُعيدت نسخة الأمان وسيعاد تشغيل البرنامج'
+    );
+  }
+
+  app.relaunch();
+  app.quit();
+
+  return { success: true, safetyBackup: safetyPath };
+});
+
+// نسخة تلقائية عند بدء التشغيل (مرة واحدة يوميًا كحد أقصى) —
+// لا تنتظر ولا تمنع ظهور النافذة، وفشلها لا يمنع التشغيل.
+runAutoBackup('startup');
+
+// إغلاق نظيف: عند طلب الإغلاق نمنعه مؤقتًا حتى تنتهي النسخة
+// التلقائية عند الإغلاق ونقطة حفظ WAL والإغلاق الآمن للاتصال،
+// ثم نكمل الإغلاق. إن كانت القاعدة أُغلقت بالفعل (كما في
+// الاستعادة) أو الإغلاق جارٍ، نترك الإغلاق يمر مباشرة.
+let quitInProgress = false;
+
+app.on('before-quit', (event) => {
+  if (!db || dbClosed || quitInProgress) {
+    return;
+  }
+
+  event.preventDefault();
+  quitInProgress = true;
+
+  (async () => {
+    await runAutoBackup('shutdown');
+    closeDatabase();
+  })()
+    .catch((error) => {
+      console.error('خطأ أثناء إجراءات الإغلاق:', error);
+      closeDatabase();
+    })
+    .finally(() => {
+      app.quit();
+    });
+});
 
   createWindow();
 });

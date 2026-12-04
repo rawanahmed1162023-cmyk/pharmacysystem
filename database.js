@@ -8,6 +8,44 @@ const db = new Database(dbPath);
 db.pragma('journal_mode = WAL');
 db.pragma('foreign_keys = ON');
 
+// سلامة البيانات عند انقطاع الكهرباء (المرحلة 3ب): مع وضع WAL يكون
+// الإعداد الافتراضي synchronous = NORMAL، وفيه قد تُفقد آخر معاملات
+// ملتزمة عند انقطاع التيار. أولوية هذا النظام — كما هو موثق في خطة
+// المشروع — هي سلامة البيانات وعدم فقدانها فوق السرعة، لذلك نضبط
+// synchronous = FULL صراحة: كل التزام يُكتب ويُثبَّت على القرص قبل
+// اعتباره ناجحًا، بثمن أداء كتابة أقل لا يظهر عمليًا في صيدلية على
+// جهاز واحد.
+db.pragma('synchronous = FULL');
+
+// فحص سلامة القاعدة عند كل بدء تشغيل، قبل أي إنشاء/تعديل للمخطط:
+// إن كانت القاعدة تالفة نتوقف بخطأ واضح بدل العمل عليها وزيادة
+// التلف أو فقدان البيانات بصمت.
+let startupIntegrity;
+
+try {
+  startupIntegrity = db.pragma('integrity_check', { simple: true });
+} catch (integrityError) {
+  console.error(
+    'فشل فحص سلامة قاعدة البيانات عند بدء التشغيل:',
+    integrityError
+  );
+
+  throw integrityError;
+}
+
+if (startupIntegrity !== 'ok') {
+  console.error(
+    'قاعدة البيانات تالفة — نتيجة فحص السلامة:',
+    startupIntegrity
+  );
+
+  throw new Error(
+    'قاعدة البيانات تالفة (' + startupIntegrity + '). ' +
+    'توقفت تهيئة البرنامج حفاظًا على البيانات؛ ' +
+    'استعد نسخة احتياطية سليمة قبل إعادة التشغيل.'
+  );
+}
+
 db.exec(`
   CREATE TABLE IF NOT EXISTS medicines (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -169,7 +207,16 @@ db.exec(`
 
 
 
-if (!saleItemColumns.some(column => column.name === 'unit_cost')) {
+// إعادة فحص أعمدة sale_items من القاعدة الآن — لا من اللقطة
+// القديمة (saleItemColumns) المأخوذة قبل إضافات ALTER أعلاه —
+// حتى لا تتكرر إضافة unit_cost فتنهار التهيئة بخطأ
+// "duplicate column name" على القواعد الجديدة (إصلاح اكتشفته
+// بطارية المرحلة 3ب عند تشغيل database.js فعليًا تحت Node).
+const unitCostColumn = db.prepare(
+  'PRAGMA table_info(sale_items)'
+).all();
+
+if (!unitCostColumn.some(column => column.name === 'unit_cost')) {
   db.exec(`
     ALTER TABLE sale_items
     ADD COLUMN unit_cost REAL NOT NULL DEFAULT 0
@@ -393,5 +440,11 @@ const schemaVersion = db.pragma('user_version', { simple: true });
 if (schemaVersion < 1) {
   db.pragma('user_version = 1');
 }
+
+// مسار ملف القاعدة الحالي (المرحلة 3ب): يُصدَّر كخاصية على كائن
+// الاتصال نفسه — دون تغيير شكل التصدير (module.exports = db) —
+// حتى تستخدمه عمليات النسخ الاحتياطي والاستعادة في index.js
+// (db.backup والاستبدال بعد الإغلاق) دون إعادة اشتقاق المسار.
+db.__dbPath = dbPath;
 
 module.exports = db;

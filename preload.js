@@ -116,4 +116,13 @@ contextBridge.exposeInMainWorld('pharmacyAPI', {
  getAuditLog: (limit) =>
   ipcRenderer.invoke('audit:getLog', limit),
 
+ createManualBackup: () =>
+  ipcRenderer.invoke('backup:createManual'),
+
+ restoreBackup: () =>
+  ipcRenderer.invoke('backup:restore'),
+
+ listAutoBackups: () =>
+  ipcRenderer.invoke('backup:listAuto'),
+
 });
