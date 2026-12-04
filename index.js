@@ -22,7 +22,11 @@ function createWindow() {
 app.whenReady().then(() => {
   db = require('./database');
 
-ipcMain.handle('medicines:getAll', () => {
+ipcMain.handle('medicines:getAll', (event, options) => {
+  const includeArchived = !!(
+    options && options.includeArchived === true
+  );
+
   return db.prepare(`
     SELECT
       m.id,
@@ -30,12 +34,14 @@ ipcMain.handle('medicines:getAll', () => {
       m.barcode,
       m.selling_price,
       m.min_stock,
+      m.is_archived,
 
       COALESCE((
         SELECT SUM(b.quantity)
         FROM batches b
         WHERE b.medicine_id = m.id
           AND b.quantity > 0
+          AND date(b.expiry_date) >= date('now', 'localtime')
       ), 0) AS quantity,
 
       COALESCE((
@@ -57,6 +63,7 @@ ipcMain.handle('medicines:getAll', () => {
       0 AS purchase_price
 
     FROM medicines m
+    ${includeArchived ? '' : 'WHERE m.is_archived = 0'}
     ORDER BY m.id DESC
   `).all();
 });
@@ -102,6 +109,73 @@ ipcMain.handle('medicines:add', (event, medicine) => {
   );
 
   return { id: Number(result.lastInsertRowid) };
+});
+
+ipcMain.handle('medicines:delete', (event, id) => {
+  if (!Number.isInteger(id) || id < 1) {
+    throw new Error('رقم الدواء غير صحيح');
+  }
+
+  const medicine = db.prepare(
+    'SELECT id FROM medicines WHERE id = ?'
+  ).get(id);
+
+  if (!medicine) {
+    throw new Error('الدواء غير موجود');
+  }
+
+  const usage = db.prepare(`
+    SELECT
+      (SELECT COUNT(*) FROM batches
+        WHERE medicine_id = ?) AS batches_count,
+      (SELECT COUNT(*) FROM purchase_items
+        WHERE medicine_id = ?) AS purchase_items_count,
+      (SELECT COUNT(*) FROM sale_items
+        WHERE medicine_id = ?) AS sale_items_count
+  `).get(id, id, id);
+
+  if (
+    usage.batches_count > 0 ||
+    usage.purchase_items_count > 0 ||
+    usage.sale_items_count > 0
+  ) {
+    throw new Error(
+      'لا يمكن حذف هذا الدواء نهائيًا لأنه مرتبط بتعاملات سابقة ' +
+      '(تشغيلات أو مشتريات أو مبيعات). استخدم الأرشفة بدلًا من الحذف ' +
+      'لإخفائه من قوائم البيع والشراء مع الحفاظ على سجلاته التاريخية.'
+    );
+  }
+
+  db.prepare('DELETE FROM medicines WHERE id = ?').run(id);
+
+  return { success: true };
+});
+
+ipcMain.handle('medicines:setArchived', (event, data) => {
+  if (
+    !data ||
+    !Number.isInteger(data.id) ||
+    data.id < 1 ||
+    typeof data.archived !== 'boolean'
+  ) {
+    throw new Error('بيانات الأرشفة غير صحيحة');
+  }
+
+  const result = db.prepare(`
+    UPDATE medicines
+    SET is_archived = ?
+    WHERE id = ?
+  `).run(data.archived ? 1 : 0, data.id);
+
+  if (result.changes !== 1) {
+    throw new Error('الدواء غير موجود');
+  }
+
+  return {
+    success: true,
+    id: data.id,
+    is_archived: data.archived ? 1 : 0
+  };
 });
 
 ipcMain.handle('sales:complete', (event, items) => {

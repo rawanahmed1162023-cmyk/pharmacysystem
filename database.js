@@ -94,6 +94,12 @@ if (!columns.some(column => column.name === 'min_stock')) {
   );
 }
 
+if (!columns.some(column => column.name === 'is_archived')) {
+  db.exec(
+    'ALTER TABLE medicines ADD COLUMN is_archived INTEGER NOT NULL DEFAULT 0'
+  );
+}
+
 db.exec(`
   CREATE TABLE IF NOT EXISTS sales (
     id INTEGER PRIMARY KEY AUTOINCREMENT,

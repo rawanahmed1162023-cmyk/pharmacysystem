@@ -249,6 +249,10 @@ tr.status-normal td {
     <div class="panel">
       <h3>قائمة الأدوية</h3>
       <input id="search" placeholder="ابحث باسم الدواء أو الباركود..." aria-label="بحث عن دواء">
+      <label>
+        <input id="showArchivedMedicines" type="checkbox">
+        إظهار الأدوية المؤرشفة
+      </label>
       <p id="count">عدد الأصناف: 0</p>
       <div class="table-wrap">
         <table>
@@ -410,7 +414,13 @@ let medicines = [];
 
 async function loadMedicines() {
   try {
-    medicines = await api.getMedicines();
+    const showArchivedCheckbox =
+      document.getElementById('showArchivedMedicines');
+    const includeArchived = !!(
+      showArchivedCheckbox && showArchivedCheckbox.checked
+    );
+
+    medicines = await api.getMedicines({ includeArchived });
     renderMedicines();
   } catch (error) {
     alert('حصل خطأ أثناء تحميل الأدوية: ' + error.message);
@@ -946,7 +956,7 @@ function renderMedicines() {
      } else if (expiry && expiry <= expiryLimit) {
      status = 'قرب انتهاء الصلاحية';
      } else if (
-      m.quantity - m.expired_quantity <= m.min_stock
+      m.quantity <= m.min_stock
      ) {
       status = 'المخزون منخفض';
     }
@@ -958,7 +968,7 @@ function renderMedicines() {
       'status-normal';
 
     const values = [
-     m.name,
+     m.is_archived ? m.name + ' (مؤرشف)' : m.name,
      m.barcode || '—',
      m.quantity,
      m.expired_quantity,
@@ -976,19 +986,37 @@ function renderMedicines() {
     });
 
     const actionCell = document.createElement('td');
+
+    const archiveButton = document.createElement('button');
+
+    archiveButton.textContent = m.is_archived
+      ? 'إلغاء الأرشفة'
+      : 'أرشفة';
+
+    archiveButton.addEventListener('click', async () => {
+      try {
+        await api.setMedicineArchived(m.id, !m.is_archived);
+        await loadMedicines();
+      } catch (error) {
+        alert(error.message);
+      }
+    });
+
+    actionCell.appendChild(archiveButton);
+
     const deleteButton = document.createElement('button');
 
     deleteButton.textContent = 'حذف';
     deleteButton.className = 'delete';
 
     deleteButton.addEventListener('click', async () => {
-      if (!confirm('متأكد إنك عايز تحذف الدواء؟')) return;
+      if (!confirm('متأكد إنك عايز تحذف الدواء نهائيًا؟')) return;
 
       try {
         await api.deleteMedicine(m.id);
         await loadMedicines();
       } catch (error) {
-        alert('تعذر حذف الدواء: ' + error.message);
+        alert(error.message);
       }
     });
 
@@ -1003,6 +1031,9 @@ function renderMedicines() {
 }
 
 document.getElementById('search').addEventListener('input', renderMedicines);
+
+document.getElementById('showArchivedMedicines')
+  .addEventListener('change', loadMedicines);
 
 loadMedicines();
 

@@ -1,8 +1,8 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('pharmacyAPI', {
-  getMedicines: () => 
-    ipcRenderer.invoke('medicines:getAll'),
+  getMedicines: (options) =>
+    ipcRenderer.invoke('medicines:getAll', options),
 
   addMedicine: (medicine) =>
     ipcRenderer.invoke('medicines:add', medicine),
@@ -21,6 +21,9 @@ contextBridge.exposeInMainWorld('pharmacyAPI', {
 
   deleteMedicine: (id) =>
     ipcRenderer.invoke('medicines:delete', id),
+
+  setMedicineArchived: (id, archived) =>
+    ipcRenderer.invoke('medicines:setArchived', { id, archived }),
 
   completeSale: (items) =>
     ipcRenderer.invoke('sales:complete', items),
