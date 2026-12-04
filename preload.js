@@ -125,4 +125,10 @@ contextBridge.exposeInMainWorld('pharmacyAPI', {
  listAutoBackups: () =>
   ipcRenderer.invoke('backup:listAuto'),
 
+ getSettings: () =>
+  ipcRenderer.invoke('settings:getAll'),
+
+ updateSettings: (settings) =>
+  ipcRenderer.invoke('settings:update', settings),
+
 });

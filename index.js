@@ -160,7 +160,8 @@ const ALL_PERMISSIONS = [
   'inventory:adjust',
   'users:manage',
   'audit:view',
-  'backup:manage'
+  'backup:manage',
+  'settings:manage'
 ];
 
 const ROLE_PERMISSIONS = {
@@ -565,6 +566,133 @@ ipcMain.handle('audit:getLog', (event, limit) => {
     ORDER BY id DESC
     LIMIT ?
   `).all(effectiveLimit);
+});
+
+// ---------------------------------------------------------------------------
+// الإعدادات (المرحلة 4أ): تُحفظ في جدول settings في قاعدة البيانات
+// (لا في localStorage كما كان قديمًا)، ولا تُقبل إلا المفاتيح في
+// القائمة البيضاء التالية. القراءة لأي مستخدم مسجل دخوله (تحتاجها
+// الواجهة لعرض بيانات الصيدلية في الطباعة وحساب تنبيهات الصلاحية)،
+// والتعديل للمالك فقط بصلاحية settings:manage.
+// ---------------------------------------------------------------------------
+const SETTINGS_KEYS = [
+  'pharmacy_name',
+  'pharmacy_address',
+  'pharmacy_phone',
+  'pharmacy_logo_text',
+  'receipt_footer',
+  'low_stock_default',
+  'expiry_alert_days',
+  'backup_reminder'
+];
+
+const SETTINGS_DEFAULTS = {
+  pharmacy_name: '',
+  pharmacy_address: '',
+  pharmacy_phone: '',
+  pharmacy_logo_text: '',
+  receipt_footer: '',
+  low_stock_default: '',
+  expiry_alert_days: '30',
+  backup_reminder: '1'
+};
+
+// مفاتيح يجب أن تكون أعدادًا صحيحة غير سالبة عند إدخالها.
+const SETTINGS_INTEGER_KEYS = [
+  'low_stock_default',
+  'expiry_alert_days'
+];
+
+function readAllSettings() {
+  const result = { ...SETTINGS_DEFAULTS };
+
+  const rows = db.prepare(`
+    SELECT key, value
+    FROM settings
+  `).all();
+
+  for (const row of rows) {
+    if (SETTINGS_KEYS.includes(row.key)) {
+      result[row.key] =
+        row.value === null || row.value === undefined
+          ? ''
+          : String(row.value);
+    }
+  }
+
+  return result;
+}
+
+ipcMain.handle('settings:getAll', () => {
+  requireLogin();
+
+  return readAllSettings();
+});
+
+ipcMain.handle('settings:update', (event, data) => {
+  requirePermission('settings:manage');
+
+  if (!data || typeof data !== 'object' || Array.isArray(data)) {
+    throw new Error('بيانات الإعدادات غير صحيحة');
+  }
+
+  const entries = Object.entries(data);
+
+  if (entries.length === 0) {
+    throw new Error('لا توجد إعدادات لحفظها');
+  }
+
+  const upsert = db.prepare(`
+    INSERT INTO settings (key, value)
+    VALUES (?, ?)
+    ON CONFLICT(key) DO UPDATE SET value = excluded.value
+  `);
+
+  const saveAll = db.transaction(() => {
+    for (const [key, rawValue] of entries) {
+      if (!SETTINGS_KEYS.includes(key)) {
+        throw new Error('مفتاح إعدادات غير مسموح: ' + key);
+      }
+
+      if (
+        rawValue !== null &&
+        rawValue !== undefined &&
+        typeof rawValue !== 'string' &&
+        typeof rawValue !== 'number' &&
+        typeof rawValue !== 'boolean'
+      ) {
+        throw new Error('قيمة الإعداد غير صحيحة: ' + key);
+      }
+
+      const value =
+        rawValue === null || rawValue === undefined
+          ? ''
+          : String(rawValue).trim();
+
+      if (
+        value !== '' &&
+        SETTINGS_INTEGER_KEYS.includes(key) &&
+        (!/^\d+$/.test(value) || !Number.isSafeInteger(Number(value)))
+      ) {
+        throw new Error(
+          'قيمة الإعداد يجب أن تكون عددًا صحيحًا غير سالب: ' + key
+        );
+      }
+
+      upsert.run(key, value);
+    }
+
+    logAudit(
+      'settings_update',
+      'settings',
+      null,
+      'تحديث إعدادات: ' + entries.map(([key]) => key).join(', ')
+    );
+  });
+
+  saveAll();
+
+  return readAllSettings();
 });
 
 ipcMain.handle('medicines:getAll', (event, options) => {

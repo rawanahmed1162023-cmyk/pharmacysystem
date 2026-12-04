@@ -222,6 +222,12 @@ EXPECTED_GUARDS = {
     "backup:createManual": ("permission", "backup:manage"),
     "backup:restore": ("permission", "backup:manage"),
     "backup:listAuto": ("permission", "backup:manage"),
+    # Added in phase 4A (settings in the database): reading the
+    # settings needs any logged-in user (the UI needs pharmacy info
+    # for printing and the expiry-alert window); updating them is
+    # owner-only via settings:manage.
+    "settings:getAll": ("login", None),
+    "settings:update": ("permission", "settings:manage"),
     "medicines:getAll": ("permission", "medicines:view"),
     "medicines:add": ("permission", "medicines:add"),
     "medicines:delete": ("permission", "medicines:delete"),
@@ -502,7 +508,7 @@ for perm in [
     "suppliers:add", "purchases:return", "expenses:add",
     "expenses:manage", "reports:view", "treasury:view",
     "treasury:manual", "inventory:adjust", "users:manage",
-    "audit:view", "backup:manage",
+    "audit:view", "backup:manage", "settings:manage",
 ]:
     check(f"shift LACKS {perm}", perm not in SHIFT_PERMISSIONS)
 check(
