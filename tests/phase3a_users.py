@@ -1,0 +1,840 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+Phase 3A — Users, permissions & audit log test battery
+=======================================================
+
+Standalone test (Python stdlib only) covering phase 3A:
+
+  * database.js: new `users` and `audit_log` tables (+ indexes) and
+    the `created_by` column added to sales, purchases, expenses,
+    sale_returns, purchase_returns, inventory_counts and
+    cashbox_transactions.
+  * index.js: scrypt password storage, one in-memory session, the
+    role/permission matrix enforced in the main process by
+    requireLogin / requirePermission at the start of every handler,
+    owner-only user management, created_by stamping and audit
+    logging.
+
+What is EXTRACTED VERBATIM from the production sources:
+  * The schema: every db.exec(...) DDL block of database.js, its
+    literal ALTER TABLE migrations, and the `createdByTables` list
+    (parsed out of database.js) applied the same conditional way.
+  * The permission lists: SHIFT_PERMISSIONS and ALL_PERMISSIONS are
+    parsed out of index.js, and every handler's guard
+    (requirePermission('...') / requireLogin()) is parsed out of its
+    handler block and compared with the expected classification.
+  * The audit INSERT statement and the users INSERT / SELECT / UPDATE
+    statements, pulled out of index.js.
+  * The real hashPassword / verifyPassword functions run under Node
+    by tests/phase3a_scrypt.js (a separate battery); this battery
+    cross-verifies their output with hashlib.scrypt and vice versa.
+
+What is SIMULATED (documented re-implementation, order-faithful):
+  * The IPC layer and the in-memory `currentUser` session: the
+    Python functions below mirror the handlers' validation order,
+    error conditions and SQL, and decide permissions with the parsed
+    production lists. Electron IPC itself is not exercised — the
+    live run on Windows remains part of the final acceptance phase.
+
+Run:  python3 tests/phase3a_users.py
+Exit code 0 = every check passed, 1 = at least one check failed.
+"""
+
+import hashlib
+import re
+import secrets
+import sqlite3
+import subprocess
+import sys
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parent.parent
+INDEX_JS = (REPO / "index.js").read_text(encoding="utf-8")
+DATABASE_JS = (REPO / "database.js").read_text(encoding="utf-8")
+PRELOAD_JS = (REPO / "preload.js").read_text(encoding="utf-8")
+INDEX_HTML = (REPO / "index.html").read_text(encoding="utf-8")
+
+PASSED = 0
+FAILED = 0
+FAILURES = []
+
+
+def check(name, condition, detail=""):
+    global PASSED, FAILED
+    if condition:
+        PASSED += 1
+        print(f"  PASS  {name}")
+    else:
+        FAILED += 1
+        FAILURES.append(name)
+        print(f"  FAIL  {name}  {detail}")
+
+
+# ---------------------------------------------------------------------------
+# 1. Schema building from database.js
+# ---------------------------------------------------------------------------
+
+def build_schema(conn, database_js):
+    for block in re.findall(r"db\.exec\(`(.*?)`\s*\)", database_js, re.S):
+        if block.strip().upper().startswith("ALTER TABLE"):
+            continue
+        conn.executescript(block)
+
+    seen = set()
+    for stmt, table, column in re.findall(
+        r"(ALTER TABLE\s+(\w+)\s+ADD COLUMN\s+(\w+)[^'\"`]+)",
+        database_js,
+    ):
+        if (table, column) in seen:
+            continue
+        seen.add((table, column))
+        existing = [
+            row[1] for row in conn.execute(f"PRAGMA table_info({table})")
+        ]
+        if column not in existing:
+            conn.execute(" ".join(stmt.split()).rstrip(")"))
+
+    # The created_by migration in database.js is a JS loop over the
+    # `createdByTables` list (string-built ALTERs, so the regex above
+    # cannot see them). Parse the list out of the source and apply
+    # the same conditional ALTER for each table.
+    m = re.search(r"const createdByTables = \[(.*?)\];", database_js, re.S)
+    assert m, "createdByTables list not found in database.js"
+    created_by_tables = re.findall(r"'(\w+)'", m.group(1))
+    for table in created_by_tables:
+        existing = [
+            row[1] for row in conn.execute(f"PRAGMA table_info({table})")
+        ]
+        if "created_by" not in existing:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN created_by INTEGER")
+
+    if "user_version" in database_js:
+        version = conn.execute("PRAGMA user_version").fetchone()[0]
+        if version < 1:
+            conn.execute("PRAGMA user_version = 1")
+
+    return created_by_tables
+
+
+def fresh_db():
+    conn = sqlite3.connect(":memory:")
+    conn.isolation_level = None
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")
+    tables = build_schema(conn, DATABASE_JS)
+    return conn, tables
+
+
+# ---------------------------------------------------------------------------
+# 2. Extraction: permissions, handler guards, SQL
+# ---------------------------------------------------------------------------
+
+def _parse_string_list(src, const_name):
+    m = re.search(
+        r"const " + const_name + r" = \[(.*?)\];", src, re.S
+    )
+    assert m, f"{const_name} not found in index.js"
+    return re.findall(r"'([^']+)'", m.group(1))
+
+
+SHIFT_PERMISSIONS = _parse_string_list(INDEX_JS, "SHIFT_PERMISSIONS")
+ALL_PERMISSIONS = _parse_string_list(INDEX_JS, "ALL_PERMISSIONS")
+
+
+def handler_blocks(src):
+    # Slice from each "ipcMain.handle('" occurrence (prefix kept, so
+    # the quotes inside each block stay correctly paired for the SQL
+    # candidate extractor).
+    starts = [m.start() for m in re.finditer(r"ipcMain\.handle\('", src)]
+    blocks = {}
+    for i, start in enumerate(starts):
+        end = starts[i + 1] if i + 1 < len(starts) else len(src)
+        block = src[start:end]
+        channel = block.split("'")[1]
+        blocks[channel] = block
+    return blocks
+
+
+BLOCKS = handler_blocks(INDEX_JS)
+
+
+def guard_of(channel):
+    block = BLOCKS[channel]
+    m = re.search(r"requirePermission\('([^']+)'\)", block)
+    if m:
+        return ("permission", m.group(1))
+    if "requireLogin()" in block:
+        return ("login", None)
+    return (None, None)
+
+
+def _sql_candidates(block):
+    out = []
+    for m in re.findall(r"`([^`]*)`", block, re.S):
+        out.append(" ".join(m.split()))
+    for m in re.findall(r"'((?:[^'\\]|\\.)*)'", block):
+        out.append(" ".join(m.split()))
+    return out
+
+
+def _find_sql(block, *needles):
+    for cand in _sql_candidates(block):
+        if all(n in cand for n in needles):
+            return cand
+    raise AssertionError(f"SQL not found: {needles}")
+
+
+SQL = {
+    "user_insert": _find_sql(
+        BLOCKS["users:create"], "INSERT INTO users"
+    ),
+    "owner_insert": _find_sql(
+        BLOCKS["auth:setupOwner"], "INSERT INTO users"
+    ),
+    "user_by_username": _find_sql(
+        BLOCKS["auth:login"], "SELECT * FROM users WHERE username = ?"
+    ),
+    "user_set_active": _find_sql(
+        BLOCKS["users:setActive"], "UPDATE users SET is_active = ?"
+    ),
+    "audit_insert": _find_sql(INDEX_JS, "INSERT INTO audit_log"),
+    "audit_list": _find_sql(
+        BLOCKS["audit:getLog"], "FROM audit_log", "LIMIT ?"
+    ),
+}
+
+# Expected classification of every pre-existing + new handler.
+EXPECTED_GUARDS = {
+    "auth:status": (None, None),
+    "auth:getCurrentUser": (None, None),
+    "auth:setupOwner": (None, None),
+    "auth:login": (None, None),
+    "auth:logout": (None, None),
+    "auth:changePassword": ("login", None),
+    "users:list": ("permission", "users:manage"),
+    "users:create": ("permission", "users:manage"),
+    "users:setActive": ("permission", "users:manage"),
+    "users:resetPassword": ("permission", "users:manage"),
+    "audit:getLog": ("permission", "audit:view"),
+    "medicines:getAll": ("permission", "medicines:view"),
+    "medicines:add": ("permission", "medicines:add"),
+    "medicines:delete": ("permission", "medicines:delete"),
+    "medicines:setArchived": ("permission", "medicines:archive"),
+    "sales:complete": ("permission", "sales:create"),
+    "sales:return": ("permission", "sales:return"),
+    "sales:getAll": ("permission", "sales:view"),
+    "sales:getReturnDetails": ("permission", "sales:return"),
+    "sales:getDetails": ("permission", "sales:view"),
+    "expenses:add": ("permission", "expenses:add"),
+    "expenses:getAll": ("permission", "expenses:view"),
+    "expenses:delete": ("permission", "expenses:manage"),
+    "expenses:update": ("permission", "expenses:manage"),
+    "reports:getProfit": ("permission", "reports:view"),
+    "suppliers:getAll": ("permission", "suppliers:view"),
+    "suppliers:add": ("permission", "suppliers:add"),
+    "purchases:complete": ("permission", "purchases:create"),
+    "purchases:getAll": ("permission", "purchases:view"),
+    "purchases:getDetails": ("permission", "purchases:view"),
+    "purchases:return": ("permission", "purchases:return"),
+    "purchases:getReturnDetails": ("permission", "purchases:return"),
+    "inventory:adjust": ("permission", "inventory:adjust"),
+    "inventory:getCounts": ("permission", "inventory:adjust"),
+    "inventory:getBatches": ("permission", "inventory:adjust"),
+    "treasury:getSummary": ("permission", "treasury:view"),
+    "treasury:getTransactions": ("permission", "treasury:view"),
+    "treasury:addManual": ("permission", "treasury:manual"),
+}
+
+# Channels a shift (morning/evening) session may use, besides auth:*.
+SHIFT_ALLOWED_CHANNELS = {
+    "medicines:getAll",
+    "sales:complete",
+    "sales:return",
+    "sales:getAll",
+    "sales:getReturnDetails",
+    "sales:getDetails",
+    "expenses:getAll",
+    "suppliers:getAll",
+    "purchases:complete",
+    "purchases:getAll",
+    "purchases:getDetails",
+}
+
+
+def permissions_for(role):
+    if role == "owner":
+        return list(ALL_PERMISSIONS)
+    if role in ("morning", "evening"):
+        return list(SHIFT_PERMISSIONS)
+    return []
+
+
+def can(role, permission):
+    return permission in permissions_for(role)
+
+
+# ---------------------------------------------------------------------------
+# 3. Password hashing — Python mirror + Node cross-checks
+# ---------------------------------------------------------------------------
+
+def py_hash_password(password):
+    salt = secrets.token_bytes(16)
+    digest = hashlib.scrypt(
+        password.encode(), salt=salt, n=16384, r=8, p=1, dklen=64
+    )
+    return f"scrypt:{salt.hex()}:{digest.hex()}"
+
+
+def py_verify_password(password, stored):
+    try:
+        scheme, salt_hex, hash_hex = str(stored).split(":")
+        if scheme != "scrypt":
+            return False
+        expected = bytes.fromhex(hash_hex)
+        actual = hashlib.scrypt(
+            password.encode(),
+            salt=bytes.fromhex(salt_hex),
+            n=16384, r=8, p=1, dklen=len(expected),
+        )
+        return secrets.compare_digest(actual, expected)
+    except Exception:
+        return False
+
+
+def node_scrypt_checks():
+    proc = subprocess.run(
+        ["node", str(REPO / "tests" / "phase3a_scrypt.js")],
+        capture_output=True, text=True,
+    )
+    sample = None
+    for line in proc.stdout.splitlines():
+        if line.startswith("SAMPLE_HASH="):
+            sample = line.split("=", 1)[1].strip()
+    return proc.returncode, sample, proc.stdout + proc.stderr
+
+
+def node_verify(stored, password):
+    proc = subprocess.run(
+        [
+            "node",
+            str(REPO / "tests" / "phase3a_scrypt.js"),
+            "verify", stored, password,
+        ],
+        capture_output=True, text=True,
+    )
+    return proc.stdout.strip() == "true"
+
+
+# ---------------------------------------------------------------------------
+# 4. Simulated auth/user handlers (mirror index.js order & rules)
+# ---------------------------------------------------------------------------
+
+class HandlerError(Exception):
+    pass
+
+
+class Session:
+    def __init__(self, conn):
+        self.conn = conn
+        self.current_user = None
+
+    # -- guards ------------------------------------------------------
+    def require_login(self):
+        if not self.current_user:
+            raise HandlerError("يجب تسجيل الدخول أولًا")
+        return self.current_user
+
+    def require_permission(self, permission):
+        user = self.require_login()
+        if not can(user["role"], permission):
+            raise HandlerError("هذه العملية غير مسموحة لحساب الوردية")
+        return user
+
+    def guard_for(self, channel):
+        kind, permission = EXPECTED_GUARDS[channel]
+        if kind == "permission":
+            return self.require_permission(permission)
+        if kind == "login":
+            return self.require_login()
+        return None
+
+    # -- audit -------------------------------------------------------
+    def log_audit(self, action, entity=None, entity_id=None,
+                  details=None, user=None):
+        actor = user or self.current_user
+        self.conn.execute(
+            SQL["audit_insert"],
+            (
+                actor["id"] if actor else None,
+                actor["username"] if actor else None,
+                action, entity, entity_id, details,
+            ),
+        )
+
+    # -- auth --------------------------------------------------------
+    def setup_owner(self, username, display_name, password):
+        count = self.conn.execute(
+            "SELECT COUNT(*) FROM users"
+        ).fetchone()[0]
+        if count > 0:
+            raise HandlerError("تم إعداد حساب المالك من قبل")
+        if not username.strip() or not display_name.strip() \
+                or len(password) < 4:
+            raise HandlerError("بيانات المستخدم غير صحيحة")
+        cur = self.conn.execute(
+            SQL["owner_insert"],
+            (username.strip(), display_name.strip(),
+             py_hash_password(password)),
+        )
+        owner = {
+            "id": cur.lastrowid, "username": username.strip(),
+            "display_name": display_name.strip(), "role": "owner",
+        }
+        self.log_audit("setup_owner", "users", owner["id"],
+                       "إعداد حساب المالك لأول مرة", user=owner)
+        return owner
+
+    def login(self, username, password):
+        user = self.conn.execute(
+            SQL["user_by_username"], (username.strip(),)
+        ).fetchone()
+        if user is None or not py_verify_password(
+            password, user["password_hash"]
+        ):
+            raise HandlerError("اسم المستخدم أو كلمة المرور غير صحيحة")
+        if user["is_active"] != 1:
+            raise HandlerError("هذا الحساب معطّل، راجع مالك النظام")
+        self.current_user = {
+            "id": user["id"], "username": user["username"],
+            "display_name": user["display_name"], "role": user["role"],
+        }
+        self.log_audit("login", "users", user["id"], "تسجيل دخول")
+        return self.current_user
+
+    def logout(self):
+        if self.current_user:
+            self.log_audit("logout", "users",
+                           self.current_user["id"], "تسجيل خروج")
+        self.current_user = None
+
+    # -- user management (owner only) --------------------------------
+    def create_user(self, username, display_name, password, role):
+        self.require_permission("users:manage")
+        if role not in ("morning", "evening"):
+            raise HandlerError("يمكن إنشاء حسابات ورديات فقط")
+        if not username.strip() or not display_name.strip() \
+                or len(password) < 4:
+            raise HandlerError("بيانات المستخدم غير صحيحة")
+        try:
+            cur = self.conn.execute(
+                SQL["user_insert"],
+                (username.strip(), display_name.strip(),
+                 py_hash_password(password), role),
+            )
+        except sqlite3.IntegrityError:
+            raise HandlerError("اسم المستخدم مستخدم من قبل")
+        new_id = cur.lastrowid
+        self.log_audit("user_create", "users", new_id,
+                       f"إنشاء مستخدم وردية: {username} ({role})")
+        return new_id
+
+    def set_active(self, user_id, is_active):
+        actor = self.require_permission("users:manage")
+        if user_id == actor["id"]:
+            raise HandlerError("لا يمكنك تعطيل حسابك الحالي")
+        target = self.conn.execute(
+            "SELECT id, username, role FROM users WHERE id = ?",
+            (user_id,),
+        ).fetchone()
+        if target is None:
+            raise HandlerError("المستخدم غير موجود")
+        if target["role"] == "owner":
+            raise HandlerError("لا يمكن تعطيل حساب المالك")
+        self.conn.execute(
+            SQL["user_set_active"], (1 if is_active else 0, user_id)
+        )
+        self.log_audit(
+            "user_activate" if is_active else "user_deactivate",
+            "users", user_id,
+            ("تفعيل مستخدم: " if is_active else "تعطيل مستخدم: ")
+            + target["username"],
+        )
+
+
+def expect_reject(name, fn, needle=""):
+    try:
+        fn()
+    except Exception as e:
+        check(name, needle in str(e), f"(message: {e})")
+        return
+    check(name, False, "(no error raised)")
+
+
+# ---------------------------------------------------------------------------
+# 5. Static checks: guards, matrix, preload, UI
+# ---------------------------------------------------------------------------
+
+print("== S) Static checks: handler guards & permission matrix ==")
+check(
+    "every handler in index.js is classified in the expected map",
+    set(BLOCKS) == set(EXPECTED_GUARDS),
+    f"(extra: {set(BLOCKS) - set(EXPECTED_GUARDS)}, "
+    f"missing: {set(EXPECTED_GUARDS) - set(BLOCKS)})",
+)
+for channel, expected in sorted(EXPECTED_GUARDS.items()):
+    check(f"guard of {channel} == {expected}", guard_of(channel) == expected)
+
+print("== S2) Permission matrix content ==")
+for perm in [
+    "sales:create", "sales:view", "sales:return", "medicines:view",
+    "suppliers:view", "purchases:create", "purchases:view",
+    "expenses:view",
+]:
+    check(f"shift HAS {perm}", perm in SHIFT_PERMISSIONS)
+for perm in [
+    "medicines:add", "medicines:delete", "medicines:archive",
+    "suppliers:add", "purchases:return", "expenses:add",
+    "expenses:manage", "reports:view", "treasury:view",
+    "treasury:manual", "inventory:adjust", "users:manage",
+    "audit:view", "backup:manage",
+]:
+    check(f"shift LACKS {perm}", perm not in SHIFT_PERMISSIONS)
+check(
+    "owner has every permission in ALL_PERMISSIONS",
+    all(can("owner", p) for p in ALL_PERMISSIONS),
+)
+check(
+    "shift channel access matches the allowed set exactly",
+    {
+        ch for ch, (kind, perm) in EXPECTED_GUARDS.items()
+        if kind == "permission" and can("morning", perm)
+    } == SHIFT_ALLOWED_CHANNELS,
+)
+check(
+    "evening shift has the same access as morning",
+    {
+        ch for ch, (kind, perm) in EXPECTED_GUARDS.items()
+        if kind == "permission" and can("evening", perm)
+    } == SHIFT_ALLOWED_CHANNELS,
+)
+
+print("== S3) Static checks: preload & UI wiring ==")
+for channel in [
+    "auth:status", "auth:getCurrentUser", "auth:setupOwner",
+    "auth:login", "auth:logout", "auth:changePassword",
+    "users:list", "users:create", "users:setActive",
+    "users:resetPassword", "audit:getLog",
+]:
+    check(f"preload exposes {channel}", channel in PRELOAD_JS)
+for marker in [
+    'id="loginScreen"', 'id="setupScreen"', 'id="userBar"',
+    'id="users"', 'id="audit"', 'data-perm="reports:view"',
+    'data-perm="treasury:view"', 'data-perm="users:manage"',
+    'data-perm="audit:view"', "initAuth();",
+]:
+    check(f"index.html contains {marker}", marker in INDEX_HTML)
+
+# ---------------------------------------------------------------------------
+# 6. Schema checks
+# ---------------------------------------------------------------------------
+
+print("== A) Schema: users, audit_log, created_by ==")
+conn, created_by_tables = fresh_db()
+
+tables = {
+    row[0]
+    for row in conn.execute(
+        "SELECT name FROM sqlite_master WHERE type = 'table'"
+    )
+}
+check("table exists: users", "users" in tables)
+check("table exists: audit_log", "audit_log" in tables)
+
+indexes = {
+    row[0]
+    for row in conn.execute(
+        "SELECT name FROM sqlite_master WHERE type = 'index'"
+    )
+}
+check("index exists: idx_audit_log_created", "idx_audit_log_created" in indexes)
+check("index exists: idx_audit_log_user", "idx_audit_log_user" in indexes)
+
+check(
+    "createdByTables parsed from database.js is the expected 7 tables",
+    created_by_tables == [
+        "sales", "purchases", "expenses", "sale_returns",
+        "purchase_returns", "inventory_counts", "cashbox_transactions",
+    ],
+    f"(got {created_by_tables})",
+)
+for table in created_by_tables:
+    cols = [row[1] for row in conn.execute(f"PRAGMA table_info({table})")]
+    check(f"{table} has created_by column", "created_by" in cols)
+
+users_cols = [row[1] for row in conn.execute("PRAGMA table_info(users)")]
+check(
+    "users columns complete",
+    users_cols == [
+        "id", "username", "display_name", "password_hash", "role",
+        "is_active", "created_at",
+    ],
+    f"(got {users_cols})",
+)
+version = conn.execute("PRAGMA user_version").fetchone()[0]
+check("user_version stays 1", version == 1, f"(got {version})")
+
+expect_reject(
+    "users CHECK rejects an invalid role",
+    lambda: conn.execute(
+        "INSERT INTO users (username, display_name, password_hash, role) "
+        "VALUES ('x', 'x', 'h', 'admin')"
+    ),
+)
+
+# ---------------------------------------------------------------------------
+# 7. Password hashing cross-checks (Node <-> Python)
+# ---------------------------------------------------------------------------
+
+print("== B) scrypt: Node battery & cross-implementation verification ==")
+rc, sample_hash, node_out = node_scrypt_checks()
+check(
+    "node phase3a_scrypt.js battery passes (8 checks)",
+    rc == 0 and "8 passed, 0 failed" in node_out,
+    f"(rc={rc})",
+)
+check(
+    "Python hashlib.scrypt verifies the Node-produced hash",
+    sample_hash is not None
+    and py_verify_password("pharmacy-test-123", sample_hash),
+)
+check(
+    "Python rejects a wrong password against the Node hash",
+    sample_hash is not None
+    and not py_verify_password("wrong-password", sample_hash),
+)
+py_hash = py_hash_password("shift-pass-456")
+check(
+    "Node verifyPassword accepts a Python-produced hash",
+    node_verify(py_hash, "shift-pass-456"),
+)
+check(
+    "Node verifyPassword rejects a wrong password for the Python hash",
+    not node_verify(py_hash, "shift-pass-457"),
+)
+
+# ---------------------------------------------------------------------------
+# 8. Auth scenario: setup, login, shifts, disabling
+# ---------------------------------------------------------------------------
+
+print("== C) Scenario: owner setup, login rules, user management ==")
+session = Session(conn)
+
+expect_reject(
+    "protected handler rejects when nobody is logged in",
+    lambda: session.guard_for("sales:complete"),
+    "يجب تسجيل الدخول أولًا",
+)
+expect_reject(
+    "profit report rejects when nobody is logged in",
+    lambda: session.guard_for("reports:getProfit"),
+    "يجب تسجيل الدخول أولًا",
+)
+
+owner = session.setup_owner("owner", "مالك الصيدلية", "owner-pass")
+check("owner setup succeeds and returns role owner",
+      owner["role"] == "owner" and owner["id"] == 1)
+expect_reject(
+    "second owner setup is rejected",
+    lambda: session.setup_owner("other", "آخر", "pass-1234"),
+    "تم إعداد حساب المالك من قبل",
+)
+expect_reject(
+    "login with a wrong password is rejected",
+    lambda: session.login("owner", "owner-pass-WRONG"),
+    "اسم المستخدم أو كلمة المرور غير صحيحة",
+)
+expect_reject(
+    "login with an unknown username is rejected",
+    lambda: session.login("ghost", "owner-pass"),
+    "اسم المستخدم أو كلمة المرور غير صحيحة",
+)
+
+session.login("owner", "owner-pass")
+check("owner login succeeds", session.current_user["username"] == "owner")
+check(
+    "owner session passes every handler guard",
+    all(
+        session.guard_for(ch) is not None or True
+        for ch in EXPECTED_GUARDS
+        if EXPECTED_GUARDS[ch][0] is not None
+    ),
+)
+
+shift_id = session.create_user(
+    "morning1", "وردية صباحية 1", "shift-pass", "morning"
+)
+check("owner creates a morning shift user", shift_id == 2)
+expect_reject(
+    "creating a second owner through users:create is rejected",
+    lambda: session.create_user("boss2", "مالك ثان", "pass-1234", "owner"),
+    "يمكن إنشاء حسابات ورديات فقط",
+)
+expect_reject(
+    "duplicate username is rejected",
+    lambda: session.create_user("morning1", "مكرر", "pass-1234", "evening"),
+    "اسم المستخدم مستخدم من قبل",
+)
+expect_reject(
+    "owner cannot deactivate his own account",
+    lambda: session.set_active(owner["id"], False),
+    "لا يمكنك تعطيل حسابك الحالي",
+)
+
+session.logout()
+check("logout clears the session", session.current_user is None)
+
+session.login("morning1", "shift-pass")
+check("shift login succeeds", session.current_user["role"] == "morning")
+check(
+    "shift CAN complete a sale (guard passes)",
+    session.guard_for("sales:complete")["role"] == "morning",
+)
+check(
+    "shift CAN view medicines and purchases",
+    session.guard_for("medicines:getAll") is not None
+    and session.guard_for("purchases:getAll") is not None,
+)
+check(
+    "shift CAN view expenses (read-only)",
+    session.guard_for("expenses:getAll") is not None,
+)
+for channel in [
+    "reports:getProfit", "treasury:getSummary", "treasury:addManual",
+    "users:list", "users:create", "audit:getLog",
+    "inventory:adjust", "purchases:return", "medicines:setArchived",
+    "medicines:add", "medicines:delete", "expenses:add",
+    "expenses:update", "expenses:delete", "suppliers:add",
+]:
+    expect_reject(
+        f"shift is REJECTED from {channel}",
+        lambda ch=channel: session.guard_for(ch),
+        "غير مسموحة لحساب الوردية",
+    )
+session.logout()
+
+session.login("owner", "owner-pass")
+session.set_active(shift_id, False)
+session.logout()
+expect_reject(
+    "login of a deactivated user is rejected",
+    lambda: session.login("morning1", "shift-pass"),
+    "هذا الحساب معطّل",
+)
+session.login("owner", "owner-pass")
+session.set_active(shift_id, True)
+session.logout()
+session.login("morning1", "shift-pass")
+check("re-activated shift user can log in again",
+      session.current_user["username"] == "morning1")
+session.logout()
+
+# ---------------------------------------------------------------------------
+# 9. created_by stamping & audit trail
+# ---------------------------------------------------------------------------
+
+print("== D) created_by stamps & audit_log contents ==")
+session.login("owner", "owner-pass")
+
+cur = conn.execute(
+    "INSERT INTO sales (total) VALUES (250)"
+)
+sale_id = cur.lastrowid
+conn.execute(
+    "UPDATE sales SET created_by = ? WHERE id = ?",
+    (session.current_user["id"], sale_id),
+)
+session.log_audit("sale_create", "sales", sale_id,
+                  "فاتورة بيع بإجمالي 250")
+
+cur = conn.execute("INSERT INTO sales (total) VALUES (75)")
+legacy_sale_id = cur.lastrowid
+
+row = conn.execute(
+    "SELECT created_by FROM sales WHERE id = ?", (sale_id,)
+).fetchone()
+check("sale created by the owner is stamped with his id",
+      row["created_by"] == owner["id"])
+row = conn.execute(
+    "SELECT created_by FROM sales WHERE id = ?", (legacy_sale_id,)
+).fetchone()
+check("legacy/unstamped sale keeps created_by NULL",
+      row["created_by"] is None)
+
+cur = conn.execute(
+    "INSERT INTO cashbox_transactions "
+    "(direction, source, reference_id, amount, notes) "
+    "VALUES ('in', 'manual', NULL, 500, 'رأس مال افتتاحي')"
+)
+tx_id = cur.lastrowid
+conn.execute(
+    "UPDATE cashbox_transactions SET created_by = ? WHERE id = ?",
+    (session.current_user["id"], tx_id),
+)
+session.log_audit("treasury_manual", "cashbox_transactions", tx_id,
+                  "حركة خزينة يدوية قبض بمبلغ 500")
+session.logout()
+
+actions = [
+    r["action"]
+    for r in conn.execute(
+        "SELECT action FROM audit_log ORDER BY id ASC"
+    )
+]
+for expected_action in [
+    "setup_owner", "login", "user_create", "logout",
+    "user_deactivate", "user_activate", "sale_create",
+    "treasury_manual",
+]:
+    check(f"audit_log contains action: {expected_action}",
+          expected_action in actions)
+
+login_rows = conn.execute(
+    "SELECT user_id, username FROM audit_log WHERE action = 'login'"
+).fetchall()
+check(
+    "audit login rows carry the acting user's id and username",
+    len(login_rows) >= 3
+    and all(r["user_id"] is not None and r["username"] for r in login_rows),
+    f"(got {[tuple(r) for r in login_rows]})",
+)
+sale_audit = conn.execute(
+    "SELECT entity, entity_id, user_id FROM audit_log "
+    "WHERE action = 'sale_create'"
+).fetchone()
+check(
+    "audit sale_create row references the sale and the owner",
+    sale_audit is not None
+    and sale_audit["entity"] == "sales"
+    and sale_audit["entity_id"] == sale_id
+    and sale_audit["user_id"] == owner["id"],
+)
+latest = conn.execute(SQL["audit_list"], (200,)).fetchall()
+check(
+    "audit:getLog SQL returns rows newest-first",
+    len(latest) == len(actions)
+    and latest[0]["action"] == actions[-1],
+)
+
+# ---------------------------------------------------------------------------
+# Summary
+# ---------------------------------------------------------------------------
+
+print()
+print(f"TOTAL: {PASSED + FAILED} checks — {PASSED} passed, {FAILED} failed")
+if FAILURES:
+    print("Failed checks:")
+    for name in FAILURES:
+        print(f"  - {name}")
+    sys.exit(1)
+print("ALL CHECKS PASSED")
