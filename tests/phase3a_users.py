@@ -217,6 +217,11 @@ EXPECTED_GUARDS = {
     "users:setActive": ("permission", "users:manage"),
     "users:resetPassword": ("permission", "users:manage"),
     "audit:getLog": ("permission", "audit:view"),
+    # Added in phase 3B (backup handlers, owner-only by design);
+    # extending this map is how later phases register new handlers.
+    "backup:createManual": ("permission", "backup:manage"),
+    "backup:restore": ("permission", "backup:manage"),
+    "backup:listAuto": ("permission", "backup:manage"),
     "medicines:getAll": ("permission", "medicines:view"),
     "medicines:add": ("permission", "medicines:add"),
     "medicines:delete": ("permission", "medicines:delete"),
