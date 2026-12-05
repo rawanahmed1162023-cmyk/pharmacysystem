@@ -60,8 +60,14 @@ def check(name, condition, detail=""):
 
 
 CORE_TABLES = [
+    # Expanded by the five-pass review fixes to every current
+    # system table, mirroring BACKUP_CORE_TABLES in index.js.
     "medicines", "batches", "suppliers", "purchases", "purchase_items",
-    "sales", "sale_items", "expenses", "users",
+    "purchase_returns", "purchase_return_items",
+    "sales", "sale_items", "sale_item_batches",
+    "sale_returns", "sale_return_items", "sale_return_item_batches",
+    "expenses", "inventory_counts", "cashbox_transactions",
+    "users", "audit_log", "settings", "customers", "customer_payments",
 ]
 
 
@@ -125,19 +131,56 @@ restore_body = handler_body(INDEX_JS, "backup:restore")
 markers = [
     "inspectDatabaseFile(sourcePath)",
     "createVerifiedBackup(safetyPath)",
+    # Five-pass review fix: the restore now installs a verified
+    # snapshot taken through the backup API (captures -wal data),
+    # never the raw source file.
+    ".backup(snapshotPath)",
     "closeDatabase()",
-    "fs.copyFileSync(sourcePath, tmpPath)",
+    "fs.copyFileSync(snapshotPath, tmpPath)",
     "app.relaunch()",
 ]
 positions = [restore_body.find(m) for m in markers]
 check(
-    "restore order: validate -> safety backup -> close -> replace -> relaunch",
+    "restore order: validate -> safety backup -> snapshot -> close -> replace -> relaunch",
     all(p >= 0 for p in positions) and positions == sorted(positions),
     f"positions={positions}",
 )
 check(
-    "restore rejects a file whose user_version is newer than current",
-    "info.userVersion > currentVersion" in restore_body,
+    "restore rejects a file whose user_version is newer than supported",
+    "info.userVersion > SUPPORTED_USER_VERSION" in restore_body,
+)
+check(
+    "restore rejects a file missing critical columns",
+    "info.missingColumns.length > 0" in restore_body,
+)
+check(
+    "restore rejects a file with broken foreign keys",
+    "info.foreignKeyIssues > 0" in restore_body,
+)
+check(
+    "restore rejects a file without an active owner account",
+    "!info.hasActiveOwner" in restore_body,
+)
+check(
+    "restore re-checks the permission right before replacing",
+    "requirePermission('backup:manage')" in restore_body
+    and restore_body.rfind("requirePermission('backup:manage')")
+    > restore_body.find(".backup(snapshotPath)"),
+)
+check(
+    "restore writes a permanent restore-log.txt entry",
+    "restore-log.txt" in restore_body
+    and "appendFileSync" in restore_body,
+)
+check(
+    "pre-restore safety backups are pruned to the last 3",
+    "prunePreRestoreBackups(dir)" in restore_body
+    and "files.slice(3)" in INDEX_JS,
+)
+check(
+    "database.js refuses to start on a newer-than-supported schema",
+    "SUPPORTED_USER_VERSION = 1" in DATABASE_JS
+    and "startupUserVersion > SUPPORTED_USER_VERSION" in DATABASE_JS,
 )
 check(
     "restore rejects a file missing core tables",
@@ -170,6 +213,18 @@ auto_fn = INDEX_JS.split("async function runAutoBackup")[1] \
 check(
     "startup auto backup is skipped when today's backup already exists",
     "reason === 'startup' && todaysFiles.length > 0" in auto_fn,
+)
+check(
+    "an incomplete file under today's name does not block a retry "
+    "(its integrity is verified before it counts as today's backup)",
+    "inspectDatabaseFile(todaysFiles[0].fullPath)" in auto_fn
+    and "newestValid" in auto_fn,
+)
+check(
+    "auto backup builds under a temp name, verifies, then renames",
+    "await db.backup(tmpPath)" in auto_fn
+    and "inspectDatabaseFile(tmpPath)" in auto_fn
+    and "fs.renameSync(tmpPath, destPath)" in auto_fn,
 )
 check(
     "auto backups are pruned to the last 7",
@@ -372,6 +427,42 @@ check(
     f"{core_counts(bconn)} vs {snapshot}",
 )
 bconn.close()
+
+
+def inspect_owner_and_fk(path):
+    """Extended twin of the review-fix inspection fields:
+    active-owner presence and foreign_key_check violations."""
+    conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    try:
+        owner = conn.execute(
+            "SELECT COUNT(*) FROM users "
+            "WHERE role = 'owner' AND is_active = 1"
+        ).fetchone()[0]
+        fk_issues = len(conn.execute("PRAGMA foreign_key_check").fetchall())
+        return owner > 0, fk_issues
+    finally:
+        conn.close()
+
+
+has_owner, fk_issues = inspect_owner_and_fk(backup_path)
+check(
+    "backup passes the active-owner inspection (owner exists, active)",
+    has_owner,
+)
+check("backup passes foreign_key_check (no violations)", fk_issues == 0)
+
+no_owner = os.path.join(tmp, "no-owner.db")
+shutil.copyfile(backup_path, no_owner)
+nconn = sqlite3.connect(no_owner)
+nconn.execute("UPDATE users SET is_active = 0 WHERE role = 'owner'")
+nconn.commit()
+nconn.close()
+has_owner2, _ = inspect_owner_and_fk(no_owner)
+check(
+    "inspection flags a backup whose only owner is deactivated "
+    "(restore must reject it)",
+    not has_owner2,
+)
 
 # --- Restore validation rejections ------------------------------------
 garbage = os.path.join(tmp, "garbage.db")

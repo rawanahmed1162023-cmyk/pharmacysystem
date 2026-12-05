@@ -127,11 +127,58 @@ function verifyPassword(password, stored) {
 let currentUser = null;
 
 // حد محاولات تسجيل الدخول: بعد 5 محاولات فاشلة متتالية لنفس اسم
-// المستخدم يُقفل الدخول لهذا الاسم 5 دقائق (ذاكرة فقط، تكفي لنظام
-// محلي على جهاز واحد وتُصفَّر بنجاح الدخول أو إعادة التشغيل).
+// المستخدم يُقفل الدخول لهذا الاسم 5 دقائق. حالة القفل محفوظة في
+// جدول settings بمفاتيح login_lock:<username> وقيمة JSON
+// { failures, lockedUntil } (دفعة إصلاحات المراجعة) — كانت في
+// ذاكرة العملية فقط فتُصفَّر بإعادة تشغيل البرنامج، فيستطيع
+// المهاجم تجاوز القفل بإعادة التشغيل؛ الآن تصمد الحالة عبر
+// إعادة التشغيل، وتُمسح بنجاح الدخول. مفاتيح login_lock:* ليست
+// ضمن قائمة إعدادات settings:update البيضاء فلا يستطيع أي
+// مستخدم العبث بها من الواجهة.
 const LOGIN_MAX_FAILURES = 5;
 const LOGIN_LOCK_MS = 5 * 60 * 1000;
-const loginAttempts = new Map();
+
+// هاش وهمي بملح ثابت: عند محاولة دخول باسم مستخدم غير موجود
+// نتحقق من كلمة المرور ضده حتى يستهلك الرفض وقت scrypt نفسه
+// تقريبًا، فلا يكشف زمن الاستجابة وجود الاسم من عدمه.
+const DUMMY_PASSWORD_HASH =
+  'scrypt:' + '00'.repeat(16) + ':' + '00'.repeat(64);
+
+function readLoginLock(username) {
+  try {
+    const row = db.prepare(
+      'SELECT value FROM settings WHERE key = ?'
+    ).get('login_lock:' + username);
+
+    if (!row || !row.value) {
+      return { failures: 0, lockedUntil: 0 };
+    }
+
+    const parsed = JSON.parse(row.value);
+
+    return {
+      failures: Number(parsed.failures) || 0,
+      lockedUntil: Number(parsed.lockedUntil) || 0
+    };
+  } catch (error) {
+    return { failures: 0, lockedUntil: 0 };
+  }
+}
+
+function writeLoginLock(username, state) {
+  const key = 'login_lock:' + username;
+
+  if (!state || !(state.failures > 0)) {
+    db.prepare('DELETE FROM settings WHERE key = ?').run(key);
+    return;
+  }
+
+  db.prepare(`
+    INSERT INTO settings (key, value)
+    VALUES (?, ?)
+    ON CONFLICT(key) DO UPDATE SET value = excluded.value
+  `).run(key, JSON.stringify(state));
+}
 
 // مصفوفة الصلاحيات — تُفرض هنا في العملية الرئيسية في بداية كل
 // Handler، وإخفاء عناصر الواجهة مجرد تجميل لا يُعتمد عليه.
@@ -308,6 +355,19 @@ function validateUserFields(data) {
     );
   }
 
+  // حدود طول للمدخلات (دفعة إصلاحات المراجعة): مدخلات بلا سقف
+  // تسمح بقيم ضخمة عبثية في قاعدة البيانات والواجهة معًا.
+  if (
+    username.length > 50 ||
+    displayName.length > 100 ||
+    password.length > 200
+  ) {
+    throw new Error(
+      'بيانات المستخدم غير صحيحة: اسم المستخدم 50 حرفًا كحد ' +
+      'أقصى، والاسم المعروض 100 حرف، وكلمة المرور 200 حرف'
+    );
+  }
+
   return { username, displayName, password };
 }
 
@@ -381,32 +441,64 @@ ipcMain.handle('auth:login', (event, data) => {
     throw new Error('اسم المستخدم وكلمة المرور مطلوبان');
   }
 
-  const attempt = loginAttempts.get(username);
+  const user = db.prepare(
+    'SELECT * FROM users WHERE username = ?'
+  ).get(username);
 
-  if (attempt && attempt.lockedUntil > Date.now()) {
+  // فاعل سجل التدقيق لأحداث الدخول الفاشل: المستخدم نفسه إن
+  // وُجد، وإلا اسم بلا رقم (user_id = NULL) حتى تُسجَّل محاولات
+  // تخمين أسماء غير موجودة أيضًا.
+  const auditActor = user
+    ? { id: user.id, username: user.username }
+    : { id: null, username };
+
+  const attempt = readLoginLock(username);
+
+  if (attempt.lockedUntil > Date.now()) {
+    logAudit(
+      'login_locked',
+      'users',
+      user ? user.id : null,
+      'محاولة دخول أثناء قفل الحساب مؤقتًا: ' + username,
+      auditActor
+    );
+
     throw new Error(
       'محاولات دخول فاشلة كثيرة؛ انتظر 5 دقائق ثم حاول من جديد'
     );
   }
 
-  const user = db.prepare(
-    'SELECT * FROM users WHERE username = ?'
-  ).get(username);
+  let passwordOk = false;
 
-  if (!user || !verifyPassword(password, user.password_hash)) {
-    const failures = (attempt ? attempt.failures : 0) + 1;
+  if (user) {
+    passwordOk = verifyPassword(password, user.password_hash);
+  } else {
+    // اسم غير موجود: scrypt وهمي بنفس الكلفة لتوحيد التوقيت.
+    verifyPassword(password, DUMMY_PASSWORD_HASH);
+  }
 
-    loginAttempts.set(username, {
+  if (!passwordOk) {
+    const failures = attempt.failures + 1;
+
+    writeLoginLock(username, {
       failures,
       lockedUntil: failures >= LOGIN_MAX_FAILURES
         ? Date.now() + LOGIN_LOCK_MS
         : 0
     });
 
+    logAudit(
+      'login_failed',
+      'users',
+      user ? user.id : null,
+      'محاولة دخول فاشلة (' + failures + '): ' + username,
+      auditActor
+    );
+
     throw new Error('اسم المستخدم أو كلمة المرور غير صحيحة');
   }
 
-  loginAttempts.delete(username);
+  writeLoginLock(username, null);
 
   if (user.is_active !== 1) {
     throw new Error('هذا الحساب معطّل، راجع مالك النظام');
@@ -832,22 +924,57 @@ ipcMain.handle('medicines:add', (event, medicine) => {
     throw new Error('الحد الأدنى للمخزون غير صحيح');
   }
 
-  const result = db.prepare(`
-    INSERT INTO medicines (
-      name,
+  // فحص مسبق للباركود المكرر (دفعة إصلاحات المراجعة): رسالة
+  // عربية واضحة للمستخدم بدل خطأ قيد SQLite الخام.
+  if (barcode !== null) {
+    const duplicate = db.prepare(
+      'SELECT id FROM medicines WHERE barcode = ?'
+    ).get(barcode);
+
+    if (duplicate) {
+      throw new Error(
+        'هذا الباركود مسجل مسبقًا لدواء آخر؛ راجع قائمة الأدوية'
+      );
+    }
+  }
+
+  let result;
+
+  try {
+    result = db.prepare(`
+      INSERT INTO medicines (
+        name,
+        barcode,
+        selling_price,
+        min_stock
+      )
+      VALUES (?, ?, ?, ?)
+    `).run(
+      medicine.name.trim(),
       barcode,
-      selling_price,
-      min_stock
-    )
-    VALUES (?, ?, ?, ?)
-  `).run(
-    medicine.name.trim(),
-    barcode,
-    medicine.selling_price,
-    minStock
+      medicine.selling_price,
+      minStock
+    );
+  } catch (error) {
+    if (String(error.message).includes('UNIQUE')) {
+      throw new Error(
+        'هذا الباركود مسجل مسبقًا لدواء آخر؛ راجع قائمة الأدوية'
+      );
+    }
+
+    throw error;
+  }
+
+  const newId = Number(result.lastInsertRowid);
+
+  logAudit(
+    'medicine_add',
+    'medicines',
+    newId,
+    'إضافة دواء: ' + medicine.name.trim()
   );
 
-  return { id: Number(result.lastInsertRowid) };
+  return { id: newId };
 });
 
 // استيراد الأدوية من ملف CSV (المرحلة 6ب): الواجهة تحلّل الملف وترسل
@@ -1037,7 +1164,7 @@ ipcMain.handle('medicines:delete', (event, id) => {
   }
 
   const medicine = db.prepare(
-    'SELECT id FROM medicines WHERE id = ?'
+    'SELECT id, name FROM medicines WHERE id = ?'
   ).get(id);
 
   if (!medicine) {
@@ -1067,6 +1194,13 @@ ipcMain.handle('medicines:delete', (event, id) => {
   }
 
   db.prepare('DELETE FROM medicines WHERE id = ?').run(id);
+
+  logAudit(
+    'medicine_delete',
+    'medicines',
+    id,
+    'حذف دواء نهائيًا: ' + medicine.name
+  );
 
   return { success: true };
 });
@@ -1185,6 +1319,38 @@ ipcMain.handle('sales:complete', (event, payload) => {
       throw new Error('بيانات العميل غير صحيحة');
     }
 
+    // دمج بنود الدواء الواحد المكررة في الحمولة (دفعة إصلاحات
+    // المراجعة): فحص التوفر داخل المعاملة لكل بند على حدة كان
+    // يجعل رسالة «الكمية غير كافية» مضللة عند تكرار الدواء نفسه
+    // في بندين (كلٌّ منهما يكفي وحده ولا يكفيان معًا)؛ بعد الدمج
+    // يُفحص التوفر على الكمية الإجمالية فتصح الرسالة دائمًا.
+    const mergedItems = [];
+    const mergedById = new Map();
+
+    for (const item of items) {
+      if (
+        !item ||
+        !Number.isInteger(item.id) ||
+        item.id < 1 ||
+        !Number.isInteger(item.quantity) ||
+        item.quantity < 1
+      ) {
+        throw new Error('بيانات الصنف أو الكمية غير صحيحة');
+      }
+
+      const existingMerged = mergedById.get(item.id);
+
+      if (existingMerged) {
+        existingMerged.quantity += item.quantity;
+      } else {
+        const copy = { id: item.id, quantity: item.quantity };
+        mergedById.set(item.id, copy);
+        mergedItems.push(copy);
+      }
+    }
+
+    items = mergedItems;
+
     const completeSale = db.transaction(() => {
       let total = 0;
       const details = [];
@@ -1218,6 +1384,16 @@ ipcMain.handle('sales:complete', (event, payload) => {
 
         if (!medicine) {
           throw new Error('الدواء غير موجود');
+        }
+
+        // دواء مؤرشف لا يُباع (دفعة إصلاحات المراجعة): الأرشفة
+        // تعني إخراجه من التداول، وقائمة الواجهة تخفيه أصلًا،
+        // لكن الفرض هنا في العملية الرئيسية لأي حمولة تصل.
+        if (medicine.is_archived) {
+          throw new Error(
+            'الدواء «' + medicine.name + '» مؤرشف ولا يمكن بيعه؛ ' +
+            'ألغِ أرشفته أولًا إن أردت بيعه'
+          );
         }
 
         const batches = getBatches.all(medicine.id);
@@ -1480,6 +1656,10 @@ ipcMain.handle('sales:return', (event, data) => {
 
     const returnedIds = new Set();
     let totalRefund = 0;
+    // بنود المرتجع بقيمها المستردة الفعلية بندًا بندًا (بعد
+    // معامل الخصم والسقف) لتُبنى منها مطبوعة المرتجع في الواجهة
+    // من بيانات الخادم لا من تقدير محلي (دفعة إصلاحات المراجعة).
+    const returnedItems = [];
 
     const returnRecord = db.prepare(`
       INSERT INTO sale_returns (sale_id, reason)
@@ -1603,6 +1783,13 @@ ipcMain.handle('sales:return', (event, data) => {
       refundAllowance =
         Math.round((refundAllowance - lineTotal) * 100) / 100;
 
+      returnedItems.push({
+        medicine_name: saleItem.medicine_name,
+        quantity: item.quantity,
+        unit_price: saleItem.unit_price,
+        line_total: lineTotal
+      });
+
       const returnItemResult = insertReturnItem.run(
         returnId,
         saleItem.id,
@@ -1666,12 +1853,24 @@ ipcMain.handle('sales:return', (event, data) => {
     // والفاتورة نفسها دون جدول جديد — والجزء النقدي وحده هو ما
     // يخرج من الدرج فعليًا كحركة خزينة. لفاتورة بلا آجل يكون
     // الجزء الآجل صفرًا والاسترداد كله نقدًا كما كان دائمًا.
-    const deferredPart =
+    // دفعة إصلاحات المراجعة — تقريب تراكمي: الجزء الآجل لهذا
+    // المرتجع = (المسترد التراكمي للفاتورة بعد هذا المرتجع ×
+    // نسبة الآجل، مقربًا) − (نفس القيمة قبل هذا المرتجع)، فلا
+    // تتراكم كسور التقريب عبر مرتجعات متكررة، وإرجاع الفاتورة
+    // كاملة ينسب للآجل مبلغها الآجل كله بالضبط. صيغة الرصيد في
+    // customers:getAll وgetStatement تستخدم التراكمي نفسه.
+    const deferredRatio =
       sale.total > 0 && sale.deferred_amount > 0
-        ? Math.round(
-            totalRefund * (sale.deferred_amount / sale.total) * 100
-          ) / 100
+        ? sale.deferred_amount / sale.total
         : 0;
+    const deferredBefore =
+      Math.round(previouslyRefunded * deferredRatio * 100) / 100;
+    const deferredAfter =
+      Math.round(
+        (previouslyRefunded + totalRefund) * deferredRatio * 100
+      ) / 100;
+    const deferredPart =
+      Math.round((deferredAfter - deferredBefore) * 100) / 100;
     const cashRefund =
       Math.round((totalRefund - deferredPart) * 100) / 100;
 
@@ -1692,7 +1891,8 @@ ipcMain.handle('sales:return', (event, data) => {
       returnId,
       totalRefund,
       cashRefund,
-      deferredRefund: deferredPart
+      deferredRefund: deferredPart,
+      items: returnedItems
     };
   });
 
@@ -1764,7 +1964,9 @@ ipcMain.handle('expenses:add', (event, expense) => {
   requirePermission('expenses:add');
 
   const title = String(expense.title || '').trim();
-  const amount = Number(expense.amount);
+  // تقريب المبلغ لخانتين عند الإدخال (دفعة إصلاحات المراجعة)
+  // كما في مسار البيع، حتى لا تتسرب كسور عائمة لدفاتر الخزينة.
+  const amount = Math.round(Number(expense.amount) * 100) / 100;
   const category = String(expense.category || '').trim();
   const notes = String(expense.notes || '').trim();
 
@@ -1867,7 +2069,8 @@ ipcMain.handle('expenses:update', (event, expense) => {
 
   const id = Number(expense.id);
   const title = String(expense.title || '').trim();
-  const amount = Number(expense.amount);
+  // تقريب لخانتين عند الإدخال كبند الإضافة أعلاه.
+  const amount = Math.round(Number(expense.amount) * 100) / 100;
   const category = String(expense.category || '').trim();
   const notes = String(expense.notes || '').trim();
 
@@ -1991,8 +2194,29 @@ ipcMain.handle('reports:getProfit', (event, period) => {
       AND strftime('%Y-%m', sr.created_at, 'localtime') =
           strftime('%Y-%m', 'now', 'localtime')
     `;
+  } else if (period === 'year') {
+    // دفعة إصلاحات المراجعة: فترة «السنة الحالية» بنفس أسلوب
+    // periodFilter في التقارير الذكية، وكانت مفقودة هنا فيُعامل
+    // طلبها سابقًا كأنه «كل الفترات» بصمت.
+    dateFilter = `
+      AND strftime('%Y', s.created_at, 'localtime') =
+          strftime('%Y', 'now', 'localtime')
+    `;
+
+    expenseDateFilter = `
+      AND strftime('%Y', e.created_at, 'localtime') =
+          strftime('%Y', 'now', 'localtime')
+    `;
+
+    returnDateFilter = `
+      AND strftime('%Y', sr.created_at, 'localtime') =
+          strftime('%Y', 'now', 'localtime')
+    `;
   }
-    
+  // أي فترة أخرى (بما فيها 'all' أو قيمة غير معروفة) تعني «كل
+  // الفترات» بلا فلتر تاريخ — سقوط مقصود وموثق هنا، والواجهة
+  // لا تعرض إلا الفترات المدعومة صراحة.
+
 
   const salesReport = db.prepare(`
     SELECT
@@ -2624,6 +2848,30 @@ ipcMain.handle('purchases:complete', (event, purchase) => {
     throw new Error('بيانات فاتورة الشراء غير صحيحة');
   }
 
+  // رقم فاتورة المورد (دفعة إصلاحات المراجعة): اختياري، كان
+  // العمود purchases.invoice_number موجودًا ويُعرض في السجل
+  // لكن لا مسار يكتب فيه أبدًا. يُقصّ ويُحفظ كما أرسله المورد
+  // بحد أقصى 50 حرفًا.
+  let invoiceNumber = null;
+
+  if (
+    purchase.invoiceNumber !== undefined &&
+    purchase.invoiceNumber !== null &&
+    purchase.invoiceNumber !== ''
+  ) {
+    if (typeof purchase.invoiceNumber !== 'string') {
+      throw new Error('رقم فاتورة المورد غير صحيح');
+    }
+
+    invoiceNumber = purchase.invoiceNumber.trim() || null;
+
+    if (invoiceNumber && invoiceNumber.length > 50) {
+      throw new Error(
+        'رقم فاتورة المورد أطول من اللازم (50 حرفًا كحد أقصى)'
+      );
+    }
+  }
+
   const completePurchase = db.transaction(() => {
     const supplier = db.prepare(
       'SELECT id FROM suppliers WHERE id = ?'
@@ -2658,21 +2906,40 @@ ipcMain.handle('purchases:complete', (event, purchase) => {
       }
 
       const medicine = db.prepare(
-        'SELECT id FROM medicines WHERE id = ?'
+        'SELECT id, name, is_archived FROM medicines WHERE id = ?'
       ).get(item.medicineId);
 
       if (!medicine) {
         throw new Error('أحد الأدوية غير موجود');
       }
 
+      // دواء مؤرشف لا يُشترى (دفعة إصلاحات المراجعة): الشراء
+      // يعيد إحياء صنف أُخرج من التداول؛ ألغِ أرشفته أولًا.
+      if (medicine.is_archived) {
+        throw new Error(
+          'الدواء «' + medicine.name + '» مؤرشف ولا يمكن شراؤه؛ ' +
+          'ألغِ أرشفته أولًا إن أردت شراءه'
+        );
+      }
+
+      // تقريب أسعار الوحدة لخانتين عند الإدخال (دفعة إصلاحات
+      // المراجعة) حتى تتطابق التشغيلات والفواتير والخزينة.
+      item.purchasePrice =
+        Math.round(item.purchasePrice * 100) / 100;
+      item.sellingPrice =
+        Math.round(item.sellingPrice * 100) / 100;
+
       total += item.quantity * item.purchasePrice;
     }
 
+    total = Math.round(total * 100) / 100;
+
     const result = db.prepare(`
-      INSERT INTO purchases (supplier_id, total, notes)
-      VALUES (?, ?, ?)
+      INSERT INTO purchases (supplier_id, invoice_number, total, notes)
+      VALUES (?, ?, ?, ?)
     `).run(
       purchase.supplierId,
+      invoiceNumber,
       total,
       purchase.notes || null
     );
@@ -3255,11 +3522,16 @@ ipcMain.handle('treasury:getTransactions', (event, limit) => {
 ipcMain.handle('treasury:addManual', (event, data) => {
   requirePermission('treasury:manual');
 
+  // تقريب المبلغ لخانتين عند الإدخال (دفعة إصلاحات المراجعة).
+  const amount = data && Number.isFinite(data.amount)
+    ? Math.round(data.amount * 100) / 100
+    : NaN;
+
   if (
     !data ||
     (data.direction !== 'in' && data.direction !== 'out') ||
-    !Number.isFinite(data.amount) ||
-    data.amount <= 0 ||
+    !Number.isFinite(amount) ||
+    amount <= 0 ||
     typeof data.notes !== 'string' ||
     !data.notes.trim()
   ) {
@@ -3270,7 +3542,7 @@ ipcMain.handle('treasury:addManual', (event, data) => {
     data.direction,
     'manual',
     null,
-    data.amount,
+    amount,
     data.notes.trim()
   );
 
@@ -3284,7 +3556,7 @@ ipcMain.handle('treasury:addManual', (event, data) => {
     transactionId,
     'حركة خزينة يدوية ' +
       (data.direction === 'in' ? 'قبض' : 'صرف') +
-      ' بمبلغ ' + data.amount +
+      ' بمبلغ ' + amount +
       ': ' + data.notes.trim()
   );
 
@@ -3295,12 +3567,14 @@ ipcMain.handle('treasury:addManual', (event, data) => {
 // رصيد العميل المستحق يُشتق دائمًا ولا يُخزَّن في أي عمود:
 //   مجموع deferred_amount لفواتيره
 //   − مجموع مدفوعاته (customer_payments)
-//   − أرصدة مرتجعاته: كل مرتجع لفاتورة آجلة يُنسب منه للآجل
-//     بنسبة (deferred_amount / صافي الفاتورة) من قيمة المرتجع
-//     الكلية total_refund (المحسوبة بمعامل الخصم في sales:return)،
-//     مقربًا لخانتين لكل مرتجع — وهي نفس النسبة التي يقسم بها
-//     sales:return الاسترداد بين نقد الدرج وتخفيض الدين، فتتطابق
-//     كل الأرقام من مصدر واحد دون جدول وسيط.
+//   − أرصدة مرتجعاته: نصيب الآجل من مرتجعات كل فاتورة يُحسب
+//     تراكميًا على مستوى الفاتورة (دفعة إصلاحات المراجعة):
+//     ROUND(إجمالي total_refund لمرتجعات الفاتورة ×
+//     deferred_amount / صافي الفاتورة) — فإرجاع الفاتورة كاملة
+//     يخصم آجلها كله بالضبط دون كسور تقريب متراكمة، وsales:return
+//     يقسم استرداد كل مرتجع بنفس الصيغة التراكمية بين نقد الدرج
+//     وتخفيض الدين، فتتطابق كل الأرقام من مصدر واحد دون جدول
+//     وسيط.
 // الصلاحيات: customers:view للمالك والورديات (العرض والإضافة
 // وتسجيل الدفعات — التحصيل عمل كاونتر)، وcustomers:manage
 // للمالك فقط (التعديل والحذف).
@@ -3349,10 +3623,18 @@ ipcMain.handle('customers:getAll', () => {
       SELECT
         s.customer_id AS customer_id,
         SUM(
-          ROUND(sr.total_refund * s.deferred_amount / s.total, 2)
+          ROUND(
+            sale_refunds.total_refunded *
+              s.deferred_amount / s.total,
+            2
+          )
         ) AS return_credits
-      FROM sale_returns sr
-      JOIN sales s ON s.id = sr.sale_id
+      FROM sales s
+      JOIN (
+        SELECT sale_id, SUM(total_refund) AS total_refunded
+        FROM sale_returns
+        GROUP BY sale_id
+      ) sale_refunds ON sale_refunds.sale_id = s.id
       WHERE s.total > 0 AND s.deferred_amount > 0
       GROUP BY s.customer_id
     ) credits ON credits.customer_id = c.id
@@ -3528,18 +3810,37 @@ ipcMain.handle('customers:getStatement', (event, data) => {
       sr.sale_id,
       sr.total_refund,
       sr.created_at,
-
-      CASE
-        WHEN s.total > 0 AND s.deferred_amount > 0
-        THEN ROUND(sr.total_refund * s.deferred_amount / s.total, 2)
-        ELSE 0
-      END AS deferred_credit
+      s.total AS sale_total,
+      s.deferred_amount AS sale_deferred
 
     FROM sale_returns sr
     JOIN sales s ON s.id = sr.sale_id
     WHERE s.customer_id = ?
-    ORDER BY sr.created_at ASC, sr.id ASC
+    ORDER BY sr.id ASC
   `).all(customerId);
+
+  // نصيب الآجل من كل مرتجع بالصيغة التراكمية (دفعة إصلاحات
+  // المراجعة): لكل فاتورة، رصيد مرتجع = القيمة التراكمية
+  // المقربة بعد هذا المرتجع − قبلها، بترتيب إنشاء المرتجعات
+  // (رقمها) — فيطابق sales:return وcustomers:getAll تمامًا.
+  const cumulativeBySale = new Map();
+
+  for (const saleReturn of returns) {
+    const ratio =
+      saleReturn.sale_total > 0 && saleReturn.sale_deferred > 0
+        ? saleReturn.sale_deferred / saleReturn.sale_total
+        : 0;
+    const before = cumulativeBySale.get(saleReturn.sale_id) || 0;
+    const after = before + saleReturn.total_refund;
+
+    const creditBefore = Math.round(before * ratio * 100) / 100;
+    const creditAfter = Math.round(after * ratio * 100) / 100;
+
+    saleReturn.deferred_credit =
+      Math.round((creditAfter - creditBefore) * 100) / 100;
+
+    cumulativeBySale.set(saleReturn.sale_id, after);
+  }
 
   // دمج الحركات الثلاث في خط زمني واحد برصيد جارٍ: الفاتورة
   // ترفع الرصيد بآجلها فقط، والدفعة تخفضه، والمرتجع يخفضه
@@ -3691,6 +3992,63 @@ ipcMain.handle('customers:recordPayment', (event, data) => {
   return recordPayment();
 });
 
+// حذف دفعة عميل (دفعة إصلاحات المراجعة): للمالك فقط. حذف صف
+// الدفعة وحده كان سيترك نقدها داخل رصيد الخزينة كأنه ما زال
+// موجودًا، لذلك يُعكَس التحصيل بحركة خزينة خارجة بنفس النوع
+// والمبلغ داخل نفس المعاملة، ويُسجَّل الحذف في سجل التدقيق —
+// فيعود رصيد العميل ورصيد الدرج معًا إلى ما قبل الدفعة بالضبط.
+ipcMain.handle('customers:deletePayment', (event, data) => {
+  requirePermission('customers:manage');
+
+  if (
+    !data ||
+    !Number.isInteger(data.paymentId) ||
+    data.paymentId < 1
+  ) {
+    throw new Error('رقم الدفعة غير صحيح');
+  }
+
+  const deletePayment = db.transaction(() => {
+    const payment = db.prepare(`
+      SELECT
+        p.id, p.customer_id, p.amount,
+        c.name AS customer_name
+      FROM customer_payments p
+      JOIN customers c ON c.id = p.customer_id
+      WHERE p.id = ?
+    `).get(data.paymentId);
+
+    if (!payment) {
+      throw new Error('الدفعة غير موجودة');
+    }
+
+    db.prepare(
+      'DELETE FROM customer_payments WHERE id = ?'
+    ).run(payment.id);
+
+    recordCashbox(
+      'out',
+      'customer_payment',
+      payment.id,
+      payment.amount,
+      'عكس تحصيل محذوف من العميل ' + payment.customer_name
+    );
+
+    logAudit(
+      'customer_payment_delete',
+      'customer_payments',
+      payment.id,
+      'حذف دفعة عميل ' + payment.customer_name +
+        ' بمبلغ ' + payment.amount +
+        ' (عُكست حركتها في الخزينة)'
+    );
+
+    return { success: true, id: payment.id };
+  });
+
+  return deletePayment();
+});
+
 // ===== المرحلة 3ب: حماية البيانات والنسخ الاحتياطي والاستعادة =====
 // كل النسخ تتم حصريًا عبر better-sqlite3 backup API ‏(db.backup)
 // وهي الطريقة الوحيدة الآمنة مع وضع WAL: تنسخ نسخة متسقة من
@@ -3700,17 +4058,51 @@ const Database = require('better-sqlite3');
 
 // الجداول الأساسية التي يجب أن توجد في أي نسخة صالحة للاستعادة،
 // وتُقارن أعداد صفوفها بين الأصل والنسخة عند إنشاء نسخة يدوية.
+// دفعة إصلاحات المراجعة: وُسّعت القائمة لتشمل كل جداول النظام
+// الحالية (كانت تقتصر على جداول المراحل الأولى، فتقبل الاستعادة
+// ملفًا تنقصه جداول الخزينة والعملاء والإعدادات مثلًا).
 const BACKUP_CORE_TABLES = [
   'medicines',
   'batches',
   'suppliers',
   'purchases',
   'purchase_items',
+  'purchase_returns',
+  'purchase_return_items',
   'sales',
   'sale_items',
+  'sale_item_batches',
+  'sale_returns',
+  'sale_return_items',
+  'sale_return_item_batches',
   'expenses',
-  'users'
+  'inventory_counts',
+  'cashbox_transactions',
+  'users',
+  'audit_log',
+  'settings',
+  'customers',
+  'customer_payments'
 ];
+
+// أعمدة حرجة يجب وجودها في ملف الاستعادة (دفعة إصلاحات
+// المراجعة): ملف من إصدار أقدم من النظام قد يحمل الجداول نفسها
+// لكن بلا أعمدة تعتمد عليها الحسابات الحالية (الخصم وتقسيم
+// الدفع والآجل)، فتُفحص صراحة بدل افتراض وجودها.
+const BACKUP_REQUIRED_COLUMNS = {
+  sales: [
+    'discount', 'paid_cash', 'paid_card',
+    'customer_id', 'deferred_amount'
+  ],
+  users: ['password_hash'],
+  batches: ['expiry_date']
+};
+
+// سقف إصدار المخطط المدعوم لملفات الاستعادة (دفعة إصلاحات
+// المراجعة): ملف مخططه أحدث مما يفهمه هذا الإصدار يُرفض. الثابت
+// نفسه في database.js يرفض بدء التشغيل على قاعدة أحدث — عدّل
+// الاثنين معًا عند رفع السقف.
+const SUPPORTED_USER_VERSION = 1;
 
 function backupsDir() {
   const dir = path.join(app.getPath('userData'), 'backups');
@@ -3780,12 +4172,65 @@ function inspectDatabaseFile(filePath) {
       }
     }
 
+    // فحوص إضافية (دفعة إصلاحات المراجعة): أعمدة حرجة، وسلامة
+    // العلاقات الخارجية، ووجود مالك نشط واحد على الأقل — قاعدة
+    // بلا مالك نشط لا يمكن تسجيل الدخول إليها بعد الاستعادة
+    // فتصبح البيانات محبوسة، لذلك تُرفض من هنا.
+    const missingColumns = [];
+
+    for (const [table, required] of
+      Object.entries(BACKUP_REQUIRED_COLUMNS)) {
+      if (!tables.includes(table)) {
+        continue;
+      }
+
+      const present = other
+        .prepare('PRAGMA table_info(' + table + ')')
+        .all()
+        .map((column) => column.name);
+
+      for (const column of required) {
+        if (!present.includes(column)) {
+          missingColumns.push(table + '.' + column);
+        }
+      }
+    }
+
+    const foreignKeyIssues =
+      other.pragma('foreign_key_check').length;
+
+    let hasActiveOwner = false;
+
+    if (
+      tables.includes('users') &&
+      !missingColumns.some((entry) => entry.startsWith('users.'))
+    ) {
+      const userColumns = other
+        .prepare('PRAGMA table_info(users)')
+        .all()
+        .map((column) => column.name);
+
+      if (
+        userColumns.includes('role') &&
+        userColumns.includes('is_active')
+      ) {
+        hasActiveOwner = other.prepare(`
+          SELECT COUNT(*) AS c
+          FROM users
+          WHERE role = 'owner' AND is_active = 1
+        `).get().c > 0;
+      }
+    }
+
     return {
       integrity,
       tables,
       missing: BACKUP_CORE_TABLES.filter(
         (table) => !tables.includes(table)
       ),
+      missingColumns,
+      foreignKeyIssues,
+      hasActiveOwner,
       suspicious: suspiciousObjects,
       counts,
       userVersion: other.pragma('user_version', { simple: true })
@@ -3906,7 +4351,35 @@ async function runAutoBackup(reason) {
     );
 
     if (reason === 'startup' && todaysFiles.length > 0) {
-      return false;
+      // توجد نسخة باسم اليوم: لا تُعتبر نسخة اليوم إلا إن كانت
+      // سليمة فعلًا (دفعة إصلاحات المراجعة) — ملف ناقص خلّفه
+      // انقطاع أثناء كتابة نسخة سابقة كان سيمنع إعادة المحاولة
+      // طوال اليوم ويترك اليوم بلا نسخة صالحة.
+      let newestValid = false;
+
+      try {
+        newestValid =
+          inspectDatabaseFile(todaysFiles[0].fullPath)
+            .integrity === 'ok';
+      } catch (inspectError) {
+        newestValid = false;
+      }
+
+      if (newestValid) {
+        return false;
+      }
+
+      for (const file of todaysFiles) {
+        try {
+          fs.unlinkSync(file.fullPath);
+        } catch (error) {
+          console.error(
+            'تعذر حذف نسخة اليوم الناقصة:',
+            file.fullPath,
+            error
+          );
+        }
+      }
     }
 
     if (reason === 'shutdown') {
@@ -3923,22 +4396,25 @@ async function runAutoBackup(reason) {
       }
     }
 
-    const destPath = path.join(
-      dir,
-      'pharmacy-auto-' + backupTimestamp() + '.db'
-    );
+    // البناء باسم مؤقت أولًا ثم التحقق ثم الاستبدال الذري
+    // بإعادة التسمية (دفعة إصلاحات المراجعة): انقطاع أثناء
+    // الكتابة يترك ملفًا مؤقتًا ناقصًا لا نسخة يوم فاسدة.
+    const finalName =
+      'pharmacy-auto-' + backupTimestamp() + '.db';
+    const destPath = path.join(dir, finalName);
+    const tmpPath = destPath + '.tmp';
 
-    await db.backup(destPath);
+    await db.backup(tmpPath);
 
-    const info = inspectDatabaseFile(destPath);
+    const info = inspectDatabaseFile(tmpPath);
 
     if (info.integrity !== 'ok') {
       try {
-        fs.unlinkSync(destPath);
+        fs.unlinkSync(tmpPath);
       } catch (error) {
         console.error(
           'تعذر حذف نسخة تلقائية فاسدة:',
-          destPath,
+          tmpPath,
           error
         );
       }
@@ -3950,6 +4426,8 @@ async function runAutoBackup(reason) {
 
       return false;
     }
+
+    fs.renameSync(tmpPath, destPath);
 
     pruneAutoBackups(dir);
 
@@ -3976,6 +4454,29 @@ async function runAutoBackup(reason) {
     console.error('فشل النسخ الاحتياطي التلقائي:', error);
 
     return false;
+  }
+}
+
+// تقليم نسخ الأمان قبل الاستعادة (دفعة إصلاحات المراجعة):
+// الاحتفاظ بآخر 3 فقط، فلا تتراكم نسخة كاملة من القاعدة مع كل
+// استعادة حتى يمتلئ القرص. الترتيب بالاسم زمني كالنسخ التلقائية.
+function prunePreRestoreBackups(dir) {
+  const files = fs
+    .readdirSync(dir)
+    .filter((name) => /^pre-restore-\d{8}-\d{6}\.db$/.test(name))
+    .sort()
+    .reverse();
+
+  for (const name of files.slice(3)) {
+    try {
+      fs.unlinkSync(path.join(dir, name));
+    } catch (error) {
+      console.error(
+        'تعذر حذف نسخة أمان قديمة قبل الاستعادة:',
+        name,
+        error
+      );
+    }
   }
 }
 
@@ -4120,14 +4621,35 @@ ipcMain.handle('backup:restore', async () => {
     );
   }
 
-  const currentVersion = db.pragma('user_version', {
-    simple: true
-  });
+  // فحوص دفعة إصلاحات المراجعة: أعمدة حرجة مفقودة، أو علاقات
+  // خارجية مكسورة، أو غياب مالك نشط — كلها تجعل القاعدة
+  // المستعادة غير صالحة للعمل فتُرفض قبل لمس البيانات الحالية.
+  if (info.missingColumns.length > 0) {
+    throw new Error(
+      'الملف المختار من إصدار أقدم من النظام؛ ' +
+      'أعمدة أساسية مفقودة: ' + info.missingColumns.join(', ')
+    );
+  }
 
-  if (info.userVersion > currentVersion) {
+  if (info.foreignKeyIssues > 0) {
+    throw new Error(
+      'الملف المختار يحتوي على ' + info.foreignKeyIssues +
+      ' من العلاقات الخارجية المكسورة ولا يمكن استعادته'
+    );
+  }
+
+  if (!info.hasActiveOwner) {
+    throw new Error(
+      'الملف المختار لا يحتوي على حساب مالك نشط؛ ' +
+      'استعادته ستقفل الدخول إلى النظام نهائيًا، لذلك رُفضت'
+    );
+  }
+
+  if (info.userVersion > SUPPORTED_USER_VERSION) {
     throw new Error(
       'إصدار مخطط الملف المختار (' + info.userVersion +
-      ') أحدث من إصدار البرنامج الحالي (' + currentVersion +
+      ') أحدث من إصدار البرنامج الحالي (' +
+      SUPPORTED_USER_VERSION +
       ') ولا يمكن استعادته'
     );
   }
@@ -4151,6 +4673,62 @@ ipcMain.handle('backup:restore', async () => {
     );
   }
 
+  // الاستعادة عبر لقطة (دفعة إصلاحات المراجعة): بدل نسخ ملف
+  // المصدر خامًا — وهو ما قد يفقد بيانات ما زالت في ملف -wal
+  // ملاصق له أو ينسخ ملفًا يُكتب لحظتها — نفتح المصدر ونأخذ
+  // منه نسخة عبر backup API إلى ملف لقطة موثّق داخل مجلد
+  // النسخ، فتُلتقط كل بياناته المتسقة بما فيها ما في -wal.
+  const snapshotPath = path.join(
+    dir,
+    'restore-snapshot-' + backupTimestamp() + '.db'
+  );
+
+  let sourceDb = null;
+
+  try {
+    sourceDb = new Database(sourcePath, {
+      readonly: true,
+      fileMustExist: true
+    });
+
+    await sourceDb.backup(snapshotPath);
+  } catch (error) {
+    console.error('فشل إنشاء لقطة الاستعادة:', error);
+
+    throw new Error(
+      'تعذر قراءة ملف الاستعادة قراءة كاملة، ' +
+      'فأُلغيت الاستعادة حفاظًا على البيانات الحالية'
+    );
+  } finally {
+    if (sourceDb) {
+      sourceDb.close();
+    }
+  }
+
+  try {
+    const snapshotInfo = inspectDatabaseFile(snapshotPath);
+
+    if (snapshotInfo.integrity !== 'ok') {
+      throw new Error('فشل فحص سلامة لقطة الاستعادة');
+    }
+  } catch (error) {
+    try {
+      fs.unlinkSync(snapshotPath);
+    } catch (cleanupError) {
+      console.error(
+        'تعذر حذف لقطة استعادة ناقصة:',
+        snapshotPath,
+        cleanupError
+      );
+    }
+
+    throw error;
+  }
+
+  // إعادة فحص الصلاحية لحظة الاستبدال الفعلي: الجلسة قد تكون
+  // أُبطلت (تعطيل الحساب مثلًا) منذ بدء العملية الطويلة.
+  const restoringUser = requirePermission('backup:manage');
+
   logAudit(
     'backup_restore',
     'backup',
@@ -4168,7 +4746,7 @@ ipcMain.handle('backup:restore', async () => {
   try {
     const tmpPath = dbFilePath + '.restore-tmp';
 
-    fs.copyFileSync(sourcePath, tmpPath);
+    fs.copyFileSync(snapshotPath, tmpPath);
 
     try {
       fs.renameSync(tmpPath, dbFilePath);
@@ -4211,6 +4789,34 @@ ipcMain.handle('backup:restore', async () => {
       'أُعيدت نسخة الأمان وسيعاد تشغيل البرنامج'
     );
   }
+
+  // سجل استعادة دائم في ملف نصي (دفعة إصلاحات المراجعة): سجل
+  // التدقيق داخل القاعدة يُستبدل نفسه مع الاستعادة، فهذا الملف
+  // هو الأثر الذي يبقى بعدها: التاريخ والملف ومن استعاد.
+  try {
+    fs.appendFileSync(
+      path.join(dir, 'restore-log.txt'),
+      new Date().toISOString() +
+        ' | restored from: ' + sourcePath +
+        ' | safety backup: ' + safetyPath +
+        ' | by user: ' + restoringUser.username + '\n',
+      'utf8'
+    );
+  } catch (logError) {
+    console.error('تعذر كتابة سجل الاستعادة الدائم:', logError);
+  }
+
+  try {
+    fs.unlinkSync(snapshotPath);
+  } catch (cleanupError) {
+    console.error(
+      'تعذر حذف لقطة الاستعادة بعد تثبيتها:',
+      snapshotPath,
+      cleanupError
+    );
+  }
+
+  prunePreRestoreBackups(dir);
 
   app.relaunch();
   app.quit();

@@ -18,11 +18,17 @@ Standalone test (Python stdlib only) covering phase 6E:
         - his return credits,
     where a sale return's credit is the return's total_refund
     (already discount-factored, phase 6C) times the invoice's
-    deferred share (deferred_amount / net total), rounded to 2dp
-    per return. sales:return splits the refund by that same share:
-    only the cash part leaves the drawer as a cashbox movement;
-    the deferred part silently reduces the debt through the
-    balance formula — no intermediate table.
+    deferred share (deferred_amount / net total). Originally this
+    was rounded to 2dp per return; the five-pass review fixes
+    changed it to a CUMULATIVE per-invoice rounding —
+    ROUND(cumulative refunded of the invoice x share) — computed
+    identically in sales:return (per-return part = cumulative
+    after - cumulative before), in the getAll balance query and
+    in the statement, so returning an invoice in full credits
+    its deferred amount exactly. sales:return splits the refund
+    by that same share: only the cash part leaves the drawer as
+    a cashbox movement; the deferred part silently reduces the
+    debt through the balance formula — no intermediate table.
   * sales:complete accepts optional customerId / paidDeferred.
     The split validation of 6C extends to three parts
     (cash + card + deferred == net, ±0.01); a deferred amount
@@ -330,8 +336,12 @@ SQL = {
     "statement_payments": _find_sql(
         CUST_STMT_BLOCK, "FROM customer_payments", "WHERE customer_id = ?"
     ),
+    # Five-pass review fixes: the statement query no longer
+    # computes deferred_credit in SQL; it returns the sale's
+    # total/deferred and the handler derives each return's
+    # credit cumulatively in JS (mirrored in the simulation).
     "statement_returns": _find_sql(
-        CUST_STMT_BLOCK, "deferred_credit", "FROM sale_returns"
+        CUST_STMT_BLOCK, "sale_deferred", "FROM sale_returns"
     ),
     "payment_customer_exists": _find_sql(
         CUST_PAY_BLOCK, "SELECT id, name FROM customers WHERE id = ?"
@@ -761,12 +771,20 @@ def complete_return(conn, data, role="owner"):
 
         # Phase 6E: split the refund by the invoice's deferred
         # share; only the cash part leaves the drawer.
-        deferred_part = (
-            js_round2(
-                total_refund * (sale["deferred_amount"] / sale["total"])
-            )
+        # Five-pass review fixes: the deferred part is computed
+        # cumulatively — ROUND((previously refunded + this refund)
+        # x share) - ROUND(previously refunded x share) — so
+        # repeated returns cannot accumulate rounding drift.
+        deferred_ratio = (
+            sale["deferred_amount"] / sale["total"]
             if sale["total"] > 0 and sale["deferred_amount"] > 0
             else 0
+        )
+        deferred_part = js_round2(
+            js_round2(
+                (previously_refunded + total_refund) * deferred_ratio
+            )
+            - js_round2(previously_refunded * deferred_ratio)
         )
         cash_refund = js_round2(total_refund - deferred_part)
 
@@ -932,6 +950,28 @@ def customers_get_statement(conn, data, role="owner"):
     returns = conn.execute(
         SQL["statement_returns"], (customer_id,)
     ).fetchall()
+
+    # Five-pass review fixes: per-return deferred credits are
+    # derived cumulatively per sale (returns arrive ordered by
+    # id, i.e. creation order), exactly as the production JS.
+    cumulative_by_sale = {}
+    processed_returns = []
+    for row in returns:
+        sale_return = dict(row)
+        ratio = (
+            sale_return["sale_deferred"] / sale_return["sale_total"]
+            if sale_return["sale_total"] > 0
+            and sale_return["sale_deferred"] > 0
+            else 0
+        )
+        before = cumulative_by_sale.get(sale_return["sale_id"], 0.0)
+        after = before + sale_return["total_refund"]
+        sale_return["deferred_credit"] = js_round2(
+            js_round2(after * ratio) - js_round2(before * ratio)
+        )
+        cumulative_by_sale[sale_return["sale_id"]] = after
+        processed_returns.append(sale_return)
+    returns = processed_returns
 
     entries = []
     for sale in sales:

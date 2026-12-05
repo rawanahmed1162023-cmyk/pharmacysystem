@@ -113,6 +113,9 @@ contextBridge.exposeInMainWorld('pharmacyAPI', {
   recordCustomerPayment: (data) =>
   ipcRenderer.invoke('customers:recordPayment', data),
 
+  deleteCustomerPayment: (paymentId) =>
+  ipcRenderer.invoke('customers:deletePayment', { paymentId }),
+
  getAuthStatus: () =>
   ipcRenderer.invoke('auth:status'),
 

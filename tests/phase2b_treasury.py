@@ -203,7 +203,10 @@ SQL = {
     "sale_return_insert": _find_sql(_SALE_RETURN_BLOCK, "INSERT INTO sale_returns (sale_id, reason)"),
     "sale_return_total": _find_sql(_SALE_RETURN_BLOCK, "UPDATE sale_returns", "total_refund"),
     # purchases
-    "purchase_insert": _find_sql(_PURCHASE_BLOCK, "INSERT INTO purchases (supplier_id, total, notes)"),
+    # Five-pass review fixes: the INSERT also stores the supplier
+    # invoice number (None here — not part of this scenario), so
+    # the needle and parameters grew again; figures are unchanged.
+    "purchase_insert": _find_sql(_PURCHASE_BLOCK, "INSERT INTO purchases (supplier_id, invoice_number, total, notes)"),
     "purchase_return_insert": _find_sql(_PURCHASE_RETURN_BLOCK, "INSERT INTO purchase_returns (purchase_id, reason)"),
     "purchase_return_total": _find_sql(_PURCHASE_RETURN_BLOCK, "UPDATE purchase_returns", "total_refund"),
     # expenses
@@ -275,7 +278,7 @@ def sale_return(conn, sale_id, total_refund):
 
 def purchase_complete(conn, supplier_id, total):
     def work():
-        cur = conn.execute(SQL["purchase_insert"], (supplier_id, total, None))
+        cur = conn.execute(SQL["purchase_insert"], (supplier_id, None, total, None))
         purchase_id = cur.lastrowid
         if total > 0:
             record_cashbox(conn, "out", "purchase", purchase_id, total)

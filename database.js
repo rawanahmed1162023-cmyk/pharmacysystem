@@ -46,6 +46,28 @@ if (startupIntegrity !== 'ok') {
   );
 }
 
+// سقف إصدار المخطط المدعوم (دفعة إصلاحات المراجعة): هذا الإصدار
+// من البرنامج يفهم مخططات user_version حتى 1 فقط. قاعدة أحدث من
+// ذلك كتبها إصدار أحدث من البرنامج؛ فتحها بمنطق قديم قد يفسد
+// بنيتها بصمت، لذلك نرفض بدء التشغيل برسالة واضحة قبل أي كتابة
+// في المخطط. الثابت نفسه معرّف في index.js لفحص ملفات الاستعادة
+// (SUPPORTED_USER_VERSION) — عدّل الاثنين معًا عند رفع السقف.
+const SUPPORTED_USER_VERSION = 1;
+
+const startupUserVersion = db.pragma('user_version', {
+  simple: true
+});
+
+if (startupUserVersion > SUPPORTED_USER_VERSION) {
+  throw new Error(
+    'قاعدة البيانات من إصدار أحدث من هذا البرنامج ' +
+    '(إصدار مخططها ' + startupUserVersion +
+    ' والمدعوم هنا حتى ' + SUPPORTED_USER_VERSION + '). ' +
+    'توقفت تهيئة البرنامج حفاظًا على البيانات؛ ' +
+    'حدّث البرنامج إلى الإصدار الأحدث بدل فتحها بهذا الإصدار.'
+  );
+}
+
 db.exec(`
   CREATE TABLE IF NOT EXISTS medicines (
     id INTEGER PRIMARY KEY AUTOINCREMENT,

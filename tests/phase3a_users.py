@@ -276,6 +276,10 @@ EXPECTED_GUARDS = {
     "customers:delete": ("permission", "customers:manage"),
     "customers:getStatement": ("permission", "customers:view"),
     "customers:recordPayment": ("permission", "customers:view"),
+    # Added by the five-pass review fixes: deleting a customer
+    # payment reverses its cashbox movement, so it is owner-only
+    # via customers:manage like customer update/delete.
+    "customers:deletePayment": ("permission", "customers:manage"),
 }
 
 # Channels a shift (morning/evening) session may use, besides auth:*.
