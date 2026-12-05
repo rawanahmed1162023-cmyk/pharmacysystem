@@ -71,12 +71,21 @@ const insertCashbox = db.prepare(`
 `);
 
 function recordCashbox(direction, source, referenceId, amount, notes) {
-  insertCashbox.run(
+  const result = insertCashbox.run(
     direction,
     source,
     referenceId,
     amount,
     notes || null
+  );
+
+  // المرحلة 6و: ختم الحركة بمنفذ العملية حتى تُنسب حركات الدرج
+  // التلقائية (بيع/مرتجع/مصروف/مشتريات/دفعة عميل) لصاحبها في
+  // ملخص تقفيل الوردية؛ الحركات اليدوية كانت تُختم من قبل في
+  // treasury:addManual نفسه، وهذا يوحد السلوك لكل المصادر.
+  stampCreatedBy(
+    'cashbox_transactions',
+    Number(result.lastInsertRowid)
   );
 }
 
@@ -205,7 +214,10 @@ function publicUser(user) {
     username: user.username,
     display_name: user.display_name,
     role: user.role,
-    permissions: permissionsForRole(user.role)
+    permissions: permissionsForRole(user.role),
+    // المرحلة 6و: بداية الجلسة الحالية (ISO) إن وُجدت، حتى
+    // تستخدمها الواجهة كبداية افتراضية لفترة تقفيل الوردية.
+    started_at: user.startedAt || null
   };
 }
 
@@ -338,7 +350,10 @@ ipcMain.handle('auth:setupOwner', (event, data) => {
     id: Number(result.lastInsertRowid),
     username: fields.username,
     display_name: fields.displayName,
-    role: 'owner'
+    role: 'owner',
+    // المرحلة 6و: ختم بداية الجلسة بنفس صيغة كائن الجلسة في
+    // auth:login (الإعداد نفسه لا يفتح جلسة، انظر التعليق أدناه).
+    startedAt: new Date().toISOString()
   };
 
   logAudit(
@@ -401,7 +416,10 @@ ipcMain.handle('auth:login', (event, data) => {
     id: user.id,
     username: user.username,
     display_name: user.display_name,
-    role: user.role
+    role: user.role,
+    // المرحلة 6و: بداية هذه الجلسة بصيغة ISO؛ هي البداية
+    // الافتراضية لفترة ملخص تقفيل وردية صاحب الجلسة نفسه.
+    startedAt: new Date().toISOString()
   };
 
   logAudit('login', 'users', user.id, 'تسجيل دخول');
@@ -2337,6 +2355,176 @@ ipcMain.handle('reports:medicineMovement', (event, payload) => {
     adjustments_net: movement.adjustments_net,
     current_stock: movement.current_stock,
     expired_stock: movement.expired_stock
+  };
+});
+
+// المرحلة 6و: تقفيل الوردية — ملخص نشاط مستخدم واحد في فترة
+// (افتراضيًا جلسته الحالية) لتسليم الدرج بورقة لا بالكلام.
+// الحراسة: تسجيل الدخول فقط، فكل مستخدم يرى نفسه؛ والمالك
+// وحده قد يطلب مستخدمًا آخر بـ userId، وأي userId يرسله غير
+// المالك يُتجاهل تمامًا ويُلخَّص لنفسه. الأرقام من جداول
+// الحركات نفسها بختم created_by: المبيعات والمرتجعات
+// والتحصيلات من جداولها، وحركات الدرج من cashbox_transactions
+// مجمعة بالمصدر والاتجاه، وصافي الدرج المتوقع = داخل حركاته
+// − خارجها في الفترة بالضبط. الفترات تُقارن بـ datetime()
+// لأن created_at مخزنة بتوقيت UTC وصيغة ISO المرسلة كذلك.
+ipcMain.handle('reports:shiftSummary', (event, payload) => {
+  const actor = requireLogin();
+
+  const options = payload || {};
+
+  let targetId = actor.id;
+
+  if (
+    actor.role === 'owner' &&
+    options.userId !== undefined &&
+    options.userId !== null &&
+    options.userId !== ''
+  ) {
+    targetId = Number(options.userId);
+
+    if (!Number.isInteger(targetId) || targetId < 1) {
+      throw new Error('رقم المستخدم غير صحيح');
+    }
+  }
+
+  const target = db.prepare(`
+    SELECT id, username, display_name, role
+    FROM users
+    WHERE id = ?
+  `).get(targetId);
+
+  if (!target) {
+    throw new Error('المستخدم المطلوب غير موجود');
+  }
+
+  // الفترة: قيم from/to المرسلة تُحترم بعد التحقق من صيغتها
+  // كتواريخ صالحة. الافتراضي: من بداية جلسة صاحب الجلسة إن
+  // كان هو المستهدف نفسه، وإلا من بداية اليوم المحلي، وحتى
+  // الآن في الحالتين.
+  const now = new Date();
+
+  let fromDate = null;
+
+  if (options.from) {
+    fromDate = new Date(options.from);
+
+    if (Number.isNaN(fromDate.getTime())) {
+      throw new Error('تاريخ بداية الفترة غير صحيح');
+    }
+  } else if (targetId === actor.id && actor.startedAt) {
+    fromDate = new Date(actor.startedAt);
+  } else {
+    fromDate = new Date(
+      now.getFullYear(), now.getMonth(), now.getDate()
+    );
+  }
+
+  let toDate = now;
+
+  if (options.to) {
+    toDate = new Date(options.to);
+
+    if (Number.isNaN(toDate.getTime())) {
+      throw new Error('تاريخ نهاية الفترة غير صحيح');
+    }
+  }
+
+  if (fromDate.getTime() > toDate.getTime()) {
+    throw new Error('بداية الفترة بعد نهايتها');
+  }
+
+  const fromIso = fromDate.toISOString();
+  const toIso = toDate.toISOString();
+
+  const sales = db.prepare(`
+    SELECT
+      COUNT(*) AS sales_count,
+      COALESCE(SUM(s.total), 0) AS sales_total
+    FROM sales s
+    WHERE s.created_by = ?
+      AND datetime(s.created_at) >= datetime(?)
+      AND datetime(s.created_at) <= datetime(?)
+  `).get(targetId, fromIso, toIso);
+
+  const returns = db.prepare(`
+    SELECT COUNT(*) AS returns_count
+    FROM sale_returns sr
+    WHERE sr.created_by = ?
+      AND datetime(sr.created_at) >= datetime(?)
+      AND datetime(sr.created_at) <= datetime(?)
+  `).get(targetId, fromIso, toIso);
+
+  const customerPayments = db.prepare(`
+    SELECT
+      COUNT(*) AS payments_count,
+      COALESCE(SUM(cp.amount), 0) AS payments_total
+    FROM customer_payments cp
+    WHERE cp.created_by = ?
+      AND datetime(cp.created_at) >= datetime(?)
+      AND datetime(cp.created_at) <= datetime(?)
+  `).get(targetId, fromIso, toIso);
+
+  // حركات درج المستهدف مجمعة بالمصدر والاتجاه؛ الاسترداد
+  // النقدي للمرتجعات هو صف (out, sale_return) منها نفسه، فلا
+  // مصدر ثانٍ قد يختلف عنه.
+  const cashboxRows = db.prepare(`
+    SELECT
+      ct.source AS source,
+      ct.direction AS direction,
+      COUNT(*) AS movement_count,
+      COALESCE(SUM(ct.amount), 0) AS total
+    FROM cashbox_transactions ct
+    WHERE ct.created_by = ?
+      AND datetime(ct.created_at) >= datetime(?)
+      AND datetime(ct.created_at) <= datetime(?)
+    GROUP BY ct.source, ct.direction
+    ORDER BY ct.direction ASC, ct.source ASC
+  `).all(targetId, fromIso, toIso);
+
+  let totalIn = 0;
+  let totalOut = 0;
+  let returnsCashTotal = 0;
+
+  cashboxRows.forEach(row => {
+    if (row.direction === 'in') {
+      totalIn += row.total;
+    } else {
+      totalOut += row.total;
+    }
+
+    if (row.source === 'sale_return' && row.direction === 'out') {
+      returnsCashTotal = row.total;
+    }
+  });
+
+  const audit = db.prepare(`
+    SELECT COUNT(*) AS audit_count
+    FROM audit_log al
+    WHERE al.user_id = ?
+      AND datetime(al.created_at) >= datetime(?)
+      AND datetime(al.created_at) <= datetime(?)
+  `).get(targetId, fromIso, toIso);
+
+  return {
+    user_id: target.id,
+    username: target.username,
+    display_name: target.display_name,
+    role: target.role,
+    from: fromIso,
+    to: toIso,
+    sales_count: sales.sales_count,
+    sales_total: sales.sales_total,
+    returns_count: returns.returns_count,
+    returns_cash_total: Math.round(returnsCashTotal * 100) / 100,
+    customer_payments_count: customerPayments.payments_count,
+    customer_payments_total: customerPayments.payments_total,
+    cashbox: cashboxRows,
+    total_in: Math.round(totalIn * 100) / 100,
+    total_out: Math.round(totalOut * 100) / 100,
+    expected_drawer_net:
+      Math.round((totalIn - totalOut) * 100) / 100,
+    audit_count: audit.audit_count
   };
 });
 

@@ -53,6 +53,9 @@ contextBridge.exposeInMainWorld('pharmacyAPI', {
   getMedicineMovement: (medicineId, period) =>
     ipcRenderer.invoke('reports:medicineMovement', { medicineId, period }),
 
+  getShiftSummary: (params) =>
+    ipcRenderer.invoke('reports:shiftSummary', params),
+
   getSuppliers: () => 
     ipcRenderer.invoke('suppliers:getAll'),
 

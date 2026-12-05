@@ -106,13 +106,16 @@ body.print-thermal .invoice-print .invoice-total {
   #purchasePrint,
   #purchasePrint *,
   #returnPrint,
-  #returnPrint * {
+  #returnPrint *,
+  #shiftPrint,
+  #shiftPrint * {
     visibility: visible;
   }
 
   #invoicePrint,
   #purchasePrint,
-  #returnPrint {
+  #returnPrint,
+  #shiftPrint {
     position: absolute;
     top: 0;
     right: 0;
@@ -549,6 +552,7 @@ textarea:focus {
       <div class="card" data-perm="sales:return"><h3>↩️ المرتجعات</h3><p>متابعة المرتجعات</p><button onclick="openReturns()">فتح القسم</button></div>
       <div class="card" data-perm="customers:view"><h3>📒 العملاء والآجل</h3><p>حسابات العملاء والبيع الآجل وكشوف الحساب</p><button onclick="openCustomers()">فتح القسم</button></div>
       <div class="card" data-perm="reports:view"><h3>📊 التقارير والأرباح</h3><p>تقارير الصيدلية</p><button onclick="openReports()">فتح القسم</button></div>
+      <div class="card"><h3>🔒 تقفيل الوردية</h3><p>ملخص ورديتك وصافي الدرج المتوقع عند التسليم</p><button onclick="openShiftClosing()">فتح القسم</button></div>
       <div class="card" data-perm="expenses:view"><h3>💰 مصروفات الصيدلية</h3><p>تسجيل ومتابعة المصروفات</p><button onclick="openExpenses()">فتح القسم</button></div>
       <div class="card" data-perm="treasury:view"><h3>🏦 الخزينة</h3><p>رصيد الخزينة وحركات القبض والصرف</p><button onclick="openTreasury()">فتح القسم</button></div>
       <div class="card" data-perm="users:manage"><h3>👥 المستخدمون والصلاحيات</h3><p>إدارة المستخدمين</p><button onclick="openUsers()">فتح القسم</button></div>
@@ -1828,7 +1832,13 @@ function applyRoleVisibility() {
     ['purchaseReturnPanel', 'purchases:return'],
     ['inventoryCountPanel', 'inventory:adjust'],
     ['expenseAddPanel', 'expenses:add'],
-    ['treasuryManualPanel', 'treasury:manual']
+    ['treasuryManualPanel', 'treasury:manual'],
+    // المرحلة 6و: لوحات تقارير المالك تُخفى عن الورديات داخل
+    // قسم التقارير نفسه، حتى تصل الوردية للوحة تقفيل ورديتها
+    // فقط دون رؤية الأرباح أو التقارير الذكية.
+    ['profitPanel', 'reports:view'],
+    ['topMedicinesPanel', 'reports:view'],
+    ['movementPanel', 'reports:view']
   ];
 
   panelPermissions.forEach(([id, permission]) => {
@@ -3099,6 +3109,7 @@ async function openReports() {
 
   await loadProfitReport();
   await fillMovementMedicines();
+  await prepareShiftPanel();
 }
 
 
@@ -3351,7 +3362,7 @@ function fillPrintHeader(section) {
   set('footer', appSettings.receipt_footer || '');
 }
 
-const PRINT_SECTION_IDS = ['invoicePrint', 'purchasePrint', 'returnPrint'];
+const PRINT_SECTION_IDS = ['invoicePrint', 'purchasePrint', 'returnPrint', 'shiftPrint'];
 
 function showPrintSection(id) {
   PRINT_SECTION_IDS.forEach(sectionId => {
@@ -3780,6 +3791,232 @@ async function loadMedicineMovement() {
   } catch (error) {
     alert('تعذر تحميل كارت حركة الصنف: ' + error.message);
   }
+}
+
+// ===== المرحلة 6و: تقفيل الوردية =====
+// الملخص يأتي جاهزًا من reports:shiftSummary؛ الوردية ترى
+// نفسها فقط (قائمة المستخدمين للمالك وحده)، والفترة الافتراضية
+// من بداية الجلسة إلى الآن. كل النصوص المعروضة تُبنى بـ
+// textContent لأنها بيانات مستخدمين وحركات.
+
+const SHIFT_CASHBOX_LABELS = {
+  'in:sale': 'داخل — كاش مبيعات',
+  'in:customer_payment': 'داخل — تحصيل عملاء',
+  'in:purchase_return': 'داخل — مرتجع مشتريات',
+  'in:manual': 'داخل — حركة يدوية',
+  'in:expense_reversal': 'داخل — عكس مصروف',
+  'in:expense_adjustment': 'داخل — تسوية مصروف',
+  'out:sale_return': 'خارج — استرداد مرتجعات بيع',
+  'out:expense': 'خارج — مصروفات',
+  'out:purchase': 'خارج — مشتريات',
+  'out:manual': 'خارج — حركة يدوية',
+  'out:expense_adjustment': 'خارج — تسوية مصروف'
+};
+
+function shiftCashboxLabel(row) {
+  return SHIFT_CASHBOX_LABELS[row.direction + ':' + row.source]
+    || (row.direction === 'in' ? 'داخل — ' : 'خارج — ') + row.source;
+}
+
+function toLocalInputValue(date) {
+  const pad = n => String(n).padStart(2, '0');
+
+  return date.getFullYear() + '-' + pad(date.getMonth() + 1) +
+    '-' + pad(date.getDate()) + 'T' + pad(date.getHours()) +
+    ':' + pad(date.getMinutes());
+}
+
+let lastShiftSummary = null;
+
+async function prepareShiftPanel() {
+  const fromInput = document.getElementById('shiftFrom');
+  const toInput = document.getElementById('shiftTo');
+
+  if (fromInput && !fromInput.value) {
+    let start = null;
+
+    if (currentUserInfo && currentUserInfo.started_at) {
+      start = new Date(currentUserInfo.started_at);
+    }
+
+    if (!start || Number.isNaN(start.getTime())) {
+      const now = new Date();
+      start = new Date(
+        now.getFullYear(), now.getMonth(), now.getDate()
+      );
+    }
+
+    fromInput.value = toLocalInputValue(start);
+  }
+
+  if (toInput && !toInput.value) {
+    toInput.value = toLocalInputValue(new Date());
+  }
+
+  // قائمة اختيار المستخدم للمالك فقط؛ الوردية لا تراها أصلًا
+  // والعملية الرئيسية تتجاهل أي userId يرسله غير المالك.
+  const userRow = document.getElementById('shiftUserRow');
+  const userSelect = document.getElementById('shiftUser');
+
+  if (currentUserInfo && currentUserInfo.role === 'owner') {
+    if (userRow) userRow.classList.remove('hidden');
+
+    if (userSelect && userSelect.dataset.filled !== '1') {
+      try {
+        const users = await api.listUsers();
+
+        users.forEach(user => {
+          const option = document.createElement('option');
+          option.value = user.id;
+          option.textContent =
+            user.display_name + ' (' + user.username + ')';
+          userSelect.appendChild(option);
+        });
+
+        userSelect.value = currentUserInfo.id;
+        userSelect.dataset.filled = '1';
+      } catch (error) {
+        // قائمة المستخدمين تكميلية للمالك؛ فشلها لا يمنع ملخصه
+      }
+    }
+  } else if (userRow) {
+    userRow.classList.add('hidden');
+  }
+}
+
+async function openShiftClosing() {
+  showSection('reports');
+
+  await prepareShiftPanel();
+  await loadShiftSummary();
+}
+
+function shiftSummaryEntries(summary) {
+  const entries = [
+    ['المستخدم',
+      summary.display_name + ' (' + summary.username + ') — ' +
+        roleName(summary.role)],
+    ['عدد المبيعات', summary.sales_count],
+    ['إجمالي المبيعات',
+      Number(summary.sales_total).toFixed(2) + ' جنيه'],
+    ['عدد مرتجعات البيع', summary.returns_count],
+    ['استرداد مرتجعات نقدي',
+      Number(summary.returns_cash_total).toFixed(2) + ' جنيه'],
+    ['عدد تحصيلات العملاء', summary.customer_payments_count],
+    ['إجمالي تحصيلات العملاء',
+      Number(summary.customer_payments_total).toFixed(2) + ' جنيه']
+  ];
+
+  (summary.cashbox || []).forEach(row => {
+    entries.push([
+      shiftCashboxLabel(row) + ' (' + row.movement_count + ' حركة)',
+      Number(row.total).toFixed(2) + ' جنيه'
+    ]);
+  });
+
+  entries.push(
+    ['إجمالي داخل الدرج',
+      Number(summary.total_in).toFixed(2) + ' جنيه'],
+    ['إجمالي خارج الدرج',
+      Number(summary.total_out).toFixed(2) + ' جنيه'],
+    ['صافي الدرج المتوقع',
+      Number(summary.expected_drawer_net).toFixed(2) + ' جنيه'],
+    ['عدد العمليات المسجلة', summary.audit_count]
+  );
+
+  return entries;
+}
+
+function fillShiftRows(tbody, summary) {
+  tbody.replaceChildren();
+
+  shiftSummaryEntries(summary).forEach(([label, value]) => {
+    const row = document.createElement('tr');
+
+    const labelCell = document.createElement('td');
+    const strong = document.createElement('strong');
+    strong.textContent = label;
+    labelCell.appendChild(strong);
+    row.appendChild(labelCell);
+
+    const valueCell = document.createElement('td');
+    valueCell.textContent = value;
+    row.appendChild(valueCell);
+
+    tbody.appendChild(row);
+  });
+}
+
+async function loadShiftSummary() {
+  try {
+    const params = {};
+
+    const userSelect = document.getElementById('shiftUser');
+
+    if (
+      currentUserInfo &&
+      currentUserInfo.role === 'owner' &&
+      userSelect &&
+      userSelect.value
+    ) {
+      params.userId = Number(userSelect.value);
+    }
+
+    const fromValue = document.getElementById('shiftFrom').value;
+    const toValue = document.getElementById('shiftTo').value;
+
+    if (fromValue) {
+      params.from = new Date(fromValue).toISOString();
+    }
+
+    if (toValue) {
+      params.to = new Date(toValue).toISOString();
+    }
+
+    const summary = await api.getShiftSummary(params);
+
+    lastShiftSummary = summary;
+
+    fillShiftRows(
+      document.getElementById('shiftSummaryRows'), summary
+    );
+  } catch (error) {
+    alert('تعذر تحميل ملخص الوردية: ' + error.message);
+  }
+}
+
+async function printShiftSummary() {
+  if (!lastShiftSummary) {
+    await loadShiftSummary();
+  }
+
+  if (!lastShiftSummary) {
+    return;
+  }
+
+  const summary = lastShiftSummary;
+  const section = document.getElementById('shiftPrint');
+
+  fillPrintHeader(section);
+
+  document.getElementById('printShiftUser').textContent =
+    summary.display_name + ' (' + summary.username + ') — ' +
+      roleName(summary.role);
+
+  document.getElementById('printShiftFrom').textContent =
+    new Date(summary.from).toLocaleString();
+
+  document.getElementById('printShiftTo').textContent =
+    new Date(summary.to).toLocaleString();
+
+  fillShiftRows(
+    document.getElementById('printShiftRows'), summary
+  );
+
+  document.getElementById('printShiftDrawerNet').textContent =
+    Number(summary.expected_drawer_net).toFixed(2);
+
+  showPrintSection('shiftPrint');
 }
 
 async function deleteExpense(id) {
@@ -4547,10 +4784,48 @@ document.getElementById('applyCountBtn')
   <p style="text-align: center;" data-print-footer></p>
 </section>
 
+<!-- شاشة طباعة ملخص تقفيل الوردية (المرحلة 6و) -->
+<section id="shiftPrint" class="invoice-print" style="display: none;">
+  <h2 data-print-name>اسم الصيدلية</h2>
+  <p style="text-align: center;" data-print-logo></p>
+  <p style="text-align: center;">العنوان: <span data-print-address>__</span></p>
+  <p style="text-align: center;">تليفون: <span data-print-phone>__</span></p>
+  <hr>
+  <h3 style="text-align: center;">ملخص تقفيل وردية</h3>
+
+  <div class="invoice-info">
+    <p>المستخدم: <span id="printShiftUser"></span></p>
+    <p>الفترة من: <span id="printShiftFrom"></span></p>
+    <p>الفترة إلى: <span id="printShiftTo"></span></p>
+  </div>
+
+  <table>
+    <tbody id="printShiftRows"></tbody>
+  </table>
+
+  <div class="invoice-total">
+    صافي الدرج المتوقع: <span id="printShiftDrawerNet">0.00</span> جنيه
+  </div>
+
+  <p style="margin-top: 40px;">
+    سلّم: ............................
+    &nbsp;&nbsp;&nbsp;&nbsp;
+    استلم: ............................
+  </p>
+
+  <div class="no-print">
+    <button type="button" onclick="printDocument('a4')">🖨 طباعة A4</button>
+    <button type="button" onclick="hidePrintSection('shiftPrint')">
+      إغلاق الملخص
+    </button>
+  </div>
+  <p style="text-align: center;" data-print-footer></p>
+</section>
+
 <section id="reports" class="hidden">
   <h2>📊 تقارير الصيدلية والأرباح</h2>
 
-  <div class="panel">
+  <div class="panel" id="profitPanel">
 
     <label for="reportPeriod">الفترة الزمنية:</label>
     <select id="reportPeriod" onchange="loadProfitReport()">
@@ -4575,7 +4850,7 @@ document.getElementById('applyCountBtn')
     <button onclick="showHome()">رجوع للقائمة الرئيسية</button>
   </div>
 
-  <div class="panel">
+  <div class="panel" id="topMedicinesPanel">
     <h3>🏆 الأكثر مبيعًا</h3>
 
     <label for="topMedicinesPeriod">الفترة الزمنية:</label>
@@ -4610,7 +4885,7 @@ document.getElementById('applyCountBtn')
     </table>
   </div>
 
-  <div class="panel">
+  <div class="panel" id="movementPanel">
     <h3>🧾 كارت حركة صنف</h3>
 
     <label for="movementMedicine">الدواء:</label>
@@ -4633,6 +4908,34 @@ document.getElementById('applyCountBtn')
       <tbody id="movementRows">
         <tr>
           <td>اختر الدواء والفترة واضغط «عرض الكارت»</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="panel" id="shiftPanel">
+    <h3>🔒 تقفيل الوردية</h3>
+    <p>ملخص نشاط مستخدم في فترة لتسليم الدرج: مبيعاته ومرتجعاته وتحصيلاته وحركات خزينته وصافي الدرج المتوقع منه.</p>
+
+    <div id="shiftUserRow" class="hidden">
+      <label for="shiftUser">المستخدم:</label>
+      <select id="shiftUser"></select>
+    </div>
+
+    <label for="shiftFrom">من:</label>
+    <input id="shiftFrom" type="datetime-local">
+
+    <label for="shiftTo">إلى:</label>
+    <input id="shiftTo" type="datetime-local">
+
+    <button type="button" onclick="loadShiftSummary()">عرض الملخص</button>
+    <button type="button" onclick="printShiftSummary()">🖨 طباعة الملخص</button>
+    <button type="button" onclick="showHome()">رجوع للقائمة الرئيسية</button>
+
+    <table>
+      <tbody id="shiftSummaryRows">
+        <tr>
+          <td>اختر الفترة واضغط «عرض الملخص»</td>
         </tr>
       </tbody>
     </table>

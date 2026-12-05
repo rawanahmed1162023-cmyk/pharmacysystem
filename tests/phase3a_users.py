@@ -249,6 +249,10 @@ EXPECTED_GUARDS = {
     # reports:view permission as the profit report.
     "reports:topMedicines": ("permission", "reports:view"),
     "reports:medicineMovement": ("permission", "reports:view"),
+    # Added in phase 6F (shift closing): any logged-in user may
+    # summarise his own shift; the handler itself forces the
+    # target to the session user unless the actor is the owner.
+    "reports:shiftSummary": ("login", None),
     "suppliers:getAll": ("permission", "suppliers:view"),
     "suppliers:add": ("permission", "suppliers:add"),
     "purchases:complete": ("permission", "purchases:create"),
