@@ -2638,6 +2638,15 @@ ipcMain.handle('reports:shiftSummary', (event, payload) => {
     }
   } else if (targetId === actor.id && actor.startedAt) {
     fromDate = new Date(actor.startedAt);
+
+    // دقة created_at ثانية واحدة بينما بداية الجلسة بالميللي
+    // ثانية؛ فبدون التقريب لأعلى قد تدخل عملية من نفس ثانية
+    // الدخول لكن قبل الدخول فعليًا في ملخص الوردية الجديدة.
+    // التقريب لأعلى لثانية كاملة يجعل حد الوردية آمنًا: لا
+    // يُنسب للوافد الجديد إلا ما وقع بعد دخوله بيقين.
+    if (fromDate.getMilliseconds() > 0) {
+      fromDate = new Date(Math.ceil(fromDate.getTime() / 1000) * 1000);
+    }
   } else {
     fromDate = new Date(
       now.getFullYear(), now.getMonth(), now.getDate()
