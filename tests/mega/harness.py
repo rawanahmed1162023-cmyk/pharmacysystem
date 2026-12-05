@@ -378,6 +378,10 @@ SQL = {
     "profit_sales": _find_sql(_S["profit"], "COUNT(DISTINCT si.sale_id)"),
     "profit_money": _find_sql(_S["profit"], "AS total_discount"),
     "profit_expenses": _find_sql(_S["profit"], "AS total_expenses"),
+    # Final-fixes: inventory-count adjustment value in profit.
+    "profit_adjustment": _find_sql(
+        _S["profit"], "AS total_inventory_adjustment"
+    ),
     "profit_returns": _find_sql(_S["profit"], "AS total_returns"),
     "top_meds": _find_sql(_S["top_meds"], "AS net_qty"),
     "movement": _find_sql(_S["movement"], "AS purchased_qty"),
@@ -958,6 +962,11 @@ class Sim:
             raise SimError(
                 "محاولات دخول فاشلة كثيرة؛ انتظر 5 دقائق ثم حاول من جديد"
             )
+        # Final-fixes mirror: an expired lock resets the failure
+        # counter before the new attempt is counted.
+        if attempt["lockedUntil"] > 0:
+            attempt["failures"] = 0
+            attempt["lockedUntil"] = 0
         if user:
             password_ok = verify_password(password, user["password_hash"])
         else:
@@ -1163,6 +1172,21 @@ class Sim:
                         "قيمة الإعداد يجب أن تكون عددًا صحيحًا غير سالب: "
                         + key
                     )
+                # Final-fixes mirror: numeric settings caps.
+                if (
+                    key == "expiry_alert_days" and value != ""
+                    and int(value) > 3650
+                ):
+                    raise SimError(
+                        "أيام تنبيه قرب انتهاء الصلاحية لا تتجاوز 3650 يومًا"
+                    )
+                if (
+                    key == "low_stock_default" and value != ""
+                    and int(value) > 1000000
+                ):
+                    raise SimError(
+                        "الحد الأدنى الافتراضي للمخزون لا يتجاوز 1000000"
+                    )
                 self.conn.execute(SQL["settings_upsert"], (key, value))
             self._audit(
                 "settings_update", "settings", None,
@@ -1196,6 +1220,11 @@ class Sim:
             if isinstance(medicine.get("barcode"), str)
             else None
         )
+        # Final-fixes mirror: selling price rounded to 2dp and
+        # capped at 1e9, as in production medicines:add.
+        selling_price = js_round2(medicine["selling_price"])
+        if selling_price > 1e9:
+            raise SimError("سعر البيع أكبر من الحد المعقول (مليار)")
         min_stock = medicine.get("min_stock", 10)
         if not is_int(min_stock) or min_stock < 0:
             raise SimError("الحد الأدنى للمخزون غير صحيح")
@@ -1211,7 +1240,7 @@ class Sim:
                 (
                     medicine["name"].strip(),
                     barcode,
-                    medicine["selling_price"],
+                    selling_price,
                     min_stock,
                 ),
             )
@@ -1270,6 +1299,14 @@ class Sim:
                         {"row": row_number, "reason": "سعر البيع مفقود أو غير صحيح"}
                     )
                     continue
+                # Final-fixes mirror: import prices rounded to
+                # 2dp and capped at 1e9, as in production.
+                selling = js_round2(selling)
+                if selling > 1e9:
+                    errors.append(
+                        {"row": row_number, "reason": "سعر البيع أكبر من الحد المعقول (مليار)"}
+                    )
+                    continue
                 purchase_price = 0
                 raw_pp = row.get("purchase_price")
                 if raw_pp is not None and not (
@@ -1279,6 +1316,12 @@ class Sim:
                     if purchase_price is None or purchase_price < 0:
                         errors.append(
                             {"row": row_number, "reason": "سعر الشراء غير صحيح"}
+                        )
+                        continue
+                    purchase_price = js_round2(purchase_price)
+                    if purchase_price > 1e9:
+                        errors.append(
+                            {"row": row_number, "reason": "سعر الشراء أكبر من الحد المعقول (مليار)"}
                         )
                         continue
                 min_stock = default_min_stock
@@ -1406,7 +1449,13 @@ class Sim:
                 supplier.get("notes"),
             ),
         )
-        return {"success": True, "id": cur.lastrowid}
+        supplier_id = cur.lastrowid
+        # Final-fixes mirror: supplier creation is audited.
+        self._audit(
+            "supplier_add", "suppliers", supplier_id,
+            "إضافة مورد: " + supplier["name"].strip(),
+        )
+        return {"success": True, "id": supplier_id}
 
     # -- direct seeding helpers (test-only; simulate pre-existing /
     #    legacy stock that predates the purchase handler, e.g.
@@ -1517,7 +1566,9 @@ class Sim:
                     total_cost += taken * batch["purchase_price"]
                     remaining -= taken
                 unit_price = medicine["selling_price"]
-                line_total = unit_price * item["quantity"]
+                # Final-fixes mirror: each sale line total is
+                # rounded to 2dp at completion.
+                line_total = js_round2(unit_price * item["quantity"])
                 total += line_total
                 details.append(
                     {
@@ -1557,6 +1608,17 @@ class Sim:
                     raise SimError(
                         "مجموع المدفوع كاش وفيزا وآجل يجب أن يساوي صافي الفاتورة"
                     )
+                # Final-fixes mirror: after the tolerance passes,
+                # the components are PINNED to the net (cash
+                # absorbs the difference; then card; then
+                # deferred) so the stored split sums exactly.
+                paid_cash = js_round2(net_total - paid_card - paid_deferred)
+                if paid_cash < 0:
+                    paid_card = js_round2(net_total - paid_deferred)
+                    paid_cash = 0
+                    if paid_card < 0:
+                        paid_deferred = net_total
+                        paid_card = 0
             if paid_deferred > 0 and customer_id is None:
                 raise SimError("البيع الآجل يتطلب اختيار عميل")
             cur = self.conn.execute(
@@ -1568,6 +1630,15 @@ class Sim:
             )
             sale_id = cur.lastrowid
             self._stamp("sales", sale_id)
+            # Final-fixes mirror: snapshot the customer's name
+            # onto the sale at sale time (production UPDATE with
+            # a subquery), so later renames do not rewrite it.
+            if customer_id is not None:
+                self.conn.execute(
+                    "UPDATE sales SET customer_name = (SELECT name"
+                    " FROM customers WHERE id = ?) WHERE id = ?",
+                    (customer_id, sale_id),
+                )
             for item in details:
                 item_cur = self.conn.execute(
                     SQL["sale_insert_item"],
@@ -1723,19 +1794,79 @@ class Sim:
                 if remaining != 0:
                     raise SimError("تعذر توزيع كمية المرتجع على التشغيلات")
                 total_refund += line_total
+            # Final-fixes mirror: split the refund across the
+            # original invoice's payment means with cumulative
+            # rounding and STORE it on the return row; the
+            # deferred part is capped at the customer's current
+            # outstanding debt (from stored credits), the excess
+            # becoming cash. Only the cash part leaves the drawer.
+            sale_payment = self.conn.execute(
+                "SELECT discount, paid_cash, paid_card FROM sales"
+                " WHERE id = ?",
+                (data["saleId"],),
+            ).fetchone()
+            net_total = sale["total"]
+            card_share = deferred_share = 0.0
+            if net_total > 0:
+                effective_cash = (
+                    net_total
+                    if sale_payment["paid_cash"] is None
+                    else sale_payment["paid_cash"]
+                )
+                card_share = (sale_payment["paid_card"] or 0) / net_total
+                deferred_share = (
+                    (sale["deferred_amount"] or 0) / net_total
+                )
+            card_refund = js_round2(
+                js_round2((previously + total_refund) * card_share)
+                - js_round2(previously * card_share)
+            )
+            deferred_gross = js_round2(
+                js_round2((previously + total_refund) * deferred_share)
+                - js_round2(previously * deferred_share)
+            )
+            cash_part = js_round2(
+                total_refund - card_refund - deferred_gross
+            )
+            if cash_part < 0:
+                card_refund = max(
+                    0.0, js_round2(card_refund + cash_part)
+                )
+                cash_part = js_round2(
+                    total_refund - card_refund - deferred_gross
+                )
+                if cash_part < 0:
+                    deferred_gross = js_round2(
+                        total_refund - card_refund
+                    )
+                    cash_part = 0.0
+            deferred_credit = deferred_gross
+            if sale["customer_id"]:
+                debt = self.conn.execute(
+                    "SELECT COALESCE((SELECT SUM(deferred_amount)"
+                    " FROM sales WHERE customer_id = ?), 0)"
+                    " - COALESCE((SELECT SUM(amount)"
+                    " FROM customer_payments WHERE customer_id = ?), 0)"
+                    " - COALESCE((SELECT SUM(sr.deferred_credit)"
+                    " FROM sale_returns sr"
+                    " JOIN sales s ON s.id = sr.sale_id"
+                    " WHERE s.customer_id = ?), 0) AS balance",
+                    (sale["customer_id"],) * 3,
+                ).fetchone()["balance"]
+                deferred_credit = max(
+                    0.0, min(deferred_gross, js_round2(debt))
+                )
+            cash_refund = js_round2(
+                cash_part + (deferred_gross - deferred_credit)
+            )
             self.conn.execute(
-                SQL["ret_update_total"], (total_refund, return_id)
+                SQL["ret_update_total"],
+                (
+                    total_refund, cash_refund, card_refund,
+                    deferred_credit, return_id,
+                ),
             )
             self._stamp("sale_returns", return_id)
-            ratio = (
-                sale["deferred_amount"] / sale["total"]
-                if sale["total"] > 0 and sale["deferred_amount"] > 0
-                else 0
-            )
-            deferred_before = js_round2(previously * ratio)
-            deferred_after = js_round2((previously + total_refund) * ratio)
-            deferred_part = js_round2(deferred_after - deferred_before)
-            cash_refund = js_round2(total_refund - deferred_part)
             if cash_refund > 0:
                 self._cashbox("out", "sale_return", return_id, cash_refund)
             self._audit(
@@ -1747,7 +1878,9 @@ class Sim:
                 "returnId": return_id,
                 "totalRefund": total_refund,
                 "cashRefund": cash_refund,
-                "deferredRefund": deferred_part,
+                "cardRefund": card_refund,
+                "deferredRefund": deferred_credit,
+                "saleDiscount": sale_payment["discount"] or 0,
                 "items": returned_items,
             }
 
@@ -1840,6 +1973,11 @@ class Sim:
                     )
                 item["purchasePrice"] = js_round2(item["purchasePrice"])
                 item["sellingPrice"] = js_round2(item["sellingPrice"])
+                # Final-fixes mirror: the 1e9 price cap.
+                if item["purchasePrice"] > 1e9 or item["sellingPrice"] > 1e9:
+                    raise SimError(
+                        "أسعار أحد الأصناف أكبر من الحد المعقول (مليار)"
+                    )
                 total += item["quantity"] * item["purchasePrice"]
                 items.append(item)
             total = js_round2(total)
@@ -1972,7 +2110,11 @@ class Sim:
                 )
                 if upd.rowcount != 1:
                     raise SimError("تعذر خصم الكمية من التشغيلة")
-                line_total = item["quantity"] * p_item["purchase_price"]
+                # Final-fixes mirror: each purchase-return line
+                # is rounded to 2dp.
+                line_total = js_round2(
+                    item["quantity"] * p_item["purchase_price"]
+                )
                 self.conn.execute(
                     SQL["pret_insert_item"],
                     (
@@ -1982,6 +2124,9 @@ class Sim:
                     ),
                 )
                 total_refund += line_total
+            # Final-fixes mirror: the purchase-return total is
+            # rounded to 2dp before it is stored and paid in.
+            total_refund = js_round2(total_refund)
             self.conn.execute(
                 SQL["pret_update_total"], (total_refund, return_id)
             )
@@ -2195,13 +2340,14 @@ class Sim:
         self._require_permission("treasury:view")
         totals = self.conn.execute(SQL["treasury_totals"]).fetchone()
         today = self.conn.execute(SQL["treasury_today"]).fetchone()
+        # Final-fixes mirror: all summary outputs rounded to 2dp.
         return {
-            "balance": totals["total_in"] - totals["total_out"],
-            "total_in": totals["total_in"],
-            "total_out": totals["total_out"],
-            "today_in": today["today_in"],
-            "today_out": today["today_out"],
-            "today_balance": today["today_in"] - today["today_out"],
+            "balance": js_round2(totals["total_in"] - totals["total_out"]),
+            "total_in": js_round2(totals["total_in"]),
+            "total_out": js_round2(totals["total_out"]),
+            "today_in": js_round2(today["today_in"]),
+            "today_out": js_round2(today["today_out"]),
+            "today_balance": js_round2(today["today_in"] - today["today_out"]),
             "transactions_count": totals["transactions_count"],
         }
 
@@ -2358,19 +2504,10 @@ class Sim:
             dict(r)
             for r in self.conn.execute(SQL["stmt_returns"], (customer_id,))
         ]
-        cumulative = {}
-        for ret in returns:
-            ratio = (
-                ret["sale_deferred"] / ret["sale_total"]
-                if ret["sale_total"] > 0 and ret["sale_deferred"] > 0
-                else 0
-            )
-            before = cumulative.get(ret["sale_id"], 0.0)
-            after = before + ret["total_refund"]
-            credit_before = js_round2(before * ratio)
-            credit_after = js_round2(after * ratio)
-            ret["deferred_credit"] = js_round2(credit_after - credit_before)
-            cumulative[ret["sale_id"]] = after
+        # Final-fixes mirror: deferred_credit comes from the
+        # STORED column on each return row (written by
+        # sales_return at return time, capped at the debt then);
+        # the statement no longer derives it cumulatively.
         entries = []
         for sale in sales:
             entries.append(
@@ -2520,10 +2657,17 @@ class Sim:
                 "${returnDateFilter}", period_filter(period, "sr")
             )
         )
+        adj_q = (
+            SQL["profit_adjustment"]
+            .replace(
+                "${adjustmentDateFilter}", period_filter(period, "ic")
+            )
+        )
         sales_report = self.conn.execute(sales_q).fetchone()
         sales_money = self.conn.execute(money_q).fetchone()
         expense_report = self.conn.execute(exp_q).fetchone()
         returns_report = self.conn.execute(ret_q).fetchone()
+        adjustment_report = self.conn.execute(adj_q).fetchone()
         total_returns = returns_report["total_returns"]
         total_return_cost = returns_report["total_return_cost"]
         net_sales = (
@@ -2546,7 +2690,11 @@ class Sim:
             "total_discount": sales_money["total_discount"],
             "total_card": sales_money["total_card"],
             "total_expenses": expense_report["total_expenses"],
-            "net_profit": gross_profit - expense_report["total_expenses"],
+            "total_inventory_adjustment":
+                adjustment_report["total_inventory_adjustment"],
+            "net_profit": gross_profit
+            - expense_report["total_expenses"]
+            + adjustment_report["total_inventory_adjustment"],
         }
 
     def reports_top_medicines(self, payload=None):
@@ -2598,14 +2746,22 @@ class Sim:
                 period_filter(period, alias),
             )
         movement = self.conn.execute(
-            query, (medicine_id,) * 9
+            query, (medicine_id,) * 10
         ).fetchone()
-        return {
+        result = {
             "medicine_id": medicine["id"],
             "name": medicine["name"],
             "barcode": medicine["barcode"],
             **{k: movement[k] for k in movement.keys()},
         }
+        # Final-fixes mirror: production nets the movement
+        # revenue (discounted revenue minus returns value) and
+        # adds net_qty.
+        result["revenue"] = movement["revenue"] - movement["returns_value"]
+        result["net_qty"] = (
+            movement["sold_qty"] - movement["sales_returned_qty"]
+        )
+        return result
 
     def reports_shift_summary(self, payload=None):
         actor = self._require_login()
@@ -2691,6 +2847,18 @@ class Sim:
         audit = self.conn.execute(
             SQL["shift_audit"], (target_id, from_iso, to_iso)
         ).fetchone()
+        # Final-fixes mirror: every money output rounded to 2dp,
+        # and the summary reports the period's unattributed
+        # (NULL created_by) cashbox movements.
+        unattributed = self.conn.execute(
+            "SELECT COUNT(*) AS c FROM cashbox_transactions"
+            " WHERE created_by IS NULL"
+            " AND datetime(created_at) >= datetime(?)"
+            " AND datetime(created_at) <= datetime(?)",
+            (from_iso, to_iso),
+        ).fetchone()["c"]
+        for row in cashbox_rows:
+            row["total"] = js_round2(row["total"])
         return {
             "user_id": target["id"],
             "username": target["username"],
@@ -2699,16 +2867,19 @@ class Sim:
             "from": from_iso,
             "to": to_iso,
             "sales_count": sales["sales_count"],
-            "sales_total": sales["sales_total"],
+            "sales_total": js_round2(sales["sales_total"]),
             "returns_count": returns["returns_count"],
             "returns_cash_total": js_round2(returns_cash),
             "customer_payments_count": payments["payments_count"],
-            "customer_payments_total": payments["payments_total"],
+            "customer_payments_total": js_round2(
+                payments["payments_total"]
+            ),
             "cashbox": cashbox_rows,
             "total_in": js_round2(total_in),
             "total_out": js_round2(total_out),
             "expected_drawer_net": js_round2(total_in - total_out),
             "audit_count": audit["audit_count"],
+            "unattributed_count": unattributed,
         }
 
     # -- backup / restore ---------------------------------------------------------
@@ -2777,6 +2948,16 @@ class Sim:
                 "missing": [
                     t for t in BACKUP_CORE_TABLES if t not in tables
                 ],
+                # Final-fixes mirror: restore requires only the
+                # pre-customers core tables (the customers pair
+                # is created by startup migration), and a file
+                # without a users table is rejected separately.
+                "missingForRestore": [
+                    t for t in BACKUP_CORE_TABLES
+                    if t not in ("customers", "customer_payments")
+                    and t not in tables
+                ],
+                "hasUsersTable": "users" in tables,
                 "missingColumns": missing_columns,
                 "foreignKeyIssues": fk_issues,
                 "hasActiveOwner": has_active_owner,
@@ -2855,9 +3036,13 @@ class Sim:
             )
         if info["integrity"] != "ok":
             raise SimError("الملف المختار تالف ولا يمكن استعادته")
-        if info["missing"]:
+        if not info["hasUsersTable"]:
             raise SimError(
-                "جداول أساسية مفقودة: " + ", ".join(info["missing"])
+                "الملف المختار نسخة قديمة جدًا من ما قبل إضافة حسابات المستخدمين"
+            )
+        if info["missingForRestore"]:
+            raise SimError(
+                "جداول أساسية مفقودة: " + ", ".join(info["missingForRestore"])
             )
         if info["suspicious"]:
             raise SimError(
@@ -3102,6 +3287,15 @@ class Model:
             paid_cash, paid_card, paid_deferred = net, 0, 0
         if abs(paid_cash + paid_card + paid_deferred - net) > 0.01:
             raise ValueError("split mismatch")
+        # Final-fixes mirror: pin the split to the net exactly
+        # (cash absorbs the tolerance difference, then card).
+        paid_cash = js_round2(net - paid_card - paid_deferred)
+        if paid_cash < 0:
+            paid_card = js_round2(net - paid_deferred)
+            paid_cash = 0
+            if paid_card < 0:
+                paid_deferred = net
+                paid_card = 0
         if paid_deferred > 0 and customer_id is None:
             raise ValueError("deferred needs customer")
         record = {
@@ -3126,7 +3320,13 @@ class Model:
 
     def sale_return(self, record, returns):
         """returns: [(detail_index, qty)] into record['items'].
-        Returns (total_refund, cash_refund, deferred_part)."""
+        Returns (total_refund, cash_refund, deferred_credit).
+
+        Final-fixes mirror: the split follows the invoice's
+        payment means (cash/card/deferred shares of the net) with
+        cumulative rounding; the deferred part is capped at the
+        customer's outstanding balance at this moment (stored
+        credits model), the excess becoming cash."""
         subtotal = record["subtotal"]
         factor = record["total"] / subtotal if subtotal > 0 else 1
         allowance = max(0.0, js_round2(record["total"] - record["refunded"]))
@@ -3154,30 +3354,60 @@ class Model:
                 self.returns_cost += can * alloc["unit_cost"]
                 remaining -= can
             total_refund += line
-        ratio = (
-            record["deferred"] / record["total"]
-            if record["total"] > 0 and record["deferred"] > 0
-            else 0
+        net = record["total"]
+        card_share = record["paid_card"] / net if net > 0 else 0
+        deferred_share = record["deferred"] / net if net > 0 else 0
+        card_part = js_round2(
+            js_round2((record["refunded"] + total_refund) * card_share)
+            - js_round2(record["refunded"] * card_share)
         )
-        deferred_before = js_round2(record["refunded"] * ratio)
+        deferred_gross = js_round2(
+            js_round2((record["refunded"] + total_refund) * deferred_share)
+            - js_round2(record["refunded"] * deferred_share)
+        )
+        cash_part = js_round2(total_refund - card_part - deferred_gross)
+        if cash_part < 0:
+            card_part = max(0.0, js_round2(card_part + cash_part))
+            cash_part = js_round2(total_refund - card_part - deferred_gross)
+            if cash_part < 0:
+                deferred_gross = js_round2(total_refund - card_part)
+                cash_part = 0.0
+        deferred_credit = deferred_gross
+        if record["customer_id"]:
+            balance = self.customer_balance(record["customer_id"])
+            deferred_credit = max(
+                0.0, min(deferred_gross, js_round2(balance))
+            )
+        cash_refund = js_round2(
+            cash_part + (deferred_gross - deferred_credit)
+        )
         record["refunded"] += total_refund
-        deferred_after = js_round2(record["refunded"] * ratio)
-        deferred_part = js_round2(deferred_after - deferred_before)
-        cash_refund = js_round2(total_refund - deferred_part)
+        record["credits"] = js_round2(
+            record.get("credits", 0.0) + deferred_credit
+        )
         self.returns_value += total_refund
         if cash_refund > 0:
             self._move("out", "sale_return", cash_refund)
-        return total_refund, cash_refund, deferred_part
+        return total_refund, cash_refund, deferred_credit
 
     def purchase_return(self, batch_id, qty, unit_cost):
         self.batches[batch_id]["qty"] -= qty
-        refund = qty * unit_cost
+        # Final-fixes mirror: each purchase-return line rounded.
+        refund = js_round2(qty * unit_cost)
         if refund > 0:
             self._move("in", "purchase_return", refund)
         return refund
 
     def inventory_adjust(self, batch_id, counted):
-        self.batches[batch_id]["qty"] = counted
+        # Final-fixes: the adjustment's VALUE (difference x the
+        # batch purchase price) feeds the profit report.
+        batch = self.batches[batch_id]
+        difference = counted - batch["qty"]
+        self.inventory_adjustment_value = js_round2(
+            getattr(self, "inventory_adjustment_value", 0.0)
+            + difference * batch["purchase_price"]
+        )
+        batch["qty"] = counted
 
     def expense_add(self, expense_id, amount):
         amount = js_round2(amount)
@@ -3214,22 +3444,33 @@ class Model:
 
     def customer_balance(self, customer_id):
         cust = self.customers[customer_id]
+        # Final-fixes: credits are the STORED per-return deferred
+        # credits accumulated by sale_return, not a re-derived
+        # proportional share.
         credits = 0.0
         for record in self.sales.values():
             if record["customer_id"] != customer_id:
                 continue
-            if record["total"] > 0 and record["deferred"] > 0:
-                credits += js_round2(
-                    record["refunded"]
-                    * record["deferred"] / record["total"]
-                )
+            credits += record.get("credits", 0.0)
         return js_round2(cust["deferred"] - cust["paid"] - credits)
 
     def expected_profit(self):
         net_sales = self.items_gross - self.discounts - self.returns_value
         net_cost = self.items_cost - self.returns_cost
         gross = (net_sales - self.uncosted_gross) - net_cost
-        total_expenses = sum(self.expenses_current.values())
+        # Final-fixes: period expenses are the expense-family
+        # CASHBOX movements (treasury timing), not the current
+        # expense rows; inventory adjustment value joins profit.
+        total_expenses = js_round2(sum(
+            amount if direction == "out" else -amount
+            for direction, source, amount in self.movements
+            if source in (
+                "expense", "expense_reversal", "expense_adjustment"
+            )
+        ))
+        adjustment = js_round2(
+            getattr(self, "inventory_adjustment_value", 0.0)
+        )
         return {
             "invoice_count": self.sales_count,
             "items_gross": self.items_gross,
@@ -3241,7 +3482,8 @@ class Model:
             "total_return_cost": self.returns_cost,
             "total_discount": self.discounts,
             "total_expenses": total_expenses,
-            "net_profit": gross - total_expenses,
+            "total_inventory_adjustment": adjustment,
+            "net_profit": gross - total_expenses + adjustment,
         }
 
 
@@ -3327,7 +3569,7 @@ def cross_check(sim, model, checks, label):
     for field in (
         "total_sales", "total_cost", "gross_profit", "uncosted_sales",
         "total_returns", "total_return_cost", "total_discount",
-        "total_expenses", "net_profit",
+        "total_expenses", "total_inventory_adjustment", "net_profit",
     ):
         checks.money(
             f"{label}: profit {field}", profit[field], expected[field]

@@ -296,6 +296,14 @@ if (!salesCustomerColumns.some(column => column.name === 'deferred_amount')) {
   db.exec('ALTER TABLE sales ADD COLUMN deferred_amount REAL NOT NULL DEFAULT 0');
 }
 
+// لقطة اسم العميل وقت البيع (دفعة الإصلاحات النهائية): اسم العميل
+// قد يتغير لاحقًا من شاشة العملاء، لكن الفاتورة التاريخية يجب أن
+// تحمل الاسم كما كان يوم البيع. يُملأ في sales:complete عند وجود
+// عميل، ويفضّله العرض والطباعة على الاسم الحي من جدول العملاء.
+if (!salesCustomerColumns.some(column => column.name === 'customer_name')) {
+  db.exec('ALTER TABLE sales ADD COLUMN customer_name TEXT');
+}
+
 db.exec(
   'CREATE INDEX IF NOT EXISTS idx_sales_customer ON sales(customer_id)'
 );
@@ -343,6 +351,96 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_sale_return_items_sale_item
   ON sale_return_items(sale_item_id);
 `);
+
+// أعمدة تقسيم استرداد مرتجع البيع (دفعة الإصلاحات النهائية):
+// الاسترداد الكلي (total_refund) يُقسَّم وقت الإرجاع نفسه على
+// وسائل دفع الفاتورة الأصلية ويُخزَّن هنا بدل اشتقاقه لاحقًا:
+// cash_refund ما خرج نقدًا من الدرج فعلًا، card_refund ما أُعيد
+// على الفيزا (لا يمس الدرج)، deferred_credit ما خُفّض به دين
+// العميل فعليًا (محدود بالدين القائم وقت المرتجع؛ والفائض فوقه
+// يتحول نقدًا ويدخل في cash_refund). مجموع الثلاثة يساوي
+// total_refund دائمًا. صيغة رصيد العميل تقرأ deferred_credit
+// المخزون مباشرة فلا تنحرف الأرصدة بتغير قواعد الاشتقاق.
+// الترحيل الرجعي عند أول إضافة للأعمدة: تُملأ الصفوف القديمة
+// بالصيغة التراكمية التي كانت سارية قبل التخزين (نسبة الآجل من
+// صافي الفاتورة، بلا فيزا تاريخيًا) فلا تتغير أرصدة الماضي.
+const saleReturnColumns = db.prepare(
+  'PRAGMA table_info(sale_returns)'
+).all();
+const saleReturnColumnNames =
+  saleReturnColumns.map(column => column.name);
+let refundSplitAdded = false;
+
+if (!saleReturnColumnNames.includes('cash_refund')) {
+  db.exec('ALTER TABLE sale_returns ADD COLUMN cash_refund REAL NOT NULL DEFAULT 0');
+  refundSplitAdded = true;
+}
+
+if (!saleReturnColumnNames.includes('card_refund')) {
+  db.exec('ALTER TABLE sale_returns ADD COLUMN card_refund REAL NOT NULL DEFAULT 0');
+  refundSplitAdded = true;
+}
+
+if (!saleReturnColumnNames.includes('deferred_credit')) {
+  db.exec('ALTER TABLE sale_returns ADD COLUMN deferred_credit REAL NOT NULL DEFAULT 0');
+  refundSplitAdded = true;
+}
+
+if (refundSplitAdded) {
+
+  const legacyReturns = db.prepare(`
+    SELECT
+      sr.id,
+      sr.sale_id,
+      sr.total_refund,
+      s.total AS sale_total,
+      s.deferred_amount AS sale_deferred
+    FROM sale_returns sr
+    JOIN sales s ON s.id = sr.sale_id
+    ORDER BY sr.sale_id ASC, sr.id ASC
+  `).all();
+
+  const fillSplit = db.prepare(`
+    UPDATE sale_returns
+    SET cash_refund = ?, card_refund = 0, deferred_credit = ?
+    WHERE id = ?
+  `);
+
+  const backfill = db.transaction(() => {
+    const perSale = new Map();
+
+    for (const row of legacyReturns) {
+      const state = perSale.get(row.sale_id) || {
+        refunded: 0,
+        credited: 0
+      };
+
+      const ratio =
+        row.sale_total > 0 && row.sale_deferred > 0
+          ? row.sale_deferred / row.sale_total
+          : 0;
+
+      const creditAfter = Math.round(
+        (state.refunded + row.total_refund) * ratio * 100
+      ) / 100;
+      const credit = Math.round(
+        (creditAfter - state.credited) * 100
+      ) / 100;
+
+      fillSplit.run(
+        Math.round((row.total_refund - credit) * 100) / 100,
+        credit,
+        row.id
+      );
+
+      state.refunded += row.total_refund;
+      state.credited = creditAfter;
+      perSale.set(row.sale_id, state);
+    }
+  });
+
+  backfill();
+}
 
 db.exec(`
   CREATE TABLE IF NOT EXISTS purchase_returns (

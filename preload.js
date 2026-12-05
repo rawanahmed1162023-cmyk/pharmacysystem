@@ -7,6 +7,9 @@ contextBridge.exposeInMainWorld('pharmacyAPI', {
   addMedicine: (medicine) =>
     ipcRenderer.invoke('medicines:add', medicine),
 
+  updateMedicine: (data) =>
+    ipcRenderer.invoke('medicines:update', data),
+
   importMedicines: (rows) =>
     ipcRenderer.invoke('medicines:import', rows),
 
@@ -62,6 +65,9 @@ contextBridge.exposeInMainWorld('pharmacyAPI', {
  addSupplier: (supplier) =>
    ipcRenderer.invoke('suppliers:add', supplier),
 
+ updateSupplier: (data) =>
+   ipcRenderer.invoke('suppliers:update', data),
+
  completePurchase: (purchase) =>
    ipcRenderer.invoke('purchases:complete', purchase),
 
@@ -85,6 +91,9 @@ contextBridge.exposeInMainWorld('pharmacyAPI', {
 
  getInventoryBatches: () =>
   ipcRenderer.invoke('inventory:getBatches'),
+
+ updateBatch: (data) =>
+  ipcRenderer.invoke('batches:update', data),
 
  getTreasurySummary: () =>
   ipcRenderer.invoke('treasury:getSummary'),
@@ -145,6 +154,9 @@ contextBridge.exposeInMainWorld('pharmacyAPI', {
 
  resetUserPassword: (data) =>
   ipcRenderer.invoke('users:resetPassword', data),
+
+ updateUser: (data) =>
+  ipcRenderer.invoke('users:update', data),
 
  getAuditLog: (limit) =>
   ipcRenderer.invoke('audit:getLog', limit),

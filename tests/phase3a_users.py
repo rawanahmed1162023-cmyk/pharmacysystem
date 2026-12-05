@@ -216,6 +216,9 @@ EXPECTED_GUARDS = {
     "users:create": ("permission", "users:manage"),
     "users:setActive": ("permission", "users:manage"),
     "users:resetPassword": ("permission", "users:manage"),
+    # Added in the final-fixes batch (user edit): display name +
+    # shift role, owner-only like every user-management handler.
+    "users:update": ("permission", "users:manage"),
     "audit:getLog": ("permission", "audit:view"),
     # Added in phase 3B (backup handlers, owner-only by design);
     # extending this map is how later phases register new handlers.
@@ -233,6 +236,9 @@ EXPECTED_GUARDS = {
     # Added in phase 6B (CSV import): same permission as adding a
     # medicine by hand, so shifts are denied and the owner is allowed.
     "medicines:import": ("permission", "medicines:add"),
+    # Added in the final-fixes batch (medicine edit): same
+    # permission as adding a medicine.
+    "medicines:update": ("permission", "medicines:add"),
     "medicines:delete": ("permission", "medicines:delete"),
     "medicines:setArchived": ("permission", "medicines:archive"),
     "sales:complete": ("permission", "sales:create"),
@@ -255,6 +261,9 @@ EXPECTED_GUARDS = {
     "reports:shiftSummary": ("login", None),
     "suppliers:getAll": ("permission", "suppliers:view"),
     "suppliers:add": ("permission", "suppliers:add"),
+    # Added in the final-fixes batch (supplier edit): same
+    # permission as adding a supplier.
+    "suppliers:update": ("permission", "suppliers:add"),
     "purchases:complete": ("permission", "purchases:create"),
     "purchases:getAll": ("permission", "purchases:view"),
     "purchases:getDetails": ("permission", "purchases:view"),
@@ -263,6 +272,9 @@ EXPECTED_GUARDS = {
     "inventory:adjust": ("permission", "inventory:adjust"),
     "inventory:getCounts": ("permission", "inventory:adjust"),
     "inventory:getBatches": ("permission", "inventory:adjust"),
+    # Added in the final-fixes batch (batch number/expiry edit):
+    # same owner-only inventory permission.
+    "batches:update": ("permission", "inventory:adjust"),
     "treasury:getSummary": ("permission", "treasury:view"),
     "treasury:getTransactions": ("permission", "treasury:view"),
     "treasury:addManual": ("permission", "treasury:manual"),

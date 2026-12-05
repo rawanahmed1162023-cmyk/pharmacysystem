@@ -294,12 +294,15 @@ check(
 )
 check(
     "expenses:add rounds the amount at input",
-    "Math.round(Number(expense.amount) * 100) / 100"
+    # Final-fixes: production now rejects non-numeric amount
+    # types BEFORE rounding, so the coercion Number(...) is gone;
+    # the rounding at input itself is unchanged.
+    "Math.round(expense.amount * 100) / 100"
     in BLOCKS["expenses:add"],
 )
 check(
     "expenses:update rounds the amount at input",
-    "Math.round(Number(expense.amount) * 100) / 100"
+    "Math.round(expense.amount * 100) / 100"
     in BLOCKS["expenses:update"],
 )
 check(
@@ -318,13 +321,18 @@ check(
     and "deferredAfter" in BLOCKS["sales:return"],
 )
 check(
-    "customers:getAll balance uses the cumulative per-invoice credit",
-    "sale_refunds" in BLOCKS["customers:getAll"]
-    and "total_refunded" in BLOCKS["customers:getAll"],
+    # Final-fixes: the balance now reads the STORED per-return
+    # deferred_credit column instead of deriving the cumulative
+    # share at read time.
+    "customers:getAll balance uses the stored deferred_credit column",
+    "SUM(sr.deferred_credit)" in BLOCKS["customers:getAll"],
 )
 check(
-    "customers:getStatement derives credits cumulatively in JS",
-    "cumulativeBySale" in BLOCKS["customers:getStatement"],
+    # Final-fixes: the statement reads sr.deferred_credit as
+    # stored at return time; no JS derivation remains.
+    "customers:getStatement reads the stored deferred_credit column",
+    "sr.deferred_credit" in BLOCKS["customers:getStatement"]
+    and "cumulativeBySale" not in BLOCKS["customers:getStatement"],
 )
 
 print("== Static checks: auth hardening ==")
@@ -630,10 +638,10 @@ REFUNDS = [100.0, 100.0, 100.0]
 previously = 0.0
 parts = []
 for refund in REFUNDS:
-    conn2.execute(
+    return_id = conn2.execute(
         "INSERT INTO sale_returns (sale_id, total_refund) VALUES (?, ?)",
         (sale_id, refund),
-    )
+    ).lastrowid
     ratio = 100.0 / 300.0
     part = js_round2(
         js_round2((previously + refund) * ratio)
@@ -641,6 +649,18 @@ for refund in REFUNDS:
     )
     parts.append(part)
     previously += refund
+    # Final-fixes: production sales:return STORES the split on
+    # the return row (and the database.js backfill fills legacy
+    # rows with exactly these cumulative parts), so the fixture
+    # writes them too; getAll/getStatement read the stored
+    # column. The invoice is 200 cash + 100 deferred with no
+    # payments, so the debt always covers the deferred part:
+    # deferred_credit = part, card = 0, cash = refund - part.
+    conn2.execute(
+        "UPDATE sale_returns SET cash_refund = ?, card_refund = 0,"
+        " deferred_credit = ? WHERE id = ?",
+        (refund - part, part, return_id),
+    )
 
 check(
     "cumulative parts are 33.33 / 33.34 / 33.33",
@@ -668,22 +688,12 @@ check(
 )
 
 stmt_rows = conn2.execute(SQL["statement_returns"], (customer_id,)).fetchall()
-cumulative = {}
-stmt_credits = []
-for row in stmt_rows:
-    ratio = (
-        row["sale_deferred"] / row["sale_total"]
-        if row["sale_total"] > 0 and row["sale_deferred"] > 0
-        else 0
-    )
-    before = cumulative.get(row["sale_id"], 0.0)
-    after = before + row["total_refund"]
-    stmt_credits.append(
-        js_round2(js_round2(after * ratio) - js_round2(before * ratio))
-    )
-    cumulative[row["sale_id"]] = after
+# Final-fixes: the statement query returns the stored
+# sr.deferred_credit per return; it must equal the parts that
+# sales:return stored (the cumulative figures above).
+stmt_credits = [row["deferred_credit"] for row in stmt_rows]
 check(
-    "getStatement cumulative credits match sales:return parts",
+    "getStatement stored credits match sales:return parts",
     stmt_credits == parts,
     str(stmt_credits),
 )
@@ -892,11 +902,14 @@ check(
     str(len(CORE_TABLES)),
 )
 check(
-    "parsed required columns include the five sales money columns",
-    REQUIRED_COLUMNS.get("sales") == [
-        "discount", "paid_cash", "paid_card",
-        "customer_id", "deferred_amount",
-    ],
+    # Final-fixes: the sales money columns are migratable at
+    # startup, so they left the required-columns list; only the
+    # columns no migration creates remain required.
+    "parsed required columns are the non-migratable ones only",
+    REQUIRED_COLUMNS == {
+        "users": ["password_hash"],
+        "batches": ["expiry_date"],
+    },
     str(REQUIRED_COLUMNS),
 )
 
@@ -1005,8 +1018,11 @@ info = inspect_twin(
     make_backup_file("missing-column.db", database_js=OLD_DB_JS)
 )
 check(
-    "a backup missing sales.deferred_amount is flagged by column",
-    "sales.deferred_amount" in info["missing_columns"],
+    # Final-fixes: a missing sales.deferred_amount is a
+    # MIGRATABLE older backup now — startup adds the column —
+    # so the inspection no longer flags it.
+    "a backup missing sales.deferred_amount is migratable (not flagged)",
+    "sales.deferred_amount" not in info["missing_columns"],
     str(info["missing_columns"]),
 )
 

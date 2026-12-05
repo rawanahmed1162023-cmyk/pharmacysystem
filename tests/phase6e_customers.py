@@ -336,10 +336,8 @@ SQL = {
     "statement_payments": _find_sql(
         CUST_STMT_BLOCK, "FROM customer_payments", "WHERE customer_id = ?"
     ),
-    # Five-pass review fixes: the statement query no longer
-    # computes deferred_credit in SQL; it returns the sale's
-    # total/deferred and the handler derives each return's
-    # credit cumulatively in JS (mirrored in the simulation).
+    # Final-fixes: the statement query returns the stored
+    # sr.deferred_credit per return; the handler reads it as-is.
     "statement_returns": _find_sql(
         CUST_STMT_BLOCK, "sale_deferred", "FROM sale_returns"
     ),
@@ -359,8 +357,11 @@ SQL = {
     "profit_money": _find_sql(
         PROFIT_BLOCK, "SUM(s.discount)", "SUM(s.paid_card)"
     ).replace("${dateFilter}", ""),
+    # Final-fixes: profit expenses are computed from the
+    # expense-family cashbox movements (treasury timing), not
+    # from the expenses table.
     "profit_expenses": _find_sql(
-        PROFIT_BLOCK, "SUM(e.amount)", "FROM expenses"
+        PROFIT_BLOCK, "FROM cashbox_transactions", "AS total_expenses"
     ).replace("${expenseDateFilter}", ""),
     "profit_returns": _find_sql(
         PROFIT_BLOCK, "SUM(sri.line_total)", "sale_return_item_batches"
@@ -767,26 +768,70 @@ def complete_return(conn, data, role="owner"):
 
             total_refund += line_total
 
-        conn.execute(SQL["update_refund"], (total_refund, return_id))
-
-        # Phase 6E: split the refund by the invoice's deferred
-        # share; only the cash part leaves the drawer.
-        # Five-pass review fixes: the deferred part is computed
-        # cumulatively — ROUND((previously refunded + this refund)
-        # x share) - ROUND(previously refunded x share) — so
-        # repeated returns cannot accumulate rounding drift.
-        deferred_ratio = (
-            sale["deferred_amount"] / sale["total"]
-            if sale["total"] > 0 and sale["deferred_amount"] > 0
-            else 0
+        # Final-fixes mirror: the refund is split across the
+        # ORIGINAL invoice's payment means (cash/card/deferred
+        # shares of the net total) with cumulative rounding, and
+        # the split is STORED on the return row. The deferred
+        # part is capped at the customer's outstanding debt right
+        # now (deferred - payments - stored return credits); any
+        # excess over the debt becomes cash. Only the cash part
+        # leaves the drawer; the card part never touches it.
+        payment = conn.execute(
+            "SELECT discount, paid_cash, paid_card FROM sales"
+            " WHERE id = ?",
+            (data["saleId"],),
+        ).fetchone()
+        net_total = sale["total"]
+        card_share = deferred_share = 0.0
+        if net_total > 0:
+            card_share = (payment["paid_card"] or 0) / net_total
+            deferred_share = (sale["deferred_amount"] or 0) / net_total
+        card_refund = js_round2(
+            js_round2((previously_refunded + total_refund) * card_share)
+            - js_round2(previously_refunded * card_share)
         )
-        deferred_part = js_round2(
+        deferred_gross = js_round2(
             js_round2(
-                (previously_refunded + total_refund) * deferred_ratio
+                (previously_refunded + total_refund) * deferred_share
             )
-            - js_round2(previously_refunded * deferred_ratio)
+            - js_round2(previously_refunded * deferred_share)
         )
-        cash_refund = js_round2(total_refund - deferred_part)
+        cash_part = js_round2(
+            total_refund - card_refund - deferred_gross
+        )
+        if cash_part < 0:
+            card_refund = max(0.0, js_round2(card_refund + cash_part))
+            cash_part = js_round2(
+                total_refund - card_refund - deferred_gross
+            )
+            if cash_part < 0:
+                deferred_gross = js_round2(total_refund - card_refund)
+                cash_part = 0.0
+        deferred_credit = deferred_gross
+        if sale["customer_id"]:
+            debt = conn.execute(
+                "SELECT COALESCE((SELECT SUM(deferred_amount)"
+                " FROM sales WHERE customer_id = ?), 0)"
+                " - COALESCE((SELECT SUM(amount)"
+                " FROM customer_payments WHERE customer_id = ?), 0)"
+                " - COALESCE((SELECT SUM(sr.deferred_credit)"
+                " FROM sale_returns sr"
+                " JOIN sales s ON s.id = sr.sale_id"
+                " WHERE s.customer_id = ?), 0) AS balance",
+                (sale["customer_id"],) * 3,
+            ).fetchone()["balance"]
+            deferred_credit = max(
+                0.0, min(deferred_gross, js_round2(debt))
+            )
+        cash_refund = js_round2(
+            cash_part + (deferred_gross - deferred_credit)
+        )
+
+        conn.execute(
+            SQL["update_refund"],
+            (total_refund, cash_refund, card_refund, deferred_credit,
+             return_id),
+        )
 
         if cash_refund > 0:
             record_cashbox(conn, "out", "sale_return", return_id, cash_refund)
@@ -803,7 +848,8 @@ def complete_return(conn, data, role="owner"):
             "returnId": return_id,
             "totalRefund": total_refund,
             "cashRefund": cash_refund,
-            "deferredRefund": deferred_part,
+            "cardRefund": card_refund,
+            "deferredRefund": deferred_credit,
         }
     except Exception:
         conn.execute("ROLLBACK")
@@ -951,27 +997,11 @@ def customers_get_statement(conn, data, role="owner"):
         SQL["statement_returns"], (customer_id,)
     ).fetchall()
 
-    # Five-pass review fixes: per-return deferred credits are
-    # derived cumulatively per sale (returns arrive ordered by
-    # id, i.e. creation order), exactly as the production JS.
-    cumulative_by_sale = {}
-    processed_returns = []
-    for row in returns:
-        sale_return = dict(row)
-        ratio = (
-            sale_return["sale_deferred"] / sale_return["sale_total"]
-            if sale_return["sale_total"] > 0
-            and sale_return["sale_deferred"] > 0
-            else 0
-        )
-        before = cumulative_by_sale.get(sale_return["sale_id"], 0.0)
-        after = before + sale_return["total_refund"]
-        sale_return["deferred_credit"] = js_round2(
-            js_round2(after * ratio) - js_round2(before * ratio)
-        )
-        cumulative_by_sale[sale_return["sale_id"]] = after
-        processed_returns.append(sale_return)
-    returns = processed_returns
+    # Final-fixes: each return's deferred credit is read from
+    # the STORED sr.deferred_credit column (written by
+    # sales:return at return time, debt-capped), exactly as the
+    # production handler does now — no derivation at read time.
+    returns = [dict(row) for row in returns]
 
     entries = []
     for sale in sales:

@@ -287,7 +287,9 @@ def medicine_movement(conn, role, medicine_id, period="all"):
         raise HandlerError("الدواء غير موجود")
 
     sql = substitute_filters(SQL["movement"], period)
-    row = conn.execute(sql, (medicine_id,) * 9).fetchone()
+    # Final-fixes: the production query gained a returns_value
+    # subquery, so it takes the medicine id 10 times now.
+    row = conn.execute(sql, (medicine_id,) * 10).fetchone()
 
     return {
         "medicine_id": medicine["id"],
@@ -296,8 +298,13 @@ def medicine_movement(conn, role, medicine_id, period="all"):
         "purchased_qty": row["purchased_qty"],
         "purchase_cost": row["purchase_cost"],
         "sold_qty": row["sold_qty"],
-        "revenue": row["revenue"],
+        # Final-fixes: the movement revenue is NET — discounted
+        # sold revenue minus the returns value — and the card
+        # also exposes returns_value and net_qty separately.
+        "revenue": row["revenue"] - row["returns_value"],
+        "returns_value": row["returns_value"],
         "sales_returned_qty": row["sales_returned_qty"],
+        "net_qty": row["sold_qty"] - row["sales_returned_qty"],
         "purchase_returned_qty": row["purchase_returned_qty"],
         "adjustments_net": row["adjustments_net"],
         "current_stock": row["current_stock"],
@@ -586,8 +593,9 @@ mv = medicine_movement(conn, "owner", 1, "all")
 check("A movement(all): purchased 130 / cost 1300",
       mv["purchased_qty"] == 130 and approx(mv["purchase_cost"], 1300),
       f"(got {mv})")
-check("A movement(all): sold 29 / revenue 580",
-      mv["sold_qty"] == 29 and approx(mv["revenue"], 580))
+check("A movement(all): sold 29 / net revenue 480 (580 - 100 returns)",
+      mv["sold_qty"] == 29 and approx(mv["revenue"], 480)
+      and approx(mv["returns_value"], 100) and mv["net_qty"] == 24)
 check("A movement(all): sales returns 5, purchase returns 8, adj -3",
       mv["sales_returned_qty"] == 5 and mv["purchase_returned_qty"] == 8
       and mv["adjustments_net"] == -3)
@@ -600,8 +608,8 @@ check("A movement(all): identity fields",
 mv = medicine_movement(conn, "owner", 1, "today")
 check("A movement(today): purchased 100 / cost 1000 (400d purchase out)",
       mv["purchased_qty"] == 100 and approx(mv["purchase_cost"], 1000))
-check("A movement(today): sold 25 / revenue 500, returns 5/8, adj -3",
-      mv["sold_qty"] == 25 and approx(mv["revenue"], 500)
+check("A movement(today): sold 25 / net revenue 400, returns 5/8, adj -3",
+      mv["sold_qty"] == 25 and approx(mv["revenue"], 400)
       and mv["sales_returned_qty"] == 5
       and mv["purchase_returned_qty"] == 8
       and mv["adjustments_net"] == -3)

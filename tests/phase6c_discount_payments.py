@@ -283,8 +283,11 @@ SQL = {
     "profit_money": _find_sql(
         PROFIT_BLOCK, "SUM(s.discount)", "SUM(s.paid_card)"
     ).replace("${dateFilter}", ""),
+    # Final-fixes: profit expenses are computed from the
+    # expense-family cashbox movements (treasury timing), not
+    # from the expenses table.
     "profit_expenses": _find_sql(
-        PROFIT_BLOCK, "SUM(e.amount)", "FROM expenses"
+        PROFIT_BLOCK, "FROM cashbox_transactions", "AS total_expenses"
     ).replace("${expenseDateFilter}", ""),
     "profit_returns": _find_sql(
         PROFIT_BLOCK, "SUM(sri.line_total)", "sale_return_item_batches"
@@ -657,20 +660,72 @@ def complete_return(conn, data, role="owner"):
 
             total_refund += line_total
 
-        conn.execute(SQL["update_refund"], (total_refund, return_id))
-
-        # Phase 6E mirror: the refund is split by the invoice's
-        # deferred share; only the cash part leaves the drawer.
-        # deferred_amount is 0 for every sale in this battery, so
-        # the cash part always equals total_refund here.
-        deferred_part = (
-            js_round2(
-                total_refund * (sale["deferred_amount"] / sale["total"])
-            )
-            if sale["total"] > 0 and sale["deferred_amount"] > 0
-            else 0
+        # Final-fixes mirror: the refund is split across the
+        # ORIGINAL invoice's payment means (cash/card/deferred
+        # shares of the net total) with cumulative rounding and
+        # STORED on the return row; the deferred part is capped
+        # at the customer's outstanding debt, the excess becoming
+        # cash. Only the cash part leaves the drawer. (Before
+        # this batch the mirror split off only a deferred share,
+        # which is 0 for every sale in this battery — but sale 1
+        # paid 80 by card, so its returns now split 60/40
+        # cash/card and the drawer sees only the cash part.)
+        payment = conn.execute(
+            "SELECT discount, paid_cash, paid_card FROM sales"
+            " WHERE id = ?",
+            (data["saleId"],),
+        ).fetchone()
+        net_total = sale["total"]
+        card_share = deferred_share = 0.0
+        if net_total > 0:
+            card_share = (payment["paid_card"] or 0) / net_total
+            deferred_share = (sale["deferred_amount"] or 0) / net_total
+        card_refund = js_round2(
+            js_round2((previously_refunded + total_refund) * card_share)
+            - js_round2(previously_refunded * card_share)
         )
-        cash_refund = js_round2(total_refund - deferred_part)
+        deferred_gross = js_round2(
+            js_round2(
+                (previously_refunded + total_refund) * deferred_share
+            )
+            - js_round2(previously_refunded * deferred_share)
+        )
+        cash_part = js_round2(
+            total_refund - card_refund - deferred_gross
+        )
+        if cash_part < 0:
+            card_refund = max(0.0, js_round2(card_refund + cash_part))
+            cash_part = js_round2(
+                total_refund - card_refund - deferred_gross
+            )
+            if cash_part < 0:
+                deferred_gross = js_round2(total_refund - card_refund)
+                cash_part = 0.0
+        deferred_credit = deferred_gross
+        if sale["customer_id"]:
+            debt = conn.execute(
+                "SELECT COALESCE((SELECT SUM(deferred_amount)"
+                " FROM sales WHERE customer_id = ?), 0)"
+                " - COALESCE((SELECT SUM(amount)"
+                " FROM customer_payments WHERE customer_id = ?), 0)"
+                " - COALESCE((SELECT SUM(sr.deferred_credit)"
+                " FROM sale_returns sr"
+                " JOIN sales s ON s.id = sr.sale_id"
+                " WHERE s.customer_id = ?), 0) AS balance",
+                (sale["customer_id"],) * 3,
+            ).fetchone()["balance"]
+            deferred_credit = max(
+                0.0, min(deferred_gross, js_round2(debt))
+            )
+        cash_refund = js_round2(
+            cash_part + (deferred_gross - deferred_credit)
+        )
+
+        conn.execute(
+            SQL["update_refund"],
+            (total_refund, cash_refund, card_refund, deferred_credit,
+             return_id),
+        )
 
         if cash_refund > 0:
             record_cashbox(conn, "out", "sale_return", return_id, cash_refund)
@@ -1003,9 +1058,25 @@ ret1 = complete_return(conn, {
     "items": [{"saleItemId": item_a, "quantity": 1}],
 })
 check(
-    "first return refunds 100 x 0.8 = 80 cash",
+    # Final-fixes: the refund total is still the factored 80,
+    # but it now splits by the invoice's payment means: sale 1
+    # paid 120 cash / 80 card of its 200 net, so this return is
+    # 48 cash + 32 card.
+    "first return refunds 100 x 0.8 = 80 (48 cash + 32 card)",
     approx(ret1["totalRefund"], 80),
     f"(got {ret1})",
+)
+split_row = conn.execute(
+    "SELECT cash_refund, card_refund, deferred_credit"
+    " FROM sale_returns WHERE id = ?",
+    (ret1["returnId"],),
+).fetchone()
+check(
+    "stored split of the first return: cash 48, card 32, deferred 0",
+    approx(split_row["cash_refund"], 48)
+    and approx(split_row["card_refund"], 32)
+    and approx(split_row["deferred_credit"], 0),
+    f"(got {dict(split_row)})",
 )
 ret_row = conn.execute(
     "SELECT * FROM sale_return_items WHERE sale_return_id = ?",
@@ -1019,9 +1090,11 @@ check(
 )
 rows = cashbox_rows(conn, "sale_return", ret1["returnId"])
 check(
-    "cashbox 'out' equals the factored refund (80)",
+    # Final-fixes: only the CASH part of the split leaves the
+    # drawer; the card part (32) is refunded to the card.
+    "cashbox 'out' equals the cash part of the split (48)",
     len(rows) == 1 and rows[0]["direction"] == "out"
-    and approx(rows[0]["amount"], 80),
+    and approx(rows[0]["amount"], 48),
 )
 check("batch A restored to 49", batch_qty(conn, 1) == 49)
 

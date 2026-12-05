@@ -36,6 +36,7 @@ Run:  python3 tests/phase1c_returns_inventory.py
 Exit code 0 = every check passed, 1 = at least one check failed.
 """
 
+import math
 import re
 import sqlite3
 import sys
@@ -300,6 +301,62 @@ def complete_sale(conn, items):
         raise
 
 
+def refund_split(conn, sale_id, previously_refunded, total_refund):
+    """Final-fixes mirror: production sales:return splits the
+    refund across the original invoice's payment means with
+    cumulative rounding and stores cash_refund / card_refund /
+    deferred_credit on the return row; the deferred part is
+    capped at the customer's outstanding debt (computed from
+    stored deferred_credit), the excess becoming cash. Every
+    sale in this battery is a plain full-cash sale, so the split
+    reduces to all-cash — the general algorithm is mirrored
+    anyway so the stored columns stay truthful."""
+    sale = conn.execute(
+        "SELECT total, customer_id, deferred_amount, paid_cash,"
+        " paid_card FROM sales WHERE id = ?",
+        (sale_id,),
+    ).fetchone()
+    net = sale["total"]
+    card_share = deferred_share = 0.0
+    if net > 0:
+        card_share = (sale["paid_card"] or 0) / net
+        deferred_share = (sale["deferred_amount"] or 0) / net
+
+    def r2(x):
+        return math.floor(x * 100 + 0.5) / 100
+
+    card_refund = r2(
+        r2((previously_refunded + total_refund) * card_share)
+        - r2(previously_refunded * card_share)
+    )
+    deferred_gross = r2(
+        r2((previously_refunded + total_refund) * deferred_share)
+        - r2(previously_refunded * deferred_share)
+    )
+    cash_part = r2(total_refund - card_refund - deferred_gross)
+    if cash_part < 0:
+        card_refund = max(0.0, r2(card_refund + cash_part))
+        cash_part = r2(total_refund - card_refund - deferred_gross)
+        if cash_part < 0:
+            deferred_gross = r2(total_refund - card_refund)
+            cash_part = 0.0
+    deferred_credit = deferred_gross
+    if sale["customer_id"]:
+        debt = conn.execute(
+            "SELECT COALESCE((SELECT SUM(deferred_amount) FROM sales"
+            " WHERE customer_id = ?), 0)"
+            " - COALESCE((SELECT SUM(amount) FROM customer_payments"
+            " WHERE customer_id = ?), 0)"
+            " - COALESCE((SELECT SUM(sr.deferred_credit)"
+            " FROM sale_returns sr JOIN sales s ON s.id = sr.sale_id"
+            " WHERE s.customer_id = ?), 0) AS balance",
+            (sale["customer_id"],) * 3,
+        ).fetchone()["balance"]
+        deferred_credit = max(0.0, min(deferred_gross, r2(debt)))
+    cash_refund = r2(cash_part + (deferred_gross - deferred_credit))
+    return cash_refund, card_refund, deferred_credit
+
+
 def complete_return(conn, data):
     """Simulation of ipcMain.handle('sales:return').
     data = {'saleId': int, 'items': [{'saleItemId': int, 'quantity': int}],
@@ -434,7 +491,14 @@ def complete_return(conn, data):
 
             total_refund += line_total
 
-        conn.execute(SQL["update_refund"], (total_refund, return_id))
+        cash_refund, card_refund, deferred_credit = refund_split(
+            conn, data["saleId"], previously_refunded, total_refund
+        )
+        conn.execute(
+            SQL["update_refund"],
+            (total_refund, cash_refund, card_refund, deferred_credit,
+             return_id),
+        )
         conn.execute("COMMIT")
         return {"success": True, "returnId": return_id, "totalRefund": total_refund}
     except Exception:

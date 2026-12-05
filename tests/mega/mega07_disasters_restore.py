@@ -9,10 +9,14 @@ back at the backup point (stock, cashbox, customer balance,
 profit — checked against a deep copy of the model). Then six
 poisoned files are offered to restore and each must be refused
 for its documented reason while the live database stays intact:
-a corrupted file, a schema missing a table, a schema missing
-critical columns, a newer user_version (also refused at app
-startup), a database with no active owner, a planted trigger,
-and broken foreign keys.
+a corrupted file, a schema missing a core table, a newer
+user_version (also refused at app startup), a database with no
+active owner, a planted trigger, and broken foreign keys.
+Finally (final-fixes batch): an older MIGRATABLE backup — one
+predating the sales money columns — is ACCEPTED, and startup
+migration re-adds the missing columns; a backup merely missing
+the customers tables is migratable by the same rule (covered
+numerically in the phase-8 battery).
 """
 
 import copy
@@ -133,21 +137,23 @@ def main():
         startup_err = "not a database"
     checks.check("startup also refuses the corrupt file", startup_err is not None)
 
+    # Final-fixes: dropping the customers table alone no longer
+    # makes a backup unrestorable (startup recreates it), so the
+    # refused fixture drops a pre-customers CORE table instead.
     missing_table = craft_db(
         workdir / "missing-table.db",
-        mutate=lambda c: c.execute("DROP TABLE customers"),
+        mutate=lambda c: c.execute("DROP TABLE expenses"),
     )
     checks.raises(
-        "schema missing a table refused",
+        "schema missing a core table refused",
         sim.backup_restore, missing_table,
     )
 
+    # Final-fixes: a backup predating the sales money columns is
+    # MIGRATABLE now — it is offered at the end of the scenario
+    # and must be ACCEPTED (see the closing segment below).
     missing_columns = craft_db(
         workdir / "missing-columns.db", skip_money_columns=True
-    )
-    checks.raises(
-        "schema missing critical columns refused",
-        sim.backup_restore, missing_columns,
     )
 
     newer = craft_db(workdir / "newer.db", user_version=2)
@@ -206,6 +212,27 @@ def main():
     )
     do_sale(sim, model, [(med, 1)])
     cross_check(sim, model, checks, "mega07 final")
+
+    # --- final-fixes: the migratable old backup is accepted -----
+    result = sim.backup_restore(missing_columns)
+    checks.check(
+        "migratable old backup (no sales money columns) accepted",
+        result["success"] is True,
+    )
+    sim.login({"username": "owner", "password": "ownerpass123"})
+    sales_columns = [
+        r[1] for r in sim.conn.execute("PRAGMA table_info(sales)")
+    ]
+    checks.check(
+        "startup migration re-added the sales money columns",
+        all(
+            column in sales_columns
+            for column in (
+                "discount", "paid_cash", "paid_card",
+                "customer_id", "deferred_amount",
+            )
+        ),
+    )
     return checks.finish()
 
 

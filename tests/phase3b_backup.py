@@ -183,8 +183,12 @@ check(
     and "startupUserVersion > SUPPORTED_USER_VERSION" in DATABASE_JS,
 )
 check(
+    # Final-fixes: the restore gate now uses the restore-specific
+    # table list (customers tables are migratable, hence not
+    # required) plus a dedicated pre-users rejection.
     "restore rejects a file missing core tables",
-    "info.missing.length > 0" in restore_body,
+    "info.missingForRestore.length > 0" in restore_body
+    and "!info.hasUsersTable" in restore_body,
 )
 check(
     "restore deletes stale -wal/-shm sidecars after replacement",

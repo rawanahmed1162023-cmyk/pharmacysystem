@@ -243,10 +243,14 @@ def main():
     )
 
     # Model seeded with the legacy state: the legacy sale is
-    # uncosted revenue, the legacy expense counts in the profit
-    # report (which reads the expenses table) but has no cashbox
+    # uncosted revenue. The legacy expense has NO cashbox
     # movement (the treasury starts empty — the documented
-    # opening-balance caveat).
+    # opening-balance caveat). Final-fixes consequence: the
+    # profit report now computes expenses from the expense
+    # cashbox movements (treasury timing), so the movement-less
+    # legacy expense no longer appears in total_expenses; it
+    # would enter profit only through a later edit/delete,
+    # which records an adjustment/reversal movement then.
     model = Model(sim.today)
     model.add_medicine(1, 50, 5)
     model.add_medicine(2, 18, 5)
@@ -266,7 +270,10 @@ def main():
     profit0 = sim.reports_get_profit("all")
     checks.money("legacy sale is uncosted", profit0["uncosted_sales"], 200)
     checks.money(
-        "legacy expense in profit report", profit0["total_expenses"], 75
+        # Final-fixes: profit expenses come from cashbox
+        # movements; the legacy expense has none, so it is 0.
+        "legacy expense absent from profit (no cashbox movement)",
+        profit0["total_expenses"], 0,
     )
     checks.money(
         "treasury starts empty (no legacy movements)",

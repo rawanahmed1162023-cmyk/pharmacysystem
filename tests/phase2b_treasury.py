@@ -268,9 +268,18 @@ def sale_return(conn, sale_id, total_refund):
     def work():
         cur = conn.execute(SQL["sale_return_insert"], (sale_id, None))
         return_id = cur.lastrowid
-        conn.execute(SQL["sale_return_total"], (total_refund, return_id))
-        if total_refund > 0:
-            record_cashbox(conn, "out", "sale_return", return_id, total_refund)
+        # Final-fixes mirror: the production UPDATE now also
+        # stores the payment-means split (cash/card/deferred
+        # credit). Every sale in this battery is full-cash, so
+        # the split is all-cash and the drawer movement below is
+        # the cash part, exactly the total as before.
+        cash_refund = total_refund
+        conn.execute(
+            SQL["sale_return_total"],
+            (total_refund, cash_refund, 0, 0, return_id),
+        )
+        if cash_refund > 0:
+            record_cashbox(conn, "out", "sale_return", return_id, cash_refund)
         return {"success": True, "returnId": return_id, "totalRefund": total_refund}
 
     return _tx(conn, work)
