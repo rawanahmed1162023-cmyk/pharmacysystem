@@ -245,6 +245,10 @@ EXPECTED_GUARDS = {
     "expenses:delete": ("permission", "expenses:manage"),
     "expenses:update": ("permission", "expenses:manage"),
     "reports:getProfit": ("permission", "reports:view"),
+    # Added in phase 6D (smart reports): same owner-only
+    # reports:view permission as the profit report.
+    "reports:topMedicines": ("permission", "reports:view"),
+    "reports:medicineMovement": ("permission", "reports:view"),
     "suppliers:getAll": ("permission", "suppliers:view"),
     "suppliers:add": ("permission", "suppliers:add"),
     "purchases:complete": ("permission", "purchases:create"),

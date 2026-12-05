@@ -2703,6 +2703,7 @@ async function openReports() {
   showSection('reports');
 
   await loadProfitReport();
+  await fillMovementMedicines();
 }
 
 
@@ -3236,6 +3237,129 @@ async function loadProfitReport() {
 
   } catch (error) {
     alert('تعذر تحميل تقرير الأرباح: ' + error.message);
+  }
+}
+
+async function loadTopMedicines() {
+  const rows = document.getElementById('topMedicinesRows');
+
+  try {
+    const period = document.getElementById('topMedicinesPeriod').value;
+    const report = await api.getTopMedicines(period, 20);
+
+    rows.replaceChildren();
+
+    if (report.length === 0) {
+      const row = document.createElement('tr');
+      const cell = document.createElement('td');
+      cell.colSpan = 8;
+      cell.textContent = 'لا توجد مبيعات في هذه الفترة';
+      row.appendChild(cell);
+      rows.appendChild(row);
+      return;
+    }
+
+    report.forEach(item => {
+      const row = document.createElement('tr');
+
+      const values = [
+        item.name,
+        item.barcode || '—',
+        item.sold_qty,
+        item.returned_qty,
+        item.net_qty,
+        Number(item.revenue).toFixed(2),
+        Number(item.cost).toFixed(2),
+        Number(item.profit).toFixed(2)
+      ];
+
+      values.forEach(value => {
+        const cell = document.createElement('td');
+        cell.textContent = value;
+        row.appendChild(cell);
+      });
+
+      rows.appendChild(row);
+    });
+  } catch (error) {
+    alert('تعذر تحميل تقرير الأكثر مبيعًا: ' + error.message);
+  }
+}
+
+async function fillMovementMedicines() {
+  const select = document.getElementById('movementMedicine');
+
+  if (!select || select.dataset.filled === '1') {
+    return;
+  }
+
+  try {
+    const meds = await api.getMedicines();
+
+    meds.forEach(medicine => {
+      const option = document.createElement('option');
+      option.value = medicine.id;
+      option.textContent = medicine.barcode
+        ? medicine.name + ' — ' + medicine.barcode
+        : medicine.name;
+      select.appendChild(option);
+    });
+
+    select.dataset.filled = '1';
+  } catch (error) {
+    // قائمة الأدوية تكميلية لعرض الكارت؛ فشلها لا يمنع باقي التقارير
+  }
+}
+
+async function loadMedicineMovement() {
+  const rows = document.getElementById('movementRows');
+  const medicineId = Number(
+    document.getElementById('movementMedicine').value
+  );
+
+  if (!Number.isInteger(medicineId) || medicineId < 1) {
+    alert('اختر الدواء أولاً.');
+    return;
+  }
+
+  try {
+    const period = document.getElementById('movementPeriod').value;
+    const card = await api.getMedicineMovement(medicineId, period);
+
+    rows.replaceChildren();
+
+    const entries = [
+      ['الدواء', card.barcode
+        ? card.name + ' — ' + card.barcode
+        : card.name],
+      ['كمية مشتراة', card.purchased_qty],
+      ['تكلفة الشراء', Number(card.purchase_cost).toFixed(2) + ' جنيه'],
+      ['كمية مباعة', card.sold_qty],
+      ['إيراد المبيعات', Number(card.revenue).toFixed(2) + ' جنيه'],
+      ['مرتجع مبيعات (كمية)', card.sales_returned_qty],
+      ['مرتجع مشتريات (كمية)', card.purchase_returned_qty],
+      ['صافي تسويات الجرد', card.adjustments_net],
+      ['المخزون الحالي (صالح)', card.current_stock],
+      ['مخزون منتهي الصلاحية', card.expired_stock]
+    ];
+
+    entries.forEach(([label, value]) => {
+      const row = document.createElement('tr');
+
+      const labelCell = document.createElement('td');
+      const strong = document.createElement('strong');
+      strong.textContent = label;
+      labelCell.appendChild(strong);
+      row.appendChild(labelCell);
+
+      const valueCell = document.createElement('td');
+      valueCell.textContent = value;
+      row.appendChild(valueCell);
+
+      rows.appendChild(row);
+    });
+  } catch (error) {
+    alert('تعذر تحميل كارت حركة الصنف: ' + error.message);
   }
 }
 
@@ -4025,6 +4149,69 @@ document.getElementById('applyCountBtn')
     <p>صافي الربح: <strong id="reportNetProfit">0.00</strong> جنيه</p>
 
     <button onclick="showHome()">رجوع للقائمة الرئيسية</button>
+  </div>
+
+  <div class="panel">
+    <h3>🏆 الأكثر مبيعًا</h3>
+
+    <label for="topMedicinesPeriod">الفترة الزمنية:</label>
+    <select id="topMedicinesPeriod">
+      <option value="all">كل الفترات</option>
+      <option value="today">اليوم</option>
+      <option value="week">آخر 7 أيام</option>
+      <option value="month">الشهر الحالي</option>
+      <option value="year">السنة الحالية</option>
+    </select>
+
+    <button type="button" onclick="loadTopMedicines()">عرض التقرير</button>
+
+    <table>
+      <thead>
+        <tr>
+          <th>الدواء</th>
+          <th>الباركود</th>
+          <th>مباع</th>
+          <th>مرتجع</th>
+          <th>الصافي</th>
+          <th>الإيراد</th>
+          <th>التكلفة</th>
+          <th>الربح</th>
+        </tr>
+      </thead>
+      <tbody id="topMedicinesRows">
+        <tr>
+          <td colspan="8">اختر الفترة واضغط «عرض التقرير»</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="panel">
+    <h3>🧾 كارت حركة صنف</h3>
+
+    <label for="movementMedicine">الدواء:</label>
+    <select id="movementMedicine">
+      <option value="">اختر الدواء</option>
+    </select>
+
+    <label for="movementPeriod">الفترة الزمنية:</label>
+    <select id="movementPeriod">
+      <option value="all">كل الفترات</option>
+      <option value="today">اليوم</option>
+      <option value="week">آخر 7 أيام</option>
+      <option value="month">الشهر الحالي</option>
+      <option value="year">السنة الحالية</option>
+    </select>
+
+    <button type="button" onclick="loadMedicineMovement()">عرض الكارت</button>
+
+    <table>
+      <tbody id="movementRows">
+        <tr>
+          <td>اختر الدواء والفترة واضغط «عرض الكارت»</td>
+        </tr>
+      </tbody>
+    </table>
   </div>
 </section>
 

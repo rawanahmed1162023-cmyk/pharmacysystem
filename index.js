@@ -2008,6 +2008,260 @@ ipcMain.handle('reports:getProfit', (event, period) => {
   };
 });
 
+// المرحلة 6د: بانٍ موحّد لفلاتر الفترة للتقارير الذكية. الشروط
+// نفسها حرفيًا في reports:getProfit أعلاه (اليوم بالتاريخ المحلي،
+// آخر 7 أيام شاملة اليوم، الشهر الحالي، وكل الفترات بلا فلتر)،
+// مع إضافة «السنة الحالية» بنفس الأسلوب، ومُعمَّمة على أي اسم
+// جدول مستعار (alias) حتى تُستخدم مع كل جداول الحركة.
+function periodFilter(period, alias) {
+  if (period === 'today') {
+    return `
+      AND date(${alias}.created_at, 'localtime') =
+          date('now', 'localtime')
+    `;
+  }
+
+  if (period === 'week') {
+    return `
+      AND date(${alias}.created_at, 'localtime') >=
+          date('now', 'localtime', '-6 days')
+      AND date(${alias}.created_at, 'localtime') <=
+          date('now', 'localtime')
+    `;
+  }
+
+  if (period === 'month') {
+    return `
+      AND strftime('%Y-%m', ${alias}.created_at, 'localtime') =
+          strftime('%Y-%m', 'now', 'localtime')
+    `;
+  }
+
+  if (period === 'year') {
+    return `
+      AND strftime('%Y', ${alias}.created_at, 'localtime') =
+          strftime('%Y', 'now', 'localtime')
+    `;
+  }
+
+  return '';
+}
+
+ipcMain.handle('reports:topMedicines', (event, payload) => {
+  requirePermission('reports:view');
+
+  const options = typeof payload === 'string'
+    ? { period: payload }
+    : (payload || {});
+
+  const period = options.period;
+
+  let limit = Number(options.limit);
+
+  if (!Number.isInteger(limit) || limit < 1) {
+    limit = 20;
+  }
+
+  if (limit > 100) {
+    limit = 100;
+  }
+
+  // الأكثر مبيعًا في الفترة: لكل دواء كمية مباعة ومرتجعة من
+  // المبيعات وإيراد من بنود الفواتير والمرتجعات، وتكلفة من
+  // تشغيلات البيع مطروحًا منها تكلفة تشغيلات المرتجعات
+  // المستردة، والربح هو الفرق. لا يدخل خصم الفواتير هنا لأنه
+  // خصم على مستوى الفاتورة لا الصنف (يُحتسب في تقرير الأرباح).
+  return db.prepare(`
+    SELECT
+      m.id AS medicine_id,
+      m.name AS name,
+      m.barcode AS barcode,
+      COALESCE(sold.sold_qty, 0) AS sold_qty,
+      COALESCE(ret.returned_qty, 0) AS returned_qty,
+      COALESCE(sold.sold_qty, 0) -
+        COALESCE(ret.returned_qty, 0) AS net_qty,
+      COALESCE(sold.revenue, 0) -
+        COALESCE(ret.revenue, 0) AS revenue,
+      COALESCE(sold_cost.cost, 0) -
+        COALESCE(ret_cost.cost, 0) AS cost,
+      (COALESCE(sold.revenue, 0) - COALESCE(ret.revenue, 0)) -
+        (COALESCE(sold_cost.cost, 0) -
+          COALESCE(ret_cost.cost, 0)) AS profit
+    FROM medicines m
+    LEFT JOIN (
+      SELECT
+        si.medicine_id AS medicine_id,
+        SUM(si.quantity) AS sold_qty,
+        SUM(si.line_total) AS revenue
+      FROM sale_items si
+      JOIN sales s ON s.id = si.sale_id
+      WHERE 1 = 1
+      ${periodFilter(period, 's')}
+      GROUP BY si.medicine_id
+    ) sold ON sold.medicine_id = m.id
+    LEFT JOIN (
+      SELECT
+        si.medicine_id AS medicine_id,
+        SUM(sib.quantity * sib.unit_cost) AS cost
+      FROM sale_item_batches sib
+      JOIN sale_items si ON si.id = sib.sale_item_id
+      JOIN sales s ON s.id = si.sale_id
+      WHERE 1 = 1
+      ${periodFilter(period, 's')}
+      GROUP BY si.medicine_id
+    ) sold_cost ON sold_cost.medicine_id = m.id
+    LEFT JOIN (
+      SELECT
+        si.medicine_id AS medicine_id,
+        SUM(sri.quantity) AS returned_qty,
+        SUM(sri.line_total) AS revenue
+      FROM sale_return_items sri
+      JOIN sale_items si ON si.id = sri.sale_item_id
+      JOIN sale_returns sr ON sr.id = sri.sale_return_id
+      WHERE 1 = 1
+      ${periodFilter(period, 'sr')}
+      GROUP BY si.medicine_id
+    ) ret ON ret.medicine_id = m.id
+    LEFT JOIN (
+      SELECT
+        si.medicine_id AS medicine_id,
+        SUM(srib.quantity * srib.unit_cost) AS cost
+      FROM sale_return_item_batches srib
+      JOIN sale_return_items sri
+        ON sri.id = srib.sale_return_item_id
+      JOIN sale_items si ON si.id = sri.sale_item_id
+      JOIN sale_returns sr ON sr.id = sri.sale_return_id
+      WHERE 1 = 1
+      ${periodFilter(period, 'sr')}
+      GROUP BY si.medicine_id
+    ) ret_cost ON ret_cost.medicine_id = m.id
+    WHERE COALESCE(sold.sold_qty, 0) > 0
+      OR COALESCE(ret.returned_qty, 0) > 0
+    ORDER BY net_qty DESC, revenue DESC
+    LIMIT ?
+  `).all(limit);
+});
+
+ipcMain.handle('reports:medicineMovement', (event, payload) => {
+  requirePermission('reports:view');
+
+  const options = payload || {};
+  const medicineId = Number(options.medicineId);
+  const period = options.period;
+
+  if (!Number.isInteger(medicineId) || medicineId < 1) {
+    throw new Error('رقم الدواء غير صحيح');
+  }
+
+  const medicine = db.prepare(`
+    SELECT id, name, barcode
+    FROM medicines
+    WHERE id = ?
+  `).get(medicineId);
+
+  if (!medicine) {
+    throw new Error('الدواء غير موجود');
+  }
+
+  // كارت حركة صنف واحد في الفترة: مشتريات ومبيعات ومرتجعات
+  // بنوعيها وتسويات الجرد، ثم رصيده الحالي ومنتهيه الآن
+  // (الرصيد الحالي بلا فلتر فترة لأنه حالة لحظية، وبنفس تعريف
+  // medicines:getAll: الصالح غير المنتهي منفصل عن المنتهي).
+  const movement = db.prepare(`
+    SELECT
+      (
+        SELECT COALESCE(SUM(pi.quantity), 0)
+        FROM purchase_items pi
+        JOIN purchases p ON p.id = pi.purchase_id
+        WHERE pi.medicine_id = ?
+        ${periodFilter(period, 'p')}
+      ) AS purchased_qty,
+
+      (
+        SELECT COALESCE(SUM(pi.quantity * pi.purchase_price), 0)
+        FROM purchase_items pi
+        JOIN purchases p ON p.id = pi.purchase_id
+        WHERE pi.medicine_id = ?
+        ${periodFilter(period, 'p')}
+      ) AS purchase_cost,
+
+      (
+        SELECT COALESCE(SUM(si.quantity), 0)
+        FROM sale_items si
+        JOIN sales s ON s.id = si.sale_id
+        WHERE si.medicine_id = ?
+        ${periodFilter(period, 's')}
+      ) AS sold_qty,
+
+      (
+        SELECT COALESCE(SUM(si.line_total), 0)
+        FROM sale_items si
+        JOIN sales s ON s.id = si.sale_id
+        WHERE si.medicine_id = ?
+        ${periodFilter(period, 's')}
+      ) AS revenue,
+
+      (
+        SELECT COALESCE(SUM(sri.quantity), 0)
+        FROM sale_return_items sri
+        JOIN sale_items si ON si.id = sri.sale_item_id
+        JOIN sale_returns sr ON sr.id = sri.sale_return_id
+        WHERE si.medicine_id = ?
+        ${periodFilter(period, 'sr')}
+      ) AS sales_returned_qty,
+
+      (
+        SELECT COALESCE(SUM(pri.quantity), 0)
+        FROM purchase_return_items pri
+        JOIN purchase_returns pr ON pr.id = pri.purchase_return_id
+        JOIN purchase_items pi ON pi.id = pri.purchase_item_id
+        WHERE pi.medicine_id = ?
+        ${periodFilter(period, 'pr')}
+      ) AS purchase_returned_qty,
+
+      (
+        SELECT COALESCE(SUM(ic.difference), 0)
+        FROM inventory_counts ic
+        WHERE ic.medicine_id = ?
+        ${periodFilter(period, 'ic')}
+      ) AS adjustments_net,
+
+      (
+        SELECT COALESCE(SUM(b.quantity), 0)
+        FROM batches b
+        WHERE b.medicine_id = ?
+          AND b.quantity > 0
+          AND date(b.expiry_date) >= date('now', 'localtime')
+      ) AS current_stock,
+
+      (
+        SELECT COALESCE(SUM(b.quantity), 0)
+        FROM batches b
+        WHERE b.medicine_id = ?
+          AND b.quantity > 0
+          AND date(b.expiry_date) < date('now', 'localtime')
+      ) AS expired_stock
+  `).get(
+    medicineId, medicineId, medicineId, medicineId, medicineId,
+    medicineId, medicineId, medicineId, medicineId
+  );
+
+  return {
+    medicine_id: medicine.id,
+    name: medicine.name,
+    barcode: medicine.barcode,
+    purchased_qty: movement.purchased_qty,
+    purchase_cost: movement.purchase_cost,
+    sold_qty: movement.sold_qty,
+    revenue: movement.revenue,
+    sales_returned_qty: movement.sales_returned_qty,
+    purchase_returned_qty: movement.purchase_returned_qty,
+    adjustments_net: movement.adjustments_net,
+    current_stock: movement.current_stock,
+    expired_stock: movement.expired_stock
+  };
+});
+
 ipcMain.handle('sales:getDetails', (event, saleId) => {
   requirePermission('sales:view');
 

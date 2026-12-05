@@ -47,6 +47,12 @@ contextBridge.exposeInMainWorld('pharmacyAPI', {
   getProfitReport: (period) =>
     ipcRenderer.invoke('reports:getProfit', period),
 
+  getTopMedicines: (period, limit) =>
+    ipcRenderer.invoke('reports:topMedicines', { period, limit }),
+
+  getMedicineMovement: (medicineId, period) =>
+    ipcRenderer.invoke('reports:medicineMovement', { medicineId, period }),
+
   getSuppliers: () => 
     ipcRenderer.invoke('suppliers:getAll'),
 
