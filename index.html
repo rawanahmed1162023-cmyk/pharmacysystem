@@ -3,6 +3,14 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- سياسة أمان المحتوى (المرحلة 4أ): أضيق سياسة متوافقة مع الكود
+     الحالي. الصفحة لا تحمل أي مصادر خارجية أصلًا، لكن الكود يستخدم
+     بكثافة معالجات onclick المضمّنة والأنماط المضمّنة (inline)، لذلك
+     تبقى 'unsafe-inline' للسكربتات والأنماط في هذه النسخة — وهذا قيد
+     معروف وموثق: التشديد الكامل (إزالة unsafe-inline) يحتاج إعادة
+     هيكلة تنقل كل المعالجات إلى addEventListener وكل الأنماط إلى
+     ملف CSS خارجي، وهي خطوة لاحقة مخططة لا جزء من هذه المرحلة. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'">
 <title>نظام إدارة الصيدلية</title>
 <style>
 /* ألوان حالات الأدوية */
@@ -72,17 +80,39 @@ tr.status-normal td {
   margin-top: 20px;
 }
 
+/* معاينة المقاس الحراري 80mm على الشاشة (تُفعَّل من أزرار الطباعة) */
+body.print-thermal .invoice-print {
+  max-width: 80mm;
+  padding: 4mm;
+  font-size: 12px;
+}
+
+body.print-thermal .invoice-print th,
+body.print-thermal .invoice-print td {
+  padding: 3px;
+}
+
+body.print-thermal .invoice-print .invoice-total {
+  font-size: 14px;
+}
+
 @media print {
   body * {
     visibility: hidden;
   }
 
   #invoicePrint,
-  #invoicePrint * {
+  #invoicePrint *,
+  #purchasePrint,
+  #purchasePrint *,
+  #returnPrint,
+  #returnPrint * {
     visibility: visible;
   }
 
-  #invoicePrint {
+  #invoicePrint,
+  #purchasePrint,
+  #returnPrint {
     position: absolute;
     top: 0;
     right: 0;
@@ -90,6 +120,25 @@ tr.status-normal td {
     max-width: none;
     margin: 0;
     padding: 10px;
+  }
+
+  /* طباعة حرارية 80mm: عرض ثابت وخط أصغر وحواف أضيق */
+  body.print-thermal #invoicePrint,
+  body.print-thermal #purchasePrint,
+  body.print-thermal #returnPrint {
+    width: 80mm;
+    max-width: 80mm;
+    padding: 2mm;
+    font-size: 11px;
+  }
+
+  body.print-thermal .invoice-print th,
+  body.print-thermal .invoice-print td {
+    padding: 2px;
+  }
+
+  body.print-thermal .invoice-print .invoice-total {
+    font-size: 13px;
   }
 
   .no-print {
@@ -193,6 +242,7 @@ tr.status-normal td {
       <div class="card" data-perm="users:manage"><h3>👥 المستخدمون والصلاحيات</h3><p>إدارة المستخدمين</p><button onclick="openUsers()">فتح القسم</button></div>
       <div class="card" data-perm="audit:view"><h3>📜 سجل العمليات</h3><p>من فعل ماذا ومتى</p><button onclick="openAudit()">فتح القسم</button></div>
       <div class="card" data-perm="backup:manage"><h3>💾 النسخ الاحتياطي</h3><p>حماية البيانات والنسخ الاحتياطي والاستعادة</p><button onclick="openBackup()">فتح القسم</button></div>
+      <div class="card" data-perm="settings:manage"><h3>⚙️ إعدادات الصيدلية</h3><p>بيانات الصيدلية والطباعة والتنبيهات</p><button onclick="openSettings()">فتح القسم</button></div>
     </div>
   </section>
 
@@ -231,6 +281,7 @@ tr.status-normal td {
     <h3 id="salesTotal">الإجمالي: 0.00 جنيه</h3>
 
     <button type="button" onclick="completeSale()">إتمام البيع</button>
+    <button type="button" id="printLastSaleBtn" class="hidden" onclick="printLastSale()">🖨 طباعة آخر فاتورة بيع</button>
     <button type="button" onclick="showHome()">رجوع للقائمة الرئيسية</button>
   </div>
  </section>
@@ -513,6 +564,8 @@ tr.status-normal td {
     تأكيد المرتجع وإعادة الكمية للمخزون
   </button>
 
+  <button type="button" id="printLastReturnBtn" class="hidden" onclick="printLastReturn()">🖨 طباعة آخر مرتجع بيع</button>
+
   <div id="returnMessage"></div>
 </section>
 
@@ -538,24 +591,48 @@ async function loadMedicines() {
   }
 }
 
+// ---------------------------------------------------------------------------
+// التنقّل الموحّد (المرحلة 4أ): دالة واحدة تُخفي كل أقسام التطبيق
+// وتُظهر القسم المطلوب فقط. كل دوال الفتح القائمة (openInventory،
+// openSales، showHome...) أصبحت أغلفة تستدعيها حتى لا تنكسر أي
+// أزرار onclick موجودة في الصفحة.
+// ---------------------------------------------------------------------------
+const ALL_SECTION_IDS = [
+  'home', 'sales', 'salesHistory', 'inventory', 'suppliers',
+  'purchases', 'returns', 'pharmacySettings', 'reports', 'expenses',
+  'treasury', 'users', 'audit', 'backup', 'loginScreen', 'setupScreen'
+];
+
+function showSection(id) {
+  ALL_SECTION_IDS.forEach(sectionId => {
+    const el = document.getElementById(sectionId);
+    if (el) el.classList.toggle('hidden', sectionId !== id);
+  });
+
+  const target = document.getElementById(id);
+  if (target) target.classList.remove('hidden');
+}
+
 function openInventory() {
-  document.getElementById('home').classList.add('hidden');
-  document.getElementById('inventory').classList.remove('hidden');
+  showSection('inventory');
   loadMedicines();
   loadInventoryCountPanel();
 }
 
 function openSuppliers() {
-  document.getElementById('home').classList.add('hidden');
-  document.getElementById('suppliers').classList.remove('hidden');
+  showSection('suppliers');
   loadSuppliers();
 }
 
 function openPurchases() {
-  document.getElementById('suppliers').classList.add('hidden');
-  document.getElementById('purchases').classList.remove('hidden');
+  showSection('purchases');
   loadPurchases();
   loadPurchaseHistory();
+}
+
+function openSettings() {
+  showSection('pharmacySettings');
+  loadAppSettings();
 }
 
 async function loadPurchases() {
@@ -566,8 +643,18 @@ async function loadPurchases() {
     const supplierSelect = document.getElementById('purchaseSupplier');
     const medicineSelect = document.getElementById('purchaseMedicine');
 
-    supplierSelect.innerHTML = '<option value="">اختر المورد</option>';
-    medicineSelect.innerHTML = '<option value="">اختر الدواء</option>';
+    supplierSelect.replaceChildren();
+    medicineSelect.replaceChildren();
+
+    const supplierDefault = document.createElement('option');
+    supplierDefault.value = '';
+    supplierDefault.textContent = 'اختر المورد';
+    supplierSelect.appendChild(supplierDefault);
+
+    const medicineDefault = document.createElement('option');
+    medicineDefault.value = '';
+    medicineDefault.textContent = 'اختر الدواء';
+    medicineSelect.appendChild(medicineDefault);
 
     suppliers.forEach(supplier => {
       const option = document.createElement('option');
@@ -694,6 +781,14 @@ async function showPurchaseDetails(purchaseId) {
       Number(result.purchase.total).toFixed(2) + ' جنيه';
     container.appendChild(total);
 
+    const printButton = document.createElement('button');
+    printButton.type = 'button';
+    printButton.textContent = '🖨 طباعة فاتورة الشراء';
+    printButton.addEventListener('click', () => {
+      showPrintablePurchase(result);
+    });
+    container.appendChild(printButton);
+
   } catch (error) {
     alert('تعذر عرض تفاصيل الفاتورة: ' + error.message);
   }
@@ -741,24 +836,44 @@ function addPurchaseItem() {
 }
 
 function renderPurchaseCart() {
+  // تعقيم (المرحلة 4أ): كانت تُبنى بـ innerHTML مع اسم الدواء ورقم
+  // التشغيلة كنصوص خام من إدخال المستخدم؛ الآن DOM + textContent.
   const container = document.getElementById('purchaseItems');
 
-  container.innerHTML = purchaseCart.map((item, index) => `
-    <div>
-      ${item.medicineName}
-      | التشغيلة: ${item.batchNumber}
-      | الكمية: ${item.quantity}
-      | الإجمالي: ${(item.quantity * item.purchasePrice).toFixed(2)} جنيه
-      <button onclick="removePurchaseItem(${index})">حذف</button>
-    </div>
-  `).join('');
+  container.replaceChildren();
+
+  purchaseCart.forEach((item, index) => {
+    const row = document.createElement('div');
+
+    const label = document.createElement('span');
+    label.textContent =
+      item.medicineName +
+      ' | التشغيلة: ' + item.batchNumber +
+      ' | الكمية: ' + item.quantity +
+      ' | الإجمالي: ' +
+      (item.quantity * item.purchasePrice).toFixed(2) + ' جنيه ';
+    row.appendChild(label);
+
+    const removeButton = document.createElement('button');
+    removeButton.type = 'button';
+    removeButton.textContent = 'حذف';
+    removeButton.addEventListener('click', () => {
+      removePurchaseItem(index);
+    });
+    row.appendChild(removeButton);
+
+    container.appendChild(row);
+  });
 
   const total = purchaseCart.reduce(
     (sum, item) => sum + item.quantity * item.purchasePrice,
     0
   );
 
-  container.innerHTML += `<h3>إجمالي الفاتورة: ${total.toFixed(2)} جنيه</h3>`;
+  const totalHeading = document.createElement('h3');
+  totalHeading.textContent =
+    'إجمالي الفاتورة: ' + total.toFixed(2) + ' جنيه';
+  container.appendChild(totalHeading);
 }
 
 function removePurchaseItem(index) {
@@ -810,14 +925,27 @@ async function loadSuppliers() {
     const suppliers = await api.getSuppliers();
     const rows = document.getElementById('supplierRows');
 
-    rows.innerHTML = suppliers.map(supplier => `
-      <tr>
-        <td>${supplier.name}</td>
-        <td>${supplier.phone || '-'}</td>
-        <td>${supplier.address || '-'}</td>
-        <td>${supplier.notes || '-'}</td>
-      </tr>
-    `).join('');
+    // تعقيم (المرحلة 4أ): كانت القائمة تُبنى بـ innerHTML مع اسم
+    // المورد وبياناته كنصوص خام من إدخال المستخدم؛ الآن DOM +
+    // textContent فلا يتنفذ أي كود مضمّن في البيانات.
+    rows.replaceChildren();
+
+    suppliers.forEach(supplier => {
+      const row = document.createElement('tr');
+
+      [
+        supplier.name,
+        supplier.phone || '-',
+        supplier.address || '-',
+        supplier.notes || '-'
+      ].forEach(value => {
+        const cell = document.createElement('td');
+        cell.textContent = value;
+        row.appendChild(cell);
+      });
+
+      rows.appendChild(row);
+    });
   } catch (error) {
     alert('تعذر تحميل الموردين: ' + error.message);
   }
@@ -848,9 +976,7 @@ async function addSupplier() {
 }
 
 async function openSales() {
-  document.getElementById('home').classList.add('hidden');
-  document.getElementById('inventory').classList.add('hidden');
-  document.getElementById('sales').classList.remove('hidden');
+  showSection('sales');
 
   try {
     medicines = await api.getMedicines();
@@ -989,19 +1115,7 @@ function renderSaleItems() {
 
 
 function showHome() {
-  document.getElementById('home').classList.remove('hidden');
-  document.getElementById('inventory').classList.add('hidden');
-  document.getElementById('sales').classList.add('hidden');
-  document.getElementById('salesHistory').classList.add('hidden');
-  document.getElementById('pharmacySettings').classList.add('hidden');
-  document.getElementById('reports').classList.add('hidden');
-  document.getElementById('expenses').classList.add('hidden');
-  document.getElementById('treasury').classList.add('hidden');
-  document.getElementById('users').classList.add('hidden');
-  document.getElementById('audit').classList.add('hidden');
-  document.getElementById('backup').classList.add('hidden');
-  document.getElementById('loginScreen').classList.add('hidden');
-  document.getElementById('setupScreen').classList.add('hidden');
+  showSection('home');
 }
 
 function later() {
@@ -1030,7 +1144,7 @@ function roleName(role) {
 const APP_SECTION_IDS = [
   'home', 'sales', 'salesHistory', 'inventory', 'suppliers',
   'purchases', 'returns', 'reports', 'expenses', 'treasury',
-  'users', 'audit', 'backup'
+  'users', 'audit', 'backup', 'pharmacySettings'
 ];
 
 function hideAppSections() {
@@ -1063,7 +1177,7 @@ function applyRoleVisibility() {
   });
 }
 
-function onLoggedIn(user) {
+async function onLoggedIn(user) {
   currentUserInfo = user;
   currentPermissions = user.permissions || [];
 
@@ -1075,6 +1189,12 @@ function onLoggedIn(user) {
 
   applyRoleVisibility();
   showHome();
+
+  // تحميل إعدادات قاعدة البيانات (وترحيل إعدادات localStorage
+  // القديمة مرة واحدة إن وُجدت وكان المستخدم مالكًا) — بعد وجود
+  // جلسة لأن settings:getAll يتطلب تسجيل الدخول.
+  await migrateLegacySettingsIfNeeded(user);
+
   loadMedicines();
 }
 
@@ -1180,8 +1300,7 @@ document.getElementById('changePasswordBtn')
   .addEventListener('click', doChangePassword);
 
 function openUsers() {
-  hideAppSections();
-  document.getElementById('users').classList.remove('hidden');
+  showSection('users');
   loadUsers();
 }
 
@@ -1281,8 +1400,7 @@ async function doCreateUser() {
 }
 
 function openAudit() {
-  hideAppSections();
-  document.getElementById('audit').classList.remove('hidden');
+  showSection('audit');
   loadAudit();
 }
 
@@ -1322,8 +1440,7 @@ async function loadAudit() {
 
 // ===== المرحلة 3ب: واجهة النسخ الاحتياطي والاستعادة (للمالك) =====
 function openBackup() {
-  hideAppSections();
-  document.getElementById('backup').classList.remove('hidden');
+  showSection('backup');
   loadBackups();
 }
 
@@ -1422,12 +1539,7 @@ async function doRestoreBackup() {
 }
 
 function openReturns() {
-  document.querySelectorAll('section').forEach(section => {
-    section.classList.add('hidden');
-  });
-
-  document.getElementById('home').classList.add('hidden');
-  document.getElementById('returns').classList.remove('hidden');
+  showSection('returns');
 }
 
 document.getElementById('medicineForm').addEventListener('submit', async function(event) {
@@ -1477,8 +1589,11 @@ function renderMedicines() {
 
     const expiry = m.expiry_date || '';
     const today = new Date().toISOString().slice(0, 10);
-    const expiryLimit = new Date(Date.now() + 30 * 86400000)
-      .toISOString().slice(0, 10);
+    // نافذة تنبيه قرب الانتهاء من الإعدادات (expiry_alert_days،
+    // افتراضي 30) بدل رقم ثابت كما كان سابقًا
+    const expiryLimit = new Date(
+      Date.now() + expiryAlertDays() * 86400000
+    ).toISOString().slice(0, 10);
 
     let status = 'طبيعي';
 
@@ -1592,6 +1707,15 @@ async function completeSale() {
       الإجمالي: ${Number(result.total).toFixed(2)} جنيه
    ` );
 
+    // طباعة مباشرة بعد إتمام البيع (المرحلة 4أ): زر يعرض آخر
+    // فاتورة بيع ناجحة في قسم الطباعة دون الذهاب لسجل الفواتير
+    window.lastCompletedSaleId = result.saleId;
+
+    const printSaleButton = document.getElementById('printLastSaleBtn');
+    if (printSaleButton) {
+      printSaleButton.classList.remove('hidden');
+    }
+
     saleItems = [];
     renderSaleItems();
 
@@ -1604,34 +1728,18 @@ async function completeSale() {
 }
 
 async function openSalesHistory() {
-  document.getElementById('home').classList.add('hidden');
-  document.getElementById('inventory').classList.add('hidden');
-  document.getElementById('sales').classList.add('hidden');
-  document.getElementById('salesHistory').classList.remove('hidden');
+  showSection('salesHistory');
 
   await loadSalesHistory();
 }
 
 function openExpenses() {
-  document.getElementById('home').classList.add('hidden');
-  document.getElementById('inventory').classList.add('hidden');
-  document.getElementById('sales').classList.add('hidden');
-  document.getElementById('salesHistory').classList.add('hidden');
-  document.getElementById('pharmacySettings').classList.add('hidden');
-  document.getElementById('reports').classList.add('hidden');
-  document.getElementById('expenses').classList.remove('hidden');
+  showSection('expenses');
   loadExpenses();
 }
 
 function openTreasury() {
-  document.getElementById('home').classList.add('hidden');
-  document.getElementById('inventory').classList.add('hidden');
-  document.getElementById('sales').classList.add('hidden');
-  document.getElementById('salesHistory').classList.add('hidden');
-  document.getElementById('pharmacySettings').classList.add('hidden');
-  document.getElementById('reports').classList.add('hidden');
-  document.getElementById('expenses').classList.add('hidden');
-  document.getElementById('treasury').classList.remove('hidden');
+  showSection('treasury');
 
   const addButton = document.getElementById('treasuryAddBtn');
   if (addButton && !addButton.dataset.wired) {
@@ -1772,12 +1880,7 @@ async function loadExpenses() {
 }
 
 async function openReports() {
-  document.getElementById('home').classList.add('hidden');
-  document.getElementById('inventory').classList.add('hidden');
-  document.getElementById('sales').classList.add('hidden');
-  document.getElementById('salesHistory').classList.add('hidden');
-  document.getElementById('pharmacySettings').classList.add('hidden');
-  document.getElementById('reports').classList.remove('hidden');
+  showSection('reports');
 
   await loadProfitReport();
 }
@@ -1842,43 +1945,246 @@ async function loadSalesHistory() {
 
 async function showSaleDetails(saleId) {
   try {
-    const details = await api.getSaleDetails(Number(saleId));
-
-    console.log('Sale ID:', saleId);
-    console.log('Details:', details);
-
-    if (!details || details.length === 0) {
-      alert('الفاتورة لا تحتوي على أصناف محفوظة.');
-      return;
-    }
-
-    await showPrintableInvoice(saleId, details);
-
-    console.log('تم استدعاء عرض الفاتورة');
-
+    await printSaleById(saleId);
   } catch (error) {
     console.error(error);
     alert('تعذر عرض التفاصيل: ' + error.message);
   }
 }
+
+// ---------------------------------------------------------------------------
+// الإعدادات في الواجهة (المرحلة 4أ): المصدر هو قاعدة البيانات عبر
+// settings:getAll/update. النسخة الفعالة تُحفظ في appSettings
+// وتُستخدم في ترويسات الطباعة وحساب نافذة تنبيه قرب انتهاء الصلاحية.
+// ---------------------------------------------------------------------------
+const SETTINGS_UI_DEFAULTS = {
+  pharmacy_name: '',
+  pharmacy_address: '',
+  pharmacy_phone: '',
+  pharmacy_logo_text: '',
+  receipt_footer: '',
+  low_stock_default: '',
+  expiry_alert_days: '30',
+  backup_reminder: '1'
+};
+
+let appSettings = { ...SETTINGS_UI_DEFAULTS };
+
+function fillSettingsForm() {
+  const setValue = (id, value) => {
+    const el = document.getElementById(id);
+    if (el) el.value = value ?? '';
+  };
+
+  setValue('settingPharmacyName', appSettings.pharmacy_name);
+  setValue('settingPharmacyAddress', appSettings.pharmacy_address);
+  setValue('settingPharmacyPhone', appSettings.pharmacy_phone);
+  setValue('settingLogoText', appSettings.pharmacy_logo_text);
+  setValue('settingReceiptFooter', appSettings.receipt_footer);
+  setValue('settingLowStockDefault', appSettings.low_stock_default);
+  setValue('settingExpiryAlertDays', appSettings.expiry_alert_days);
+
+  const reminder = document.getElementById('settingBackupReminder');
+  if (reminder) {
+    reminder.checked = appSettings.backup_reminder !== '0';
+  }
+}
+
+async function loadAppSettings() {
+  try {
+    appSettings = await api.getSettings();
+  } catch (error) {
+    // بلا جلسة أو عند أي فشل نبقي القيم الافتراضية ولا نكسر بدء التشغيل
+    appSettings = { ...SETTINGS_UI_DEFAULTS };
+  }
+
+  fillSettingsForm();
+  return appSettings;
+}
+
+// ترحيل لطيف لمرة واحدة: إعدادات localStorage القديمة
+// (pharmacySettings بشكل {name, address, phone}) تُرفع إلى قاعدة
+// البيانات إن كانت القاعدة فارغة منها والمستخدم الحالي هو المالك.
+// لغير المالك تُعرض قيم القاعدة كما هي وتبقى النسخة المحلية مكانها
+// حتى يسجل مالك دخوله فيرحّلها. تُستدعى بعد تسجيل الدخول فقط.
+async function migrateLegacySettingsIfNeeded(user) {
+  let legacy = null;
+
+  try {
+    legacy = JSON.parse(
+      localStorage.getItem('pharmacySettings') || 'null'
+    );
+  } catch (error) {
+    legacy = null;
+  }
+
+  await loadAppSettings();
+
+  if (!legacy || typeof legacy !== 'object') {
+    return;
+  }
+
+  const dbEmpty =
+    !appSettings.pharmacy_name &&
+    !appSettings.pharmacy_address &&
+    !appSettings.pharmacy_phone;
+
+  const legacyHasData =
+    !!(legacy.name || legacy.address || legacy.phone);
+
+  if (!dbEmpty) {
+    // قاعدة البيانات هي المصدر الآن؛ النسخة المحلية زائدة
+    localStorage.removeItem('pharmacySettings');
+    return;
+  }
+
+  if (dbEmpty && legacyHasData && user && user.role === 'owner') {
+    try {
+      appSettings = await api.updateSettings({
+        pharmacy_name: legacy.name || '',
+        pharmacy_address: legacy.address || '',
+        pharmacy_phone: legacy.phone || ''
+      });
+
+      fillSettingsForm();
+      localStorage.removeItem('pharmacySettings');
+    } catch (error) {
+      // فشل الترحيل لا يكسر تسجيل الدخول؛ تبقى النسخة المحلية
+      // لمحاولة لاحقة وتُعرض قيم القاعدة الحالية
+    }
+  }
+}
+
+function expiryAlertDays() {
+  const days = Number.parseInt(appSettings.expiry_alert_days, 10);
+
+  return Number.isInteger(days) && days >= 0 ? days : 30;
+}
+
+async function savePharmacySettings() {
+  const message = document.getElementById('settingsMessage');
+
+  const payload = {
+    pharmacy_name:
+      document.getElementById('settingPharmacyName').value.trim(),
+    pharmacy_address:
+      document.getElementById('settingPharmacyAddress').value.trim(),
+    pharmacy_phone:
+      document.getElementById('settingPharmacyPhone').value.trim(),
+    pharmacy_logo_text:
+      document.getElementById('settingLogoText').value.trim(),
+    receipt_footer:
+      document.getElementById('settingReceiptFooter').value.trim(),
+    low_stock_default:
+      document.getElementById('settingLowStockDefault').value.trim(),
+    expiry_alert_days:
+      document.getElementById('settingExpiryAlertDays').value.trim(),
+    backup_reminder:
+      document.getElementById('settingBackupReminder').checked
+        ? '1'
+        : '0'
+  };
+
+  try {
+    appSettings = await api.updateSettings(payload);
+    fillSettingsForm();
+
+    if (message) {
+      message.textContent = 'تم حفظ الإعدادات في قاعدة البيانات';
+    }
+  } catch (error) {
+    if (message) {
+      message.textContent = 'تعذر حفظ الإعدادات: ' + error.message;
+    }
+  }
+}
+
+// اسم قديم يبقى كغلاف لأي مستدعٍ سابق: التحميل الآن من قاعدة البيانات
+function loadPharmacySettings() {
+  return loadAppSettings();
+}
+
+// ---------------------------------------------------------------------------
+// الطباعة (المرحلة 4أ): فاتورة بيع وفاتورة شراء ومرتجع بيع، كلها
+// window.print فقط، بمقاس A4 افتراضي أو حراري 80mm يختاره المستخدم
+// قبل الطباعة (printDocument تضبط كلاس المقاس على body وتزيله بعد
+// انتهاء الطباعة عبر حدث afterprint).
+// ---------------------------------------------------------------------------
+function fillPrintHeader(section) {
+  if (!section) return;
+
+  const set = (attr, value) => {
+    const el = section.querySelector('[data-print-' + attr + ']');
+    if (el) el.textContent = value;
+  };
+
+  set('name', appSettings.pharmacy_name || 'اسم الصيدلية');
+  set('logo', appSettings.pharmacy_logo_text || '');
+  set('address', appSettings.pharmacy_address || 'غير مسجل');
+  set('phone', appSettings.pharmacy_phone || 'غير مسجل');
+  set('footer', appSettings.receipt_footer || '');
+}
+
+const PRINT_SECTION_IDS = ['invoicePrint', 'purchasePrint', 'returnPrint'];
+
+function showPrintSection(id) {
+  PRINT_SECTION_IDS.forEach(sectionId => {
+    const el = document.getElementById(sectionId);
+    if (el && sectionId !== id) el.style.display = 'none';
+  });
+
+  const target = document.getElementById(id);
+
+  if (target) {
+    target.style.display = 'block';
+    target.style.visibility = 'visible';
+    target.style.opacity = '1';
+    target.scrollIntoView({ behavior: 'smooth' });
+  }
+}
+
+function hidePrintSection(id) {
+  const el = document.getElementById(id);
+  if (el) el.style.display = 'none';
+  document.body.classList.remove('print-thermal');
+}
+
+function printDocument(size) {
+  document.body.classList.toggle('print-thermal', size === 'thermal');
+  window.print();
+}
+
+window.addEventListener('afterprint', () => {
+  document.body.classList.remove('print-thermal');
+});
+
+async function printSaleById(saleId) {
+  const details = await api.getSaleDetails(Number(saleId));
+
+  if (!details || details.length === 0) {
+    alert('الفاتورة لا تحتوي على أصناف محفوظة.');
+    return;
+  }
+
+  await showPrintableInvoice(saleId, details);
+}
+
+async function printLastSale() {
+  if (!window.lastCompletedSaleId) return;
+
+  try {
+    await printSaleById(window.lastCompletedSaleId);
+  } catch (error) {
+    alert('تعذر عرض الفاتورة للطباعة: ' + error.message);
+  }
+}
+
 async function showPrintableInvoice(saleId, details) {
 
-   
   const sales = await api.getSales();
 
-  const settings = JSON.parse(
-  localStorage.getItem('pharmacySettings') || '{}'
-);
+  fillPrintHeader(document.getElementById('invoicePrint'));
 
-document.getElementById('printPharmacyName').textContent =
-  settings.name || 'اسم الصيدلية';
-
-document.getElementById('printPharmacyAddress').textContent =
-  settings.address || 'غير مسجل';
-
-document.getElementById('printPharmacyPhone').textContent =
-  settings.phone || 'غير مسجل';
-  
   const sale = sales.find(item => Number(item.id) === Number(saleId));
   
   if (!sale) {
@@ -1911,42 +2217,89 @@ document.getElementById('printPharmacyPhone').textContent =
 
     tbody.appendChild(row);
   });
-   const invoice = document.getElementById('invoicePrint');
 
-   
-
-   if (invoice) {
-     invoice.style.display = 'block';
-     invoice.style.visibility = 'visible';
-     invoice.style.opacity = '1';
-     invoice.scrollIntoView({ behavior: 'smooth' });
-    }
-
+  showPrintSection('invoicePrint');
 }
 
-function savePharmacySettings() {
-  const settings = {
-    name: document.getElementById('settingPharmacyName').value.trim(),
-    address: document.getElementById('settingPharmacyAddress').value.trim(),
-    phone: document.getElementById('settingPharmacyPhone').value.trim()
-  };
+function showPrintablePurchase(result) {
+  const section = document.getElementById('purchasePrint');
 
-  localStorage.setItem('pharmacySettings', JSON.stringify(settings));
-  alert('تم حفظ بيانات الصيدلية');
+  fillPrintHeader(section);
+
+  document.getElementById('printPurchaseId').textContent =
+    result.purchase.id;
+  document.getElementById('printPurchaseSupplier').textContent =
+    result.purchase.supplier_name || 'غير محدد';
+  document.getElementById('printPurchaseDate').textContent =
+    result.purchase.created_at || '—';
+  document.getElementById('printPurchaseTotal').textContent =
+    Number(result.purchase.total).toFixed(2);
+
+  const tbody = document.getElementById('printPurchaseItems');
+  tbody.replaceChildren();
+
+  result.items.forEach(item => {
+    const row = document.createElement('tr');
+
+    [
+      item.medicine_name,
+      item.batch_number || '—',
+      item.quantity,
+      Number(item.purchase_price).toFixed(2) + ' جنيه',
+      Number(item.selling_price).toFixed(2) + ' جنيه',
+      item.expiry_date || '—'
+    ].forEach(value => {
+      const cell = document.createElement('td');
+      cell.textContent = value;
+      row.appendChild(cell);
+    });
+
+    tbody.appendChild(row);
+  });
+
+  showPrintSection('purchasePrint');
 }
 
-function loadPharmacySettings() {
-  const settings = JSON.parse(
-    localStorage.getItem('pharmacySettings') || '{}'
-  );
+function showPrintableReturn(data) {
+  const section = document.getElementById('returnPrint');
 
-  document.getElementById('settingPharmacyName').value = settings.name || '';
-  document.getElementById('settingPharmacyAddress').value = settings.address || '';
-  document.getElementById('settingPharmacyPhone').value = settings.phone || '';
+  fillPrintHeader(section);
+
+  document.getElementById('printReturnId').textContent = data.returnId;
+  document.getElementById('printReturnSaleId').textContent = data.saleId;
+  document.getElementById('printReturnRefund').textContent =
+    Number(data.totalRefund).toFixed(2);
+  document.getElementById('printReturnReason').textContent =
+    data.reason || '—';
+
+  const tbody = document.getElementById('printReturnItems');
+  tbody.replaceChildren();
+
+  data.items.forEach(item => {
+    const row = document.createElement('tr');
+
+    [
+      item.medicine_name,
+      item.quantity,
+      Number(item.unit_price).toFixed(2) + ' جنيه',
+      Number(item.line_total).toFixed(2) + ' جنيه'
+    ].forEach(value => {
+      const cell = document.createElement('td');
+      cell.textContent = value;
+      row.appendChild(cell);
+    });
+
+    tbody.appendChild(row);
+  });
+
+  showPrintSection('returnPrint');
 }
 
-document.addEventListener('DOMContentLoaded', loadPharmacySettings);
+function printLastReturn() {
+  if (!window.lastCompletedReturn) return;
 
+  showPrintableReturn(window.lastCompletedReturn);
+}
 
 async function addExpense() {
   const title = document.getElementById('expenseTitle').value.trim();
@@ -2247,6 +2600,33 @@ async function completeReturn() {
       items,
       reason
     });
+
+    // طباعة المرتجع (المرحلة 4أ): نحتفظ ببيانات آخر مرتجع ناجح
+    // ليعرضه زر الطباعة في قسم المرتجع القابل للطباعة
+    window.lastCompletedReturn = {
+      returnId: response.returnId,
+      saleId: result.sale.id,
+      totalRefund: response.totalRefund,
+      reason: reason || '',
+      items: items.map(item => {
+        const saleItem = result.items.find(
+          i => i.id === item.saleItemId
+        );
+
+        return {
+          medicine_name: saleItem.medicine_name,
+          quantity: item.quantity,
+          unit_price: saleItem.unit_price,
+          line_total: item.quantity * saleItem.unit_price
+        };
+      })
+    };
+
+    const printReturnButton =
+      document.getElementById('printLastReturnBtn');
+    if (printReturnButton) {
+      printReturnButton.classList.remove('hidden');
+    }
 
     message.textContent =`
       تم تسجيل المرتجع بنجاح. المبلغ المسترد: ${response.totalRefund.toFixed(2)}  جنيه`;
@@ -2570,41 +2950,53 @@ document.getElementById('applyCountBtn')
 
 </script>
 
-<button type="button" class="no-print" onclick="
-  const s = document.getElementById('pharmacySettings');
-  if (s.dataset.open === 'yes') {
-    s.style.setProperty('display', 'none', 'important');
-    s.dataset.open = 'no';
-  } else {
-    s.style.setProperty('display', 'block', 'important');
-    s.dataset.open = 'yes';
-  }
-">
-  إعدادات الصيدلية
-</button>
+<!-- قسم الإعدادات (المرحلة 4أ): كان قسمًا شاذًا بعد </script> يُظهَر
+     ويُخفى بأسلوب خاص به؛ الآن قسم عادي داخل نمط التنقل الموحد
+     (showSection)، ومصدر بياناته قاعدة البيانات لا localStorage -->
+<section id="pharmacySettings" class="hidden">
+  <h2>⚙️ إعدادات الصيدلية</h2>
 
-<section id="pharmacySettings" class="panel no-print" style="display: none !important;">
-  <h3>إعدادات الصيدلية</h3>
+  <div class="panel">
+    <label>اسم الصيدلية</label>
+    <input id="settingPharmacyName" type="text" placeholder="اسم الصيدلية">
 
-  <label>اسم الصيدلية</label>
-  <input id="settingPharmacyName" type="text" placeholder="اسم الصيدلية">
+    <label>العنوان</label>
+    <input id="settingPharmacyAddress" type="text" placeholder="عنوان الصيدلية">
 
-  <label>العنوان</label>
-  <input id="settingPharmacyAddress" type="text" placeholder="عنوان الصيدلية">
+    <label>رقم التليفون</label>
+    <input id="settingPharmacyPhone" type="text" placeholder="رقم التليفون">
 
-  <label>رقم التليفون</label>
-  <input id="settingPharmacyPhone" type="text" placeholder="رقم التليفون">
+    <label>نص الشعار (اختياري — يظهر تحت اسم الصيدلية في الفواتير)</label>
+    <input id="settingLogoText" type="text" placeholder="مثال: صيدلية الشفاء — خدمة 24 ساعة">
 
-  <button type="button" onclick="savePharmacySettings()">
-    حفظ بيانات الصيدلية
-  </button>
+    <label>تذييل الإيصال (يظهر أسفل الفواتير المطبوعة)</label>
+    <input id="settingReceiptFooter" type="text" placeholder="مثال: شكرًا لثقتكم">
+
+    <label>الحد الأدنى الافتراضي للمخزون (للأصناف الجديدة)</label>
+    <input id="settingLowStockDefault" type="number" min="0" step="1" placeholder="10">
+
+    <label>أيام تنبيه قرب انتهاء الصلاحية</label>
+    <input id="settingExpiryAlertDays" type="number" min="0" step="1" placeholder="30">
+
+    <label>
+      <input id="settingBackupReminder" type="checkbox">
+      تفعيل تذكير النسخ الاحتياطي (احتياطي للمستقبل — يُحفظ فقط حاليًا)
+    </label>
+
+    <button type="button" onclick="savePharmacySettings()">
+      حفظ الإعدادات
+    </button>
+    <button type="button" onclick="showHome()">رجوع للقائمة الرئيسية</button>
+    <div id="settingsMessage"></div>
+  </div>
 </section>
 
-<!-- شاشة طباعة الفاتورة -->
+<!-- شاشة طباعة فاتورة البيع -->
 <section id="invoicePrint" class="invoice-print" style="display: none;">
-  <h2 id="printPharmacyName">اسم الصيدلية</h2>
-  <p style="text-align: center;">العنوان: <span id="printPharmacyAddress">__</span></p>
-  <p style="text-align: center;">تليفون: <span id="printPharmacyPhone">__</span></p>
+  <h2 id="printPharmacyName" data-print-name>اسم الصيدلية</h2>
+  <p style="text-align: center;" data-print-logo></p>
+  <p style="text-align: center;">العنوان: <span id="printPharmacyAddress" data-print-address>__</span></p>
+  <p style="text-align: center;">تليفون: <span id="printPharmacyPhone" data-print-phone>__</span></p>
   <hr>
 
   <div class="invoice-info">
@@ -2629,14 +3021,101 @@ document.getElementById('applyCountBtn')
   </div>
 
   <div class="no-print">
-    <button type="button" onclick="window.print()">طباعة الفاتورة</button>
-    <button type="button" onclick="document.getElementById('invoicePrint').style.display='none'">
+    <button type="button" onclick="printDocument('a4')">🖨 طباعة A4</button>
+    <button type="button" onclick="printDocument('thermal')">🧾 طباعة حراري 80mm</button>
+    <button type="button" onclick="hidePrintSection('invoicePrint')">
       إغلاق الفاتورة
     </button>
   </div>
   <p style="text-align: center; margin-top: 30px;">
   شكرًا لزيارتكم — نتمنى لكم دوام الصحة
   </p>
+  <p style="text-align: center;" data-print-footer></p>
+</section>
+
+<!-- شاشة طباعة فاتورة الشراء (المرحلة 4أ) -->
+<section id="purchasePrint" class="invoice-print" style="display: none;">
+  <h2 data-print-name>اسم الصيدلية</h2>
+  <p style="text-align: center;" data-print-logo></p>
+  <p style="text-align: center;">العنوان: <span data-print-address>__</span></p>
+  <p style="text-align: center;">تليفون: <span data-print-phone>__</span></p>
+  <hr>
+  <h3 style="text-align: center;">فاتورة شراء</h3>
+
+  <div class="invoice-info">
+    <p>رقم الفاتورة: <span id="printPurchaseId"></span></p>
+    <p>المورد: <span id="printPurchaseSupplier"></span></p>
+    <p>التاريخ: <span id="printPurchaseDate"></span></p>
+  </div>
+
+  <table>
+    <thead>
+      <tr>
+        <th>اسم الدواء</th>
+        <th>التشغيلة</th>
+        <th>الكمية</th>
+        <th>سعر الشراء</th>
+        <th>سعر البيع</th>
+        <th>الصلاحية</th>
+      </tr>
+    </thead>
+    <tbody id="printPurchaseItems"></tbody>
+  </table>
+
+  <div class="invoice-total">
+    الإجمالي: <span id="printPurchaseTotal">0.00</span> جنيه
+  </div>
+
+  <div class="no-print">
+    <button type="button" onclick="printDocument('a4')">🖨 طباعة A4</button>
+    <button type="button" onclick="printDocument('thermal')">🧾 طباعة حراري 80mm</button>
+    <button type="button" onclick="hidePrintSection('purchasePrint')">
+      إغلاق الفاتورة
+    </button>
+  </div>
+  <p style="text-align: center;" data-print-footer></p>
+</section>
+
+<!-- شاشة طباعة مرتجع البيع (المرحلة 4أ) -->
+<section id="returnPrint" class="invoice-print" style="display: none;">
+  <h2 data-print-name>اسم الصيدلية</h2>
+  <p style="text-align: center;" data-print-logo></p>
+  <p style="text-align: center;">العنوان: <span data-print-address>__</span></p>
+  <p style="text-align: center;">تليفون: <span data-print-phone>__</span></p>
+  <hr>
+  <h3 style="text-align: center;">مرتجع بيع</h3>
+
+  <div class="invoice-info">
+    <p>رقم المرتجع: <span id="printReturnId"></span></p>
+    <p>فاتورة البيع الأصلية: <span id="printReturnSaleId"></span></p>
+  </div>
+
+  <table>
+    <thead>
+      <tr>
+        <th>اسم الدواء</th>
+        <th>الكمية المرجعة</th>
+        <th>سعر الوحدة</th>
+        <th>الإجمالي</th>
+      </tr>
+    </thead>
+    <tbody id="printReturnItems"></tbody>
+  </table>
+
+  <p>سبب المرتجع: <span id="printReturnReason">—</span></p>
+
+  <div class="invoice-total">
+    المبلغ المسترد: <span id="printReturnRefund">0.00</span> جنيه
+  </div>
+
+  <div class="no-print">
+    <button type="button" onclick="printDocument('a4')">🖨 طباعة A4</button>
+    <button type="button" onclick="printDocument('thermal')">🧾 طباعة حراري 80mm</button>
+    <button type="button" onclick="hidePrintSection('returnPrint')">
+      إغلاق المرتجع
+    </button>
+  </div>
+  <p style="text-align: center;" data-print-footer></p>
 </section>
 
 <section id="reports" class="hidden">
