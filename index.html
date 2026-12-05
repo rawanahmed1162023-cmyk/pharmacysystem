@@ -493,7 +493,7 @@ textarea:focus {
 <body>
 <header>
   <h1>نظام إدارة الصيدلية</h1>
-  <p>إدارة الصيدلية والمخزون</p>
+  <p>إدارة الصيدلية والمخزون — الإصدار 1.0.0</p>
   <div id="userBar" class="hidden">
     <span id="currentUserLabel"></span>
     <button type="button" id="changePasswordBtn">تغيير كلمة المرور</button>
@@ -668,7 +668,7 @@ textarea:focus {
   <tbody id="medicineRows"></tbody>
  </table>
       </div>
-      <p class="notice">دي نسخة أولية؛ لسه هنضيف الصلاحية والتشغيل بالباركود وقاعدة البيانات الاحترافية.</p>
+      <p class="notice">تنبيهات قرب انتهاء الصلاحية والنواقص تظهر في الصفحة الرئيسية، والبحث في المبيعات يعمل بالاسم أو الباركود.</p>
     </div>
 
     <div class="panel" id="inventoryCountPanel">
@@ -1421,10 +1421,6 @@ function renderSaleItems() {
 
 function showHome() {
   showSection('home');
-}
-
-function later() {
-  alert('القسم ده لسه هنبنيه في الخطوات الجاية.');
 }
 
 // ===== المرحلة 3أ: تسجيل الدخول والصلاحيات في الواجهة =====
