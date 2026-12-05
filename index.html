@@ -646,6 +646,30 @@ textarea:focus {
   </form>
  </div>
 
+ <div class="panel" id="medicineImportPanel">
+  <h3>استيراد الأدوية من ملف CSV</h3>
+  <p>
+    اختر ملف CSV بترويسات: الاسم، الباركود، سعر البيع، سعر الشراء
+    (اختياري)، الحد الأدنى (اختياري — وعند غيابه يُستخدم حد النواقص
+    الافتراضي من الإعدادات). الأدوية ذات الباركود المسجل مسبقًا أو
+    المكرر داخل الملف تُتخطى، والكميات لا تُستورد — تدخل بالمشتريات
+    كالمعتاد.
+  </p>
+
+  <label for="importCsvFile">ملف CSV</label>
+  <input id="importCsvFile" type="file" accept=".csv,text/csv">
+
+  <button type="button" id="importCsvBtn">استيراد الملف المختار</button>
+  <button type="button" id="showCsvTemplateBtn">عرض قالب CSV</button>
+
+  <div id="csvTemplateBox" class="hidden">
+    <label for="csvTemplateText">قالب CSV — انسخه واحفظه بامتداد .csv ثم عبّئه</label>
+    <textarea id="csvTemplateText" readonly rows="4" dir="ltr"></textarea>
+  </div>
+
+  <div id="importResult"></div>
+ </div>
+
 
     <div class="panel">
       <h3>قائمة الأدوية</h3>
@@ -1577,6 +1601,7 @@ function applyRoleVisibility() {
 
   const panelPermissions = [
     ['medicineAddPanel', 'medicines:add'],
+    ['medicineImportPanel', 'medicines:add'],
     ['supplierAddPanel', 'suppliers:add'],
     ['purchaseReturnPanel', 'purchases:return'],
     ['inventoryCountPanel', 'inventory:adjust'],
@@ -1983,6 +2008,248 @@ document.getElementById('medicineForm').addEventListener('submit', async functio
     alert('تم حفظ الدواء في قاعدة البيانات بنجاح.');
   } catch (error) {
     alert('تعذر حفظ الدواء. ممكن يكون الباركود مسجل قبل كده.\n' + error.message);
+  }
+});
+
+// ---------------------------------------------------------------------------
+// استيراد الأدوية من ملف CSV (المرحلة 6ب): قراءة الملف وتحليله هنا في
+// الواجهة، والتحقق والإدخال في العملية الرئيسية عبر medicines:import.
+// ---------------------------------------------------------------------------
+
+// محلل CSV صغير مكتوب يدويًا: يدعم الفاصلة أو الفاصلة المنقوطة فاصلًا
+// (تُكتشف من سطر الترويسة)، وعلامات الاقتباس المزدوجة بما فيها فواصل
+// وأسطر جديدة داخل الاقتباس، ونهايات أسطر CRLF، ويتجاهل BOM.
+function parseCsvText(text) {
+  const clean = String(text || '').replace(/^\uFEFF/, '');
+  const firstLine = clean.split(/\r\n|\r|\n/, 1)[0] || '';
+  const delimiter =
+    firstLine.includes(';') && !firstLine.includes(',') ? ';' : ',';
+
+  const rows = [];
+  let row = [];
+  let field = '';
+  let inQuotes = false;
+
+  for (let i = 0; i < clean.length; i += 1) {
+    const ch = clean[i];
+
+    if (inQuotes) {
+      if (ch === '"') {
+        if (clean[i + 1] === '"') {
+          field += '"';
+          i += 1;
+        } else {
+          inQuotes = false;
+        }
+      } else {
+        field += ch;
+      }
+    } else if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === delimiter) {
+      row.push(field);
+      field = '';
+    } else if (ch === '\n' || ch === '\r') {
+      if (ch === '\r' && clean[i + 1] === '\n') {
+        i += 1;
+      }
+
+      row.push(field);
+      field = '';
+      rows.push(row);
+      row = [];
+    } else {
+      field += ch;
+    }
+  }
+
+  if (field !== '' || row.length > 0) {
+    row.push(field);
+    rows.push(row);
+  }
+
+  // إسقاط الصفوف الفارغة تمامًا (مثل سطر أخير زائد في نهاية الملف)
+  return rows.filter(r => r.some(cell => String(cell).trim() !== ''));
+}
+
+const CSV_HEADER_ALIASES = {
+  name: ['name', 'الاسم', 'اسم الدواء', 'medicine', 'medicine_name'],
+  barcode: ['barcode', 'الباركود', 'باركود', 'code', 'الكود'],
+  selling_price: [
+    'selling_price', 'سعر البيع', 'sell_price', 'price', 'سعر بيع الوحدة'
+  ],
+  purchase_price: [
+    'purchase_price', 'سعر الشراء', 'buy_price', 'cost', 'سعر شراء الوحدة'
+  ],
+  min_stock: ['min_stock', 'الحد الأدنى', 'الحد الادنى', 'حد النواقص', 'minimum']
+};
+
+// تحويل نص CSV إلى صفوف أدوية جاهزة للإرسال للعملية الرئيسية.
+// الأرقام الصالحة تُرسل أرقامًا، والخانات الفارغة تُحذف (فتسري القيم
+// الافتراضية في العملية الرئيسية)، والقيم غير الرقمية تُرسل كما هي
+// لتُرفض هناك كخطأ في صفها تحديدًا.
+function csvRowsToMedicines(text) {
+  const rows = parseCsvText(text);
+
+  if (rows.length === 0) {
+    throw new Error('الملف فارغ');
+  }
+
+  const normalizeHeader = (value) =>
+    String(value || '').trim().toLowerCase().replace(/\s+/g, ' ');
+
+  const headers = rows[0].map(normalizeHeader);
+  const columnFor = {};
+
+  Object.entries(CSV_HEADER_ALIASES).forEach(([field, aliases]) => {
+    const index = headers.findIndex(h => aliases.includes(h));
+
+    if (index >= 0) {
+      columnFor[field] = index;
+    }
+  });
+
+  if (columnFor.name === undefined || columnFor.selling_price === undefined) {
+    throw new Error(
+      'ترويسات الملف غير مكتملة: عمودا الاسم وسعر البيع مطلوبان'
+    );
+  }
+
+  const cell = (cells, field) => {
+    const index = columnFor[field];
+
+    if (index === undefined) {
+      return '';
+    }
+
+    return String(cells[index] ?? '').trim();
+  };
+
+  const numericOrRaw = (value) => {
+    if (value === '') {
+      return undefined;
+    }
+
+    const number = Number(value);
+
+    return Number.isFinite(number) ? number : value;
+  };
+
+  const medicines = [];
+
+  for (let i = 1; i < rows.length; i += 1) {
+    const medicine = {
+      name: cell(rows[i], 'name'),
+      selling_price: numericOrRaw(cell(rows[i], 'selling_price'))
+    };
+
+    const barcode = cell(rows[i], 'barcode');
+
+    if (barcode !== '') {
+      medicine.barcode = barcode;
+    }
+
+    const purchasePrice = numericOrRaw(cell(rows[i], 'purchase_price'));
+
+    if (purchasePrice !== undefined) {
+      medicine.purchase_price = purchasePrice;
+    }
+
+    const minStock = numericOrRaw(cell(rows[i], 'min_stock'));
+
+    if (minStock !== undefined) {
+      medicine.min_stock = minStock;
+    }
+
+    medicines.push(medicine);
+  }
+
+  return medicines;
+}
+
+function readTextFile(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(new Error('تعذرت قراءة الملف'));
+    reader.readAsText(file, 'UTF-8');
+  });
+}
+
+function showImportLines(lines) {
+  const box = document.getElementById('importResult');
+
+  box.replaceChildren();
+
+  lines.forEach(text => {
+    const p = document.createElement('p');
+
+    p.textContent = text;
+    box.appendChild(p);
+  });
+}
+
+document.getElementById('showCsvTemplateBtn').addEventListener('click', function() {
+  // القالب كنص قابل للنسخ داخل textarea بدل تنزيل Blob: سياسة CSP في
+  // الصفحة (default-src 'self') لا تسمح بروابط blob:/data: للتنزيل،
+  // والنسخ اليدوي يعمل دائمًا داخل Electron دون أي اعتماد إضافي.
+  document.getElementById('csvTemplateText').value =
+    'name,barcode,selling_price,purchase_price,min_stock\n' +
+    'Panadol Extra,622100000001,25.5,18,10\n' +
+    'Vitamin C 1000mg,622100000002,40,30,5';
+
+  document.getElementById('csvTemplateBox').classList.remove('hidden');
+});
+
+document.getElementById('importCsvBtn').addEventListener('click', async function() {
+  const fileInput = document.getElementById('importCsvFile');
+  const file = fileInput.files && fileInput.files[0];
+
+  if (!file) {
+    showImportLines(['اختر ملف CSV أولًا.']);
+    return;
+  }
+
+  let medicines;
+
+  try {
+    medicines = csvRowsToMedicines(await readTextFile(file));
+  } catch (error) {
+    showImportLines(['تعذر تحليل الملف: ' + error.message]);
+    return;
+  }
+
+  if (medicines.length === 0) {
+    showImportLines(['الملف لا يحتوي على صفوف بيانات.']);
+    return;
+  }
+
+  try {
+    const result = await api.importMedicines(medicines);
+
+    const lines = [
+      'نتيجة الاستيراد: أُدخل ' + result.inserted +
+      ' دواءً، تُخطي ' + result.skipped +
+      '، أخطاء ' + result.errors.length + '.'
+    ];
+
+    result.errors.slice(0, 5).forEach(entry => {
+      lines.push('خطأ في الصف ' + entry.row + ': ' + entry.reason);
+    });
+
+    if (result.errors.length > 5) {
+      lines.push('...و' + (result.errors.length - 5) + ' أخطاء أخرى.');
+    }
+
+    (result.skippedDetails || []).slice(0, 5).forEach(entry => {
+      lines.push('تُخطي الصف ' + entry.row + ': ' + entry.reason);
+    });
+
+    showImportLines(lines);
+    await loadMedicines();
+  } catch (error) {
+    showImportLines(['فشل الاستيراد: ' + error.message]);
   }
 });
 

@@ -7,6 +7,9 @@ contextBridge.exposeInMainWorld('pharmacyAPI', {
   addMedicine: (medicine) =>
     ipcRenderer.invoke('medicines:add', medicine),
 
+  importMedicines: (rows) =>
+    ipcRenderer.invoke('medicines:import', rows),
+
   addExpense: (expense) => 
     ipcRenderer.invoke('expenses:add', expense),
 

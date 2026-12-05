@@ -230,6 +230,9 @@ EXPECTED_GUARDS = {
     "settings:update": ("permission", "settings:manage"),
     "medicines:getAll": ("permission", "medicines:view"),
     "medicines:add": ("permission", "medicines:add"),
+    # Added in phase 6B (CSV import): same permission as adding a
+    # medicine by hand, so shifts are denied and the owner is allowed.
+    "medicines:import": ("permission", "medicines:add"),
     "medicines:delete": ("permission", "medicines:delete"),
     "medicines:setArchived": ("permission", "medicines:archive"),
     "sales:complete": ("permission", "sales:create"),

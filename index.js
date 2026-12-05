@@ -827,6 +827,185 @@ ipcMain.handle('medicines:add', (event, medicine) => {
   return { id: Number(result.lastInsertRowid) };
 });
 
+// استيراد الأدوية من ملف CSV (المرحلة 6ب): الواجهة تحلّل الملف وترسل
+// الصفوف مصفوفةً. كل صف يُتحقق منه على حدة: الصف غير الصالح لا يوقف
+// الاستيراد بل يُجمع في قائمة أخطاء برقم صفه في الملف (الترويسة هي
+// الصف 1، فأول صف بيانات رقمه 2). الباركود الموجود مسبقًا في قاعدة
+// البيانات أو المكرر داخل الملف نفسه يُتخطى (أول ورود يفوز) ولا
+// يُعد خطأ. الأدوية المستوردة بلا تشغيلات — الكميات تدخل بالمشتريات
+// كالمعتاد. كل الإدخالات في Transaction واحدة.
+ipcMain.handle('medicines:import', (event, rows) => {
+  requirePermission('medicines:add');
+
+  if (!Array.isArray(rows)) {
+    throw new Error('بيانات الاستيراد غير صحيحة');
+  }
+
+  // الحد الأدنى الافتراضي عند غيابه في الصف: من إعداد low_stock_default
+  // إن كان عددًا صحيحًا غير سالب، وإلا 10 (نفس افتراضي medicines:add).
+  const settings = readAllSettings();
+  const parsedDefault = Number.parseInt(settings.low_stock_default, 10);
+  const defaultMinStock =
+    Number.isInteger(parsedDefault) && parsedDefault >= 0
+      ? parsedDefault
+      : 10;
+
+  const existingBarcodes = new Set(
+    db.prepare(`
+      SELECT barcode
+      FROM medicines
+      WHERE barcode IS NOT NULL
+    `).all().map((row) => row.barcode)
+  );
+
+  const insertMedicine = db.prepare(`
+    INSERT INTO medicines (
+      name,
+      barcode,
+      purchase_price,
+      selling_price,
+      min_stock
+    )
+    VALUES (?, ?, ?, ?, ?)
+  `);
+
+  // قيم الملف نصية بطبيعتها: نحوّل ما يصلنا (رقمًا كان أو نصًا رقميًا)
+  // إلى رقم، ونعيد null عند الغياب أو عدم الصلاحية الرقمية.
+  const toNumber = (value) => {
+    if (value === undefined || value === null) {
+      return null;
+    }
+
+    if (typeof value === 'string' && !value.trim()) {
+      return null;
+    }
+
+    const number = Number(value);
+
+    return Number.isFinite(number) ? number : null;
+  };
+
+  const seenInFile = new Set();
+  const errors = [];
+  const skippedDetails = [];
+  let inserted = 0;
+  let skipped = 0;
+
+  const importAll = db.transaction(() => {
+    rows.forEach((row, index) => {
+      const rowNumber = index + 2;
+
+      if (!row || typeof row !== 'object' || Array.isArray(row)) {
+        errors.push({ row: rowNumber, reason: 'صف غير صالح' });
+        return;
+      }
+
+      const name = typeof row.name === 'string' ? row.name.trim() : '';
+
+      if (!name) {
+        errors.push({ row: rowNumber, reason: 'اسم الدواء فارغ' });
+        return;
+      }
+
+      const sellingPrice = toNumber(row.selling_price);
+
+      if (sellingPrice === null || sellingPrice < 0) {
+        errors.push({
+          row: rowNumber,
+          reason: 'سعر البيع مفقود أو غير صحيح'
+        });
+        return;
+      }
+
+      let purchasePrice = 0;
+
+      if (
+        row.purchase_price !== undefined &&
+        row.purchase_price !== null &&
+        !(typeof row.purchase_price === 'string' && !row.purchase_price.trim())
+      ) {
+        purchasePrice = toNumber(row.purchase_price);
+
+        if (purchasePrice === null || purchasePrice < 0) {
+          errors.push({
+            row: rowNumber,
+            reason: 'سعر الشراء غير صحيح'
+          });
+          return;
+        }
+      }
+
+      let minStock = defaultMinStock;
+
+      if (
+        row.min_stock !== undefined &&
+        row.min_stock !== null &&
+        !(typeof row.min_stock === 'string' && !row.min_stock.trim())
+      ) {
+        minStock = toNumber(row.min_stock);
+
+        if (minStock === null || !Number.isInteger(minStock) || minStock < 0) {
+          errors.push({
+            row: rowNumber,
+            reason: 'الحد الأدنى للمخزون غير صحيح'
+          });
+          return;
+        }
+      }
+
+      const barcode = typeof row.barcode === 'string'
+        ? row.barcode.trim() || null
+        : null;
+
+      if (barcode !== null) {
+        if (existingBarcodes.has(barcode)) {
+          skipped += 1;
+          skippedDetails.push({
+            row: rowNumber,
+            reason: 'الباركود مسجل مسبقًا في قاعدة البيانات'
+          });
+          return;
+        }
+
+        if (seenInFile.has(barcode)) {
+          skipped += 1;
+          skippedDetails.push({
+            row: rowNumber,
+            reason: 'الباركود مكرر داخل الملف'
+          });
+          return;
+        }
+
+        seenInFile.add(barcode);
+      }
+
+      insertMedicine.run(
+        name,
+        barcode,
+        purchasePrice,
+        sellingPrice,
+        minStock
+      );
+
+      inserted += 1;
+    });
+  });
+
+  importAll();
+
+  logAudit(
+    'medicine_import',
+    'medicines',
+    null,
+    'استيراد أدوية من ملف CSV: ' +
+      'أُدخل ' + inserted +
+      '، تُخطي ' + skipped +
+      '، أخطاء ' + errors.length
+  );
+
+  return { inserted, skipped, errors, skippedDetails };
+});
+
 ipcMain.handle('medicines:delete', (event, id) => {
   requirePermission('medicines:delete');
 
