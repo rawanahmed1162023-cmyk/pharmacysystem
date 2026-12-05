@@ -96,6 +96,133 @@ body.print-thermal .invoice-print .invoice-total {
   font-size: 14px;
 }
 
+/* ===== ملصقات الأسعار والباركود (المرحلة 6ز) =====
+   قسم طباعة مستقل بلا ترويسة متجر (ملصقات أرفف): شبكة ملصقات،
+   كل ملصق فيه اسم الدواء وسعر البيع وباركود Code39 مرسوم
+   بعناصر div (أعمدة سوداء وفواصل بيضاء بعرضين: رفيع/عريض)
+   وتحته الرقم مقروءًا للعين. حجم الملصق يغيّر عدد الأعمدة
+   وأحجام الخطوط والأعمدة عبر كلاس على حاوية الشبكة. */
+.labels-print {
+  direction: rtl;
+  font-family: Arial, sans-serif;
+  color: #000;
+  background: #fff;
+  padding: 20px;
+  max-width: 900px;
+  margin: 20px auto;
+}
+
+.labels-grid {
+  display: grid;
+  gap: 8px;
+}
+
+.price-label {
+  border: 1px solid #999;
+  border-radius: 6px;
+  padding: 8px 6px;
+  text-align: center;
+  overflow: hidden;
+  page-break-inside: avoid;
+  break-inside: avoid;
+}
+
+.price-label .label-med-name {
+  font-weight: bold;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.price-label .label-price {
+  font-weight: bold;
+  margin: 2px 0 4px;
+}
+
+.price-label .label-barcode-number {
+  font-family: "Courier New", monospace;
+  letter-spacing: 1px;
+  margin-top: 2px;
+}
+
+/* أعمدة الباركود: الاتجاه LTR دائمًا حتى في الصفحة العربية */
+.barcode-bars {
+  direction: ltr;
+  display: flex;
+  align-items: stretch;
+  justify-content: center;
+  margin: 0 auto;
+}
+
+.barcode-bars .bar {
+  background: #000;
+  /* بدونها قد لا تطبع المتصفحات/الطابعات خلفيات الأعمدة */
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+
+.barcode-bars .space {
+  background: transparent;
+}
+
+/* كبير: عمودان */
+.labels-size-large {
+  grid-template-columns: repeat(2, 1fr);
+}
+
+.labels-size-large .label-med-name { font-size: 18px; }
+.labels-size-large .label-price { font-size: 20px; }
+.labels-size-large .label-barcode-number { font-size: 13px; }
+.labels-size-large .barcode-bars { height: 56px; }
+.labels-size-large .barcode-bars .narrow { width: 3px; }
+.labels-size-large .barcode-bars .wide { width: 8px; }
+
+/* متوسط: 3 أعمدة */
+.labels-size-medium {
+  grid-template-columns: repeat(3, 1fr);
+}
+
+.labels-size-medium .label-med-name { font-size: 15px; }
+.labels-size-medium .label-price { font-size: 16px; }
+.labels-size-medium .label-barcode-number { font-size: 11px; }
+.labels-size-medium .barcode-bars { height: 44px; }
+.labels-size-medium .barcode-bars .narrow { width: 2px; }
+.labels-size-medium .barcode-bars .wide { width: 6px; }
+
+/* صغير: 4 أعمدة */
+.labels-size-small {
+  grid-template-columns: repeat(4, 1fr);
+}
+
+.labels-size-small .label-med-name { font-size: 12px; }
+.labels-size-small .label-price { font-size: 13px; }
+.labels-size-small .label-barcode-number { font-size: 9px; }
+.labels-size-small .barcode-bars { height: 32px; }
+.labels-size-small .barcode-bars .narrow { width: 2px; }
+.labels-size-small .barcode-bars .wide { width: 5px; }
+
+/* قائمة اختيار الأدوية في لوحة الملصقات */
+.labels-med-list {
+  max-height: 260px;
+  overflow-y: auto;
+  border: 1px solid #ddd;
+  border-radius: 8px;
+  padding: 8px;
+  margin-top: 8px;
+}
+
+.labels-med-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 2px;
+  border-bottom: 1px solid #f0f0f0;
+}
+
+.labels-med-row:last-child {
+  border-bottom: none;
+}
+
 @media print {
   body * {
     visibility: hidden;
@@ -108,14 +235,17 @@ body.print-thermal .invoice-print .invoice-total {
   #returnPrint,
   #returnPrint *,
   #shiftPrint,
-  #shiftPrint * {
+  #shiftPrint *,
+  #labelsPrint,
+  #labelsPrint * {
     visibility: visible;
   }
 
   #invoicePrint,
   #purchasePrint,
   #returnPrint,
-  #shiftPrint {
+  #shiftPrint,
+  #labelsPrint {
     position: absolute;
     top: 0;
     right: 0;
@@ -698,6 +828,34 @@ textarea:focus {
   <div id="importResult"></div>
  </div>
 
+ <div class="panel" id="medicineLabelsPanel">
+  <h3>🏷️ ملصقات الأسعار والباركود</h3>
+  <p>
+    اختر الأدوية واطبع ملصقات أرفف جاهزة: اسم الدواء وسعر البيع
+    وباركود Code39 يُقرأ بأي قارئ باركود. الأدوية بلا باركود مسجل
+    لا يمكن طباعة ملصق لها — سجّل باركودها أولًا.
+  </p>
+
+  <label for="labelSearch">بحث فوري بالاسم أو الباركود</label>
+  <input id="labelSearch" placeholder="ابحث لتصفية القائمة...">
+
+  <label for="labelCopies">عدد النسخ لكل ملصق</label>
+  <input id="labelCopies" type="number" min="1" max="100" step="1" value="1">
+
+  <label for="labelSize">حجم الملصق</label>
+  <select id="labelSize">
+    <option value="large">كبير (ملصقان في الصف)</option>
+    <option value="medium" selected>متوسط (3 في الصف)</option>
+    <option value="small">صغير (4 في الصف)</option>
+  </select>
+
+  <div id="labelsMedicineList" class="labels-med-list"></div>
+
+  <button type="button" id="printLabelsBtn">🖨 معاينة وطباعة الملصقات</button>
+
+  <div id="labelsMessage"></div>
+ </div>
+
 
     <div class="panel">
       <h3>قائمة الأدوية</h3>
@@ -987,6 +1145,7 @@ function openInventory() {
   showSection('inventory');
   loadMedicines();
   loadInventoryCountPanel();
+  loadLabelsPanel();
 }
 
 function openSuppliers() {
@@ -3362,7 +3521,7 @@ function fillPrintHeader(section) {
   set('footer', appSettings.receipt_footer || '');
 }
 
-const PRINT_SECTION_IDS = ['invoicePrint', 'purchasePrint', 'returnPrint', 'shiftPrint'];
+const PRINT_SECTION_IDS = ['invoicePrint', 'purchasePrint', 'returnPrint', 'shiftPrint', 'labelsPrint'];
 
 function showPrintSection(id) {
   PRINT_SECTION_IDS.forEach(sectionId => {
@@ -4018,6 +4177,258 @@ async function printShiftSummary() {
 
   showPrintSection('shiftPrint');
 }
+
+// ---------------------------------------------------------------------------
+// ملصقات الأسعار والباركود (المرحلة 6ز): مولّد Code39 بجافاسكربت
+// خالصة بلا أي مكتبة خارجية. كل حرف في Code39 يتكون من 9 عناصر
+// متناوبة (عمود/فراغ تبدأ بعمود) منها 3 عريضة بالضبط، والنمط
+// أدناه هو جدول Code39 القياسي الكامل: القيمة سلسلة من 9 أحرف
+// (n = رفيع، w = عريض) بترتيب العناصر من الأول للأخير.
+// الباركود الكامل يُحاط بحرف البداية/النهاية (*) تلقائيًا، وبين
+// كل حرفين فاصل فراغ رفيع واحد كما في المواصفة.
+// ---------------------------------------------------------------------------
+const CODE39_PATTERNS = {
+  '0': 'nnnwwnwnn', '1': 'wnnwnnnnw', '2': 'nnwwnnnnw',
+  '3': 'wnwwnnnnn', '4': 'nnnwwnnnw', '5': 'wnnwwnnnn',
+  '6': 'nnwwwnnnn', '7': 'nnnwnnwnw', '8': 'wnnwnnwnn',
+  '9': 'nnwwnnwnn',
+  'A': 'wnnnnwnnw', 'B': 'nnwnnwnnw', 'C': 'wnwnnwnnn',
+  'D': 'nnnnwwnnw', 'E': 'wnnnwwnnn', 'F': 'nnwnwwnnn',
+  'G': 'nnnnnwwnw', 'H': 'wnnnnwwnn', 'I': 'nnwnnwwnn',
+  'J': 'nnnnwwwnn', 'K': 'wnnnnnnww', 'L': 'nnwnnnnww',
+  'M': 'wnwnnnnwn', 'N': 'nnnnwnnww', 'O': 'wnnnwnnwn',
+  'P': 'nnwnwnnwn', 'Q': 'nnnnnnwww', 'R': 'wnnnnnwwn',
+  'S': 'nnwnnnwwn', 'T': 'nnnnwnwwn',
+  'U': 'wwnnnnnnw', 'V': 'nwwnnnnnw', 'W': 'wwwnnnnnn',
+  'X': 'nwnnwnnnw', 'Y': 'wwnnwnnnn', 'Z': 'nwwnwnnnn',
+  '-': 'nwnnnnwnw', '.': 'wwnnnnwnn', ' ': 'nwwnnnwnn',
+  '$': 'nwnwnwnnn', '/': 'nwnwnnnwn', '+': 'nwnnnwnwn',
+  '%': 'nnnwnwnwn', '*': 'nwnnwnwnn'
+};
+
+// يحوّل نص الباركود للصيغة المدعومة (حروف كبيرة) أو يعيد null
+// إن كان فارغًا أو فيه رمز لا يدعمه Code39 — حتى لا يُرسم أبدًا
+// باركود فاسد بصمت.
+function code39Normalize(text) {
+  const value = String(text == null ? '' : text).trim().toUpperCase();
+
+  if (!value) return null;
+
+  for (const ch of value) {
+    if (ch === '*' || !CODE39_PATTERNS[ch]) return null;
+  }
+
+  return value;
+}
+
+// رسالة خطأ عربية واضحة لباركود لا يصلح للطباعة، أو null إن صلح.
+function code39Error(text) {
+  const raw = String(text == null ? '' : text).trim();
+
+  if (!raw) return 'الباركود فارغ';
+
+  const value = raw.toUpperCase();
+
+  for (const ch of value) {
+    if (ch === '*' || !CODE39_PATTERNS[ch]) {
+      return 'الباركود يحتوي رمزًا لا يدعمه Code39: ' + ch;
+    }
+  }
+
+  return null;
+}
+
+// التسلسل الكامل لعناصر الباركود (شاملًا * البداية والنهاية
+// والفواصل بين الحروف): كل عنصر 'B' عمود أو 'S' فراغ، يليه
+// 'N' رفيع أو 'W' عريض. يعيد null للباركود غير الصالح.
+// دالة نقية بلا DOM حتى يمكن اختبارها حسابيًا خارج الصفحة.
+function code39ElementSequence(text) {
+  const value = code39Normalize(text);
+
+  if (value === null) return null;
+
+  const full = '*' + value + '*';
+  const sequence = [];
+
+  for (let c = 0; c < full.length; c++) {
+    const pattern = CODE39_PATTERNS[full[c]];
+
+    for (let i = 0; i < pattern.length; i++) {
+      sequence.push(
+        (i % 2 === 0 ? 'B' : 'S') + (pattern[i] === 'w' ? 'W' : 'N')
+      );
+    }
+
+    if (c < full.length - 1) sequence.push('SN');
+  }
+
+  return sequence;
+}
+
+// يبني عنصر DOM للباركود (أعمدة div) من التسلسل، أو null إن
+// كان الباركود غير صالح — المستدعي يعرض الخطأ بدل الرسم.
+function buildBarcodeElement(text) {
+  const sequence = code39ElementSequence(text);
+
+  if (sequence === null) return null;
+
+  const container = document.createElement('div');
+  container.className = 'barcode-bars';
+
+  sequence.forEach(token => {
+    const el = document.createElement('div');
+    el.className =
+      (token[0] === 'B' ? 'bar ' : 'space ') +
+      (token[1] === 'W' ? 'wide' : 'narrow');
+    container.appendChild(el);
+  });
+
+  return container;
+}
+
+// حالة لوحة الملصقات: قائمة الأدوية واختيارات المستخدم تبقى
+// محفوظة أثناء البحث/التصفية حتى لا يضيع ما اختاره.
+let labelsMedicines = [];
+const selectedLabelMedicineIds = new Set();
+
+async function loadLabelsPanel() {
+  try {
+    labelsMedicines = await api.getMedicines();
+    renderLabelsMedicineList();
+  } catch (error) {
+    const message = document.getElementById('labelsMessage');
+    if (message) {
+      message.textContent =
+        'تعذر تحميل الأدوية للملصقات: ' + error.message;
+    }
+  }
+}
+
+function renderLabelsMedicineList() {
+  const list = document.getElementById('labelsMedicineList');
+  if (!list) return;
+
+  const query = (
+    document.getElementById('labelSearch').value || ''
+  ).trim();
+
+  list.replaceChildren();
+
+  labelsMedicines
+    .filter(medicine =>
+      !query ||
+      String(medicine.name || '').includes(query) ||
+      String(medicine.barcode || '').includes(query)
+    )
+    .forEach(medicine => {
+      const row = document.createElement('label');
+      row.className = 'labels-med-row';
+
+      const checkbox = document.createElement('input');
+      checkbox.type = 'checkbox';
+      checkbox.checked = selectedLabelMedicineIds.has(medicine.id);
+      checkbox.addEventListener('change', () => {
+        if (checkbox.checked) {
+          selectedLabelMedicineIds.add(medicine.id);
+        } else {
+          selectedLabelMedicineIds.delete(medicine.id);
+        }
+      });
+
+      const text = document.createElement('span');
+      text.textContent =
+        medicine.name +
+        ' — ' + (medicine.barcode || 'بلا باركود') +
+        ' — ' + Number(medicine.selling_price).toFixed(2) + ' جنيه';
+
+      row.appendChild(checkbox);
+      row.appendChild(text);
+      list.appendChild(row);
+    });
+
+  if (list.children.length === 0) {
+    const empty = document.createElement('p');
+    empty.textContent = 'لا توجد أدوية مطابقة للبحث.';
+    list.appendChild(empty);
+  }
+}
+
+// يبني شبكة الملصقات في قسم الطباعة ويعرضها: لكل دواء مختار
+// عدد النسخ المطلوب، وكل ملصق فيه الاسم والسعر والباركود
+// ورقمه. أي دواء مختار باركوده فارغ أو غير مدعوم يوقف الطباعة
+// كلها برسالة واضحة بدل إخراج ملصق فاسد.
+function printSelectedLabels() {
+  const message = document.getElementById('labelsMessage');
+  message.textContent = '';
+
+  const selected = labelsMedicines.filter(medicine =>
+    selectedLabelMedicineIds.has(medicine.id)
+  );
+
+  if (selected.length === 0) {
+    message.textContent = 'اختر دواءً واحدًا على الأقل من القائمة.';
+    return;
+  }
+
+  for (const medicine of selected) {
+    const error = code39Error(medicine.barcode);
+
+    if (error) {
+      message.textContent =
+        'لا يمكن طباعة ملصق «' + medicine.name + '»: ' + error +
+        '. سجّل باركودًا صالحًا للدواء أو ألغِ اختياره.';
+      return;
+    }
+  }
+
+  let copies = parseInt(
+    document.getElementById('labelCopies').value, 10
+  );
+
+  if (!Number.isFinite(copies) || copies < 1) copies = 1;
+  if (copies > 100) copies = 100;
+
+  const size = document.getElementById('labelSize').value;
+  const grid = document.getElementById('labelsGrid');
+  grid.className = 'labels-grid labels-size-' + size;
+  grid.replaceChildren();
+
+  selected.forEach(medicine => {
+    for (let copy = 0; copy < copies; copy++) {
+      const label = document.createElement('div');
+      label.className = 'price-label';
+
+      const nameEl = document.createElement('div');
+      nameEl.className = 'label-med-name';
+      nameEl.textContent = medicine.name;
+
+      const priceEl = document.createElement('div');
+      priceEl.className = 'label-price';
+      priceEl.textContent =
+        Number(medicine.selling_price).toFixed(2) + ' جنيه';
+
+      const barcodeEl = buildBarcodeElement(medicine.barcode);
+
+      const numberEl = document.createElement('div');
+      numberEl.className = 'label-barcode-number';
+      numberEl.textContent = code39Normalize(medicine.barcode);
+
+      label.appendChild(nameEl);
+      label.appendChild(priceEl);
+      if (barcodeEl) label.appendChild(barcodeEl);
+      label.appendChild(numberEl);
+      grid.appendChild(label);
+    }
+  });
+
+  showPrintSection('labelsPrint');
+}
+
+document.getElementById('labelSearch')
+  .addEventListener('input', renderLabelsMedicineList);
+
+document.getElementById('printLabelsBtn')
+  .addEventListener('click', printSelectedLabels);
 
 async function deleteExpense(id) {
   const confirmed = confirm('هل أنت متأكد من حذف هذا المصروف؟');
@@ -4820,6 +5231,20 @@ document.getElementById('applyCountBtn')
     </button>
   </div>
   <p style="text-align: center;" data-print-footer></p>
+</section>
+
+<!-- شاشة طباعة ملصقات الأسعار والباركود (المرحلة 6ز): بلا ترويسة
+     متجر لأنها ملصقات أرفف، وتُملأ شبكتها ديناميكيًا من لوحة
+     الملصقات في قسم المخزون -->
+<section id="labelsPrint" class="labels-print" style="display: none;">
+  <div id="labelsGrid" class="labels-grid labels-size-medium"></div>
+
+  <div class="no-print" style="margin-top: 16px; text-align: center;">
+    <button type="button" onclick="printDocument('a4')">🖨 طباعة الملصقات</button>
+    <button type="button" onclick="hidePrintSection('labelsPrint')">
+      إغلاق الملصقات
+    </button>
+  </div>
 </section>
 
 <section id="reports" class="hidden">
