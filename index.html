@@ -220,7 +220,7 @@ body.print-thermal .invoice-print .invoice-total {
       <label for="setupDisplayName">الاسم المعروض</label>
       <input id="setupDisplayName" type="text">
 
-      <label for="setupPassword">كلمة المرور (4 أحرف على الأقل)</label>
+      <label for="setupPassword">كلمة المرور (8 أحرف على الأقل)</label>
       <input id="setupPassword" type="password">
 
       <button type="button" id="setupOwnerBtn">إنشاء حساب المالك</button>
@@ -1279,7 +1279,7 @@ async function doChangePassword() {
   const currentPassword = prompt('كلمة المرور الحالية:');
   if (currentPassword === null) return;
 
-  const newPassword = prompt('كلمة المرور الجديدة (4 أحرف على الأقل):');
+  const newPassword = prompt('كلمة المرور الجديدة (8 أحرف على الأقل):');
   if (newPassword === null) return;
 
   try {
@@ -3261,7 +3261,7 @@ document.getElementById('applyCountBtn')
     <label>الاسم المعروض:</label>
     <input id="newUserDisplayName" type="text">
 
-    <label>كلمة المرور (4 أحرف على الأقل):</label>
+    <label>كلمة المرور (8 أحرف على الأقل):</label>
     <input id="newUserPassword" type="password">
 
     <label>الوردية:</label>

@@ -116,6 +116,13 @@ function verifyPassword(password, stored) {
 // لا توجد جلسة بعد إعادة تشغيل البرنامج حتى يسجل المستخدم دخوله.
 let currentUser = null;
 
+// حد محاولات تسجيل الدخول: بعد 5 محاولات فاشلة متتالية لنفس اسم
+// المستخدم يُقفل الدخول لهذا الاسم 5 دقائق (ذاكرة فقط، تكفي لنظام
+// محلي على جهاز واحد وتُصفَّر بنجاح الدخول أو إعادة التشغيل).
+const LOGIN_MAX_FAILURES = 5;
+const LOGIN_LOCK_MS = 5 * 60 * 1000;
+const loginAttempts = new Map();
+
 // مصفوفة الصلاحيات — تُفرض هنا في العملية الرئيسية في بداية كل
 // Handler، وإخفاء عناصر الواجهة مجرد تجميل لا يُعتمد عليه.
 // المالك (owner) يملك كل الصلاحيات.
@@ -201,6 +208,18 @@ function requireLogin() {
     throw new Error('يجب تسجيل الدخول أولًا');
   }
 
+  // إعادة التحقق من حالة الحساب عند كل عملية: تعطيل الحساب أو
+  // حذفه (بأي مسار) يبطل جلسته الحية فورًا لا عند الدخول التالي.
+  const row = db.prepare(
+    'SELECT is_active FROM users WHERE id = ?'
+  ).get(currentUser.id);
+
+  if (!row || row.is_active !== 1) {
+    currentUser = null;
+
+    throw new Error('انتهت الجلسة لأن الحساب لم يعد نشطًا، سجل الدخول من جديد');
+  }
+
   return currentUser;
 }
 
@@ -264,10 +283,10 @@ function validateUserFields(data) {
     ? data.password
     : '';
 
-  if (!username || !displayName || password.length < 4) {
+  if (!username || !displayName || password.length < 8) {
     throw new Error(
       'بيانات المستخدم غير صحيحة: اسم المستخدم والاسم المعروض ' +
-      'مطلوبان وكلمة المرور 4 أحرف على الأقل'
+      'مطلوبان وكلمة المرور 8 أحرف على الأقل'
     );
   }
 
@@ -341,13 +360,32 @@ ipcMain.handle('auth:login', (event, data) => {
     throw new Error('اسم المستخدم وكلمة المرور مطلوبان');
   }
 
+  const attempt = loginAttempts.get(username);
+
+  if (attempt && attempt.lockedUntil > Date.now()) {
+    throw new Error(
+      'محاولات دخول فاشلة كثيرة؛ انتظر 5 دقائق ثم حاول من جديد'
+    );
+  }
+
   const user = db.prepare(
     'SELECT * FROM users WHERE username = ?'
   ).get(username);
 
   if (!user || !verifyPassword(password, user.password_hash)) {
+    const failures = (attempt ? attempt.failures : 0) + 1;
+
+    loginAttempts.set(username, {
+      failures,
+      lockedUntil: failures >= LOGIN_MAX_FAILURES
+        ? Date.now() + LOGIN_LOCK_MS
+        : 0
+    });
+
     throw new Error('اسم المستخدم أو كلمة المرور غير صحيحة');
   }
+
+  loginAttempts.delete(username);
 
   if (user.is_active !== 1) {
     throw new Error('هذا الحساب معطّل، راجع مالك النظام');
@@ -382,10 +420,10 @@ ipcMain.handle('auth:changePassword', (event, data) => {
     !data ||
     typeof data.currentPassword !== 'string' ||
     typeof data.newPassword !== 'string' ||
-    data.newPassword.length < 4
+    data.newPassword.length < 8
   ) {
     throw new Error(
-      'بيانات كلمة المرور غير صحيحة: كلمة المرور الجديدة 4 أحرف على الأقل'
+      'بيانات كلمة المرور غير صحيحة: كلمة المرور الجديدة 8 أحرف على الأقل'
     );
   }
 
@@ -520,10 +558,10 @@ ipcMain.handle('users:resetPassword', (event, data) => {
     !Number.isInteger(data.id) ||
     data.id < 1 ||
     typeof data.newPassword !== 'string' ||
-    data.newPassword.length < 4
+    data.newPassword.length < 8
   ) {
     throw new Error(
-      'بيانات إعادة تعيين كلمة المرور غير صحيحة: كلمة المرور 4 أحرف على الأقل'
+      'بيانات إعادة تعيين كلمة المرور غير صحيحة: كلمة المرور 8 أحرف على الأقل'
     );
   }
 
@@ -1323,7 +1361,9 @@ ipcMain.handle('expenses:add', (event, expense) => {
   const notes = String(expense.notes || '').trim();
 
   if (!title || !category || !Number.isFinite(amount) || amount <= 0) {
-    throw new Error( 'بيانات غير صحيحة: ' + JSON.stringify({ title, amount, category }));
+    throw new Error(
+      'بيانات المصروف غير صحيحة: العنوان والتصنيف مطلوبان والمبلغ أكبر من صفر'
+    );
   }
 
   const addExpense = db.transaction(() => {
@@ -1692,6 +1732,35 @@ ipcMain.handle('suppliers:add', (event, supplier) => {
   };
 });
 
+// تاريخ صلاحية صالح للتشغيلات: صيغة YYYY-MM-DD حقيقية (شهر/يوم
+// موجودان فعلًا) وليست منتهية. تاريخ غير صالح الصيغة يجعل
+// date(expiry_date) في SQLite يعيد NULL فتختفي الكمية من البيع
+// ومن تقارير الانتهاء معًا رغم دفع ثمنها — لذلك يُرفض عند الإدخال.
+function isValidFutureExpiryDate(value) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    return false;
+  }
+
+  const parts = value.split('-').map(Number);
+  const d = new Date(parts[0], parts[1] - 1, parts[2]);
+
+  if (
+    d.getFullYear() !== parts[0] ||
+    d.getMonth() !== parts[1] - 1 ||
+    d.getDate() !== parts[2]
+  ) {
+    return false;
+  }
+
+  const now = new Date();
+  const today =
+    now.getFullYear() + '-' +
+    String(now.getMonth() + 1).padStart(2, '0') + '-' +
+    String(now.getDate()).padStart(2, '0');
+
+  return value >= today;
+}
+
 ipcMain.handle('purchases:complete', (event, purchase) => {
   requirePermission('purchases:create');
 
@@ -1728,6 +1797,13 @@ ipcMain.handle('purchases:complete', (event, purchase) => {
         item.sellingPrice < 0
       ) {
         throw new Error('بيانات أحد الأصناف غير صحيحة');
+      }
+
+      if (!isValidFutureExpiryDate(item.expiryDate)) {
+        throw new Error(
+          'تاريخ صلاحية أحد الأصناف غير صحيح أو منتهٍ؛ ' +
+          'استخدم صيغة YYYY-MM-DD وتاريخًا لم ينتهِ بعد'
+        );
       }
 
       const medicine = db.prepare(
@@ -2433,6 +2509,16 @@ function inspectDatabaseFile(filePath) {
       .all()
       .map((row) => row.name);
 
+    // كائنات غير متوقعة: قاعدة النظام لا تنشئ أي Triggers أو Views
+    // أبدًا؛ وجود أي منها يعني أن الملف عُبث به (Trigger خبيث قد
+    // يعمل بصمت بعد الاستعادة مع أول عملية) فيجب رفضه.
+    const suspiciousObjects = other
+      .prepare(
+        "SELECT type, name FROM sqlite_master " +
+        "WHERE type IN ('trigger', 'view')"
+      )
+      .all();
+
     const counts = {};
 
     for (const table of BACKUP_CORE_TABLES) {
@@ -2449,6 +2535,7 @@ function inspectDatabaseFile(filePath) {
       missing: BACKUP_CORE_TABLES.filter(
         (table) => !tables.includes(table)
       ),
+      suspicious: suspiciousObjects,
       counts,
       userVersion: other.pragma('user_version', { simple: true })
     };
@@ -2771,6 +2858,14 @@ ipcMain.handle('backup:restore', async () => {
     throw new Error(
       'الملف المختار ليس نسخة من قاعدة بيانات هذا النظام؛ ' +
       'جداول أساسية مفقودة: ' + info.missing.join(', ')
+    );
+  }
+
+  if (info.suspicious.length > 0) {
+    throw new Error(
+      'الملف المختار يحتوي على عناصر غير متوقعة داخل قاعدة البيانات (' +
+      info.suspicious.map((o) => o.type + ': ' + o.name).join(', ') +
+      ') ولا يمكن استعادته لأسباب أمنية'
     );
   }
 
