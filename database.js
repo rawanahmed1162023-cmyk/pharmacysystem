@@ -234,6 +234,29 @@ if (!costRecordedColumn.some(column => column.name === 'cost_recorded')) {
   `);
 }
 
+// أعمدة الخصم وتقسيم الدفع على فواتير البيع (المرحلة 6ج): بنفس نمط
+// فحوص PRAGMA أعلاه — تُضاف فقط إن غابت، فتعمل على القواعد القديمة
+// والجديدة دون كسر، ودون رفع user_version (إضافات آمنة متكررة).
+// discount: مبلغ الخصم على الفاتورة (sales.total يبقى الصافي بعده).
+// paid_cash: ما دُفع نقدًا؛ يبقى NULL في الفواتير السابقة لهذه
+// المرحلة ويُفسَّر عندها كاشًا كاملًا بقيمة total. paid_card: ما دُفع
+// بالفيزا (ليس نقد درج ولا يدخل حركات الخزينة).
+const salesColumns = db.prepare(
+  'PRAGMA table_info(sales)'
+).all();
+
+if (!salesColumns.some(column => column.name === 'discount')) {
+  db.exec('ALTER TABLE sales ADD COLUMN discount REAL NOT NULL DEFAULT 0');
+}
+
+if (!salesColumns.some(column => column.name === 'paid_cash')) {
+  db.exec('ALTER TABLE sales ADD COLUMN paid_cash REAL');
+}
+
+if (!salesColumns.some(column => column.name === 'paid_card')) {
+  db.exec('ALTER TABLE sales ADD COLUMN paid_card REAL NOT NULL DEFAULT 0');
+}
+
 db.exec(`
   CREATE TABLE IF NOT EXISTS sale_returns (
     id INTEGER PRIMARY KEY AUTOINCREMENT,

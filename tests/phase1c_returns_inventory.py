@@ -26,6 +26,12 @@ What is SIMULATED (documented re-implementation, line-order faithful):
   * Error messages are reproduced from index.js so that rejection
     reasons can be asserted.
 
+Phase 6C adaptation (minimal, documented): the production sale
+INSERT gained discount/paid_cash/paid_card and the return handler
+gained the discount-factor refund. The simulations mirror both;
+since no sale here carries a discount, factor == 1, the refund
+allowance never binds, and every expected figure is unchanged.
+
 Run:  python3 tests/phase1c_returns_inventory.py
 Exit code 0 = every check passed, 1 = at least one check failed.
 """
@@ -82,19 +88,37 @@ SQL = {
     "get_batches": _find_sql(
         _SALE_BLOCK, "FROM batches", "ORDER BY date(expiry_date)"
     ),
-    "insert_sale": _find_sql(_SALE_BLOCK, "INSERT INTO sales (total)"),
+    # Phase 6C: the sale INSERT now also stores discount / paid_cash /
+    # paid_card. This battery's sales never use them (discount 0,
+    # paid_cash = total, paid_card = 0), so every figure below is
+    # unchanged; the needle and parameters were updated only to keep
+    # extracting the real production statement.
+    "insert_sale": _find_sql(
+        _SALE_BLOCK, "INSERT INTO sales (total, discount, paid_cash, paid_card)"
+    ),
     "insert_sale_item": _find_sql(_SALE_BLOCK, "INSERT INTO sale_items"),
     "insert_alloc": _find_sql(_SALE_BLOCK, "INSERT INTO sale_item_batches"),
     "update_batch_sale": _find_sql(
         _SALE_BLOCK, "UPDATE batches", "quantity = quantity -"
     ),
     # --- sales:return ---
-    "sale_exists": _find_sql(_RETURN_BLOCK, "SELECT id FROM sales WHERE id = ?"),
+    # Phase 6C: the return handler now also reads sales.total (net)
+    # to compute the discount factor for cash refunds.
+    "sale_exists": _find_sql(_RETURN_BLOCK, "SELECT id, total FROM sales WHERE id = ?"),
+    "sale_items_subtotal": _find_sql(
+        _RETURN_BLOCK, "SUM(line_total)", "FROM sale_items"
+    ),
+    "sale_prev_refunded": _find_sql(
+        _RETURN_BLOCK, "SUM(total_refund)", "FROM sale_returns"
+    ),
     "insert_return": _find_sql(
         _RETURN_BLOCK, "INSERT INTO sale_returns (sale_id, reason)"
     ),
+    # Phase 6C: tightened second needle — the return block now
+    # also contains a SUM(line_total) query over sale_items with a
+    # lone "sale_id = ?", which the old needle matched first.
     "get_sale_item": _find_sql(
-        _RETURN_BLOCK, "FROM sale_items", "sale_id = ?"
+        _RETURN_BLOCK, "FROM sale_items", "id = ? AND sale_id = ?"
     ),
     "get_allocations": _find_sql(
         _RETURN_BLOCK, "remaining_quantity", "FROM sale_item_batches"
@@ -219,7 +243,9 @@ def complete_sale(conn, items):
                 }
             )
 
-        cur = conn.execute(SQL["insert_sale"], (total,))
+        # Phase 6C parameters: (net total, discount, paid_cash,
+        # paid_card) — no discount here, so net == total, all cash.
+        cur = conn.execute(SQL["insert_sale"], (total, 0, total, 0))
         sale_id = cur.lastrowid
 
         for item in details:
@@ -280,6 +306,23 @@ def complete_return(conn, data):
         if sale is None:
             raise HandlerError("فاتورة البيع غير موجودة")
 
+        # Phase 6C mirror: discount factor + remaining refund
+        # allowance. Every sale in this battery has discount = 0,
+        # so factor == 1 and the allowance never binds — refunds
+        # below are numerically identical to the pre-6C behaviour.
+        items_subtotal = conn.execute(
+            SQL["sale_items_subtotal"], (data["saleId"],)
+        ).fetchone()["subtotal"]
+        previously_refunded = conn.execute(
+            SQL["sale_prev_refunded"], (data["saleId"],)
+        ).fetchone()["refunded"]
+        discount_factor = (
+            sale["total"] / items_subtotal if items_subtotal > 0 else 1
+        )
+        refund_allowance = max(
+            0.0, round((sale["total"] - previously_refunded) * 100) / 100
+        )
+
         reason = data.get("reason")
         reason = reason.strip() or None if isinstance(reason, str) else None
 
@@ -326,7 +369,18 @@ def complete_return(conn, data):
                     f"{sale_item['medicine_name']}"
                 )
 
-            line_total = item["quantity"] * sale_item["unit_price"]
+            # Phase 6C mirror: gross line value × discount factor,
+            # rounded to 2dp, capped by the remaining allowance.
+            gross_line_total = item["quantity"] * sale_item["unit_price"]
+            factored_line_total = (
+                round(gross_line_total * discount_factor * 100) / 100
+            )
+            line_total = max(
+                0.0, min(factored_line_total, refund_allowance)
+            )
+            refund_allowance = (
+                round((refund_allowance - line_total) * 100) / 100
+            )
             cur = conn.execute(
                 SQL["insert_return_item"],
                 (

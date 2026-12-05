@@ -188,7 +188,15 @@ _TX_BLOCK = _section(
 SQL = {
     "cashbox_insert": _find_sql(INDEX_JS, "INSERT INTO cashbox_transactions"),
     # sales
-    "sale_insert": _find_sql(_SALE_BLOCK, "INSERT INTO sales (total) VALUES (?)"),
+    # Phase 6C: the sale INSERT now also stores discount /
+    # paid_cash / paid_card. This battery's sales never split or
+    # discount (discount 0, paid_cash = total, paid_card = 0), so
+    # the cashbox movement is the full total exactly as before;
+    # only the extraction needle and parameters were updated.
+    "sale_insert": _find_sql(
+        _SALE_BLOCK,
+        "INSERT INTO sales (total, discount, paid_cash, paid_card) VALUES (?, ?, ?, ?)",
+    ),
     "sale_return_insert": _find_sql(_SALE_RETURN_BLOCK, "INSERT INTO sale_returns (sale_id, reason)"),
     "sale_return_total": _find_sql(_SALE_RETURN_BLOCK, "UPDATE sale_returns", "total_refund"),
     # purchases
@@ -235,10 +243,14 @@ def _tx(conn, fn):
 
 def sale_complete(conn, total):
     def work():
-        cur = conn.execute(SQL["sale_insert"], (total,))
+        # Phase 6C parameters: (net total, discount, paid_cash,
+        # paid_card) — no discount/split here, so paid_cash == total
+        # and the cashbox records it in full, as before.
+        cur = conn.execute(SQL["sale_insert"], (total, 0, total, 0))
         sale_id = cur.lastrowid
-        if total > 0:
-            record_cashbox(conn, "in", "sale", sale_id, total)
+        paid_cash = total
+        if paid_cash > 0:
+            record_cashbox(conn, "in", "sale", sale_id, paid_cash)
         return {"saleId": sale_id, "total": total}
 
     return _tx(conn, work)
@@ -403,7 +415,10 @@ def expect_reject(name, fn, needle=""):
 
 print("== S) Static wiring checks on index.js / preload.js / index.html ==")
 for block, needle in [
-    (_SALE_BLOCK, "recordCashbox('in', 'sale', saleId, total)"),
+    # Phase 6C: the sale cashbox call now passes paidCash (the
+    # cash actually entering the drawer) instead of the net total;
+    # with no split paidCash == total, as simulated above.
+    (_SALE_BLOCK, "recordCashbox('in', 'sale', saleId, paidCash)"),
     (_SALE_RETURN_BLOCK, "recordCashbox('out', 'sale_return', returnId, totalRefund)"),
     (_PURCHASE_BLOCK, "recordCashbox('out', 'purchase', purchaseId, total)"),
     (_PURCHASE_RETURN_BLOCK, "recordCashbox('in', 'purchase_return', returnId, totalRefund)"),

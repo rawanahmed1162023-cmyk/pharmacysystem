@@ -28,8 +28,8 @@ contextBridge.exposeInMainWorld('pharmacyAPI', {
   setMedicineArchived: (id, archived) =>
     ipcRenderer.invoke('medicines:setArchived', { id, archived }),
 
-  completeSale: (items) =>
-    ipcRenderer.invoke('sales:complete', items),
+  completeSale: (payload) =>
+    ipcRenderer.invoke('sales:complete', payload),
 
   returnSale: (data) =>
     ipcRenderer.invoke('sales:return', data),

@@ -1084,11 +1084,63 @@ ipcMain.handle('medicines:setArchived', (event, data) => {
   };
 });
 
-ipcMain.handle('sales:complete', (event, items) => {
+ipcMain.handle('sales:complete', (event, payload) => {
     requirePermission('sales:create');
+
+    // المرحلة 6ج: الحمولة إما مصفوفة أصناف مباشرة (الشكل الأصلي)
+    // أو كائن { items, discount, paidCash, paidCard }. الخصم
+    // وتقسيم الدفع اختياريان: غيابهما يعني بلا خصم وكاشًا كاملًا.
+    let items = payload;
+    let discountInput;
+    let paidCashInput;
+    let paidCardInput;
+
+    if (
+      payload &&
+      typeof payload === 'object' &&
+      !Array.isArray(payload)
+    ) {
+      items = payload.items;
+      discountInput = payload.discount;
+      paidCashInput = payload.paidCash;
+      paidCardInput = payload.paidCard;
+    }
 
     if (!Array.isArray(items) || items.length === 0) {
       throw new Error('الفاتورة فارغة');
+    }
+
+    if (
+      discountInput !== undefined &&
+      discountInput !== null &&
+      (
+        typeof discountInput !== 'number' ||
+        !Number.isFinite(discountInput) ||
+        discountInput < 0
+      )
+    ) {
+      throw new Error('بيانات الخصم غير صحيحة');
+    }
+
+    const hasPaymentSplit =
+      (paidCashInput !== undefined && paidCashInput !== null) ||
+      (paidCardInput !== undefined && paidCardInput !== null);
+
+    const paymentValueInvalid = (value) =>
+      value !== undefined &&
+      value !== null &&
+      (
+        typeof value !== 'number' ||
+        !Number.isFinite(value) ||
+        value < 0
+      );
+
+    if (
+      hasPaymentSplit &&
+      (paymentValueInvalid(paidCashInput) ||
+        paymentValueInvalid(paidCardInput))
+    ) {
+      throw new Error('بيانات الدفع غير صحيحة');
     }
 
     const completeSale = db.transaction(() => {
@@ -1173,9 +1225,42 @@ ipcMain.handle('sales:complete', (event, items) => {
     });
  }
 
+      // المرحلة 6ج: الخصم وتقسيم الدفع. «total» حتى هنا هو مجموع
+      // بنود الفاتورة قبل الخصم (subtotal)؛ ما يُحفظ في sales.total
+      // هو الصافي بعده كما اعتادت تقارير الأرباح والخزينة دائمًا،
+      // والخصم محفوظ في عموده لعرضه في التقارير والفاتورة.
+      const subtotal = total;
+      const discount = discountInput == null
+        ? 0
+        : Math.round(discountInput * 100) / 100;
+
+      if (discount > subtotal + 1e-9) {
+        throw new Error('الخصم أكبر من إجمالي الفاتورة');
+      }
+
+      const netTotal = Math.round((subtotal - discount) * 100) / 100;
+
+      let paidCash = netTotal;
+      let paidCard = 0;
+
+      if (hasPaymentSplit) {
+        paidCash = paidCashInput == null
+          ? 0
+          : Math.round(paidCashInput * 100) / 100;
+        paidCard = paidCardInput == null
+          ? 0
+          : Math.round(paidCardInput * 100) / 100;
+
+        if (Math.abs(paidCash + paidCard - netTotal) > 0.01) {
+          throw new Error(
+            'مجموع المدفوع كاش وفيزا يجب أن يساوي صافي الفاتورة'
+          );
+        }
+      }
+
       const result = db.prepare(
-        'INSERT INTO sales (total) VALUES (?)'
-      ).run(total);
+        'INSERT INTO sales (total, discount, paid_cash, paid_card) VALUES (?, ?, ?, ?)'
+      ).run(netTotal, discount, paidCash, paidCard);
 
       const saleId = Number(result.lastInsertRowid);
 
@@ -1245,18 +1330,27 @@ ipcMain.handle('sales:complete', (event, items) => {
   }
 }
 
-      if (total > 0) {
-        recordCashbox('in', 'sale', saleId, total);
+      // الخزينة تسجل النقد الفعلي الداخل إلى الدرج فقط (paidCash)؛
+      // مدفوعات الفيزا ليست نقد درج فلا تُسجل كحركة خزينة أبدًا.
+      if (paidCash > 0) {
+        recordCashbox('in', 'sale', saleId, paidCash);
       }
 
       logAudit(
         'sale_create',
         'sales',
         saleId,
-        'فاتورة بيع بإجمالي ' + total
+        'فاتورة بيع بإجمالي ' + netTotal
       );
 
-      return { saleId, total };
+      return {
+        saleId,
+        total: netTotal,
+        subtotal,
+        discount,
+        paidCash,
+        paidCard
+      };
     });
 
     return completeSale();
@@ -1277,12 +1371,39 @@ ipcMain.handle('sales:return', (event, data) => {
 
   const completeReturn = db.transaction(() => {
     const sale = db.prepare(
-      'SELECT id FROM sales WHERE id = ?'
+      'SELECT id, total FROM sales WHERE id = ?'
     ).get(data.saleId);
 
     if (!sale) {
       throw new Error('فاتورة البيع غير موجودة');
     }
+
+    // المرحلة 6ج: الاسترداد النقدي يُحسب بمعامل خصم الفاتورة
+    // الأصلية — ما دفعه العميل فعلًا عن كل صنف هو قيمته مضروبة
+    // في (صافي الفاتورة / مجموع بنودها) — فلا يُسترد أكثر مما
+    // دُفع. الكميات والتكلفة تُعاد كما هي دون تغيير؛ المعامل
+    // يخص النقد المسترد فقط، وبسقف إجمالي لا يتجاوز صافي
+    // الفاتورة مطروحًا منه ما استُرد لها سابقًا.
+    const itemsSubtotal = db.prepare(`
+      SELECT COALESCE(SUM(line_total), 0) AS subtotal
+      FROM sale_items
+      WHERE sale_id = ?
+    `).get(data.saleId).subtotal;
+
+    const previouslyRefunded = db.prepare(`
+      SELECT COALESCE(SUM(total_refund), 0) AS refunded
+      FROM sale_returns
+      WHERE sale_id = ?
+    `).get(data.saleId).refunded;
+
+    const discountFactor = itemsSubtotal > 0
+      ? sale.total / itemsSubtotal
+      : 1;
+
+    let refundAllowance = Math.max(
+      0,
+      Math.round((sale.total - previouslyRefunded) * 100) / 100
+    );
 
     const returnedIds = new Set();
     let totalRefund = 0;
@@ -1396,7 +1517,18 @@ ipcMain.handle('sales:return', (event, data) => {
         );
       }
 
-      const lineTotal = item.quantity * saleItem.unit_price;
+      // قيمة الصنف المسترد نقدًا: قيمته الأصلية بمعامل الخصم،
+      // مقربة لخانتين، وبما لا يتجاوز السقف المتبقي للفاتورة.
+      const grossLineTotal = item.quantity * saleItem.unit_price;
+      const factoredLineTotal =
+        Math.round(grossLineTotal * discountFactor * 100) / 100;
+      const lineTotal = Math.max(
+        0,
+        Math.min(factoredLineTotal, refundAllowance)
+      );
+
+      refundAllowance =
+        Math.round((refundAllowance - lineTotal) * 100) / 100;
 
       const returnItemResult = insertReturnItem.run(
         returnId,
@@ -1481,7 +1613,7 @@ ipcMain.handle('sales:getAll', () => {
     requirePermission('sales:view');
 
     return db.prepare(`
-      SELECT id, total, created_at
+      SELECT id, total, discount, paid_cash, paid_card, created_at
       FROM sales
       ORDER BY id DESC
     `).all();
@@ -1802,6 +1934,18 @@ ipcMain.handle('reports:getProfit', (event, period) => {
     ${dateFilter}
   `).get();
 
+  // المرحلة 6ج: خصومات الفترة ومدفوعات الفيزا، بنفس فلتر تاريخ
+  // المبيعات. paid_card معلومة عرض فقط (ليست نقد درج)، أما الخصم
+  // فيدخل حساب صافي المبيعات أدناه.
+  const salesMoney = db.prepare(`
+    SELECT
+      COALESCE(SUM(s.discount), 0) AS total_discount,
+      COALESCE(SUM(s.paid_card), 0) AS total_card
+    FROM sales s
+    WHERE 1 = 1
+    ${dateFilter}
+  `).get();
+
   const expenseReport = db.prepare(`
     SELECT COALESCE(SUM(e.amount), 0) AS total_expenses
     FROM expenses e
@@ -1838,7 +1982,12 @@ ipcMain.handle('reports:getProfit', (event, period) => {
   // profit, exactly as before:
   // (net_sales - uncosted_sales) - net_cost
   //   == old gross_profit - total_returns + total_return_cost
-  const netSales = salesReport.total_sales - totalReturns;
+  // المرحلة 6ج: total_sales محسوب من بنود الفواتير (قبل أي خصم)،
+  // لذلك يُطرح خصم الفترة هنا — وبدونه يُحتسب الخصم الممنوح
+  // للعميل ربحًا وهميًا. لكل الفواتير السابقة لهذه المرحلة
+  // discount = 0 فلا يتغير أي رقم تاريخي إطلاقًا.
+  const netSales =
+    salesReport.total_sales - salesMoney.total_discount - totalReturns;
   const netCost = salesReport.total_cost - totalReturnCost;
   const grossProfit =
     (netSales - salesReport.uncosted_sales) - netCost;
@@ -1851,6 +2000,8 @@ ipcMain.handle('reports:getProfit', (event, period) => {
     uncosted_sales: salesReport.uncosted_sales,
     total_returns: totalReturns,
     total_return_cost: totalReturnCost,
+    total_discount: salesMoney.total_discount,
+    total_card: salesMoney.total_card,
     total_expenses: expenseReport.total_expenses,
     net_profit:
       grossProfit - expenseReport.total_expenses

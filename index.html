@@ -591,6 +591,21 @@ textarea:focus {
 
     <h3 id="salesTotal">الإجمالي: 0.00 جنيه</h3>
 
+    <label for="saleDiscountValue">خصم على الفاتورة (اختياري)</label>
+    <input id="saleDiscountValue" type="number" min="0" step="0.01" value="0">
+    <select id="saleDiscountType" aria-label="نوع الخصم">
+      <option value="amount">مبلغ (جنيه)</option>
+      <option value="percent">نسبة %</option>
+    </select>
+
+    <h3 id="saleNetTotal">الصافي المستحق: 0.00 جنيه</h3>
+
+    <label for="salePaidCash">المدفوع كاش (اترك الحقلين فارغين = الصافي كله كاش)</label>
+    <input id="salePaidCash" type="number" min="0" step="0.01">
+
+    <label for="salePaidCard">المدفوع فيزا</label>
+    <input id="salePaidCard" type="number" min="0" step="0.01">
+
     <button type="button" onclick="completeSale()">إتمام البيع</button>
     <button type="button" id="printLastSaleBtn" class="hidden" onclick="printLastSale()">🖨 طباعة آخر فاتورة بيع</button>
     <button type="button" onclick="showHome()">رجوع للقائمة الرئيسية</button>
@@ -1510,9 +1525,104 @@ function renderSaleItems() {
     rows.appendChild(row);
   });
 
-  document.getElementById('salesTotal').textContent =
-    'الإجمالي: ' + total.toFixed(2) + ' جنيه';
+  updateSaleSummary();
 }
+
+// ===== المرحلة 6ج: خصم الفاتورة وتقسيم الدفع كاش/فيزا =====
+// paidSplitTouched: هل بدأ المستخدم تقسيم الدفع بنفسه؟ قبل أن
+// يمس الحقلين يبقيان فارغين وغيابهما عند الإتمام يعني «الصافي
+// كله كاش» كما كان السلوك دائمًا.
+let paidSplitTouched = false;
+
+function saleSubtotal() {
+  return saleItems.reduce(
+    (sum, item) => sum + item.price * item.quantity,
+    0
+  );
+}
+
+function currentSaleDiscount(subtotal) {
+  const raw = Number(
+    document.getElementById('saleDiscountValue').value
+  );
+  const type = document.getElementById('saleDiscountType').value;
+
+  if (!Number.isFinite(raw) || raw <= 0) {
+    return 0;
+  }
+
+  const amount = type === 'percent'
+    ? subtotal * raw / 100
+    : raw;
+
+  // الخصم لا يتجاوز مجموع البنود أبدًا (الخادم يفرضه أيضًا)
+  return Math.min(
+    Math.round(amount * 100) / 100,
+    Math.round(subtotal * 100) / 100
+  );
+}
+
+function saleMoneySummary() {
+  const subtotal = saleSubtotal();
+  const discount = currentSaleDiscount(subtotal);
+  const net = Math.round((subtotal - discount) * 100) / 100;
+
+  return { subtotal, discount, net };
+}
+
+function updateSaleSummary() {
+  const { subtotal, discount, net } = saleMoneySummary();
+
+  document.getElementById('salesTotal').textContent =
+    'الإجمالي: ' + subtotal.toFixed(2) + ' جنيه' +
+    (discount > 0
+      ? ' — الخصم: ' + discount.toFixed(2) + ' جنيه'
+      : '');
+
+  document.getElementById('saleNetTotal').textContent =
+    'الصافي المستحق: ' + net.toFixed(2) + ' جنيه';
+
+  // «الباقي»: مع تقسيم بدأه المستخدم، أي تغير في الصافي يعيد
+  // موازنة حقل الفيزا بحيث يبقى الكاش كما أدخله ويكمل هو الباقي.
+  if (paidSplitTouched) {
+    const cashInput = document.getElementById('salePaidCash');
+    const cardInput = document.getElementById('salePaidCard');
+    const cash = Math.min(
+      Math.max(Number(cashInput.value) || 0, 0),
+      net
+    );
+
+    cardInput.value = Math.max(net - cash, 0).toFixed(2);
+  }
+}
+
+document.getElementById('saleDiscountValue')
+  .addEventListener('input', updateSaleSummary);
+
+document.getElementById('saleDiscountType')
+  .addEventListener('change', updateSaleSummary);
+
+document.getElementById('salePaidCash')
+  .addEventListener('input', function () {
+    paidSplitTouched = true;
+
+    const { net } = saleMoneySummary();
+    const cash = Math.max(Number(this.value) || 0, 0);
+
+    document.getElementById('salePaidCard').value =
+      Math.max(net - cash, 0).toFixed(2);
+  });
+
+document.getElementById('salePaidCard')
+  .addEventListener('input', function () {
+    paidSplitTouched = true;
+
+    const { net } = saleMoneySummary();
+    const card = Math.max(Number(this.value) || 0, 0);
+
+    document.getElementById('salePaidCash').value =
+      Math.max(net - card, 0).toFixed(2);
+  });
 
 
 
@@ -2373,13 +2483,35 @@ async function completeSale() {
     return;
   }
 
+  // المرحلة 6ج: الخصم (بالمبلغ النهائي) وتقسيم الدفع يُرسلان مع
+  // الفاتورة؛ الخادم يعيد التحقق منهما قبل أي حفظ.
+  const { discount, net } = saleMoneySummary();
+
+  const payload = {
+    items: saleItems.map(item => ({
+      id: item.id,
+      quantity: item.quantity
+    })),
+    discount
+  };
+
+  if (paidSplitTouched) {
+    const paidCash =
+      Number(document.getElementById('salePaidCash').value) || 0;
+    const paidCard =
+      Number(document.getElementById('salePaidCard').value) || 0;
+
+    if (Math.abs(paidCash + paidCard - net) > 0.01) {
+      alert('مجموع المدفوع كاش وفيزا يجب أن يساوي الصافي المستحق.');
+      return;
+    }
+
+    payload.paidCash = Math.round(paidCash * 100) / 100;
+    payload.paidCard = Math.round(paidCard * 100) / 100;
+  }
+
   try {
-    const result = await api.completeSale(
-      saleItems.map(item => ({
-        id: item.id,
-        quantity: item.quantity
-      }))
-    );
+    const result = await api.completeSale(payload);
 
     alert(`
       تم البيع بنجاح!\n +
@@ -2397,6 +2529,14 @@ async function completeSale() {
     }
 
     saleItems = [];
+
+    // تصفير الخصم وتقسيم الدفع استعدادًا للفاتورة التالية
+    document.getElementById('saleDiscountValue').value = '0';
+    document.getElementById('saleDiscountType').value = 'amount';
+    document.getElementById('salePaidCash').value = '';
+    document.getElementById('salePaidCard').value = '';
+    paidSplitTouched = false;
+
     renderSaleItems();
 
     await loadMedicines();
@@ -2886,6 +3026,44 @@ async function showPrintableInvoice(saleId, details) {
   document.getElementById('printInvoiceDate').textContent = sale.created_at;
   document.getElementById('printInvoiceTotal').textContent =
     Number(sale.total).toFixed(2);
+
+  // المرحلة 6ج: سطور الخصم والمدفوع تظهر فقط عند وجودها فعليًا
+  // (خصم > 0 أو فيزا > 0) حتى تبقى الفاتورة العادية كما هي.
+  // paid_cash يبقى NULL في فواتير ما قبل هذه المرحلة ويُفسَّر
+  // كاشًا كاملًا بقيمة الإجمالي.
+  const saleDiscount = Number(sale.discount) || 0;
+  const salePaidCard = Number(sale.paid_card) || 0;
+  const salePaidCash = sale.paid_cash == null
+    ? Number(sale.total)
+    : Number(sale.paid_cash);
+
+  const subtotalRow =
+    document.getElementById('printInvoiceSubtotalRow');
+  const discountRow =
+    document.getElementById('printInvoiceDiscountRow');
+  const paidRow = document.getElementById('printInvoicePaidRow');
+
+  if (saleDiscount > 0) {
+    document.getElementById('printInvoiceSubtotal').textContent =
+      (Number(sale.total) + saleDiscount).toFixed(2);
+    document.getElementById('printInvoiceDiscount').textContent =
+      saleDiscount.toFixed(2);
+    subtotalRow.style.display = '';
+    discountRow.style.display = '';
+  } else {
+    subtotalRow.style.display = 'none';
+    discountRow.style.display = 'none';
+  }
+
+  if (salePaidCard > 0) {
+    document.getElementById('printInvoicePaidCash').textContent =
+      salePaidCash.toFixed(2);
+    document.getElementById('printInvoicePaidCard').textContent =
+      salePaidCard.toFixed(2);
+    paidRow.style.display = '';
+  } else {
+    paidRow.style.display = 'none';
+  }
 
   const tbody = document.getElementById('printInvoiceItems');
  
@@ -3706,8 +3884,21 @@ document.getElementById('applyCountBtn')
     <tbody id="printInvoiceItems"></tbody>
   </table>
 
+  <div class="invoice-total" id="printInvoiceSubtotalRow" style="display: none; font-size: 15px;">
+    المجموع قبل الخصم: <span id="printInvoiceSubtotal">0.00</span> جنيه
+  </div>
+
+  <div class="invoice-total" id="printInvoiceDiscountRow" style="display: none; font-size: 15px;">
+    الخصم: <span id="printInvoiceDiscount">0.00</span> جنيه
+  </div>
+
   <div class="invoice-total">
     الإجمالي: <span id="printInvoiceTotal">0.00</span> جنيه
+  </div>
+
+  <div class="invoice-total" id="printInvoicePaidRow" style="display: none; font-size: 15px;">
+    المدفوع كاش: <span id="printInvoicePaidCash">0.00</span> جنيه
+    — المدفوع فيزا: <span id="printInvoicePaidCard">0.00</span> جنيه
   </div>
 
   <div class="no-print">
