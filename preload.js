@@ -128,6 +128,12 @@ contextBridge.exposeInMainWorld('pharmacyAPI', {
  getAuthStatus: () =>
   ipcRenderer.invoke('auth:status'),
 
+ getLicenseStatus: () =>
+  ipcRenderer.invoke('license:getStatus'),
+
+ activateLicense: (key) =>
+  ipcRenderer.invoke('license:activate', { key }),
+
  getCurrentUser: () =>
   ipcRenderer.invoke('auth:getCurrentUser'),
 

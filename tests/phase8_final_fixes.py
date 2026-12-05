@@ -906,8 +906,11 @@ checks.check(
     "(مؤرشف)" in INDEX_HTML and "includeArchived: true" in INDEX_HTML,
 )
 checks.check(
-    "version badge is 1.2.0",
-    "الإصدار 1.2.0" in INDEX_HTML,
+    # Was "version badge is 1.2.0" in the v1.2.0 batch; the badge
+    # tracks the current release, bumped to 1.3.0 by the
+    # licensing + idle-lock batch (phase 9).
+    "version badge is 1.3.0",
+    "الإصدار 1.3.0" in INDEX_HTML,
 )
 checks.check(
     "guide: profit periods include the year",

@@ -417,7 +417,8 @@ section h2 {
 }
 
 #loginScreen .panel,
-#setupScreen .panel {
+#setupScreen .panel,
+#activationScreen .panel {
   max-width: 430px;
   margin: 24px auto;
 }
@@ -640,7 +641,7 @@ textarea:focus {
 <body>
 <header>
   <h1>نظام إدارة الصيدلية</h1>
-  <p>إدارة الصيدلية والمخزون — الإصدار 1.2.0</p>
+  <p>إدارة الصيدلية والمخزون — الإصدار 1.3.0</p>
   <div id="userBar" class="hidden">
     <span id="currentUserLabel"></span>
     <button type="button" id="changePasswordBtn">تغيير كلمة المرور</button>
@@ -649,6 +650,26 @@ textarea:focus {
 </header>
 
 <main>
+  <section id="activationScreen" class="hidden">
+    <h2>🔑 تفعيل البرنامج</h2>
+    <div class="panel">
+      <p>
+        هذا البرنامج مرخّص لجهاز واحد فقط. ابعت «بصمة الجهاز» دي
+        للبائع واستلم منه مفتاح التفعيل الخاص بجهازك، والصقه هنا.
+      </p>
+
+      <label for="machineCodeText">بصمة هذا الجهاز</label>
+      <input id="machineCodeText" type="text" readonly>
+      <button type="button" id="copyMachineCodeBtn">نسخ البصمة</button>
+
+      <label for="licenseKeyInput">مفتاح التفعيل</label>
+      <textarea id="licenseKeyInput" rows="4" placeholder="الصق مفتاح التفعيل هنا"></textarea>
+
+      <button type="button" id="activateLicenseBtn">تفعيل</button>
+      <div id="activationMessage"></div>
+    </div>
+  </section>
+
   <section id="loginScreen" class="hidden">
     <h2>🔐 تسجيل الدخول</h2>
     <div class="panel">
@@ -1224,7 +1245,7 @@ const ALL_SECTION_IDS = [
   'home', 'sales', 'salesHistory', 'inventory', 'suppliers',
   'purchases', 'returns', 'pharmacySettings', 'reports', 'expenses',
   'treasury', 'users', 'audit', 'backup', 'customers',
-  'loginScreen', 'setupScreen'
+  'loginScreen', 'setupScreen', 'activationScreen'
 ];
 
 function showSection(id) {
@@ -2288,6 +2309,10 @@ async function onLoggedIn(user) {
   applyRoleVisibility();
   showHome();
 
+  // قفل الخمول (1.3.0): يبدأ عدّاد الساعتين من تسجيل الدخول،
+  // ويُعاد ضبطه عند الدخول من جديد كما في startIdleWatcher.
+  startIdleWatcher();
+
   // تحميل إعدادات قاعدة البيانات (وترحيل إعدادات localStorage
   // القديمة مرة واحدة إن وُجدت وكان المستخدم مالكًا) — بعد وجود
   // جلسة لأن settings:getAll يتطلب تسجيل الدخول.
@@ -2298,6 +2323,24 @@ async function onLoggedIn(user) {
 
 async function initAuth() {
   try {
+    // بوابة الترخيص أولًا (الإصدار 1.3.0): بلا تفعيل صالح لهذا
+    // الجهاز لا تظهر حتى شاشتا الإعداد والدخول — شاشة التفعيل
+    // وحدها، وبها بصمة الجهاز ومفتاح التفعيل.
+    const license = await api.getLicenseStatus();
+
+    if (!license.licensed) {
+      hideAppSections();
+      document.getElementById('loginScreen').classList.add('hidden');
+      document.getElementById('setupScreen').classList.add('hidden');
+      document.getElementById('machineCodeText').value =
+        license.machineCode || '';
+      document.getElementById('activationScreen')
+        .classList.remove('hidden');
+      return;
+    }
+
+    document.getElementById('activationScreen').classList.add('hidden');
+
     const status = await api.getAuthStatus();
 
     if (!status.hasUsers) {
@@ -2358,6 +2401,9 @@ async function doSetupOwner() {
 }
 
 async function doLogout() {
+  // قفل الخمول يتوقف مع أي خروج — يدويًا كان أو تلقائيًا.
+  stopIdleWatcher();
+
   try {
     await api.logout();
   } catch (error) {
@@ -2447,8 +2493,116 @@ async function doChangePassword() {
   }
 }
 
+async function doActivateLicense() {
+  const message = document.getElementById('activationMessage');
+  const key = document.getElementById('licenseKeyInput').value.trim();
+
+  if (!key) {
+    message.textContent = 'الصق مفتاح التفعيل أولًا';
+    return;
+  }
+
+  try {
+    await api.activateLicense(key);
+    message.textContent = '';
+    document.getElementById('licenseKeyInput').value = '';
+    // بعد نجاح التفعيل يعيد initAuth التوجيه إلى شاشة الإعداد
+    // (أول تشغيل) أو تسجيل الدخول كالمعتاد.
+    await initAuth();
+  } catch (error) {
+    message.textContent = error.message;
+  }
+}
+
+async function doCopyMachineCode() {
+  const input = document.getElementById('machineCodeText');
+  input.select();
+
+  try {
+    await navigator.clipboard.writeText(input.value);
+  } catch (error) {
+    // بديل للمتصفحات/السياقات التي تمنع الحافظة الحديثة.
+    document.execCommand('copy');
+  }
+}
+
+// ===== قفل الخمول التلقائي (الإصدار 1.3.0) =====
+// ساعتان كاملتان بلا أي نشاط (فأرة أو لوحة مفاتيح أو لمس أو
+// تمرير) مع جلسة مفتوحة = تسجيل خروج تلقائي بنفس مسار الخروج
+// اليدوي (doLogout) حتى لا تبقى جلسة مالك أو وردية مفتوحة على
+// جهاز صيدلية بلا رقابة. المؤقّت لا يعمل إلا أثناء وجود جلسة:
+// يبدأ بعد تسجيل الدخول ويتوقف عند الخروج، فلا أثر له على
+// شاشات التفعيل/الإعداد/الدخول.
+const IDLE_LOCK_MS = 2 * 60 * 60 * 1000;
+
+let idleTimerId = null;
+let idleLastResetAt = 0;
+
+function resetIdleTimer() {
+  if (!currentUserInfo) {
+    return;
+  }
+
+  const now = Date.now();
+
+  // ترويض إعادة الضبط: أحداث النشاط تنهمر (حركة فأرة مستمرة)،
+  // فيكفي إعادة ضبط المؤقّت مرة كل بضع ثوانٍ بدل كل حدث.
+  if (idleTimerId !== null && now - idleLastResetAt < 5000) {
+    return;
+  }
+
+  idleLastResetAt = now;
+
+  if (idleTimerId !== null) {
+    clearTimeout(idleTimerId);
+  }
+
+  idleTimerId = setTimeout(onIdleTimeout, IDLE_LOCK_MS);
+}
+
+function startIdleWatcher() {
+  idleLastResetAt = 0;
+  resetIdleTimer();
+}
+
+function stopIdleWatcher() {
+  if (idleTimerId !== null) {
+    clearTimeout(idleTimerId);
+    idleTimerId = null;
+  }
+}
+
+async function onIdleTimeout() {
+  idleTimerId = null;
+
+  if (!currentUserInfo) {
+    return;
+  }
+
+  await doLogout();
+
+  const message = document.getElementById('loginMessage');
+
+  if (message) {
+    message.textContent =
+      'تم تسجيل الخروج تلقائيًا بعد ساعتين دون نشاط';
+  }
+}
+
+['mousedown', 'keydown', 'click', 'touchstart', 'wheel'].forEach(
+  eventName => {
+    window.addEventListener(eventName, resetIdleTimer, {
+      passive: true
+    });
+  }
+);
+
 document.getElementById('loginBtn')
   .addEventListener('click', doLogin);
+document.getElementById('activateLicenseBtn')
+  .addEventListener('click', doActivateLicense);
+document.getElementById('copyMachineCodeBtn')
+  .addEventListener('click', doCopyMachineCode);
 document.getElementById('setupOwnerBtn')
   .addEventListener('click', doSetupOwner);
 document.getElementById('logoutBtn')

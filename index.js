@@ -2,6 +2,8 @@ const { app, BrowserWindow, ipcMain, dialog } = require('electron');
 const path = require('path');
 const crypto = require('crypto');
 const fs = require('fs');
+const os = require('os');
+const { execFileSync } = require('child_process');
 
 let db;
 let mainWindow = null;
@@ -389,7 +391,10 @@ ipcMain.handle('auth:status', () => {
 
   return {
     hasUsers: count > 0,
-    currentUser: publicUser(currentUser)
+    currentUser: publicUser(currentUser),
+    // الإصدار 1.3.0: حالة التفعيل حتى تقرر الواجهة بين شاشة
+    // التفعيل وشاشتي الإعداد/الدخول قبل أي شيء آخر.
+    licensed: computeLicenseStatus().licensed
   };
 });
 
@@ -398,6 +403,9 @@ ipcMain.handle('auth:getCurrentUser', () => {
 });
 
 ipcMain.handle('auth:setupOwner', (event, data) => {
+  // بوابة الترخيص (1.3.0): لا إعداد مالك قبل تفعيل البرنامج.
+  requireValidLicense();
+
   const count = db.prepare(
     'SELECT COUNT(*) AS count FROM users'
   ).get().count;
@@ -440,6 +448,9 @@ ipcMain.handle('auth:setupOwner', (event, data) => {
 });
 
 ipcMain.handle('auth:login', (event, data) => {
+  // بوابة الترخيص (1.3.0): لا دخول قبل تفعيل البرنامج.
+  requireValidLicense();
+
   const username = data && typeof data.username === 'string'
     ? data.username.trim()
     : '';
@@ -546,6 +557,291 @@ ipcMain.handle('auth:logout', () => {
   currentUser = null;
 
   return { success: true };
+});
+
+// ---------------------------------------------------------------------------
+// الترخيص ضد النسخ (الإصدار 1.3.0): البرنامج لا يعمل إلا بمفتاح
+// تفعيل موقّع رقميًا (Ed25519) ومرتبط ببصمة هذا الجهاز تحديدًا،
+// فلا تنفع نسخة مفعّلة على جهاز آخر. المفتاح العام أدناه للتحقق
+// فقط؛ المفتاح الخاص عند البائع وحده ولا يدخل هذا المستودع
+// أبدًا (تصدر به أداة tools/license-generator من خارج المستودع).
+// صيغة المفتاح: base64url(JSON payload) + "." + base64url(التوقيع
+// على نص الـ payload base64url نفسه)، والـ payload:
+// { v: 1, machine, name, issuedAt, expiresAt } وexpiresAt قد
+// تكون null فيعني ترخيصًا دائمًا. المفتاح المفعّل يُحفظ في جدول
+// settings بمفتاح license_key — وهو ليس ضمن قائمة settings:update
+// البيضاء فلا يمكن تغييره من شاشة الإعدادات، ويُتحقق منه عند
+// كل بدء تشغيل (license:getStatus) وعند بوابة الدخول/الإعداد.
+// ---------------------------------------------------------------------------
+const LICENSE_PUBLIC_KEY_PEM = `-----BEGIN PUBLIC KEY-----
+MCowBQYDK2VwAyEADhbSm61wr1XGvLzo4+DIEoA3LCpgRPHpeq39I/g4z6M=
+-----END PUBLIC KEY-----`;
+
+const LICENSE_SETTING_KEY = 'license_key';
+
+let cachedMachineCode = null;
+
+// بصمة الجهاز: عوامل مستقرة نسبيًا — معرّف جهاز Windows من
+// الريجستري (MachineGuid) + اسم الجهاز + MAC أول واجهة شبكة
+// غير داخلية + طراز المعالج — تُهشّ بـ SHA-256 ويُعرض منها
+// أول 20 حرفًا في 4 مجموعات من 5 أحرف. أي عامل يفشل (لا
+// ريجستري خارج Windows، مهلة، واجهة غائبة) يُتجاوز بصمت
+// وتُبنى البصمة مما توفر، فلا تنهار البصمة أبدًا.
+function getMachineCode() {
+  if (cachedMachineCode) {
+    return cachedMachineCode;
+  }
+
+  const factors = [];
+
+  if (process.platform === 'win32') {
+    try {
+      const out = execFileSync(
+        'reg',
+        [
+          'query',
+          'HKLM\\SOFTWARE\\Microsoft\\Cryptography',
+          '/v',
+          'MachineGuid'
+        ],
+        { timeout: 3000, windowsHide: true, encoding: 'utf8' }
+      );
+
+      const match = /MachineGuid\s+REG_SZ\s+(\S+)/.exec(out);
+
+      if (match) {
+        factors.push('guid:' + match[1].toLowerCase());
+      }
+    } catch (error) {
+      // تجاهل: العوامل الأخرى تكفي لبصمة عملية.
+    }
+  }
+
+  try {
+    factors.push('host:' + os.hostname());
+  } catch (error) {
+    // تجاهل.
+  }
+
+  try {
+    const interfaces = os.networkInterfaces();
+
+    for (const name of Object.keys(interfaces)) {
+      const list = interfaces[name] || [];
+      const external = list.find(
+        (entry) =>
+          !entry.internal &&
+          entry.mac &&
+          entry.mac !== '00:00:00:00:00:00'
+      );
+
+      if (external) {
+        factors.push('mac:' + external.mac.toLowerCase());
+        break;
+      }
+    }
+  } catch (error) {
+    // تجاهل.
+  }
+
+  try {
+    const cpus = os.cpus();
+
+    if (cpus && cpus[0] && cpus[0].model) {
+      factors.push('cpu:' + cpus[0].model.trim());
+    }
+  } catch (error) {
+    // تجاهل.
+  }
+
+  const hex = crypto
+    .createHash('sha256')
+    .update(factors.join('|'))
+    .digest('hex')
+    .toUpperCase();
+
+  cachedMachineCode = hex.slice(0, 20).match(/.{1,5}/g).join('-');
+
+  return cachedMachineCode;
+}
+
+// تطبيع بصمة للمقارنة: حروف وأرقام فقط بأحرف كبيرة، فلا تفرّق
+// الشرطات أو المسافات أو حالة الأحرف بين بصمة معروضة ومخزنة.
+function normalizeMachineCode(code) {
+  return String(code || '').replace(/[^0-9A-Za-z]/g, '').toUpperCase();
+}
+
+// التحقق من مفتاح ترخيص — دالة نقية تأخذ المفتاح العام معاملًا
+// حتى تختبرها البطارية بزوج مفاتيح تجريبي دون لمس مفتاح
+// الإنتاج. تعيد { valid, reason?, payload? } وreason إحدى:
+// 'format' صيغة فاسدة، 'signature' توقيع غير صالح،
+// 'machine' لجهاز آخر، 'expired' منتهٍ.
+function verifyLicenseKey(key, machineCode, publicKeyPem) {
+  if (typeof key !== 'string' || !key.trim()) {
+    return { valid: false, reason: 'format' };
+  }
+
+  const parts = key.trim().split('.');
+
+  if (parts.length !== 2 || !parts[0] || !parts[1]) {
+    return { valid: false, reason: 'format' };
+  }
+
+  let payload = null;
+
+  try {
+    payload = JSON.parse(
+      Buffer.from(parts[0], 'base64url').toString('utf8')
+    );
+  } catch (error) {
+    return { valid: false, reason: 'format' };
+  }
+
+  if (
+    !payload ||
+    payload.v !== 1 ||
+    typeof payload.machine !== 'string' ||
+    typeof payload.name !== 'string' ||
+    !payload.name.trim()
+  ) {
+    return { valid: false, reason: 'format' };
+  }
+
+  let signatureOk = false;
+
+  try {
+    signatureOk = crypto.verify(
+      null,
+      Buffer.from(parts[0], 'utf8'),
+      crypto.createPublicKey(publicKeyPem),
+      Buffer.from(parts[1], 'base64url')
+    );
+  } catch (error) {
+    signatureOk = false;
+  }
+
+  if (!signatureOk) {
+    return { valid: false, reason: 'signature' };
+  }
+
+  if (
+    normalizeMachineCode(payload.machine) !==
+    normalizeMachineCode(machineCode)
+  ) {
+    return { valid: false, reason: 'machine' };
+  }
+
+  if (payload.expiresAt) {
+    const expiry = Date.parse(payload.expiresAt);
+
+    if (Number.isNaN(expiry) || expiry < Date.now()) {
+      return { valid: false, reason: 'expired', payload };
+    }
+  }
+
+  return { valid: true, payload };
+}
+
+function readStoredLicenseKey() {
+  try {
+    const row = db.prepare(
+      'SELECT value FROM settings WHERE key = ?'
+    ).get(LICENSE_SETTING_KEY);
+
+    return row && row.value ? String(row.value) : '';
+  } catch (error) {
+    return '';
+  }
+}
+
+// حالة الترخيص الحالية: تُحسب طازجة في كل مرة (لا جلسة ولا
+// ذاكرة)، فيسري أي تغيير فورًا.
+function computeLicenseStatus() {
+  const machineCode = getMachineCode();
+  const stored = readStoredLicenseKey();
+
+  if (!stored) {
+    return { licensed: false, machineCode, reason: 'none' };
+  }
+
+  const result = verifyLicenseKey(
+    stored,
+    machineCode,
+    LICENSE_PUBLIC_KEY_PEM
+  );
+
+  if (!result.valid) {
+    return { licensed: false, machineCode, reason: result.reason };
+  }
+
+  return {
+    licensed: true,
+    machineCode,
+    licenseName: result.payload.name,
+    expiresAt: result.payload.expiresAt || null
+  };
+}
+
+// بوابة الدخول والإعداد: بلا ترخيص صالح لهذا الجهاز لا جلسة.
+function requireValidLicense() {
+  const status = computeLicenseStatus();
+
+  if (!status.licensed) {
+    throw new Error(
+      'البرنامج غير مفعّل: فعّل البرنامج أولًا بمفتاح التفعيل ' +
+      'المرتبط بهذا الجهاز'
+    );
+  }
+
+  return status;
+}
+
+// قناتا الترخيص متاحتان قبل أي تفعيل أو دخول بلا أي حارس —
+// هما بوابة البرنامج الأولى، وكل ما عداهما من عمليات الدخول
+// والإعداد محبوس خلف requireValidLicense.
+ipcMain.handle('license:getStatus', () => {
+  return computeLicenseStatus();
+});
+
+ipcMain.handle('license:activate', (event, data) => {
+  const key =
+    data && typeof data.key === 'string' ? data.key.trim() : '';
+
+  const result = verifyLicenseKey(
+    key,
+    getMachineCode(),
+    LICENSE_PUBLIC_KEY_PEM
+  );
+
+  if (!result.valid) {
+    const messages = {
+      format:
+        'مفتاح التفعيل غير صحيح في صيغته؛ تأكد من نسخه كاملًا كما وصلك',
+      signature: 'مفتاح التفعيل غير صحيح (توقيع غير صالح)',
+      machine:
+        'مفتاح التفعيل ده صادر لجهاز آخر؛ ابعت بصمة هذا الجهاز للبائع واستلم مفتاحه',
+      expired:
+        'مفتاح التفعيل منتهي الصلاحية؛ تواصل مع البائع للتجديد'
+    };
+
+    throw new Error(messages[result.reason] || 'مفتاح التفعيل غير صحيح');
+  }
+
+  db.prepare(`
+    INSERT INTO settings (key, value)
+    VALUES (?, ?)
+    ON CONFLICT(key) DO UPDATE SET value = excluded.value
+  `).run(LICENSE_SETTING_KEY, key);
+
+  // التدقيق باسم العميل فقط — المفتاح نفسه سر لا يُسجَّل أبدًا.
+  logAudit(
+    'license_activate',
+    'license',
+    null,
+    'تفعيل البرنامج للعميل: ' + result.payload.name
+  );
+
+  return computeLicenseStatus();
 });
 
 ipcMain.handle('auth:changePassword', (event, data) => {

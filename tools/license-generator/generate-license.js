@@ -1,0 +1,109 @@
+#!/usr/bin/env node
+// =====================================================================
+// أداة البائع لإصدار مفاتيح تفعيل «نظام إدارة الصيدلية».
+//
+// الاستخدام:
+//   node generate-license.js <machineCode> <customerName> [days]
+//
+//   machineCode : بصمة الجهاز التي يعرضها البرنامج على شاشة
+//                 التفعيل عند العميل (بشرطات أو بدونها — تُطبَّع هنا).
+//   customerName: اسم العميل/الصيدلية كما سيظهر في الترخيص.
+//   days        : اختياري — مدة الترخيص بالأيام. غيابه = دائم.
+//
+// المفتاح الخاص يُقرأ من متغير البيئة LICENSE_PRIVATE_KEY_PATH
+// أو من ملف private-key.pem بجانب هذا السكربت. المفتاح الخاص
+// لا يدخل المستودع أبدًا ولا يُشارك مع أي عميل — من يملكه
+// يستطيع إصدار تراخيص لأي جهاز.
+// =====================================================================
+const crypto = require('crypto');
+const fs = require('fs');
+const path = require('path');
+
+function fail(message) {
+  console.error('خطأ: ' + message);
+  process.exit(1);
+}
+
+const [machineCode, customerName, daysArg] = process.argv.slice(2);
+
+if (!machineCode || !customerName) {
+  fail(
+    'الاستخدام: node generate-license.js ' +
+    '<machineCode> <customerName> [days]'
+  );
+}
+
+let days = null;
+
+if (daysArg !== undefined) {
+  days = Number(daysArg);
+
+  if (!Number.isInteger(days) || days <= 0) {
+    fail('عدد الأيام يجب أن يكون عددًا صحيحًا موجبًا');
+  }
+}
+
+const keyPath =
+  process.env.LICENSE_PRIVATE_KEY_PATH ||
+  path.join(__dirname, 'private-key.pem');
+
+if (!fs.existsSync(keyPath)) {
+  fail(
+    'المفتاح الخاص غير موجود: ' + keyPath + '\n' +
+    'حدّد مساره بمتغير البيئة LICENSE_PRIVATE_KEY_PATH أو ضع ' +
+    'ملف private-key.pem بجانب الأداة — ولا ترفعه للمستودع أبدًا.'
+  );
+}
+
+let privateKey;
+
+try {
+  privateKey = crypto.createPrivateKey(
+    fs.readFileSync(keyPath, 'utf8')
+  );
+} catch (error) {
+  fail('تعذّرت قراءة المفتاح الخاص: ' + error.message);
+}
+
+if (privateKey.asymmetricKeyType !== 'ed25519') {
+  fail('المفتاح الخاص يجب أن يكون من نوع Ed25519');
+}
+
+// نفس تطبيع البرنامج: حروف وأرقام فقط بأحرف كبيرة.
+const normalizeMachineCode = (code) =>
+  String(code || '').replace(/[^0-9A-Za-z]/g, '').toUpperCase();
+
+const machine = normalizeMachineCode(machineCode);
+
+if (machine.length !== 20) {
+  fail(
+    'بصمة الجهاز غير مكتملة: المتوقع 20 حرفًا بعد إزالة ' +
+    'الشرطات، وصل ' + machine.length
+  );
+}
+
+const now = new Date();
+
+const payload = {
+  v: 1,
+  machine,
+  name: customerName,
+  issuedAt: now.toISOString(),
+  expiresAt: days
+    ? new Date(now.getTime() + days * 24 * 60 * 60 * 1000).toISOString()
+    : null
+};
+
+const payloadB64 = Buffer
+  .from(JSON.stringify(payload), 'utf8')
+  .toString('base64url');
+
+const signature = crypto.sign(
+  null,
+  Buffer.from(payloadB64, 'utf8'),
+  privateKey
+);
+
+// المخرج الوحيد على stdout: مفتاح الترخيص نفسه، جاهزًا للإرسال
+// إلى العميل ليلصقه في شاشة التفعيل.
+console.log(payloadB64 + '.' + signature.toString('base64url'));

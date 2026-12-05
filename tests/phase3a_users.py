@@ -211,6 +211,13 @@ EXPECTED_GUARDS = {
     "auth:setupOwner": (None, None),
     "auth:login": (None, None),
     "auth:logout": (None, None),
+    # Added in v1.3.0 (licensing): the two license channels are
+    # the program's front gate — open before any activation or
+    # login by design, hence no session guard. The gate itself
+    # lives INSIDE auth:login / auth:setupOwner
+    # (requireValidLicense), which the phase 9 battery checks.
+    "license:getStatus": (None, None),
+    "license:activate": (None, None),
     "auth:changePassword": ("login", None),
     "users:list": ("permission", "users:manage"),
     "users:create": ("permission", "users:manage"),
