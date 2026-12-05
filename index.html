@@ -314,6 +314,12 @@ section h2 {
   font-size: 13px;
 }
 
+.card p.home-stock-alerts {
+  color: #9b1c1c;
+  font-weight: 700;
+  min-height: 16px;
+}
+
 label {
   display: block;
   margin: 10px 0 4px;
@@ -538,7 +544,7 @@ textarea:focus {
     <div class="grid">
       <div class="card" data-perm="sales:create"><h3>🛒 المبيعات</h3><p>بيع الأدوية والفواتير</p><button onclick="openSales()">فتح القسم</button></div>
       <div class="card" data-perm="sales:view"><h3>📋 سجل الفواتير</h3><p>عرض الفواتير السابقة وتفاصيلها</p><button onclick="openSalesHistory()">فتح القسم</button></div>
-      <div class="card" data-perm="medicines:view"><h3>💊 الأدوية والمخزون</h3><p>إضافة الأدوية ومتابعة الكميات</p><button onclick="openInventory()">فتح القسم</button></div>
+      <div class="card" data-perm="medicines:view"><h3>💊 الأدوية والمخزون</h3><p>إضافة الأدوية ومتابعة الكميات</p><p id="homeStockAlerts" class="home-stock-alerts"></p><button onclick="openInventory()">فتح القسم</button></div>
       <div class="card" data-perm="suppliers:view"><h3>📦 المشتريات والموردين</h3><p>متابعة المشتريات</p><button onclick="openSuppliers()">فتح القسم</button></div>
       <div class="card" data-perm="sales:return"><h3>↩️ المرتجعات</h3><p>متابعة المرتجعات</p><button onclick="openReturns()">فتح القسم</button></div>
       <div class="card" data-perm="reports:view"><h3>📊 التقارير والأرباح</h3><p>تقارير الصيدلية</p><button onclick="openReports()">فتح القسم</button></div>
@@ -1309,6 +1315,11 @@ async function openSales() {
   } catch (error) {
     alert('حصل خطأ أثناء تحميل الأدوية: ' + error.message);
   }
+
+  // سرعة الكاشير: التركيز تلقائيًا على خانة البحث/الباركود
+  const searchInput = document.getElementById('salesSearch');
+  searchInput.value = '';
+  setTimeout(() => searchInput.focus(), 60);
 }
 
 document.getElementById('salesSearch').addEventListener('input', function () {
@@ -1333,6 +1344,62 @@ document.getElementById('salesSearch').addEventListener('input', function () {
       option.textContent = ` ${m.name} — المتاح: ${m.quantity} — السعر: ${Number(m.selling_price).toFixed(2)} جنيه ` ;
       select.appendChild(option);
     });
+
+  // باركود مطابق تمامًا (قارئ الباركود يكتبه كاملًا): اختياره تلقائيًا
+  if (query) {
+    const exact = medicines.find(
+      m => (m.barcode || '').toLowerCase() === query
+    );
+
+    if (exact) {
+      select.value = String(exact.id);
+    }
+  }
+});
+
+// سرعة الكاشير: Enter من البحث أو الكمية يضيف الصنف فورًا،
+// و F2 ترجع للبحث و F9 تتمم البيع — البيع بضغطات أقل.
+document.getElementById('salesSearch').addEventListener('keydown', function (event) {
+  if (event.key !== 'Enter') {
+    return;
+  }
+
+  event.preventDefault();
+
+  if (document.getElementById('salesMedicine').value) {
+    addSaleItem();
+    this.value = '';
+    this.dispatchEvent(new Event('input'));
+    this.focus();
+  }
+});
+
+document.getElementById('salesQty').addEventListener('keydown', function (event) {
+  if (event.key !== 'Enter') {
+    return;
+  }
+
+  event.preventDefault();
+  addSaleItem();
+  document.getElementById('salesSearch').focus();
+});
+
+document.addEventListener('keydown', function (event) {
+  const salesSection = document.getElementById('sales');
+
+  if (!salesSection || salesSection.classList.contains('hidden')) {
+    return;
+  }
+
+  if (event.key === 'F2') {
+    event.preventDefault();
+    document.getElementById('salesSearch').focus();
+  }
+
+  if (event.key === 'F9') {
+    event.preventDefault();
+    completeSale();
+  }
 });
 
 let saleItems = [];
@@ -1427,6 +1494,45 @@ function renderSaleItems() {
 
 function showHome() {
   showSection('home');
+  loadHomeBadges();
+}
+
+// شارات الرئيسية: عدد النواقص والأصناف المنتهية أو القاربة على
+// الانتهاء يظهر على كارت المخزون مباشرة دون دخول القسم.
+async function loadHomeBadges() {
+  const el = document.getElementById('homeStockAlerts');
+
+  if (!el) {
+    return;
+  }
+
+  try {
+    const meds = await api.getMedicines();
+    const today = new Date().toISOString().slice(0, 10);
+    const limit = new Date(
+      Date.now() + expiryAlertDays() * 86400000
+    ).toISOString().slice(0, 10);
+
+    const low = meds.filter(m => m.quantity <= m.min_stock).length;
+    const expiring = meds.filter(m =>
+      m.expired_quantity > 0 ||
+      (m.expiry_date && m.expiry_date >= today && m.expiry_date <= limit)
+    ).length;
+
+    const parts = [];
+
+    if (low > 0) {
+      parts.push('⚠ نواقص: ' + low);
+    }
+
+    if (expiring > 0) {
+      parts.push('⏰ منتهي/قارب الانتهاء: ' + expiring);
+    }
+
+    el.textContent = parts.join('  •  ');
+  } catch (error) {
+    el.textContent = '';
+  }
 }
 
 // ===== المرحلة 3أ: تسجيل الدخول والصلاحيات في الواجهة =====
@@ -2306,6 +2412,16 @@ async function loadAppSettings() {
   }
 
   fillSettingsForm();
+
+  // توصيل إعداد حد النواقص الافتراضي بنموذج إضافة الدواء:
+  // يصبح القيمة الافتراضية للخانة (وتبقى بعد إعادة تعيين النموذج)
+  const minStockInput = document.getElementById('medMinStock');
+
+  if (minStockInput) {
+    minStockInput.defaultValue = appSettings.low_stock_default;
+    minStockInput.value = appSettings.low_stock_default;
+  }
+
   return appSettings;
 }
 
