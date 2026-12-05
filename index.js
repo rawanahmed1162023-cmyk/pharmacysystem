@@ -129,7 +129,9 @@ const loginAttempts = new Map();
 // المالك (owner) يملك كل الصلاحيات.
 // الورديات (morning/evening) مسموح لها: البيع، مرتجع البيع، عرض
 // الأدوية والمخزون، عرض الموردين، إنشاء المشتريات وعرضها، عرض
-// المصروفات فقط.
+// المصروفات فقط، وعرض العملاء وإضافتهم وتسجيل دفعاتهم
+// (customers:view — التحصيل عند الكاونتر جزء من عمل الوردية)،
+// بينما تعديل العميل أو حذفه للمالك فقط (customers:manage).
 // وممنوع عليها: إضافة/تعديل/حذف المصروفات، تقارير الأرباح، الخزينة
 // (عرضًا وإدخالًا يدويًا)، إدارة المستخدمين، سجل العمليات، الجرد
 // والتسوية، مرتجعات المشتريات، إضافة/حذف/أرشفة الأدوية، إضافة
@@ -143,7 +145,8 @@ const SHIFT_PERMISSIONS = [
   'suppliers:view',
   'purchases:create',
   'purchases:view',
-  'expenses:view'
+  'expenses:view',
+  'customers:view'
 ];
 
 const ALL_PERMISSIONS = [
@@ -169,7 +172,9 @@ const ALL_PERMISSIONS = [
   'users:manage',
   'audit:view',
   'backup:manage',
-  'settings:manage'
+  'settings:manage',
+  'customers:view',
+  'customers:manage'
 ];
 
 const ROLE_PERMISSIONS = {
@@ -1090,10 +1095,14 @@ ipcMain.handle('sales:complete', (event, payload) => {
     // المرحلة 6ج: الحمولة إما مصفوفة أصناف مباشرة (الشكل الأصلي)
     // أو كائن { items, discount, paidCash, paidCard }. الخصم
     // وتقسيم الدفع اختياريان: غيابهما يعني بلا خصم وكاشًا كاملًا.
+    // المرحلة 6هـ: يقبل الكائن أيضًا customerId وpaidDeferred
+    // (جزء آجل على حساب عميل) — انظر قسم العملاء أدناه.
     let items = payload;
     let discountInput;
     let paidCashInput;
     let paidCardInput;
+    let customerIdInput;
+    let paidDeferredInput;
 
     if (
       payload &&
@@ -1104,6 +1113,8 @@ ipcMain.handle('sales:complete', (event, payload) => {
       discountInput = payload.discount;
       paidCashInput = payload.paidCash;
       paidCardInput = payload.paidCard;
+      customerIdInput = payload.customerId;
+      paidDeferredInput = payload.paidDeferred;
     }
 
     if (!Array.isArray(items) || items.length === 0) {
@@ -1124,7 +1135,8 @@ ipcMain.handle('sales:complete', (event, payload) => {
 
     const hasPaymentSplit =
       (paidCashInput !== undefined && paidCashInput !== null) ||
-      (paidCardInput !== undefined && paidCardInput !== null);
+      (paidCardInput !== undefined && paidCardInput !== null) ||
+      (paidDeferredInput !== undefined && paidDeferredInput !== null);
 
     const paymentValueInvalid = (value) =>
       value !== undefined &&
@@ -1138,9 +1150,21 @@ ipcMain.handle('sales:complete', (event, payload) => {
     if (
       hasPaymentSplit &&
       (paymentValueInvalid(paidCashInput) ||
-        paymentValueInvalid(paidCardInput))
+        paymentValueInvalid(paidCardInput) ||
+        paymentValueInvalid(paidDeferredInput))
     ) {
       throw new Error('بيانات الدفع غير صحيحة');
+    }
+
+    // المرحلة 6هـ: رقم العميل إن حضر يجب أن يكون عددًا صحيحًا
+    // موجبًا؛ وجوده الفعلي في جدول العملاء يُتحقق منه داخل
+    // المعاملة قبل الحفظ.
+    if (
+      customerIdInput !== undefined &&
+      customerIdInput !== null &&
+      (!Number.isInteger(customerIdInput) || customerIdInput < 1)
+    ) {
+      throw new Error('بيانات العميل غير صحيحة');
     }
 
     const completeSale = db.transaction(() => {
@@ -1240,8 +1264,26 @@ ipcMain.handle('sales:complete', (event, payload) => {
 
       const netTotal = Math.round((subtotal - discount) * 100) / 100;
 
+      // المرحلة 6هـ: العميل والآجل. العميل المختار يجب أن يكون
+      // موجودًا فعلًا، وأي مبلغ آجل يستلزم عميلًا — دين بلا صاحب
+      // لا يُسجَّل أبدًا.
+      const customerId = customerIdInput == null
+        ? null
+        : customerIdInput;
+
+      if (customerId !== null) {
+        const customer = db.prepare(
+          'SELECT id FROM customers WHERE id = ?'
+        ).get(customerId);
+
+        if (!customer) {
+          throw new Error('العميل غير موجود');
+        }
+      }
+
       let paidCash = netTotal;
       let paidCard = 0;
+      let paidDeferred = 0;
 
       if (hasPaymentSplit) {
         paidCash = paidCashInput == null
@@ -1250,17 +1292,28 @@ ipcMain.handle('sales:complete', (event, payload) => {
         paidCard = paidCardInput == null
           ? 0
           : Math.round(paidCardInput * 100) / 100;
+        paidDeferred = paidDeferredInput == null
+          ? 0
+          : Math.round(paidDeferredInput * 100) / 100;
 
-        if (Math.abs(paidCash + paidCard - netTotal) > 0.01) {
+        if (
+          Math.abs(paidCash + paidCard + paidDeferred - netTotal) > 0.01
+        ) {
           throw new Error(
-            'مجموع المدفوع كاش وفيزا يجب أن يساوي صافي الفاتورة'
+            'مجموع المدفوع كاش وفيزا وآجل يجب أن يساوي صافي الفاتورة'
           );
         }
       }
 
+      if (paidDeferred > 0 && customerId === null) {
+        throw new Error('البيع الآجل يتطلب اختيار عميل');
+      }
+
       const result = db.prepare(
-        'INSERT INTO sales (total, discount, paid_cash, paid_card) VALUES (?, ?, ?, ?)'
-      ).run(netTotal, discount, paidCash, paidCard);
+        'INSERT INTO sales (total, discount, paid_cash, paid_card, customer_id, deferred_amount) VALUES (?, ?, ?, ?, ?, ?)'
+      ).run(
+        netTotal, discount, paidCash, paidCard, customerId, paidDeferred
+      );
 
       const saleId = Number(result.lastInsertRowid);
 
@@ -1349,7 +1402,9 @@ ipcMain.handle('sales:complete', (event, payload) => {
         subtotal,
         discount,
         paidCash,
-        paidCard
+        paidCard,
+        paidDeferred,
+        customerId
       };
     });
 
@@ -1371,7 +1426,7 @@ ipcMain.handle('sales:return', (event, data) => {
 
   const completeReturn = db.transaction(() => {
     const sale = db.prepare(
-      'SELECT id, total FROM sales WHERE id = ?'
+      'SELECT id, total, customer_id, deferred_amount FROM sales WHERE id = ?'
     ).get(data.saleId);
 
     if (!sale) {
@@ -1586,8 +1641,24 @@ ipcMain.handle('sales:return', (event, data) => {
 
     stampCreatedBy('sale_returns', returnId);
 
-    if (totalRefund > 0) {
-      recordCashbox('out', 'sale_return', returnId, totalRefund);
+    // المرحلة 6هـ: تقسيم الاسترداد عند وجود آجل. الاسترداد الكلي
+    // (total_refund أعلاه، بمعامل الخصم وسقفه كما في 6ج) يُقسم
+    // بنسبة الآجل من صافي الفاتورة: الجزء الآجل يخفض دين العميل
+    // — وهو مشتق في صيغة رصيد العميل من بيانات هذا المرتجع
+    // والفاتورة نفسها دون جدول جديد — والجزء النقدي وحده هو ما
+    // يخرج من الدرج فعليًا كحركة خزينة. لفاتورة بلا آجل يكون
+    // الجزء الآجل صفرًا والاسترداد كله نقدًا كما كان دائمًا.
+    const deferredPart =
+      sale.total > 0 && sale.deferred_amount > 0
+        ? Math.round(
+            totalRefund * (sale.deferred_amount / sale.total) * 100
+          ) / 100
+        : 0;
+    const cashRefund =
+      Math.round((totalRefund - deferredPart) * 100) / 100;
+
+    if (cashRefund > 0) {
+      recordCashbox('out', 'sale_return', returnId, cashRefund);
     }
 
     logAudit(
@@ -1601,7 +1672,9 @@ ipcMain.handle('sales:return', (event, data) => {
     return {
       success: true,
       returnId,
-      totalRefund
+      totalRefund,
+      cashRefund,
+      deferredRefund: deferredPart
     };
   });
 
@@ -1612,10 +1685,15 @@ ipcMain.handle('sales:return', (event, data) => {
 ipcMain.handle('sales:getAll', () => {
     requirePermission('sales:view');
 
+    // المرحلة 6هـ: اسم العميل والآجل يرافقان الفاتورة لعرضهما في
+    // الفاتورة المطبوعة (LEFT JOIN: الفواتير النقدية بلا عميل).
     return db.prepare(`
-      SELECT id, total, discount, paid_cash, paid_card, created_at
-      FROM sales
-      ORDER BY id DESC
+      SELECT s.id, s.total, s.discount, s.paid_cash, s.paid_card,
+             s.customer_id, s.deferred_amount,
+             c.name AS customer_name, s.created_at
+      FROM sales s
+      LEFT JOIN customers c ON c.id = s.customer_id
+      ORDER BY s.id DESC
     `).all();
 });
 
@@ -3023,6 +3101,406 @@ ipcMain.handle('treasury:addManual', (event, data) => {
   );
 
   return { success: true, id: transactionId };
+});
+
+// ===== المرحلة 6هـ: العملاء والبيع الآجل وكشوف الحساب =====
+// رصيد العميل المستحق يُشتق دائمًا ولا يُخزَّن في أي عمود:
+//   مجموع deferred_amount لفواتيره
+//   − مجموع مدفوعاته (customer_payments)
+//   − أرصدة مرتجعاته: كل مرتجع لفاتورة آجلة يُنسب منه للآجل
+//     بنسبة (deferred_amount / صافي الفاتورة) من قيمة المرتجع
+//     الكلية total_refund (المحسوبة بمعامل الخصم في sales:return)،
+//     مقربًا لخانتين لكل مرتجع — وهي نفس النسبة التي يقسم بها
+//     sales:return الاسترداد بين نقد الدرج وتخفيض الدين، فتتطابق
+//     كل الأرقام من مصدر واحد دون جدول وسيط.
+// الصلاحيات: customers:view للمالك والورديات (العرض والإضافة
+// وتسجيل الدفعات — التحصيل عمل كاونتر)، وcustomers:manage
+// للمالك فقط (التعديل والحذف).
+
+ipcMain.handle('customers:getAll', () => {
+  requirePermission('customers:view');
+
+  return db.prepare(`
+    SELECT
+      c.id,
+      c.name,
+      c.phone,
+      c.notes,
+      c.created_at,
+
+      ROUND(COALESCE(deferred.total_deferred, 0), 2)
+        AS total_deferred,
+      ROUND(COALESCE(payments.total_paid, 0), 2)
+        AS total_paid,
+      ROUND(COALESCE(credits.return_credits, 0), 2)
+        AS return_credits,
+
+      ROUND(
+        COALESCE(deferred.total_deferred, 0)
+        - COALESCE(payments.total_paid, 0)
+        - COALESCE(credits.return_credits, 0),
+        2
+      ) AS balance
+
+    FROM customers c
+
+    LEFT JOIN (
+      SELECT customer_id, SUM(deferred_amount) AS total_deferred
+      FROM sales
+      WHERE customer_id IS NOT NULL
+      GROUP BY customer_id
+    ) deferred ON deferred.customer_id = c.id
+
+    LEFT JOIN (
+      SELECT customer_id, SUM(amount) AS total_paid
+      FROM customer_payments
+      GROUP BY customer_id
+    ) payments ON payments.customer_id = c.id
+
+    LEFT JOIN (
+      SELECT
+        s.customer_id AS customer_id,
+        SUM(
+          ROUND(sr.total_refund * s.deferred_amount / s.total, 2)
+        ) AS return_credits
+      FROM sale_returns sr
+      JOIN sales s ON s.id = sr.sale_id
+      WHERE s.total > 0 AND s.deferred_amount > 0
+      GROUP BY s.customer_id
+    ) credits ON credits.customer_id = c.id
+
+    ORDER BY c.name ASC
+  `).all();
+});
+
+ipcMain.handle('customers:add', (event, data) => {
+  requirePermission('customers:view');
+
+  const name = data && typeof data.name === 'string'
+    ? data.name.trim()
+    : '';
+  const phone = data && typeof data.phone === 'string'
+    ? data.phone.trim() || null
+    : null;
+  const notes = data && typeof data.notes === 'string'
+    ? data.notes.trim() || null
+    : null;
+
+  if (!name) {
+    throw new Error('اسم العميل مطلوب');
+  }
+
+  const result = db.prepare(`
+    INSERT INTO customers (name, phone, notes)
+    VALUES (?, ?, ?)
+  `).run(name, phone, notes);
+
+  const customerId = Number(result.lastInsertRowid);
+
+  stampCreatedBy('customers', customerId);
+
+  logAudit(
+    'customer_add',
+    'customers',
+    customerId,
+    'إضافة عميل: ' + name
+  );
+
+  return { success: true, id: customerId };
+});
+
+ipcMain.handle('customers:update', (event, data) => {
+  requirePermission('customers:manage');
+
+  const name = data && typeof data.name === 'string'
+    ? data.name.trim()
+    : '';
+  const phone = data && typeof data.phone === 'string'
+    ? data.phone.trim() || null
+    : null;
+  const notes = data && typeof data.notes === 'string'
+    ? data.notes.trim() || null
+    : null;
+
+  if (
+    !data ||
+    !Number.isInteger(data.id) ||
+    data.id < 1 ||
+    !name
+  ) {
+    throw new Error('بيانات العميل غير صحيحة: الاسم مطلوب');
+  }
+
+  const existing = db.prepare(
+    'SELECT id FROM customers WHERE id = ?'
+  ).get(data.id);
+
+  if (!existing) {
+    throw new Error('العميل غير موجود');
+  }
+
+  db.prepare(`
+    UPDATE customers
+    SET name = ?, phone = ?, notes = ?
+    WHERE id = ?
+  `).run(name, phone, notes, data.id);
+
+  logAudit(
+    'customer_update',
+    'customers',
+    data.id,
+    'تعديل بيانات عميل: ' + name
+  );
+
+  return { success: true };
+});
+
+ipcMain.handle('customers:delete', (event, id) => {
+  requirePermission('customers:manage');
+
+  if (!Number.isInteger(id) || id < 1) {
+    throw new Error('رقم العميل غير صحيح');
+  }
+
+  const customer = db.prepare(
+    'SELECT id, name FROM customers WHERE id = ?'
+  ).get(id);
+
+  if (!customer) {
+    throw new Error('العميل غير موجود');
+  }
+
+  // عميل له فواتير أو دفعات له تاريخ مالي لا يُمحى؛ حذفه يكسر
+  // كشوف الحساب والروابط المحاسبية، فيُرفض تمامًا.
+  const salesCount = db.prepare(
+    'SELECT COUNT(*) AS count FROM sales WHERE customer_id = ?'
+  ).get(id).count;
+
+  const paymentsCount = db.prepare(
+    'SELECT COUNT(*) AS count FROM customer_payments WHERE customer_id = ?'
+  ).get(id).count;
+
+  if (salesCount > 0 || paymentsCount > 0) {
+    throw new Error(
+      'لا يمكن حذف عميل له فواتير أو دفعات مسجلة'
+    );
+  }
+
+  db.prepare('DELETE FROM customers WHERE id = ?').run(id);
+
+  logAudit(
+    'customer_delete',
+    'customers',
+    id,
+    'حذف عميل: ' + customer.name
+  );
+
+  return { success: true };
+});
+
+ipcMain.handle('customers:getStatement', (event, data) => {
+  requirePermission('customers:view');
+
+  const customerId = data && Number.isInteger(data.customerId)
+    ? data.customerId
+    : null;
+
+  if (customerId === null || customerId < 1) {
+    throw new Error('رقم العميل غير صحيح');
+  }
+
+  const customer = db.prepare(`
+    SELECT id, name, phone, notes, created_at
+    FROM customers
+    WHERE id = ?
+  `).get(customerId);
+
+  if (!customer) {
+    throw new Error('العميل غير موجود');
+  }
+
+  const sales = db.prepare(`
+    SELECT id, total, discount, paid_cash, paid_card,
+           deferred_amount, created_at
+    FROM sales
+    WHERE customer_id = ?
+    ORDER BY created_at ASC, id ASC
+  `).all(customerId);
+
+  const payments = db.prepare(`
+    SELECT id, amount, notes, created_at
+    FROM customer_payments
+    WHERE customer_id = ?
+    ORDER BY created_at ASC, id ASC
+  `).all(customerId);
+
+  const returns = db.prepare(`
+    SELECT
+      sr.id,
+      sr.sale_id,
+      sr.total_refund,
+      sr.created_at,
+
+      CASE
+        WHEN s.total > 0 AND s.deferred_amount > 0
+        THEN ROUND(sr.total_refund * s.deferred_amount / s.total, 2)
+        ELSE 0
+      END AS deferred_credit
+
+    FROM sale_returns sr
+    JOIN sales s ON s.id = sr.sale_id
+    WHERE s.customer_id = ?
+    ORDER BY sr.created_at ASC, sr.id ASC
+  `).all(customerId);
+
+  // دمج الحركات الثلاث في خط زمني واحد برصيد جارٍ: الفاتورة
+  // ترفع الرصيد بآجلها فقط، والدفعة تخفضه، والمرتجع يخفضه
+  // بجزئه الآجل. عند تساوي الطابع الزمني (نفس الثانية) يأتي
+  // البيع قبل المرتجع قبل الدفعة ثم الأقدم رقمًا.
+  const entries = [];
+
+  for (const sale of sales) {
+    entries.push({
+      type: 'sale',
+      id: sale.id,
+      created_at: sale.created_at,
+      total: sale.total,
+      deferred: sale.deferred_amount,
+      amount: sale.deferred_amount
+    });
+  }
+
+  for (const saleReturn of returns) {
+    entries.push({
+      type: 'return',
+      id: saleReturn.id,
+      sale_id: saleReturn.sale_id,
+      created_at: saleReturn.created_at,
+      total_refund: saleReturn.total_refund,
+      deferred_credit: saleReturn.deferred_credit,
+      amount: saleReturn.deferred_credit
+    });
+  }
+
+  for (const payment of payments) {
+    entries.push({
+      type: 'payment',
+      id: payment.id,
+      created_at: payment.created_at,
+      amount: payment.amount,
+      notes: payment.notes
+    });
+  }
+
+  const typeRank = { sale: 0, return: 1, payment: 2 };
+
+  entries.sort((a, b) => {
+    if (a.created_at !== b.created_at) {
+      return a.created_at < b.created_at ? -1 : 1;
+    }
+
+    if (typeRank[a.type] !== typeRank[b.type]) {
+      return typeRank[a.type] - typeRank[b.type];
+    }
+
+    return a.id - b.id;
+  });
+
+  let balance = 0;
+
+  for (const entry of entries) {
+    const delta = entry.type === 'sale'
+      ? entry.amount
+      : -entry.amount;
+
+    balance = Math.round((balance + delta) * 100) / 100;
+    entry.balance_after = balance;
+  }
+
+  const totalDeferred = sales.reduce(
+    (sum, sale) => sum + sale.deferred_amount, 0
+  );
+  const totalPaid = payments.reduce(
+    (sum, payment) => sum + payment.amount, 0
+  );
+  const totalReturnCredits = returns.reduce(
+    (sum, saleReturn) => sum + saleReturn.deferred_credit, 0
+  );
+
+  return {
+    customer,
+    entries,
+    balance,
+    totals: {
+      total_deferred: Math.round(totalDeferred * 100) / 100,
+      total_paid: Math.round(totalPaid * 100) / 100,
+      return_credits: Math.round(totalReturnCredits * 100) / 100
+    }
+  };
+});
+
+ipcMain.handle('customers:recordPayment', (event, data) => {
+  requirePermission('customers:view');
+
+  if (
+    !data ||
+    !Number.isInteger(data.customerId) ||
+    data.customerId < 1 ||
+    typeof data.amount !== 'number' ||
+    !Number.isFinite(data.amount) ||
+    data.amount <= 0
+  ) {
+    throw new Error(
+      'بيانات الدفعة غير صحيحة: العميل والمبلغ (أكبر من صفر) مطلوبان'
+    );
+  }
+
+  const amount = Math.round(data.amount * 100) / 100;
+
+  if (amount <= 0) {
+    throw new Error(
+      'بيانات الدفعة غير صحيحة: العميل والمبلغ (أكبر من صفر) مطلوبان'
+    );
+  }
+
+  const notes = typeof data.notes === 'string'
+    ? data.notes.trim() || null
+    : null;
+
+  const recordPayment = db.transaction(() => {
+    const customer = db.prepare(
+      'SELECT id, name FROM customers WHERE id = ?'
+    ).get(data.customerId);
+
+    if (!customer) {
+      throw new Error('العميل غير موجود');
+    }
+
+    const result = db.prepare(`
+      INSERT INTO customer_payments (customer_id, amount, notes)
+      VALUES (?, ?, ?)
+    `).run(data.customerId, amount, notes);
+
+    const paymentId = Number(result.lastInsertRowid);
+
+    stampCreatedBy('customer_payments', paymentId);
+
+    // الدفعة نقد يدخل الدرج فعليًا فيُسجَّل واردًا في الخزينة
+    // داخل نفس المعاملة، بنوع مستقل يميزه عن نقد المبيعات.
+    recordCashbox('in', 'customer_payment', paymentId, amount);
+
+    logAudit(
+      'customer_payment',
+      'customer_payments',
+      paymentId,
+      'دفعة آجل من العميل ' + customer.name +
+        ' بمبلغ ' + amount
+    );
+
+    return { success: true, id: paymentId };
+  });
+
+  return recordPayment();
 });
 
 // ===== المرحلة 3ب: حماية البيانات والنسخ الاحتياطي والاستعادة =====

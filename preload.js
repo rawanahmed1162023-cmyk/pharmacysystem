@@ -92,6 +92,24 @@ contextBridge.exposeInMainWorld('pharmacyAPI', {
  addManualTreasury: (data) =>
   ipcRenderer.invoke('treasury:addManual', data),
 
+  getCustomers: () =>
+  ipcRenderer.invoke('customers:getAll'),
+
+  addCustomer: (data) =>
+  ipcRenderer.invoke('customers:add', data),
+
+  updateCustomer: (data) =>
+  ipcRenderer.invoke('customers:update', data),
+
+  deleteCustomer: (id) =>
+  ipcRenderer.invoke('customers:delete', id),
+
+  getCustomerStatement: (customerId) =>
+  ipcRenderer.invoke('customers:getStatement', { customerId }),
+
+  recordCustomerPayment: (data) =>
+  ipcRenderer.invoke('customers:recordPayment', data),
+
  getAuthStatus: () =>
   ipcRenderer.invoke('auth:status'),
 

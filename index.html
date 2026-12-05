@@ -547,6 +547,7 @@ textarea:focus {
       <div class="card" data-perm="medicines:view"><h3>💊 الأدوية والمخزون</h3><p>إضافة الأدوية ومتابعة الكميات</p><p id="homeStockAlerts" class="home-stock-alerts"></p><button onclick="openInventory()">فتح القسم</button></div>
       <div class="card" data-perm="suppliers:view"><h3>📦 المشتريات والموردين</h3><p>متابعة المشتريات</p><button onclick="openSuppliers()">فتح القسم</button></div>
       <div class="card" data-perm="sales:return"><h3>↩️ المرتجعات</h3><p>متابعة المرتجعات</p><button onclick="openReturns()">فتح القسم</button></div>
+      <div class="card" data-perm="customers:view"><h3>📒 العملاء والآجل</h3><p>حسابات العملاء والبيع الآجل وكشوف الحساب</p><button onclick="openCustomers()">فتح القسم</button></div>
       <div class="card" data-perm="reports:view"><h3>📊 التقارير والأرباح</h3><p>تقارير الصيدلية</p><button onclick="openReports()">فتح القسم</button></div>
       <div class="card" data-perm="expenses:view"><h3>💰 مصروفات الصيدلية</h3><p>تسجيل ومتابعة المصروفات</p><button onclick="openExpenses()">فتح القسم</button></div>
       <div class="card" data-perm="treasury:view"><h3>🏦 الخزينة</h3><p>رصيد الخزينة وحركات القبض والصرف</p><button onclick="openTreasury()">فتح القسم</button></div>
@@ -600,11 +601,19 @@ textarea:focus {
 
     <h3 id="saleNetTotal">الصافي المستحق: 0.00 جنيه</h3>
 
-    <label for="salePaidCash">المدفوع كاش (اترك الحقلين فارغين = الصافي كله كاش)</label>
+    <label for="saleCustomer">العميل (اختياري — اختره للبيع الآجل أو لربط الفاتورة بحسابه)</label>
+    <select id="saleCustomer">
+      <option value="">عميل نقدي (بدون حساب)</option>
+    </select>
+
+    <label for="salePaidCash">المدفوع كاش (اترك الحقول فارغة = الصافي كله كاش)</label>
     <input id="salePaidCash" type="number" min="0" step="0.01">
 
     <label for="salePaidCard">المدفوع فيزا</label>
     <input id="salePaidCard" type="number" min="0" step="0.01">
+
+    <label for="salePaidDeferred">المدفوع آجل — على حساب العميل (يتطلب اختيار عميل)</label>
+    <input id="salePaidDeferred" type="number" min="0" step="0.01" disabled>
 
     <button type="button" onclick="completeSale()">إتمام البيع</button>
     <button type="button" id="printLastSaleBtn" class="hidden" onclick="printLastSale()">🖨 طباعة آخر فاتورة بيع</button>
@@ -956,7 +965,8 @@ async function loadMedicines() {
 const ALL_SECTION_IDS = [
   'home', 'sales', 'salesHistory', 'inventory', 'suppliers',
   'purchases', 'returns', 'pharmacySettings', 'reports', 'expenses',
-  'treasury', 'users', 'audit', 'backup', 'loginScreen', 'setupScreen'
+  'treasury', 'users', 'audit', 'backup', 'customers',
+  'loginScreen', 'setupScreen'
 ];
 
 function showSection(id) {
@@ -1355,10 +1365,79 @@ async function openSales() {
     alert('حصل خطأ أثناء تحميل الأدوية: ' + error.message);
   }
 
+  await loadSaleCustomers();
+
   // سرعة الكاشير: التركيز تلقائيًا على خانة البحث/الباركود
   const searchInput = document.getElementById('salesSearch');
   searchInput.value = '';
   setTimeout(() => searchInput.focus(), 60);
+}
+
+// قائمة عملاء شاشة البيع (المرحلة 6هـ): تُبنى بـ textContent،
+// وتحتفظ بالاختيار الحالي إن كان ما زال موجودًا.
+async function loadSaleCustomers() {
+  const select = document.getElementById('saleCustomer');
+
+  if (!select) {
+    return;
+  }
+
+  const previous = select.value;
+
+  try {
+    const customers = await api.getCustomers();
+
+    select.replaceChildren();
+
+    const defaultOption = document.createElement('option');
+    defaultOption.value = '';
+    defaultOption.textContent = 'عميل نقدي (بدون حساب)';
+    select.appendChild(defaultOption);
+
+    customers.forEach(customer => {
+      const option = document.createElement('option');
+      option.value = customer.id;
+      option.textContent =
+        customer.name +
+        (Number(customer.balance) > 0
+          ? ' — عليه: ' + Number(customer.balance).toFixed(2) + ' جنيه'
+          : '');
+      select.appendChild(option);
+    });
+
+    if (previous) {
+      select.value = previous;
+    }
+  } catch (error) {
+    // قسم العملاء اختياري في شاشة البيع؛ فشل تحميله لا يوقف البيع
+    select.replaceChildren();
+    const defaultOption = document.createElement('option');
+    defaultOption.value = '';
+    defaultOption.textContent = 'عميل نقدي (بدون حساب)';
+    select.appendChild(defaultOption);
+  }
+
+  updateSaleCustomerState();
+}
+
+// خانة الآجل تُفعَّل فقط عند اختيار عميل؛ وبدون عميل تُصفَّر
+// حتى لا يبقى مبلغ آجل بلا صاحب.
+function updateSaleCustomerState() {
+  const select = document.getElementById('saleCustomer');
+  const deferredInput = document.getElementById('salePaidDeferred');
+
+  if (!select || !deferredInput) {
+    return;
+  }
+
+  const hasCustomer = select.value !== '';
+
+  deferredInput.disabled = !hasCustomer;
+
+  if (!hasCustomer && deferredInput.value !== '') {
+    deferredInput.value = '';
+    updateSaleSummary();
+  }
 }
 
 document.getElementById('salesSearch').addEventListener('input', function () {
@@ -1583,16 +1662,21 @@ function updateSaleSummary() {
     'الصافي المستحق: ' + net.toFixed(2) + ' جنيه';
 
   // «الباقي»: مع تقسيم بدأه المستخدم، أي تغير في الصافي يعيد
-  // موازنة حقل الفيزا بحيث يبقى الكاش كما أدخله ويكمل هو الباقي.
+  // موازنة حقل الفيزا بحيث يبقى الكاش كما أدخله ويكمل هو الباقي
+  // بعد خصم ما كُتب في الآجل (المرحلة 6هـ).
   if (paidSplitTouched) {
     const cashInput = document.getElementById('salePaidCash');
     const cardInput = document.getElementById('salePaidCard');
+    const deferred = Math.max(
+      Number(document.getElementById('salePaidDeferred').value) || 0,
+      0
+    );
     const cash = Math.min(
       Math.max(Number(cashInput.value) || 0, 0),
       net
     );
 
-    cardInput.value = Math.max(net - cash, 0).toFixed(2);
+    cardInput.value = Math.max(net - cash - deferred, 0).toFixed(2);
   }
 }
 
@@ -1608,9 +1692,13 @@ document.getElementById('salePaidCash')
 
     const { net } = saleMoneySummary();
     const cash = Math.max(Number(this.value) || 0, 0);
+    const deferred = Math.max(
+      Number(document.getElementById('salePaidDeferred').value) || 0,
+      0
+    );
 
     document.getElementById('salePaidCard').value =
-      Math.max(net - cash, 0).toFixed(2);
+      Math.max(net - cash - deferred, 0).toFixed(2);
   });
 
 document.getElementById('salePaidCard')
@@ -1619,10 +1707,34 @@ document.getElementById('salePaidCard')
 
     const { net } = saleMoneySummary();
     const card = Math.max(Number(this.value) || 0, 0);
+    const deferred = Math.max(
+      Number(document.getElementById('salePaidDeferred').value) || 0,
+      0
+    );
 
     document.getElementById('salePaidCash').value =
-      Math.max(net - card, 0).toFixed(2);
+      Math.max(net - card - deferred, 0).toFixed(2);
   });
+
+// المرحلة 6هـ: كتابة مبلغ آجل تجعل الكاش هو «الباقي» بعد الفيزا
+// والآجل، بنفس منطق الباقي بين الحقلين القائمين.
+document.getElementById('salePaidDeferred')
+  .addEventListener('input', function () {
+    paidSplitTouched = true;
+
+    const { net } = saleMoneySummary();
+    const deferred = Math.max(Number(this.value) || 0, 0);
+    const card = Math.max(
+      Number(document.getElementById('salePaidCard').value) || 0,
+      0
+    );
+
+    document.getElementById('salePaidCash').value =
+      Math.max(net - card - deferred, 0).toFixed(2);
+  });
+
+document.getElementById('saleCustomer')
+  .addEventListener('change', updateSaleCustomerState);
 
 
 
@@ -1691,7 +1803,7 @@ function roleName(role) {
 const APP_SECTION_IDS = [
   'home', 'sales', 'salesHistory', 'inventory', 'suppliers',
   'purchases', 'returns', 'reports', 'expenses', 'treasury',
-  'users', 'audit', 'backup', 'pharmacySettings'
+  'users', 'audit', 'backup', 'pharmacySettings', 'customers'
 ];
 
 function hideAppSections() {
@@ -2495,19 +2607,38 @@ async function completeSale() {
     discount
   };
 
+  // المرحلة 6هـ: العميل المختار يُربط بالفاتورة دائمًا (حتى لو
+  // دفع كاشًا)، والمبلغ الآجل يدخل تقسيم الدفع كطرف ثالث.
+  const customerSelect = document.getElementById('saleCustomer');
+  const customerId = customerSelect && customerSelect.value
+    ? Number(customerSelect.value)
+    : null;
+
+  if (customerId !== null) {
+    payload.customerId = customerId;
+  }
+
   if (paidSplitTouched) {
     const paidCash =
       Number(document.getElementById('salePaidCash').value) || 0;
     const paidCard =
       Number(document.getElementById('salePaidCard').value) || 0;
+    const paidDeferred =
+      Number(document.getElementById('salePaidDeferred').value) || 0;
 
-    if (Math.abs(paidCash + paidCard - net) > 0.01) {
-      alert('مجموع المدفوع كاش وفيزا يجب أن يساوي الصافي المستحق.');
+    if (paidDeferred > 0 && customerId === null) {
+      alert('اختر العميل أولًا لتسجيل مبلغ آجل على حسابه.');
+      return;
+    }
+
+    if (Math.abs(paidCash + paidCard + paidDeferred - net) > 0.01) {
+      alert('مجموع المدفوع كاش وفيزا وآجل يجب أن يساوي الصافي المستحق.');
       return;
     }
 
     payload.paidCash = Math.round(paidCash * 100) / 100;
     payload.paidCard = Math.round(paidCard * 100) / 100;
+    payload.paidDeferred = Math.round(paidDeferred * 100) / 100;
   }
 
   try {
@@ -2530,12 +2661,15 @@ async function completeSale() {
 
     saleItems = [];
 
-    // تصفير الخصم وتقسيم الدفع استعدادًا للفاتورة التالية
+    // تصفير الخصم وتقسيم الدفع والعميل استعدادًا للفاتورة التالية
     document.getElementById('saleDiscountValue').value = '0';
     document.getElementById('saleDiscountType').value = 'amount';
     document.getElementById('salePaidCash').value = '';
     document.getElementById('salePaidCard').value = '';
+    document.getElementById('salePaidDeferred').value = '';
+    document.getElementById('saleCustomer').value = '';
     paidSplitTouched = false;
+    updateSaleCustomerState();
 
     renderSaleItems();
 
@@ -2573,6 +2707,7 @@ function openTreasury() {
 const TREASURY_SOURCE_LABELS = {
   sale: 'بيع',
   sale_return: 'مرتجع بيع',
+  customer_payment: 'دفعة عميل آجل',
   purchase: 'شراء',
   purchase_return: 'مرتجع شراء',
   expense: 'مصروف',
@@ -2655,6 +2790,266 @@ async function addManualTreasuryTransaction() {
     alert('تم حفظ حركة الخزينة بنجاح');
   } catch (error) {
     alert('تعذر حفظ حركة الخزينة: ' + error.message);
+  }
+}
+
+
+// ===== المرحلة 6هـ: العملاء والآجل في الواجهة =====
+// كل ما يُبنى هنا بـ createElement وtextContent؛ أزرار التعديل
+// والحذف لا تُرسم إلا بصلاحية customers:manage (والفرض الحقيقي
+// في العملية الرئيسية على أي حال).
+let selectedCustomerId = null;
+let customersCache = [];
+
+function openCustomers() {
+  showSection('customers');
+  loadCustomers();
+}
+
+async function loadCustomers() {
+  const rows = document.getElementById('customerRows');
+  rows.replaceChildren();
+
+  try {
+    customersCache = await api.getCustomers();
+
+    if (customersCache.length === 0) {
+      const row = document.createElement('tr');
+      const cell = document.createElement('td');
+      cell.colSpan = 7;
+      cell.textContent = 'لا يوجد عملاء مسجلون حتى الآن';
+      row.appendChild(cell);
+      rows.appendChild(row);
+      return;
+    }
+
+    customersCache.forEach(customer => {
+      const row = document.createElement('tr');
+
+      const values = [
+        customer.name,
+        customer.phone || '—',
+        Number(customer.total_deferred).toFixed(2) + ' جنيه',
+        Number(customer.total_paid).toFixed(2) + ' جنيه',
+        Number(customer.return_credits).toFixed(2) + ' جنيه',
+        Number(customer.balance).toFixed(2) + ' جنيه'
+      ];
+
+      values.forEach(value => {
+        const cell = document.createElement('td');
+        cell.textContent = value;
+        row.appendChild(cell);
+      });
+
+      const actionCell = document.createElement('td');
+
+      const statementButton = document.createElement('button');
+      statementButton.textContent = 'كشف حساب';
+      statementButton.addEventListener('click', () => {
+        showCustomerStatement(customer.id);
+      });
+      actionCell.appendChild(statementButton);
+
+      if (hasPerm('customers:manage')) {
+        const editButton = document.createElement('button');
+        editButton.textContent = 'تعديل';
+        editButton.addEventListener('click', () => {
+          editCustomer(customer);
+        });
+        actionCell.appendChild(editButton);
+
+        const deleteButton = document.createElement('button');
+        deleteButton.textContent = 'حذف';
+        deleteButton.className = 'delete';
+        deleteButton.addEventListener('click', async () => {
+          if (!confirm('متأكد إنك عايز تحذف العميل «' + customer.name + '»؟')) return;
+
+          try {
+            await api.deleteCustomer(customer.id);
+            if (selectedCustomerId === customer.id) {
+              selectedCustomerId = null;
+              document.getElementById('customerStatementPanel')
+                .classList.add('hidden');
+            }
+            await loadCustomers();
+          } catch (error) {
+            alert(error.message);
+          }
+        });
+        actionCell.appendChild(deleteButton);
+      }
+
+      row.appendChild(actionCell);
+      rows.appendChild(row);
+    });
+  } catch (error) {
+    alert('تعذر تحميل العملاء: ' + error.message);
+  }
+}
+
+async function addCustomerFromForm() {
+  const message = document.getElementById('customersMessage');
+  const name = document.getElementById('customerName').value.trim();
+
+  if (!name) {
+    message.textContent = 'اكتب اسم العميل أولًا';
+    return;
+  }
+
+  try {
+    await api.addCustomer({
+      name,
+      phone: document.getElementById('customerPhone').value.trim(),
+      notes: document.getElementById('customerNotes').value.trim()
+    });
+
+    message.textContent = 'تم حفظ العميل بنجاح';
+    document.getElementById('customerName').value = '';
+    document.getElementById('customerPhone').value = '';
+    document.getElementById('customerNotes').value = '';
+    await loadCustomers();
+  } catch (error) {
+    message.textContent = error.message;
+  }
+}
+
+async function editCustomer(customer) {
+  const name = prompt('اسم العميل:', customer.name);
+  if (name === null) return;
+
+  const phone = prompt('رقم التليفون:', customer.phone || '');
+  if (phone === null) return;
+
+  const notes = prompt('ملاحظات:', customer.notes || '');
+  if (notes === null) return;
+
+  try {
+    await api.updateCustomer({
+      id: customer.id,
+      name: name.trim(),
+      phone: phone.trim(),
+      notes: notes.trim()
+    });
+
+    await loadCustomers();
+
+    if (selectedCustomerId === customer.id) {
+      await showCustomerStatement(customer.id);
+    }
+  } catch (error) {
+    alert(error.message);
+  }
+}
+
+const STATEMENT_TYPE_LABELS = {
+  sale: 'فاتورة بيع',
+  return: 'مرتجع بيع',
+  payment: 'دفعة'
+};
+
+async function showCustomerStatement(customerId) {
+  selectedCustomerId = customerId;
+
+  try {
+    const statement = await api.getCustomerStatement(customerId);
+    const panel = document.getElementById('customerStatementPanel');
+    panel.classList.remove('hidden');
+
+    document.getElementById('statementCustomerName').textContent =
+      statement.customer.name;
+    document.getElementById('statementTotalDeferred').textContent =
+      Number(statement.totals.total_deferred).toFixed(2);
+    document.getElementById('statementTotalPaid').textContent =
+      Number(statement.totals.total_paid).toFixed(2);
+    document.getElementById('statementReturnCredits').textContent =
+      Number(statement.totals.return_credits).toFixed(2);
+    document.getElementById('statementBalance').textContent =
+      Number(statement.balance).toFixed(2);
+
+    const rows = document.getElementById('statementRows');
+    rows.replaceChildren();
+
+    if (statement.entries.length === 0) {
+      const row = document.createElement('tr');
+      const cell = document.createElement('td');
+      cell.colSpan = 5;
+      cell.textContent = 'لا توجد حركات على حساب هذا العميل حتى الآن';
+      row.appendChild(cell);
+      rows.appendChild(row);
+      return;
+    }
+
+    statement.entries.forEach(entry => {
+      const row = document.createElement('tr');
+
+      let details = '';
+      if (entry.type === 'sale') {
+        details = 'فاتورة #' + entry.id +
+          ' — إجماليها ' + Number(entry.total).toFixed(2) + ' جنيه';
+      } else if (entry.type === 'return') {
+        details = 'مرتجع #' + entry.id + ' على فاتورة #' + entry.sale_id +
+          ' — قيمته الكلية ' + Number(entry.total_refund).toFixed(2) + ' جنيه';
+      } else {
+        details = entry.notes || '—';
+      }
+
+      const signed = entry.type === 'sale'
+        ? Number(entry.amount)
+        : -Number(entry.amount);
+
+      const values = [
+        entry.created_at || '—',
+        STATEMENT_TYPE_LABELS[entry.type] || entry.type,
+        details,
+        (signed > 0 ? '+' : '') + signed.toFixed(2) + ' جنيه',
+        Number(entry.balance_after).toFixed(2) + ' جنيه'
+      ];
+
+      values.forEach(value => {
+        const cell = document.createElement('td');
+        cell.textContent = value;
+        row.appendChild(cell);
+      });
+
+      rows.appendChild(row);
+    });
+  } catch (error) {
+    alert('تعذر تحميل كشف الحساب: ' + error.message);
+  }
+}
+
+async function recordCustomerPaymentFromForm() {
+  const message = document.getElementById('customerPaymentMessage');
+
+  if (selectedCustomerId === null) {
+    message.textContent = 'اختر عميلًا من كشف الحساب أولًا';
+    return;
+  }
+
+  const amount = Number(
+    document.getElementById('customerPaymentAmount').value
+  );
+
+  if (!Number.isFinite(amount) || amount <= 0) {
+    message.textContent = 'اكتب مبلغ دفعة صحيحًا أكبر من صفر';
+    return;
+  }
+
+  try {
+    await api.recordCustomerPayment({
+      customerId: selectedCustomerId,
+      amount,
+      notes: document.getElementById('customerPaymentNotes').value.trim()
+    });
+
+    message.textContent = 'تم تسجيل الدفعة بنجاح';
+    document.getElementById('customerPaymentAmount').value = '';
+    document.getElementById('customerPaymentNotes').value = '';
+
+    await loadCustomers();
+    await showCustomerStatement(selectedCustomerId);
+  } catch (error) {
+    message.textContent = error.message;
   }
 }
 
@@ -3064,6 +3459,30 @@ async function showPrintableInvoice(saleId, details) {
     paidRow.style.display = '';
   } else {
     paidRow.style.display = 'none';
+  }
+
+  // المرحلة 6هـ: اسم العميل وسطر الآجل يظهران فقط عند وجودهما
+  // فعليًا، كسطور الخصم والفيزا تمامًا.
+  const customerRow =
+    document.getElementById('printInvoiceCustomerRow');
+  const deferredRow =
+    document.getElementById('printInvoiceDeferredRow');
+  const saleDeferred = Number(sale.deferred_amount) || 0;
+
+  if (sale.customer_name) {
+    document.getElementById('printInvoiceCustomer').textContent =
+      sale.customer_name;
+    customerRow.style.display = '';
+  } else {
+    customerRow.style.display = 'none';
+  }
+
+  if (saleDeferred > 0) {
+    document.getElementById('printInvoiceDeferred').textContent =
+      saleDeferred.toFixed(2);
+    deferredRow.style.display = '';
+  } else {
+    deferredRow.style.display = 'none';
   }
 
   const tbody = document.getElementById('printInvoiceItems');
@@ -3994,6 +4413,7 @@ document.getElementById('applyCountBtn')
   <div class="invoice-info">
     <p>رقم الفاتورة: <span id="printInvoiceId"></span></p>
     <p>التاريخ: <span id="printInvoiceDate"></span></p>
+    <p id="printInvoiceCustomerRow" style="display: none;">العميل: <span id="printInvoiceCustomer"></span></p>
   </div>
 
   <table>
@@ -4023,6 +4443,10 @@ document.getElementById('applyCountBtn')
   <div class="invoice-total" id="printInvoicePaidRow" style="display: none; font-size: 15px;">
     المدفوع كاش: <span id="printInvoicePaidCash">0.00</span> جنيه
     — المدفوع فيزا: <span id="printInvoicePaidCard">0.00</span> جنيه
+  </div>
+
+  <div class="invoice-total" id="printInvoiceDeferredRow" style="display: none; font-size: 15px;">
+    المدفوع آجل (على حساب العميل): <span id="printInvoiceDeferred">0.00</span> جنيه
   </div>
 
   <div class="no-print">
@@ -4314,6 +4738,85 @@ document.getElementById('applyCountBtn')
         </tr>
       </tbody>
     </table>
+  </div>
+</section>
+
+<section id="customers" class="hidden">
+  <h2>📒 العملاء والبيع الآجل</h2>
+
+  <div class="panel" id="customerAddPanel">
+    <h3>إضافة عميل جديد</h3>
+
+    <label>اسم العميل:</label>
+    <input id="customerName" type="text" placeholder="مثال: الحاج محمود">
+
+    <label>رقم التليفون (اختياري):</label>
+    <input id="customerPhone" type="text">
+
+    <label>ملاحظات (اختياري):</label>
+    <textarea id="customerNotes" placeholder="مثال: جار الصيدلية — يدفع أول الشهر"></textarea>
+
+    <button type="button" onclick="addCustomerFromForm()">حفظ العميل</button>
+    <div id="customersMessage"></div>
+  </div>
+
+  <div class="panel">
+    <h3>قائمة العملاء وأرصدتهم</h3>
+
+    <table>
+      <thead>
+        <tr>
+          <th>العميل</th>
+          <th>التليفون</th>
+          <th>إجمالي الآجل</th>
+          <th>المدفوع</th>
+          <th>أرصدة مرتجعات</th>
+          <th>المستحق الآن</th>
+          <th>إجراءات</th>
+        </tr>
+      </thead>
+      <tbody id="customerRows">
+        <tr>
+          <td colspan="7">لا يوجد عملاء مسجلون حتى الآن</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <button onclick="showHome()">رجوع للقائمة الرئيسية</button>
+  </div>
+
+  <div class="panel hidden" id="customerStatementPanel">
+    <h3>كشف حساب: <span id="statementCustomerName"></span></h3>
+    <p>
+      إجمالي الآجل: <strong id="statementTotalDeferred">0.00</strong> جنيه —
+      المدفوع: <strong id="statementTotalPaid">0.00</strong> جنيه —
+      أرصدة مرتجعات: <strong id="statementReturnCredits">0.00</strong> جنيه —
+      المستحق الآن: <strong id="statementBalance">0.00</strong> جنيه
+    </p>
+
+    <table>
+      <thead>
+        <tr>
+          <th>التاريخ</th>
+          <th>الحركة</th>
+          <th>التفاصيل</th>
+          <th>المبلغ المؤثر في الدين</th>
+          <th>الرصيد بعدها</th>
+        </tr>
+      </thead>
+      <tbody id="statementRows"></tbody>
+    </table>
+
+    <h3>تسجيل دفعة من العميل</h3>
+
+    <label>المبلغ بالجنيه:</label>
+    <input id="customerPaymentAmount" type="number" min="0.01" step="0.01">
+
+    <label>ملاحظات (اختياري):</label>
+    <input id="customerPaymentNotes" type="text" placeholder="مثال: دفعة من الحساب">
+
+    <button type="button" onclick="recordCustomerPaymentFromForm()">حفظ الدفعة</button>
+    <div id="customerPaymentMessage"></div>
   </div>
 </section>
 

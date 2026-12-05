@@ -230,7 +230,7 @@ SQL = {
     ),
     "insert_sale": _find_sql(
         SALE_BLOCK,
-        "INSERT INTO sales (total, discount, paid_cash, paid_card)",
+        "INSERT INTO sales (total, discount, paid_cash, paid_card, customer_id, deferred_amount)",
     ),
     "insert_sale_item": _find_sql(SALE_BLOCK, "INSERT INTO sale_items"),
     "insert_alloc": _find_sql(SALE_BLOCK, "INSERT INTO sale_item_batches"),
@@ -238,8 +238,13 @@ SQL = {
         SALE_BLOCK, "UPDATE batches", "quantity = quantity -"
     ),
     # --- sales:return ---
+    # Phase 6E: the SELECT also reads customer_id / deferred_amount
+    # (refund split between drawer cash and debt reduction). This
+    # battery's sales never carry a deferred part, so the split is
+    # always 100% cash and no figure below changes.
     "sale_exists": _find_sql(
-        RETURN_BLOCK, "SELECT id, total FROM sales WHERE id = ?"
+        RETURN_BLOCK,
+        "SELECT id, total, customer_id, deferred_amount FROM sales WHERE id = ?",
     ),
     "sale_items_subtotal": _find_sql(
         RETURN_BLOCK, "SUM(line_total)", "FROM sale_items"
@@ -285,9 +290,11 @@ SQL = {
         PROFIT_BLOCK, "SUM(sri.line_total)", "sale_return_item_batches"
     ).replace("${returnDateFilter}", ""),
     # --- sales:getAll (print feed) ---
+    # Phase 6E: the query now LEFT JOINs customers for the printed
+    # customer name and also returns customer_id / deferred_amount.
     "get_all_sales": _find_sql(
         BLOCKS["sales:getAll"],
-        "SELECT id, total, discount, paid_cash, paid_card, created_at",
+        "SELECT s.id, s.total, s.discount, s.paid_cash, s.paid_card",
     ),
 }
 
@@ -456,8 +463,11 @@ def complete_sale(conn, payload, role="owner"):
                     "مجموع المدفوع كاش وفيزا يجب أن يساوي صافي الفاتورة"
                 )
 
+        # Phase 6E: two more parameters (customer_id, deferred_amount)
+        # — always (None, 0) in this battery: no customer, no deferred.
         cur = conn.execute(
-            SQL["insert_sale"], (net_total, discount, paid_cash, paid_card)
+            SQL["insert_sale"],
+            (net_total, discount, paid_cash, paid_card, None, 0),
         )
         sale_id = cur.lastrowid
 
@@ -649,8 +659,21 @@ def complete_return(conn, data, role="owner"):
 
         conn.execute(SQL["update_refund"], (total_refund, return_id))
 
-        if total_refund > 0:
-            record_cashbox(conn, "out", "sale_return", return_id, total_refund)
+        # Phase 6E mirror: the refund is split by the invoice's
+        # deferred share; only the cash part leaves the drawer.
+        # deferred_amount is 0 for every sale in this battery, so
+        # the cash part always equals total_refund here.
+        deferred_part = (
+            js_round2(
+                total_refund * (sale["deferred_amount"] / sale["total"])
+            )
+            if sale["total"] > 0 and sale["deferred_amount"] > 0
+            else 0
+        )
+        cash_refund = js_round2(total_refund - deferred_part)
+
+        if cash_refund > 0:
+            record_cashbox(conn, "out", "sale_return", return_id, cash_refund)
 
         log_audit(
             conn, "sale_return", "sale_returns", return_id,

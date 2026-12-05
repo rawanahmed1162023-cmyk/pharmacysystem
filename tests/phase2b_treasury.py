@@ -193,9 +193,12 @@ SQL = {
     # discount (discount 0, paid_cash = total, paid_card = 0), so
     # the cashbox movement is the full total exactly as before;
     # only the extraction needle and parameters were updated.
+    # Phase 6E: the INSERT also stores customer_id / deferred_amount
+    # (None / 0 here — no customer, no deferred part), so the
+    # needle and parameters grew again; figures are unchanged.
     "sale_insert": _find_sql(
         _SALE_BLOCK,
-        "INSERT INTO sales (total, discount, paid_cash, paid_card) VALUES (?, ?, ?, ?)",
+        "INSERT INTO sales (total, discount, paid_cash, paid_card, customer_id, deferred_amount) VALUES (?, ?, ?, ?, ?, ?)",
     ),
     "sale_return_insert": _find_sql(_SALE_RETURN_BLOCK, "INSERT INTO sale_returns (sale_id, reason)"),
     "sale_return_total": _find_sql(_SALE_RETURN_BLOCK, "UPDATE sale_returns", "total_refund"),
@@ -246,7 +249,9 @@ def sale_complete(conn, total):
         # Phase 6C parameters: (net total, discount, paid_cash,
         # paid_card) — no discount/split here, so paid_cash == total
         # and the cashbox records it in full, as before.
-        cur = conn.execute(SQL["sale_insert"], (total, 0, total, 0))
+        # Phase 6E parameters appended: (customer_id, deferred_amount)
+        # = (None, 0) — no customer, no deferred part.
+        cur = conn.execute(SQL["sale_insert"], (total, 0, total, 0, None, 0))
         sale_id = cur.lastrowid
         paid_cash = total
         if paid_cash > 0:
@@ -419,7 +424,12 @@ for block, needle in [
     # cash actually entering the drawer) instead of the net total;
     # with no split paidCash == total, as simulated above.
     (_SALE_BLOCK, "recordCashbox('in', 'sale', saleId, paidCash)"),
-    (_SALE_RETURN_BLOCK, "recordCashbox('out', 'sale_return', returnId, totalRefund)"),
+    # Phase 6E: the return handler records only the CASH part of the
+    # refund (cashRefund); the deferred part reduces the customer's
+    # debt instead of leaving the drawer. This battery's sales have
+    # no deferred part, so cashRefund == totalRefund in every figure
+    # asserted below — only the wiring needle changed.
+    (_SALE_RETURN_BLOCK, "recordCashbox('out', 'sale_return', returnId, cashRefund)"),
     (_PURCHASE_BLOCK, "recordCashbox('out', 'purchase', purchaseId, total)"),
     (_PURCHASE_RETURN_BLOCK, "recordCashbox('in', 'purchase_return', returnId, totalRefund)"),
     (_EXP_ADD_BLOCK, "recordCashbox('out', 'expense', expenseId, amount, title)"),

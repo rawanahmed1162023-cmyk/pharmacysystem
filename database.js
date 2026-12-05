@@ -257,6 +257,27 @@ if (!salesColumns.some(column => column.name === 'paid_card')) {
   db.exec('ALTER TABLE sales ADD COLUMN paid_card REAL NOT NULL DEFAULT 0');
 }
 
+// أعمدة العميل والبيع الآجل على فواتير البيع (المرحلة 6هـ): بنفس
+// نمط فحوص PRAGMA أعلاه، وبإعادة قراءة طازجة من القاعدة لا من
+// لقطة salesColumns القديمة. customer_id يبقى NULL للفواتير
+// النقدية العادية ولفواتير ما قبل هذه المرحلة، وdeferred_amount
+// هو الجزء الآجل من صافي الفاتورة المستحق على العميل (0 = لا آجل).
+const salesCustomerColumns = db.prepare(
+  'PRAGMA table_info(sales)'
+).all();
+
+if (!salesCustomerColumns.some(column => column.name === 'customer_id')) {
+  db.exec('ALTER TABLE sales ADD COLUMN customer_id INTEGER');
+}
+
+if (!salesCustomerColumns.some(column => column.name === 'deferred_amount')) {
+  db.exec('ALTER TABLE sales ADD COLUMN deferred_amount REAL NOT NULL DEFAULT 0');
+}
+
+db.exec(
+  'CREATE INDEX IF NOT EXISTS idx_sales_customer ON sales(customer_id)'
+);
+
 db.exec(`
   CREATE TABLE IF NOT EXISTS sale_returns (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -438,6 +459,40 @@ db.exec(`
     key TEXT PRIMARY KEY,
     value TEXT
   )
+`);
+
+// جداول المرحلة 6هـ: العملاء ومدفوعات البيع الآجل. الإنشاء بـ
+// CREATE TABLE IF NOT EXISTS آمن على القواعد القديمة والجديدة
+// معًا ولا يغيّر أي بنية قائمة، فلا يحتاج رفع user_version وفق
+// قاعدة الترقيم أدناه. رصيد العميل المستحق لا يُخزَّن في عمود؛
+// يُشتق دائمًا من آجل فواتيره ومدفوعاته وأرصدة مرتجعاته
+// (انظر قسم العملاء في index.js).
+db.exec(`
+  CREATE TABLE IF NOT EXISTS customers (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    phone TEXT,
+    notes TEXT,
+    created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+    created_by INTEGER
+  );
+
+  CREATE TABLE IF NOT EXISTS customer_payments (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    customer_id INTEGER NOT NULL,
+    amount REAL NOT NULL CHECK(amount > 0),
+    notes TEXT,
+    created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+    created_by INTEGER,
+
+    FOREIGN KEY (customer_id) REFERENCES customers(id)
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_customer_payments_customer
+  ON customer_payments(customer_id);
+
+  CREATE INDEX IF NOT EXISTS idx_customer_payments_created
+  ON customer_payments(created_at);
 `);
 
 // أعمدة created_by (المرحلة 3أ): تُضاف هنا في نهاية الملف — بعد أن تكون

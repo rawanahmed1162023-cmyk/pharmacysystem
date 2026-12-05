@@ -93,8 +93,12 @@ SQL = {
     # paid_cash = total, paid_card = 0), so every figure below is
     # unchanged; the needle and parameters were updated only to keep
     # extracting the real production statement.
+    # Phase 6E: the INSERT also stores customer_id / deferred_amount;
+    # this battery's sales have no customer (None) and no deferred
+    # part (0), so again only the call parameters changed.
     "insert_sale": _find_sql(
-        _SALE_BLOCK, "INSERT INTO sales (total, discount, paid_cash, paid_card)"
+        _SALE_BLOCK,
+        "INSERT INTO sales (total, discount, paid_cash, paid_card, customer_id, deferred_amount)",
     ),
     "insert_sale_item": _find_sql(_SALE_BLOCK, "INSERT INTO sale_items"),
     "insert_alloc": _find_sql(_SALE_BLOCK, "INSERT INTO sale_item_batches"),
@@ -104,7 +108,14 @@ SQL = {
     # --- sales:return ---
     # Phase 6C: the return handler now also reads sales.total (net)
     # to compute the discount factor for cash refunds.
-    "sale_exists": _find_sql(_RETURN_BLOCK, "SELECT id, total FROM sales WHERE id = ?"),
+    # Phase 6E: the SELECT also reads customer_id / deferred_amount
+    # to split the refund between drawer cash and debt reduction;
+    # this battery's sales carry no deferred part, so the split is
+    # always 100% cash here and no figure changes.
+    "sale_exists": _find_sql(
+        _RETURN_BLOCK,
+        "SELECT id, total, customer_id, deferred_amount FROM sales WHERE id = ?",
+    ),
     "sale_items_subtotal": _find_sql(
         _RETURN_BLOCK, "SUM(line_total)", "FROM sale_items"
     ),
@@ -245,7 +256,9 @@ def complete_sale(conn, items):
 
         # Phase 6C parameters: (net total, discount, paid_cash,
         # paid_card) — no discount here, so net == total, all cash.
-        cur = conn.execute(SQL["insert_sale"], (total, 0, total, 0))
+        # Phase 6E parameters appended: (customer_id, deferred_amount)
+        # — no customer and no deferred part in this battery.
+        cur = conn.execute(SQL["insert_sale"], (total, 0, total, 0, None, 0))
         sale_id = cur.lastrowid
 
         for item in details:
