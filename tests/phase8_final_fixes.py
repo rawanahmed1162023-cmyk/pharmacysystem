@@ -915,9 +915,12 @@ checks.check(
     # the long-life package (Excel import/export feature),
     # then to 1.5.0 by the percent-discount batch (exact
     # integer-cents percent conversion in the sales screen),
-    # then to 1.6.0 by the customer-requests notebook feature.
-    "version badge is 1.6.0",
-    "الإصدار 1.6.0" in INDEX_HTML,
+    # then to 1.6.0 by the customer-requests notebook feature,
+    # then to 2.0.0 by the strip-selling feature (البيع
+    # بالشريط). The check targets the login badge line itself
+    # so a stray comment mention cannot satisfy it.
+    "version badge is 2.0.0",
+    "الإصدار 2.0.0" in INDEX_HTML,
 )
 checks.check(
     "guide: profit periods include the year",

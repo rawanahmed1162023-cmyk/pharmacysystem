@@ -900,8 +900,11 @@ check(
     # v1.6.0 adaptation: customer_requests joined the core list
     # (counted/verified in backups, still not restore-required),
     # so the current table count is 22, not 21.
-    "parsed BACKUP_CORE_TABLES has all 22 current tables",
-    len(CORE_TABLES) == 22,
+    # v2.0.0 adaptation: opened_stock joined the core list the
+    # same way (counted/verified, not restore-required), so the
+    # current table count is 23, not 22.
+    "parsed BACKUP_CORE_TABLES has all 23 current tables",
+    len(CORE_TABLES) == 23,
     str(len(CORE_TABLES)),
 )
 check(
@@ -1120,9 +1123,14 @@ check(
 )
 open_sales_body = js_function_body("openSales")
 check(
+    # v2.0.0 adaptation: repricing is unit-aware now — a kept
+    # strip line reprices from fresh.strip_price, a box line
+    # from fresh.selling_price; both are fresh-data repricing.
     "openSales resets quantity and reprices the kept cart",
     "salesQty').value = '1'" in open_sales_body
-    and "item.price = Number(fresh.selling_price)" in open_sales_body
+    and "item.price = " in open_sales_body
+    and "Number(fresh.selling_price)" in open_sales_body
+    and "Number(fresh.strip_price)" in open_sales_body
     and "removedNames" in open_sales_body,
 )
 check(

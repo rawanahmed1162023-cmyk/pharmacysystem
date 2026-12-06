@@ -650,6 +650,128 @@ db.exec(`
   ON customer_requests(status);
 `);
 
+// البيع بالشريط (الإصدار 2.0.0): بيع الدواء بالعلبة أو بالشريط.
+// تعريف التعبئة على الدواء نفسه — strips_per_box عدد الشرائط في
+// العلبة وstrip_price سعر بيع الشريط — وكلاهما NULL افتراضيًا:
+// دواء بلا تعريف يباع بالعلبة فقط ويعمل كما كان دائمًا بالحرف،
+// ولا تُعاد قراءة أي بيانات قائمة. الإضافة بفحص PRAGMA كسوابقها
+// فلا تحتاج رفع user_version وفق قاعدة الترقيم أدناه.
+const medicineStripColumns = db.prepare(
+  'PRAGMA table_info(medicines)'
+).all();
+
+if (!medicineStripColumns.some(column => column.name === 'strips_per_box')) {
+  db.exec('ALTER TABLE medicines ADD COLUMN strips_per_box INTEGER');
+}
+
+if (!medicineStripColumns.some(column => column.name === 'strip_price')) {
+  db.exec('ALTER TABLE medicines ADD COLUMN strip_price REAL');
+}
+
+// وحدة بيع بند الفاتورة: 0 = علبة (الافتراضي التاريخي لكل البنود
+// القائمة والجديدة بالعلب)، 1 = شريط. عمود على sale_items بنفس
+// نمط فحوص PRAGMA أعلاه، وبقيمة افتراضية رقمية فتبقى كل بنود
+// الماضي علبًا دون أي تحديث رجعي.
+const saleItemUnitColumns = db.prepare(
+  'PRAGMA table_info(sale_items)'
+).all();
+
+if (!saleItemUnitColumns.some(column => column.name === 'unit')) {
+  db.exec(
+    'ALTER TABLE sale_items ADD COLUMN unit INTEGER NOT NULL DEFAULT 0'
+  );
+}
+
+// جرد الشرائط المفتوحة (الإصدار 2.0.0): صف الجرد التاريخي يخص
+// تشغيلة مقفلة دائمًا (unit = 0 وكمياته بالعلب)، وصف جرد الرصيد
+// المفتوح يحمل unit = 1 وكمياته بالشرائط وopened_id مشيرًا إلى
+// دفعة الفرط المعدودة، وbatch_id فيها هو تشغيلة مصدر الدفعة
+// حتى تبقى تقارير الجرد والحركة مفهومة.
+const inventoryCountColumns = db.prepare(
+  'PRAGMA table_info(inventory_counts)'
+).all();
+
+if (!inventoryCountColumns.some(column => column.name === 'opened_id')) {
+  db.exec('ALTER TABLE inventory_counts ADD COLUMN opened_id INTEGER');
+}
+
+if (!inventoryCountColumns.some(column => column.name === 'unit')) {
+  db.exec(
+    'ALTER TABLE inventory_counts ADD COLUMN unit INTEGER NOT NULL DEFAULT 0'
+  );
+}
+
+// جداول البيع بالشريط (الإصدار 2.0.0): الرصيد المفتوح وتخصيصاته.
+// opened_stock: دفعة فرط واحدة لكل علبة فُتحت تلقائيًا وقت بيع
+// شريط (لا توجد خطوة فتح يدوية): التشغيلة المصدر ولقطة صلاحيتها
+// وعدد شرائطها الكلي والمتبقي، وتكلفة العلبة الكاملة بالقروش
+// الصحيحة وقت الفتح (box_cost_cents) وما خُصّص منها تراكميًا
+// لتكلفة المبيعات (cost_out_cents) — منهما تُشتق تكلفة كل شريط
+// بحساب قروش صحيح يغلق على تكلفة العلبة بالضبط (انظر
+// sales:complete في index.js). الصف لا يُحذف أبدًا ولو فرغ
+// (strips_remaining = 0) حتى يبقى مرجعًا لمرتجعات بنوده.
+// sale_item_opened / sale_return_item_opened: تخصيصات بنود البيع
+// ومرتجعاتها على دفعات الفرط، بموازاة sale_item_batches /
+// sale_return_item_batches للعلب تمامًا: quantity بالشرائط و
+// total_cost إجمالي تكلفة التخصيص بالجنيه بدقة قرشين (لا تكلفة
+// وحدة كسرية)، وstrips_per_box لقطة لعدد شرائط العلبة وقت البيع
+// حتى يبقى حساب مرتجع بند علبة غُطّي جزئيًا من الفرط صحيحًا ولو
+// تغيّر تعريف الدواء لاحقًا بعد فراغ رصيده المفتوح.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS opened_stock (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    medicine_id INTEGER NOT NULL,
+    source_batch_id INTEGER NOT NULL,
+    expiry_date TEXT NOT NULL,
+    strips_total INTEGER NOT NULL,
+    strips_remaining INTEGER NOT NULL,
+    box_cost_cents INTEGER NOT NULL,
+    cost_out_cents INTEGER NOT NULL DEFAULT 0,
+    created_by INTEGER,
+    created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+
+    FOREIGN KEY (medicine_id)
+      REFERENCES medicines(id),
+
+    FOREIGN KEY (source_batch_id)
+      REFERENCES batches(id)
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_opened_stock_medicine_expiry
+  ON opened_stock(medicine_id, expiry_date);
+
+  CREATE TABLE IF NOT EXISTS sale_item_opened (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    sale_item_id INTEGER NOT NULL,
+    opened_id INTEGER NOT NULL,
+    quantity INTEGER NOT NULL,
+    total_cost REAL NOT NULL,
+    strips_per_box INTEGER NOT NULL,
+
+    FOREIGN KEY (sale_item_id) REFERENCES sale_items(id),
+    FOREIGN KEY (opened_id) REFERENCES opened_stock(id)
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_sale_item_opened_sale_item
+  ON sale_item_opened(sale_item_id);
+
+  CREATE TABLE IF NOT EXISTS sale_return_item_opened (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    sale_return_item_id INTEGER NOT NULL,
+    opened_id INTEGER NOT NULL,
+    quantity INTEGER NOT NULL,
+    total_cost REAL NOT NULL,
+
+    FOREIGN KEY (sale_return_item_id)
+      REFERENCES sale_return_items(id),
+
+    FOREIGN KEY (opened_id) REFERENCES opened_stock(id)
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_sale_return_item_opened_item
+  ON sale_return_item_opened(sale_return_item_id);
+`);
+
 // أعمدة created_by (المرحلة 3أ): تُضاف هنا في نهاية الملف — بعد أن تكون
 // كل الجداول المستهدفة قد أُنشئت أعلاه في نفس هذا الملف — وبفحص
 // PRAGMA قبل كل ALTER، فتعمل على القواعد القديمة والجديدة دون كسر.

@@ -314,6 +314,10 @@ EXPECTED_GUARDS = {
     "requests:add": ("permission", "requests:view"),
     "requests:setStatus": ("permission", "requests:view"),
     "requests:delete": ("permission", "requests:manage"),
+    # Added in v2.0.0 (strip selling): the opened-stock list
+    # feeds the strip counts panel, guarded by inventory:adjust
+    # exactly like inventory:getBatches beside it (owner only).
+    "inventory:getOpened": ("permission", "inventory:adjust"),
 }
 
 # Channels a shift (morning/evening) session may use, besides auth:*.

@@ -232,8 +232,10 @@ else:
         check(
             # v1.6.0 adaptation: customer_requests joined the
             # export set, so the operational table count is 19.
-            "export covers all operational tables (19)",
-            len(tables) == 19 and tables[0] == "medicines",
+            # v2.0.0 adaptation: opened_stock joined the export
+            # set the same way, so the count is now 20.
+            "export covers all operational tables (20)",
+            len(tables) == 20 and tables[0] == "medicines",
             f"(got {tables})",
         )
         check(

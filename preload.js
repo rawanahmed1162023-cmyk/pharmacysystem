@@ -98,6 +98,9 @@ contextBridge.exposeInMainWorld('pharmacyAPI', {
  getInventoryBatches: () =>
   ipcRenderer.invoke('inventory:getBatches'),
 
+  getOpenedStock: () =>
+  ipcRenderer.invoke('inventory:getOpened'),
+
  updateBatch: (data) =>
   ipcRenderer.invoke('batches:update', data),
 

@@ -629,9 +629,11 @@ check(
 print("== A3) Backup / restore / export table lists ==")
 
 check(
-    "BACKUP_CORE_TABLES counts customer_requests (22 tables)",
+    # v2.0.0 adaptation: opened_stock joined the core list the
+    # same way customer_requests did, so the count is now 23.
+    "BACKUP_CORE_TABLES counts customer_requests (23 tables)",
     "customer_requests" in BACKUP_CORE_TABLES
-    and len(BACKUP_CORE_TABLES) == 22,
+    and len(BACKUP_CORE_TABLES) == 23,
     f"(got {len(BACKUP_CORE_TABLES)})",
 )
 check(
@@ -643,8 +645,10 @@ check(
     "table !== 'customer_requests'" in INDEX_JS,
 )
 check(
-    "EXPORT_TABLES includes customer_requests (19 tables)",
-    "customer_requests" in EXPORT_TABLES and len(EXPORT_TABLES) == 19,
+    # v2.0.0 adaptation: opened_stock joined the export set the
+    # same way, so the count is now 20.
+    "EXPORT_TABLES includes customer_requests (20 tables)",
+    "customer_requests" in EXPORT_TABLES and len(EXPORT_TABLES) == 20,
     f"(got {len(EXPORT_TABLES)})",
 )
 
