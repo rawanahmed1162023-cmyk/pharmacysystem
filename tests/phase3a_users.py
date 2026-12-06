@@ -305,6 +305,15 @@ EXPECTED_GUARDS = {
     # payment reverses its cashbox movement, so it is owner-only
     # via customers:manage like customer update/delete.
     "customers:deletePayment": ("permission", "customers:manage"),
+    # Added in v1.6.0 (customer requests notebook): listing,
+    # adding and fulfilling/cancelling requests are counter work
+    # guarded by requests:view (shifts included, exactly like
+    # customers:view); permanent deletion is owner-only via
+    # requests:manage.
+    "requests:list": ("permission", "requests:view"),
+    "requests:add": ("permission", "requests:view"),
+    "requests:setStatus": ("permission", "requests:view"),
+    "requests:delete": ("permission", "requests:manage"),
 }
 
 # Channels a shift (morning/evening) session may use, besides auth:*.
@@ -325,6 +334,11 @@ SHIFT_ALLOWED_CHANNELS = {
     "customers:add",
     "customers:getStatement",
     "customers:recordPayment",
+    # v1.6.0: requests:view channels (list/add/status change);
+    # requests:delete stays owner-only via requests:manage.
+    "requests:list",
+    "requests:add",
+    "requests:setStatus",
 }
 
 
@@ -555,7 +569,7 @@ print("== S2) Permission matrix content ==")
 for perm in [
     "sales:create", "sales:view", "sales:return", "medicines:view",
     "suppliers:view", "purchases:create", "purchases:view",
-    "expenses:view", "customers:view",
+    "expenses:view", "customers:view", "requests:view",
 ]:
     check(f"shift HAS {perm}", perm in SHIFT_PERMISSIONS)
 for perm in [
@@ -564,7 +578,7 @@ for perm in [
     "expenses:manage", "reports:view", "treasury:view",
     "treasury:manual", "inventory:adjust", "users:manage",
     "audit:view", "backup:manage", "settings:manage",
-    "customers:manage",
+    "customers:manage", "requests:manage",
 ]:
     check(f"shift LACKS {perm}", perm not in SHIFT_PERMISSIONS)
 check(

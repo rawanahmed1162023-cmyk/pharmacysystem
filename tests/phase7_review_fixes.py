@@ -897,8 +897,11 @@ for table, cols in re.findall(r"(\w+): \[(.*?)\]", m2.group(1), re.S):
     REQUIRED_COLUMNS[table] = re.findall(r"'([^']+)'", cols)
 
 check(
-    "parsed BACKUP_CORE_TABLES has all 21 current tables",
-    len(CORE_TABLES) == 21,
+    # v1.6.0 adaptation: customer_requests joined the core list
+    # (counted/verified in backups, still not restore-required),
+    # so the current table count is 22, not 21.
+    "parsed BACKUP_CORE_TABLES has all 22 current tables",
+    len(CORE_TABLES) == 22,
     str(len(CORE_TABLES)),
 )
 check(

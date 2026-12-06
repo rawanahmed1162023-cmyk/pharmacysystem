@@ -203,6 +203,10 @@ function writeLoginLock(username, state) {
 // المصروفات فقط، وعرض العملاء وإضافتهم وتسجيل دفعاتهم
 // (customers:view — التحصيل عند الكاونتر جزء من عمل الوردية)،
 // بينما تعديل العميل أو حذفه للمالك فقط (customers:manage).
+// وبنفس منطق الكاونتر: عرض طلبات العملاء وإضافتها وإتمامها أو
+// إلغاؤها للجميع (requests:view — تسجيل طلب دواء ناقص والاتصال
+// بطالبه عند وصوله عمل وردية)، بينما حذف الطلب نهائيًا للمالك
+// فقط (requests:manage).
 // وممنوع عليها: إضافة/تعديل/حذف المصروفات، تقارير الأرباح، الخزينة
 // (عرضًا وإدخالًا يدويًا)، إدارة المستخدمين، سجل العمليات، الجرد
 // والتسوية، مرتجعات المشتريات، إضافة/حذف/أرشفة الأدوية، إضافة
@@ -217,7 +221,8 @@ const SHIFT_PERMISSIONS = [
   'purchases:create',
   'purchases:view',
   'expenses:view',
-  'customers:view'
+  'customers:view',
+  'requests:view'
 ];
 
 const ALL_PERMISSIONS = [
@@ -245,7 +250,9 @@ const ALL_PERMISSIONS = [
   'backup:manage',
   'settings:manage',
   'customers:view',
-  'customers:manage'
+  'customers:manage',
+  'requests:view',
+  'requests:manage'
 ];
 
 const ROLE_PERMISSIONS = {
@@ -3966,6 +3973,65 @@ function isValidFutureExpiryDate(value) {
   return value >= today;
 }
 
+// تنبيه وصول صنف مطلوب (الإصدار 1.6.0): بعد إتمام فاتورة شراء،
+// تُجمَّع الطلبات المعلّقة المرتبطة بالأصناف المشتراة للتو
+// (medicine_id مطابق وحالة pending فقط؛ الطلبات المتمّمة أو
+// الملغاة لا تُنبَّه، والطلبات باسم حر بلا medicine_id لا
+// تُنبَّه تلقائيًا — حدّ تصميمي موثّق). هذه قراءة لاحقة لنجاح
+// الشراء فقط؛ لا تغيّر منطق الشراء ولا معاملته في شيء.
+function pendingRequestAlerts(medicineIds) {
+  const ids = [...new Set(medicineIds || [])].filter(
+    (id) => Number.isInteger(id) && id > 0
+  );
+
+  if (ids.length === 0) {
+    return [];
+  }
+
+  const placeholders = ids.map(() => '?').join(', ');
+
+  const rows = db.prepare(`
+    SELECT
+      cr.id,
+      cr.customer_name,
+      cr.phone,
+      cr.medicine_id,
+      cr.medicine_name,
+      cr.quantity,
+      cr.created_at
+    FROM customer_requests cr
+    WHERE cr.status = 'pending'
+      AND cr.medicine_id IN (${placeholders})
+    ORDER BY cr.medicine_id ASC, cr.created_at ASC, cr.id ASC
+  `).all(...ids);
+
+  const groups = new Map();
+
+  for (const row of rows) {
+    if (!groups.has(row.medicine_id)) {
+      groups.set(row.medicine_id, {
+        medicine_id: row.medicine_id,
+        medicine_name: row.medicine_name,
+        count: 0,
+        requesters: []
+      });
+    }
+
+    const group = groups.get(row.medicine_id);
+
+    group.count += 1;
+    group.requesters.push({
+      id: row.id,
+      customer_name: row.customer_name,
+      phone: row.phone,
+      quantity: row.quantity,
+      created_at: row.created_at
+    });
+  }
+
+  return [...groups.values()];
+}
+
 ipcMain.handle('purchases:complete', (event, purchase) => {
   requirePermission('purchases:create');
 
@@ -4148,7 +4214,15 @@ ipcMain.handle('purchases:complete', (event, purchase) => {
     return { success: true, purchaseId, total };
   });
 
-  return completePurchase();
+  const result = completePurchase();
+
+  // تنبيه طلبات العملاء (الإصدار 1.6.0): هل وصل صنف كان مطلوبًا؟
+  return {
+    ...result,
+    requestAlerts: pendingRequestAlerts(
+      purchase.items.map((item) => item.medicineId)
+    )
+  };
 });
 
 ipcMain.handle('purchases:getAll', () => {
@@ -5259,6 +5333,274 @@ ipcMain.handle('customers:deletePayment', (event, data) => {
   return deletePayment();
 });
 
+// ===== طلبات العملاء (الإصدار 1.6.0): دفتر طلبات الأدوية الناقصة =====
+// عميل يسأل عن دواء غير متوفر فيُسجَّل طلبه هنا (اسم ورقم وصنف)،
+// وعند وصول الصنف في فاتورة شراء يُنبَّه الكاشير بالطالبين (انظر
+// pendingRequestAlerts عند purchases:complete). الصلاحيات على
+// نمط العملاء: العرض والإضافة وتغيير الحالة عمل كاونتر
+// (requests:view للمالك والورديات)، والحذف النهائي للمالك فقط
+// (requests:manage). مؤشر التوفر الحي في القائمة يُشتق بنفس
+// تعريف مخزون medicines:getAll (مجموع التشغيلات غير المنتهية
+// ذات الكمية الموجبة) حتى لا تختلف الشاشتان في معنى «متوفر».
+ipcMain.handle('requests:list', (event, data) => {
+  requirePermission('requests:view');
+
+  const status = data && typeof data.status === 'string'
+    ? data.status
+    : 'all';
+
+  if (!['all', 'pending', 'fulfilled', 'cancelled'].includes(status)) {
+    throw new Error('حالة الطلبات المطلوبة غير صحيحة');
+  }
+
+  const search = data && typeof data.search === 'string'
+    ? data.search.trim()
+    : '';
+
+  const conditions = [];
+  const params = [];
+
+  if (status !== 'all') {
+    conditions.push('cr.status = ?');
+    params.push(status);
+  }
+
+  if (search) {
+    conditions.push(
+      '(cr.customer_name LIKE ? OR cr.medicine_name LIKE ? ' +
+      'OR cr.phone LIKE ?)'
+    );
+    params.push('%' + search + '%', '%' + search + '%', '%' + search + '%');
+  }
+
+  const where = conditions.length
+    ? 'WHERE ' + conditions.join(' AND ')
+    : '';
+
+  return db.prepare(`
+    SELECT
+      cr.id,
+      cr.customer_name,
+      cr.phone,
+      cr.medicine_id,
+      cr.medicine_name,
+      cr.quantity,
+      cr.notes,
+      cr.status,
+      cr.created_at,
+      cr.fulfilled_at,
+      creator.display_name AS created_by_name,
+      fulfiller.display_name AS fulfilled_by_name,
+
+      CASE WHEN cr.medicine_id IS NULL THEN NULL ELSE
+        COALESCE((
+          SELECT SUM(b.quantity)
+          FROM batches b
+          WHERE b.medicine_id = cr.medicine_id
+            AND b.quantity > 0
+            AND date(b.expiry_date) >= date('now', 'localtime')
+        ), 0)
+      END AS available_quantity
+
+    FROM customer_requests cr
+    LEFT JOIN users creator ON creator.id = cr.created_by
+    LEFT JOIN users fulfiller ON fulfiller.id = cr.fulfilled_by
+    ${where}
+    ORDER BY
+      CASE cr.status WHEN 'pending' THEN 0 ELSE 1 END,
+      cr.created_at DESC,
+      cr.id DESC
+  `).all(...params);
+});
+
+ipcMain.handle('requests:add', (event, data) => {
+  requirePermission('requests:view');
+
+  const customerName = data && typeof data.customerName === 'string'
+    ? data.customerName.trim()
+    : '';
+
+  if (!customerName) {
+    throw new Error('اسم العميل مطلوب');
+  }
+
+  if (customerName.length > 100) {
+    throw new Error('اسم العميل أطول من اللازم (100 حرف كحد أقصى)');
+  }
+
+  const phone = data && typeof data.phone === 'string'
+    ? data.phone.trim() || null
+    : null;
+
+  if (phone && phone.length > 30) {
+    throw new Error('رقم التليفون أطول من اللازم (30 حرفًا كحد أقصى)');
+  }
+
+  const notes = data && typeof data.notes === 'string'
+    ? data.notes.trim() || null
+    : null;
+
+  if (notes && notes.length > 500) {
+    throw new Error('الملاحظات أطول من اللازم (500 حرف كحد أقصى)');
+  }
+
+  const quantity = data && data.quantity !== undefined
+    ? data.quantity
+    : 1;
+
+  if (!Number.isInteger(quantity) || quantity < 1 || quantity > 1000000) {
+    throw new Error('كمية الطلب غير صحيحة (عدد صحيح من 1 إلى 1000000)');
+  }
+
+  // الصنف: إما دواء من الكتالوج (يُخزَّن اسمه لقطةً وقت الطلب)
+  // أو اسم حر لصنف غير موجود بالكتالوج أصلًا — أحدهما إلزامي.
+  let medicineId = null;
+  let medicineName = '';
+
+  if (
+    data &&
+    data.medicineId !== undefined &&
+    data.medicineId !== null &&
+    data.medicineId !== ''
+  ) {
+    if (!Number.isInteger(data.medicineId) || data.medicineId < 1) {
+      throw new Error('رقم الدواء غير صحيح');
+    }
+
+    const medicine = db.prepare(
+      'SELECT id, name FROM medicines WHERE id = ?'
+    ).get(data.medicineId);
+
+    if (!medicine) {
+      throw new Error('الدواء غير موجود في الكتالوج');
+    }
+
+    medicineId = medicine.id;
+    medicineName = medicine.name;
+  } else {
+    medicineName = data && typeof data.medicineName === 'string'
+      ? data.medicineName.trim()
+      : '';
+
+    if (!medicineName) {
+      throw new Error('اختر الدواء من الكتالوج أو اكتب اسمه');
+    }
+
+    if (medicineName.length > 200) {
+      throw new Error('اسم الدواء أطول من اللازم (200 حرف كحد أقصى)');
+    }
+  }
+
+  const result = db.prepare(`
+    INSERT INTO customer_requests (
+      customer_name, phone, medicine_id, medicine_name,
+      quantity, notes, status
+    )
+    VALUES (?, ?, ?, ?, ?, ?, 'pending')
+  `).run(
+    customerName, phone, medicineId, medicineName, quantity, notes
+  );
+
+  const requestId = Number(result.lastInsertRowid);
+
+  stampCreatedBy('customer_requests', requestId);
+
+  logAudit(
+    'customer_request_add',
+    'customer_requests',
+    requestId,
+    'طلب عميل: ' + customerName + ' — ' + medicineName +
+      ' (كمية ' + quantity + ')'
+  );
+
+  return { success: true, id: requestId };
+});
+
+ipcMain.handle('requests:setStatus', (event, data) => {
+  const user = requirePermission('requests:view');
+
+  if (
+    !data ||
+    !Number.isInteger(data.id) ||
+    data.id < 1 ||
+    !['fulfilled', 'cancelled'].includes(data.status)
+  ) {
+    throw new Error(
+      'بيانات تغيير حالة الطلب غير صحيحة (الإتمام أو الإلغاء فقط)'
+    );
+  }
+
+  const request = db.prepare(`
+    SELECT id, customer_name, medicine_name, status
+    FROM customer_requests WHERE id = ?
+  `).get(data.id);
+
+  if (!request) {
+    throw new Error('الطلب غير موجود');
+  }
+
+  if (request.status !== 'pending') {
+    throw new Error('هذا الطلب منتهٍ بالفعل ولا يمكن تغيير حالته');
+  }
+
+  if (data.status === 'fulfilled') {
+    db.prepare(`
+      UPDATE customer_requests
+      SET status = 'fulfilled',
+          fulfilled_by = ?,
+          fulfilled_at = CURRENT_TIMESTAMP
+      WHERE id = ?
+    `).run(user.id, data.id);
+  } else {
+    db.prepare(`
+      UPDATE customer_requests
+      SET status = 'cancelled'
+      WHERE id = ?
+    `).run(data.id);
+  }
+
+  logAudit(
+    data.status === 'fulfilled'
+      ? 'customer_request_fulfill'
+      : 'customer_request_cancel',
+    'customer_requests',
+    data.id,
+    (data.status === 'fulfilled' ? 'إتمام طلب عميل: ' : 'إلغاء طلب عميل: ') +
+      request.customer_name + ' — ' + request.medicine_name
+  );
+
+  return { success: true };
+});
+
+ipcMain.handle('requests:delete', (event, id) => {
+  requirePermission('requests:manage');
+
+  if (!Number.isInteger(id) || id < 1) {
+    throw new Error('رقم الطلب غير صحيح');
+  }
+
+  const request = db.prepare(`
+    SELECT id, customer_name, medicine_name
+    FROM customer_requests WHERE id = ?
+  `).get(id);
+
+  if (!request) {
+    throw new Error('الطلب غير موجود');
+  }
+
+  db.prepare('DELETE FROM customer_requests WHERE id = ?').run(id);
+
+  logAudit(
+    'customer_request_delete',
+    'customer_requests',
+    id,
+    'حذف طلب عميل: ' + request.customer_name +
+      ' — ' + request.medicine_name
+  );
+
+  return { success: true };
+});
+
 // ===== المرحلة 3ب: حماية البيانات والنسخ الاحتياطي والاستعادة =====
 // كل النسخ تتم حصريًا عبر better-sqlite3 backup API ‏(db.backup)
 // وهي الطريقة الوحيدة الآمنة مع وضع WAL: تنسخ نسخة متسقة من
@@ -5292,7 +5634,8 @@ const BACKUP_CORE_TABLES = [
   'audit_log',
   'settings',
   'customers',
-  'customer_payments'
+  'customer_payments',
+  'customer_requests'
 ];
 
 // جداول الاستعادة الإلزامية (دفعة الإصلاحات النهائية): النسخ
@@ -5301,8 +5644,11 @@ const BACKUP_CORE_TABLES = [
 // يعالجه ترحيل بدء التشغيل. جدولا العملاء إذن ليسا شرطًا
 // للاستعادة، بينما يبقى جدول users شرطًا: نسخة ما قبله لا
 // حسابات فيها ولا مالك، فتُرفض برسالة خاصة في مسار الاستعادة.
+// وبنفس المنطق جدول طلبات العملاء (الإصدار 1.6.0) ليس شرطًا:
+// نسخة ما قبله تُستعاد ثم يُنشأ الجدول عند بدء التشغيل.
 const RESTORE_REQUIRED_TABLES = BACKUP_CORE_TABLES.filter(
   (table) => table !== 'customers' && table !== 'customer_payments'
+    && table !== 'customer_requests'
 );
 
 // أعمدة حرجة يجب وجودها في ملف الاستعادة: أعمدة لا ينشئها أي
@@ -5805,7 +6151,8 @@ const EXPORT_TABLES = [
   'customer_payments',
   'expenses',
   'cashbox_transactions',
-  'inventory_counts'
+  'inventory_counts',
+  'customer_requests'
 ];
 
 // نواة تجميع التصدير: لكل جدول أعمدته الفعلية (PRAGMA table_info)

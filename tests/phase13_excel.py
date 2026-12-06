@@ -230,8 +230,10 @@ else:
         counts = R["tableCounts"]
 
         check(
-            "export covers all operational tables (18)",
-            len(tables) == 18 and tables[0] == "medicines",
+            # v1.6.0 adaptation: customer_requests joined the
+            # export set, so the operational table count is 19.
+            "export covers all operational tables (19)",
+            len(tables) == 19 and tables[0] == "medicines",
             f"(got {tables})",
         )
         check(

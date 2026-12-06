@@ -6,8 +6,8 @@ Phase 12 — Full migration chain (long-life package, track 3)
 
 Question answered: does a database created with the OLDEST schema
 in this repository's git history survive EVERY documented schema
-hop up to the current schema (v1.3.2, database.js identical to
-v1.2.0 / 00ba921) without losing a row, a cent or a batch unit —
+hop up to the current schema (v1.6.0, the working-tree
+database.js) without losing a row, a cent or a batch unit —
 and does a modern backup restore back cleanly the other way?
 
 Method (declared, per the task)
@@ -59,6 +59,11 @@ Hops (commit — what the hop adds)
                deferred_credit + the cumulative backfill
   H11 9b3a59b  v1.3.2: database.js byte-identical to H10
                (verified by hash) — idempotence / no re-backfill
+  H12 WORKTREE v1.6.0: customer_requests table (additive,
+               CREATE TABLE IF NOT EXISTS) — runs the working
+               tree's database.js, i.e. the current shipping
+               schema, so the chain always ends at "now" even
+               before the release commit exists
 
 Between H8 and H10 the chain injects the one dataset that can
 only exist from 6E onward — a deferred sale (net 300 = 200 cash +
@@ -178,6 +183,11 @@ HOPS = [
       "sale_returns": ["cash_refund", "card_refund",
                        "deferred_credit"]}, False),
     ("H11 v1.3.2 current (identical db.js)", "9b3a59b", [], {}, False),
+    # v1.6.0 adaptation: the chain's final hop is the CURRENT
+    # shipping database.js (working tree), which adds the
+    # customer_requests table additively.
+    ("H12 v1.6.0 customer-requests (working tree)", "WORKTREE",
+     ["customer_requests"], {}, False),
 ]
 
 # ---------------------------------------------------------------------------
@@ -524,7 +534,13 @@ def main():
 
     hashes = {}
     for label, commit, new_tables, new_cols, pre3b in HOPS:
-        dbjs, h = git_show(commit, hist_dir)
+        if commit == "WORKTREE":
+            raw = (ROOT / "database.js").read_bytes()
+            dbjs = hist_dir / "database-worktree.js"
+            dbjs.write_bytes(raw)
+            h = hashlib.sha256(raw).hexdigest()
+        else:
+            dbjs, h = git_show(commit, hist_dir)
         hashes[label] = h
         before = snapshot(db_path)
         rc, out = run_historical(runner, user_data, dbjs, node_modules)
@@ -632,7 +648,8 @@ def main():
                      t in ref["tables"])
 
     # Idempotence: one more current startup, splits unchanged.
-    dbjs_cur, _ = git_show("9b3a59b", hist_dir)
+    # (v1.6.0: "current" is the working-tree database.js, as in H12.)
+    dbjs_cur = hist_dir / "database-worktree.js"
     rc, out = run_historical(runner, user_data, dbjs_cur, node_modules)
     checks.check("current startup again OK (idempotent)",
                  rc == 0 and out.startswith("OK"), out[:200])

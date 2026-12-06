@@ -615,6 +615,41 @@ db.exec(`
   ON customer_payments(created_at);
 `);
 
+// جدول طلبات العملاء (الإصدار 1.6.0): دفتر طلبات الأدوية الناقصة —
+// عميل سأل عن دواء غير متوفر فيُسجَّل طلبه، وعند وصول الصنف في
+// فاتورة شراء لاحقة يُنبَّه الكاشير بالطالبين وأرقامهم. الإنشاء
+// بـ CREATE TABLE IF NOT EXISTS آمن على القواعد القديمة والجديدة
+// معًا ولا يغيّر أي بنية قائمة، فلا يحتاج رفع user_version وفق
+// قاعدة الترقيم أدناه (كسوابق 2ب و4أ و6هـ). medicine_id بلا قيد
+// FOREIGN KEY معلَن — كسابقة sales.customer_id — فسلامته تُفرض
+// في طبقة التطبيق (فحص الوجود عند الإضافة)، واسم الصنف يُخزَّن
+// لقطةً في medicine_name حتى يبقى الطلب مفهومًا ولو حُذف الدواء
+// أو أُعيدت تسميته لاحقًا. الطالب قد لا يكون عميلًا مسجلًا في
+// جدول customers، لذلك الاسم والهاتف نصّان حرّان هنا.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS customer_requests (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    customer_name TEXT NOT NULL,
+    phone TEXT,
+    medicine_id INTEGER,
+    medicine_name TEXT NOT NULL,
+    quantity INTEGER NOT NULL DEFAULT 1,
+    notes TEXT,
+    status TEXT NOT NULL DEFAULT 'pending'
+      CHECK(status IN ('pending', 'fulfilled', 'cancelled')),
+    created_by INTEGER,
+    created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+    fulfilled_by INTEGER,
+    fulfilled_at TEXT
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_customer_requests_medicine_status
+  ON customer_requests(medicine_id, status);
+
+  CREATE INDEX IF NOT EXISTS idx_customer_requests_status
+  ON customer_requests(status);
+`);
+
 // أعمدة created_by (المرحلة 3أ): تُضاف هنا في نهاية الملف — بعد أن تكون
 // كل الجداول المستهدفة قد أُنشئت أعلاه في نفس هذا الملف — وبفحص
 // PRAGMA قبل كل ALTER، فتعمل على القواعد القديمة والجديدة دون كسر.

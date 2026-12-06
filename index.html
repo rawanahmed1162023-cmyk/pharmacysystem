@@ -641,7 +641,7 @@ textarea:focus {
 <body>
 <header>
   <h1>نظام إدارة الصيدلية</h1>
-  <p>إدارة الصيدلية والمخزون — الإصدار 1.5.0</p>
+  <p>إدارة الصيدلية والمخزون — الإصدار 1.6.0</p>
   <div id="userBar" class="hidden">
     <span id="currentUserLabel"></span>
     <button type="button" id="changePasswordBtn">تغيير كلمة المرور</button>
@@ -710,6 +710,7 @@ textarea:focus {
       <div class="card" data-perm="suppliers:view"><h3>📦 المشتريات والموردين</h3><p>متابعة المشتريات</p><button onclick="openSuppliers()">فتح القسم</button></div>
       <div class="card" data-perm="sales:return"><h3>↩️ المرتجعات</h3><p>متابعة المرتجعات</p><button onclick="openReturns()">فتح القسم</button></div>
       <div class="card" data-perm="customers:view"><h3>📒 العملاء والآجل</h3><p>حسابات العملاء والبيع الآجل وكشوف الحساب</p><button onclick="openCustomers()">فتح القسم</button></div>
+      <div class="card" data-perm="requests:view"><h3>📝 طلبات العملاء</h3><p>أدوية طلبها عملاء وهي ناقصة — وتنبيه عند وصولها</p><p id="homeRequestsBadge" class="home-stock-alerts"></p><button onclick="openRequests()">فتح القسم</button></div>
       <div class="card" data-perm="reports:view"><h3>📊 التقارير والأرباح</h3><p>تقارير الصيدلية</p><button onclick="openReports()">فتح القسم</button></div>
       <div class="card"><h3>🔒 تقفيل الوردية</h3><p>ملخص ورديتك وصافي الدرج المتوقع عند التسليم</p><button onclick="openShiftClosing()">فتح القسم</button></div>
       <div class="card" data-perm="expenses:view"><h3>💰 مصروفات الصيدلية</h3><p>تسجيل ومتابعة المصروفات</p><button onclick="openExpenses()">فتح القسم</button></div>
@@ -1058,7 +1059,9 @@ textarea:focus {
   <textarea id="purchaseNotes"></textarea>
 
   <button type="button" id="completePurchaseBtn" onclick="completePurchase()">حفظ فاتورة الشراء</button>
-  
+
+  <div id="purchaseRequestAlerts" class="panel hidden"></div>
+
   <hr>
 
 <h3>سجل فواتير الشراء السابقة</h3>
@@ -1245,7 +1248,7 @@ async function loadMedicines() {
 const ALL_SECTION_IDS = [
   'home', 'sales', 'salesHistory', 'inventory', 'suppliers',
   'purchases', 'returns', 'pharmacySettings', 'reports', 'expenses',
-  'treasury', 'users', 'audit', 'backup', 'customers',
+  'treasury', 'users', 'audit', 'backup', 'customers', 'requests',
   'loginScreen', 'setupScreen', 'activationScreen'
 ];
 
@@ -1273,8 +1276,64 @@ function openSuppliers() {
 
 function openPurchases() {
   showSection('purchases');
+  renderPurchaseRequestAlerts([]);
   loadPurchases();
   loadPurchaseHistory();
+}
+
+// تنبيه وصول أصناف مطلوبة (الإصدار 1.6.0): بعد حفظ فاتورة شراء
+// يعرض الأصناف التي لها طلبات عملاء معلّقة مع أسماء الطالبين
+// وأرقامهم حتى يتصل بهم الكاشير. البناء بـ DOM + textContent
+// (تعقيم المرحلة 4أ) لأن الأسماء والأرقام من إدخال المستخدم.
+function renderPurchaseRequestAlerts(alerts) {
+  const panel = document.getElementById('purchaseRequestAlerts');
+
+  if (!panel) {
+    return;
+  }
+
+  panel.replaceChildren();
+
+  if (!alerts || alerts.length === 0) {
+    panel.classList.add('hidden');
+    return;
+  }
+
+  const title = document.createElement('h3');
+  title.textContent = '📞 أصناف وصلت وهي مطلوبة من عملاء — اتصل بهم:';
+  panel.appendChild(title);
+
+  alerts.forEach(group => {
+    const head = document.createElement('p');
+    const strong = document.createElement('strong');
+    strong.textContent = group.medicine_name;
+    head.appendChild(strong);
+    head.appendChild(document.createTextNode(
+      ' — مطلوب لـ ' + group.count + ' عميل:'
+    ));
+    panel.appendChild(head);
+
+    const list = document.createElement('ul');
+
+    group.requesters.forEach(requester => {
+      const item = document.createElement('li');
+      item.textContent =
+        requester.customer_name +
+        (requester.phone ? ' — ' + requester.phone : ' — بلا رقم مسجل') +
+        ' (كمية ' + requester.quantity + ')';
+      list.appendChild(item);
+    });
+
+    panel.appendChild(list);
+  });
+
+  const goButton = document.createElement('button');
+  goButton.type = 'button';
+  goButton.textContent = 'فتح طلبات العملاء';
+  goButton.addEventListener('click', () => openRequests());
+  panel.appendChild(goButton);
+
+  panel.classList.remove('hidden');
 }
 
 function openSettings() {
@@ -1579,6 +1638,8 @@ async function completePurchase() {
     document.getElementById('purchaseNotes').value = '';
     document.getElementById('purchaseInvoiceNumber').value = '';
     await loadPurchaseHistory();
+
+    renderPurchaseRequestAlerts(result.requestAlerts);
 
   } catch (error) {
     alert('تعذر حفظ فاتورة الشراء: ' + error.message);
@@ -2305,6 +2366,24 @@ async function loadHomeBadges() {
   } catch (error) {
     el.textContent = '';
   }
+
+  // شارة طلبات العملاء (الإصدار 1.6.0): عدد الطلبات المعلّقة
+  // على كارتها في الرئيسية، بنفس نمط شارة المخزون أعلاه.
+  const requestsEl = document.getElementById('homeRequestsBadge');
+
+  if (requestsEl) {
+    try {
+      const pending = await api.getCustomerRequests({
+        status: 'pending'
+      });
+
+      requestsEl.textContent = pending.length > 0
+        ? '📝 طلبات معلّقة: ' + pending.length
+        : '';
+    } catch (error) {
+      requestsEl.textContent = '';
+    }
+  }
 }
 
 // ===== المرحلة 3أ: تسجيل الدخول والصلاحيات في الواجهة =====
@@ -2329,7 +2408,8 @@ function roleName(role) {
 const APP_SECTION_IDS = [
   'home', 'sales', 'salesHistory', 'inventory', 'suppliers',
   'purchases', 'returns', 'reports', 'expenses', 'treasury',
-  'users', 'audit', 'backup', 'pharmacySettings', 'customers'
+  'users', 'audit', 'backup', 'pharmacySettings', 'customers',
+  'requests'
 ];
 
 function hideAppSections() {
@@ -3982,6 +4062,203 @@ async function recordCustomerPaymentFromForm() {
   } finally {
     submitting = false;
     if (recordPaymentBtn) recordPaymentBtn.disabled = false;
+  }
+}
+
+
+// ===== طلبات العملاء (الإصدار 1.6.0): دفتر الأدوية الناقصة =====
+// البناء بـ DOM + textContent (تعقيم المرحلة 4أ) لأن أسماء
+// العملاء وأرقامهم وأسماء الأصناف الحرة من إدخال المستخدم.
+const REQUEST_STATUS_LABELS = {
+  pending: '⏳ معلّق',
+  fulfilled: '✅ تم',
+  cancelled: '🚫 ملغي'
+};
+
+function openRequests() {
+  showSection('requests');
+  loadRequestMedicines();
+  loadRequests();
+}
+
+async function loadRequestMedicines() {
+  try {
+    const medicines = await api.getMedicines();
+    const select = document.getElementById('requestMedicine');
+    const current = select.value;
+
+    select.replaceChildren();
+
+    const defaultOption = document.createElement('option');
+    defaultOption.value = '';
+    defaultOption.textContent = '— اكتب اسمه تحت لو مش في الكتالوج —';
+    select.appendChild(defaultOption);
+
+    medicines.forEach(medicine => {
+      const option = document.createElement('option');
+      option.value = medicine.id;
+      option.textContent = medicine.name;
+      select.appendChild(option);
+    });
+
+    select.value = current;
+  } catch (error) {
+    // قائمة الأدوية مساعدة إدخال فقط؛ فشلها لا يمنع تسجيل طلب
+    // باسم حر، فلا نزعج الكاشير بتنبيه.
+  }
+}
+
+async function loadRequests() {
+  const rows = document.getElementById('requestRows');
+
+  if (!rows) {
+    return;
+  }
+
+  rows.replaceChildren();
+
+  try {
+    const requests = await api.getCustomerRequests({
+      status: document.getElementById('requestStatusFilter').value,
+      search: document.getElementById('requestSearch').value.trim()
+    });
+
+    if (requests.length === 0) {
+      const row = document.createElement('tr');
+      const cell = document.createElement('td');
+      cell.colSpan = 8;
+      cell.textContent = 'لا توجد طلبات مطابقة حتى الآن';
+      row.appendChild(cell);
+      rows.appendChild(row);
+      return;
+    }
+
+    requests.forEach(request => {
+      const row = document.createElement('tr');
+
+      let availability;
+
+      if (request.status !== 'pending') {
+        availability = REQUEST_STATUS_LABELS[request.status];
+      } else if (request.medicine_id === null) {
+        availability = '⏳ معلّق (اسم حر — بلا تنبيه وصول تلقائي)';
+      } else if (Number(request.available_quantity) > 0) {
+        availability = '✅ متوفر الآن (' + request.available_quantity + ')';
+      } else {
+        availability = '⏳ غير متوفر بعد';
+      }
+
+      const values = [
+        request.customer_name,
+        request.phone || '—',
+        request.medicine_name,
+        String(request.quantity),
+        availability,
+        formatLocalDateTime(request.created_at),
+        request.notes || '—'
+      ];
+
+      values.forEach(value => {
+        const cell = document.createElement('td');
+        cell.textContent = value;
+        row.appendChild(cell);
+      });
+
+      const actionCell = document.createElement('td');
+
+      if (request.status === 'pending') {
+        const fulfillButton = document.createElement('button');
+        fulfillButton.type = 'button';
+        fulfillButton.textContent = 'تم — اتصلنا/استلم';
+        fulfillButton.addEventListener('click', () =>
+          setRequestStatus(request.id, 'fulfilled')
+        );
+        actionCell.appendChild(fulfillButton);
+
+        const cancelButton = document.createElement('button');
+        cancelButton.type = 'button';
+        cancelButton.textContent = 'إلغاء';
+        cancelButton.addEventListener('click', () =>
+          setRequestStatus(request.id, 'cancelled')
+        );
+        actionCell.appendChild(cancelButton);
+      }
+
+      if (hasPerm('requests:manage')) {
+        const deleteButton = document.createElement('button');
+        deleteButton.type = 'button';
+        deleteButton.textContent = 'حذف';
+        deleteButton.className = 'delete';
+        deleteButton.addEventListener('click', async () => {
+          if (!confirm('متأكد إنك عايز تحذف طلب «' + request.customer_name + ' — ' + request.medicine_name + '» نهائيًا؟')) return;
+
+          try {
+            await api.deleteCustomerRequest(request.id);
+            await loadRequests();
+          } catch (error) {
+            alert(error.message);
+          }
+        });
+        actionCell.appendChild(deleteButton);
+      }
+
+      row.appendChild(actionCell);
+      rows.appendChild(row);
+    });
+  } catch (error) {
+    alert('تعذر تحميل الطلبات: ' + error.message);
+  }
+}
+
+async function addRequestFromForm() {
+  const message = document.getElementById('requestsMessage');
+  const customerName =
+    document.getElementById('requestCustomerName').value.trim();
+
+  if (!customerName) {
+    message.textContent = 'اكتب اسم العميل أولًا';
+    return;
+  }
+
+  const medicineId = document.getElementById('requestMedicine').value;
+  const medicineName =
+    document.getElementById('requestMedicineName').value.trim();
+
+  if (!medicineId && !medicineName) {
+    message.textContent = 'اختر الدواء من الكتالوج أو اكتب اسمه';
+    return;
+  }
+
+  try {
+    await api.addCustomerRequest({
+      customerName,
+      phone: document.getElementById('requestPhone').value.trim(),
+      medicineId: medicineId ? Number(medicineId) : null,
+      medicineName,
+      quantity: Number(document.getElementById('requestQuantity').value),
+      notes: document.getElementById('requestNotes').value.trim()
+    });
+
+    message.textContent = 'تم حفظ الطلب بنجاح';
+    document.getElementById('requestCustomerName').value = '';
+    document.getElementById('requestPhone').value = '';
+    document.getElementById('requestMedicine').value = '';
+    document.getElementById('requestMedicineName').value = '';
+    document.getElementById('requestQuantity').value = '1';
+    document.getElementById('requestNotes').value = '';
+    document.getElementById('requestStatusFilter').value = 'pending';
+    await loadRequests();
+  } catch (error) {
+    message.textContent = error.message;
+  }
+}
+
+async function setRequestStatus(id, status) {
+  try {
+    await api.setCustomerRequestStatus({ id, status });
+    await loadRequests();
+  } catch (error) {
+    alert(error.message);
   }
 }
 
@@ -6533,6 +6810,74 @@ document.getElementById('editBatchBtn')
 
     <button type="button" id="recordPaymentBtn" onclick="recordCustomerPaymentFromForm()">حفظ الدفعة</button>
     <div id="customerPaymentMessage"></div>
+  </div>
+</section>
+
+<section id="requests" class="hidden">
+  <h2>📝 طلبات العملاء — أدوية ناقصة طلبها عملاء</h2>
+
+  <div class="panel">
+    <h3>تسجيل طلب جديد</h3>
+
+    <label>اسم العميل:</label>
+    <input id="requestCustomerName" type="text" placeholder="مثال: أم أحمد">
+
+    <label>رقم التليفون:</label>
+    <input id="requestPhone" type="text" placeholder="عشان نكلمه لما الدواء يوصل">
+
+    <label>الدواء من الكتالوج (اتركه فارغًا لو مش موجود أصلًا):</label>
+    <select id="requestMedicine">
+      <option value="">— اكتب اسمه تحت لو مش في الكتالوج —</option>
+    </select>
+
+    <label>أو اسم الدواء يدويًا:</label>
+    <input id="requestMedicineName" type="text" placeholder="يُستخدم بس لو مخترتش من الكتالوج">
+
+    <label>الكمية المطلوبة:</label>
+    <input id="requestQuantity" type="number" min="1" step="1" value="1">
+
+    <label>ملاحظات (اختياري):</label>
+    <textarea id="requestNotes" placeholder="مثال: بيعدي بعد الشغل — كلمه قبل 9 بالليل"></textarea>
+
+    <button type="button" onclick="addRequestFromForm()">حفظ الطلب</button>
+    <div id="requestsMessage"></div>
+  </div>
+
+  <div class="panel">
+    <h3>سجل الطلبات</h3>
+
+    <label>الحالة:</label>
+    <select id="requestStatusFilter" onchange="loadRequests()">
+      <option value="pending">المعلّقة</option>
+      <option value="all">الكل</option>
+      <option value="fulfilled">المتمّمة</option>
+      <option value="cancelled">الملغاة</option>
+    </select>
+
+    <label>بحث بالعميل أو الصنف أو التليفون:</label>
+    <input id="requestSearch" type="text" oninput="loadRequests()">
+
+    <table>
+      <thead>
+        <tr>
+          <th>العميل</th>
+          <th>التليفون</th>
+          <th>الصنف</th>
+          <th>الكمية</th>
+          <th>الحالة / التوفر</th>
+          <th>تاريخ الطلب</th>
+          <th>ملاحظات</th>
+          <th>إجراءات</th>
+        </tr>
+      </thead>
+      <tbody id="requestRows">
+        <tr>
+          <td colspan="8">لا توجد طلبات حتى الآن</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <button onclick="showHome()">رجوع للقائمة الرئيسية</button>
   </div>
 </section>
 
