@@ -8,6 +8,7 @@
     },
     "files": [
       "index.js",
+      "xlsx.js",
       "database.js",
       "preload.js",
       "index.html",
@@ -52,5 +53,5 @@
     "start": "electron ."
   },
   "type": "commonjs",
-  "version": "1.3.2"
+  "version": "1.4.0"
 }
