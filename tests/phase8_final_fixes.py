@@ -910,9 +910,10 @@ checks.check(
     # tracks the current release, bumped to 1.3.0 by the
     # licensing + idle-lock batch (phase 9), then to 1.3.1 by
     # the 3-year logic-simulation fixes (exact integer-cents
-    # return arithmetic).
-    "version badge is 1.3.1",
-    "الإصدار 1.3.1" in INDEX_HTML,
+    # return arithmetic), then to 1.3.2 by the human-error
+    # fuzz fixes (the 1e9 money-amount cap).
+    "version badge is 1.3.2",
+    "الإصدار 1.3.2" in INDEX_HTML,
 )
 checks.check(
     "guide: profit periods include the year",

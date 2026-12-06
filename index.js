@@ -2762,6 +2762,14 @@ ipcMain.handle('expenses:add', (event, expense) => {
     );
   }
 
+  // سقف مبلغ معقول (دفعة محاكاة غلطات البشر) كما في سقف الأسعار
+  // (مليار) تمامًا: مبلغ مباشر فوق ذلك لا معنى له في صيدلية،
+  // وبأحجام الفاصلة العائمة الأكبر منه يفقد المبلغ تمثيله الدقيق
+  // بالقروش فيلوث مجموع الخزينة كله بأخطاء من جنيهات كاملة.
+  if (amount > 1e9) {
+    throw new Error('المبلغ أكبر من الحد المعقول (مليار)');
+  }
+
   const addExpense = db.transaction(() => {
     const result = db.prepare(`
       INSERT INTO expenses (title, amount, category, notes)
@@ -2872,6 +2880,11 @@ ipcMain.handle('expenses:update', (event, expense) => {
 
   if (!Number.isInteger(id) || id <= 0  || !title || !category || amount <= 0) {
     throw new Error('بيانات المصروف غير صحيحة');
+  }
+
+  // سقف المبلغ المعقول نفسه كما في الإضافة أعلاه.
+  if (amount > 1e9) {
+    throw new Error('المبلغ أكبر من الحد المعقول (مليار)');
   }
 
   const existing = db.prepare(`
@@ -4597,6 +4610,11 @@ ipcMain.handle('treasury:addManual', (event, data) => {
     throw new Error('بيانات حركة الخزينة غير صحيحة: الاتجاه والمبلغ والبيان مطلوبة');
   }
 
+  // سقف المبلغ المعقول نفسه كما في المصروفات والأسعار.
+  if (amount > 1e9) {
+    throw new Error('المبلغ أكبر من الحد المعقول (مليار)');
+  }
+
   const result = insertCashbox.run(
     data.direction,
     'manual',
@@ -4984,6 +5002,11 @@ ipcMain.handle('customers:recordPayment', (event, data) => {
     throw new Error(
       'بيانات الدفعة غير صحيحة: العميل والمبلغ (أكبر من صفر) مطلوبان'
     );
+  }
+
+  // سقف المبلغ المعقول نفسه كما في المصروفات والأسعار.
+  if (amount > 1e9) {
+    throw new Error('المبلغ أكبر من الحد المعقول (مليار)');
   }
 
   const notes = typeof data.notes === 'string'

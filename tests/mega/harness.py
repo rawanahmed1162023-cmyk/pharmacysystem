@@ -2240,7 +2240,11 @@ class Sim:
         title = str(expense.get("title") or "").strip()
         try:
             amount = js_round2(float(expense.get("amount")))
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
+            # OverflowError: Python floor(±inf) raises where JS
+            # Math.round(±inf) returns ±inf — production's
+            # Number.isFinite guard rejects it, so funnel it into
+            # the same NaN path and let the guard below fire.
             amount = float("nan")
         category = str(expense.get("category") or "").strip()
         notes = str(expense.get("notes") or "").strip()
@@ -2249,6 +2253,10 @@ class Sim:
             or not math.isfinite(amount) or amount <= 0
         ):
             raise SimError("بيانات المصروف غير صحيحة")
+        # Human-error fuzz mirror (v1.3.2): the 1e9 money-amount
+        # cap, as in production expenses:add.
+        if amount > 1e9:
+            raise SimError("المبلغ أكبر من الحد المعقول (مليار)")
 
         def work():
             cur = self.conn.execute(
@@ -2299,7 +2307,7 @@ class Sim:
         title = str(expense.get("title") or "").strip()
         try:
             amount = js_round2(float(expense.get("amount")))
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             amount = float("nan")
         category = str(expense.get("category") or "").strip()
         notes = str(expense.get("notes") or "").strip()
@@ -2308,6 +2316,9 @@ class Sim:
             or not math.isfinite(amount) or amount <= 0
         ):
             raise SimError("بيانات المصروف غير صحيحة")
+        # Human-error fuzz mirror (v1.3.2): the 1e9 cap.
+        if amount > 1e9:
+            raise SimError("المبلغ أكبر من الحد المعقول (مليار)")
         existing = self.conn.execute(
             SQL["exp_get_upd"], (exp_id,)
         ).fetchone()
@@ -2439,6 +2450,9 @@ class Sim:
             or not data["notes"].strip()
         ):
             raise SimError("بيانات حركة الخزينة غير صحيحة")
+        # Human-error fuzz mirror (v1.3.2): the 1e9 cap.
+        if amount > 1e9:
+            raise SimError("المبلغ أكبر من الحد المعقول (مليار)")
         cur = self.conn.execute(
             SQL["insert_cashbox"],
             (data["direction"], "manual", None, amount, data["notes"].strip()),
@@ -2648,6 +2662,9 @@ class Sim:
         amount = js_round2(data["amount"])
         if amount <= 0:
             raise SimError("بيانات الدفعة غير صحيحة")
+        # Human-error fuzz mirror (v1.3.2): the 1e9 cap.
+        if amount > 1e9:
+            raise SimError("المبلغ أكبر من الحد المعقول (مليار)")
         notes = (
             data["notes"].strip() or None
             if isinstance(data.get("notes"), str)
