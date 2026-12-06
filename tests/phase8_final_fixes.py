@@ -912,9 +912,11 @@ checks.check(
     # the 3-year logic-simulation fixes (exact integer-cents
     # return arithmetic), then to 1.3.2 by the human-error
     # fuzz fixes (the 1e9 money-amount cap), then to 1.4.0 by
-    # the long-life package (Excel import/export feature).
-    "version badge is 1.4.0",
-    "الإصدار 1.4.0" in INDEX_HTML,
+    # the long-life package (Excel import/export feature),
+    # then to 1.5.0 by the percent-discount batch (exact
+    # integer-cents percent conversion in the sales screen).
+    "version badge is 1.5.0",
+    "الإصدار 1.5.0" in INDEX_HTML,
 )
 checks.check(
     "guide: profit periods include the year",

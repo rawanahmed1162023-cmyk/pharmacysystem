@@ -58,7 +58,13 @@ What is SIMULATED (documented re-implementation, order-faithful):
     stampCreatedBy is not simulated (it only stamps the session
     user id and is irrelevant to every figure asserted here).
     The renderer's percent->amount conversion is simulated with
-    its own formula (min(round2(subtotal * pct / 100), subtotal)).
+    its own formula — since 1.5.0 the exact integer-cents
+    conversion of percentDiscountCents (index.html): the percent
+    is read as integer hundredths of a percent and the result is
+    round_half_up(subtotal_cents * pct_hundredths / 10000)
+    (before 1.5.0 it was min(round2(subtotal * pct / 100),
+    subtotal) in binary float, which could drift a cent on
+    exact half-cent results).
     Electron IPC and the real DOM are not executed; the UI is
     covered by static checks — the live run on Windows remains
     part of the final acceptance phase.
@@ -781,11 +787,23 @@ def get_profit(conn, role="owner"):
 
 
 def renderer_percent_discount(subtotal, percent):
-    """The renderer's percent -> amount conversion (index.html)."""
+    """The renderer's percent -> amount conversion (index.html).
+
+    Mirrors percentDiscountCents (1.5.0): integer hundredths of a
+    percent, round_half_up(subtotal_cents * pct / 10000), clamped
+    to [0, subtotal]. (Pre-1.5.0 this mirror simulated the float
+    formula min(round2(subtotal * pct / 100), subtotal); the
+    (100, 10) case exercised below yields 10.00 under both.)
+    """
     if not math.isfinite(percent) or percent <= 0:
         return 0
-    amount = subtotal * percent / 100
-    return min(js_round2(amount), js_round2(subtotal))
+    subtotal_cents = math.floor(subtotal * 100 + 0.5)
+    pct_hundredths = min(max(math.floor(percent * 100 + 0.5), 0), 10000)
+    if subtotal_cents <= 0 or pct_hundredths <= 0:
+        return 0
+    if pct_hundredths >= 10000:
+        return subtotal_cents / 100
+    return ((2 * subtotal_cents * pct_hundredths + 10000) // 20000) / 100
 
 
 # ---------------------------------------------------------------------------
