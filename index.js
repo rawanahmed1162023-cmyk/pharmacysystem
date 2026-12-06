@@ -2154,7 +2154,19 @@ ipcMain.handle('sales:complete', (event, payload) => {
       };
     });
 
-    return completeSale();
+    // ترجمة خطأ امتلاء القرص (المرحلة 11): معاملة البيع ذرية
+    // فتفشل كلها ولا يُحفظ نصف بيع، لكن خطأ SQLite الخام
+    // (SQLITE_FULL: database or disk is full) كان يصل إلى الواجهة
+    // كما هو وتعرضه للمستخدم؛ هنا يُترجم لرسالة عربية واضحة.
+    try {
+      return completeSale();
+    } catch (error) {
+      if (isDiskFullError(error)) {
+        throw new Error(diskFullUserMessage());
+      }
+
+      throw error;
+    }
 });
 
 ipcMain.handle('sales:return', (event, data) => {
@@ -5327,6 +5339,55 @@ function currentCoreCounts() {
   return counts;
 }
 
+// أخطاء امتلاء القرص (المرحلة 11): عندما يمتلئ القرص تصل أخطاء
+// تقنية خام من طبقتين — ENOSPC من نظام الملفات عبر fs، و
+// SQLITE_FULL من SQLite عبر better-sqlite3 (رسالته الإنجليزية
+// "database or disk is full"). الواجهة تعرض error.message كما هو،
+// فكانت الرسالة الخام تصل للمستخدم. هاتان الدالتان تترجمان أي
+// خطأ امتلاء إلى رسالة عربية واحدة واضحة تشرح السبب والتصرف،
+// وتُستخدمان في مسارات الحفظ (البيع) والنسخ والاستعادة.
+function isDiskFullError(error) {
+  if (!error) {
+    return false;
+  }
+
+  const code = String(error.code || '');
+  const message = String(error.message || error);
+
+  return (
+    code === 'ENOSPC' ||
+    code === 'SQLITE_FULL' ||
+    message.includes('SQLITE_FULL') ||
+    message.includes('database or disk is full') ||
+    message.includes('no space left on device')
+  );
+}
+
+function diskFullUserMessage() {
+  return (
+    'القرص ممتلئ ولا توجد مساحة كافية لإتمام العملية؛ ' +
+    'حرّر مساحة على القرص ثم حاول من جديد'
+  );
+}
+
+// حذف ملف قاعدة مؤقت مع ملفيه الجانبيين (-wal/-shm) إن وُجدا:
+// فتح ملف نسخة للفحص قد يترك هذين الملفين بجانبه، فحذف الملف
+// الرئيسي وحده كان يترك بقايا يتيمة بجانب النسخ (المرحلة 11).
+// تُستخدم للملفات المؤقتة (نسخة تلقائية .tmp، لقطة استعادة، ملف
+// استبدال) ولنسخة فاشلة تُحذف في createVerifiedBackup — لا تُستخدم
+// أبدًا على ملف نسخة صالحة قائمة بذاتها.
+function removeTempDbFile(filePath) {
+  for (const target of [filePath, filePath + '-wal', filePath + '-shm']) {
+    try {
+      if (fs.existsSync(target)) {
+        fs.unlinkSync(target);
+      }
+    } catch (cleanupError) {
+      console.error('تعذر حذف ملف مؤقت:', target, cleanupError);
+    }
+  }
+}
+
 // إنشاء نسخة احتياطية موثّقة في المسار المطلوب: نسخ عبر backup
 // API ثم فتح النسخة والتحقق من سلامتها ومن تطابق أعداد صفوف
 // الجداول الأساسية مع القاعدة الحالية. عند أي فشل تُحذف النسخة
@@ -5357,16 +5418,15 @@ async function createVerifiedBackup(destPath) {
 
     return info;
   } catch (error) {
-    try {
-      if (fs.existsSync(destPath)) {
-        fs.unlinkSync(destPath);
-      }
-    } catch (cleanupError) {
-      console.error(
-        'تعذر حذف نسخة احتياطية ناقصة:',
-        destPath,
-        cleanupError
-      );
+    // حذف النسخة الناقصة وملفيها الجانبيين إن وُجدا (المرحلة 11):
+    // فحص النسخة قد يترك -wal/-shm بجانبها، فلا يكفي حذف الملف
+    // الرئيسي وحده.
+    removeTempDbFile(destPath);
+
+    // ترجمة خطأ الامتلاء قبل وصوله للمستخدم (المرحلة 11): هذا
+    // المسار يغذي النسخة اليدوية ونسخة الأمان قبل الاستعادة معًا.
+    if (isDiskFullError(error)) {
+      throw new Error(diskFullUserMessage());
     }
 
     throw error;
@@ -5416,6 +5476,11 @@ function pruneAutoBackups(dir) {
 // أي فشل هنا لا يمنع تشغيل التطبيق أو إغلاقه أبدًا؛ يُسجَّل في
 // وحدة التحكم، وفي سجل العمليات عند وجود جلسة مسجلة فقط.
 async function runAutoBackup(reason) {
+  // مسار الملف المؤقت محفوظ خارج كتلة المحاولة (المرحلة 11) حتى
+  // تستطيع كتلة الخطأ تنظيفه: فشل db.backup عند امتلاء القرص كان
+  // يترك الملف المؤقت الناقص (وملفّيه الجانبيين) على القرص.
+  let autoTmpPath = null;
+
   try {
     const dir = backupsDir();
     const today = backupTimestamp().slice(0, 8);
@@ -5476,21 +5541,15 @@ async function runAutoBackup(reason) {
       'pharmacy-auto-' + backupTimestamp() + '.db';
     const destPath = path.join(dir, finalName);
     const tmpPath = destPath + '.tmp';
+    autoTmpPath = tmpPath;
 
     await db.backup(tmpPath);
 
     const info = inspectDatabaseFile(tmpPath);
 
     if (info.integrity !== 'ok') {
-      try {
-        fs.unlinkSync(tmpPath);
-      } catch (error) {
-        console.error(
-          'تعذر حذف نسخة تلقائية فاسدة:',
-          tmpPath,
-          error
-        );
-      }
+      removeTempDbFile(tmpPath);
+      autoTmpPath = null;
 
       console.error(
         'فشل فحص سلامة النسخة التلقائية:',
@@ -5501,6 +5560,12 @@ async function runAutoBackup(reason) {
     }
 
     fs.renameSync(tmpPath, destPath);
+    autoTmpPath = null;
+
+    // حذف بقايا الملف المؤقت الجانبية (-wal/-shm) التي تركها فحص
+    // السلامة بجانب الاسم المؤقت قبل إعادة التسمية (المرحلة 11):
+    // الملف الرئيسي انتقل لاسمه النهائي وبقيت البقايا يتيمة.
+    removeTempDbFile(tmpPath);
 
     pruneAutoBackups(dir);
 
@@ -5525,6 +5590,12 @@ async function runAutoBackup(reason) {
     return true;
   } catch (error) {
     console.error('فشل النسخ الاحتياطي التلقائي:', error);
+
+    // تنظيف الملف المؤقت الناقص عند أي فشل (المرحلة 11) — ومنه
+    // امتلاء القرص أثناء db.backup — فلا يبقى أثر نصف مكتوب.
+    if (autoTmpPath) {
+      removeTempDbFile(autoTmpPath);
+    }
 
     return false;
   }
@@ -5782,6 +5853,16 @@ ipcMain.handle('backup:restore', async () => {
   } catch (error) {
     console.error('فشل إنشاء لقطة الاستعادة:', error);
 
+    // حذف اللقطة الناقصة وملفيها الجانبيين (المرحلة 11): بقاؤها
+    // باسم restore-snapshot-*.db كان سيجعلها تظهر في قائمة النسخ
+    // وكأنها نسخة صالحة.
+    removeTempDbFile(snapshotPath);
+
+    // ترجمة خطأ الامتلاء (المرحلة 11) بدل الرسالة العامة.
+    if (isDiskFullError(error)) {
+      throw new Error(diskFullUserMessage());
+    }
+
     throw new Error(
       'تعذر قراءة ملف الاستعادة قراءة كاملة، ' +
       'فأُلغيت الاستعادة حفاظًا على البيانات الحالية'
@@ -5799,14 +5880,11 @@ ipcMain.handle('backup:restore', async () => {
       throw new Error('فشل فحص سلامة لقطة الاستعادة');
     }
   } catch (error) {
-    try {
-      fs.unlinkSync(snapshotPath);
-    } catch (cleanupError) {
-      console.error(
-        'تعذر حذف لقطة استعادة ناقصة:',
-        snapshotPath,
-        cleanupError
-      );
+    // حذف اللقطة الناقصة وملفيها الجانبيين (المرحلة 11).
+    removeTempDbFile(snapshotPath);
+
+    if (isDiskFullError(error)) {
+      throw new Error(diskFullUserMessage());
     }
 
     throw error;
@@ -5830,8 +5908,12 @@ ipcMain.handle('backup:restore', async () => {
 
   closeDatabase();
 
+  // مسار ملف الاستبدال المؤقت محفوظ خارج كتلة المحاولة (المرحلة
+  // 11) حتى تستطيع كتلة الخطأ حذفه إن فشل النسخ في منتصفه.
+  const restoreTmpPath = dbFilePath + '.restore-tmp';
+
   try {
-    const tmpPath = dbFilePath + '.restore-tmp';
+    const tmpPath = restoreTmpPath;
 
     fs.copyFileSync(snapshotPath, tmpPath);
 
@@ -5856,6 +5938,9 @@ ipcMain.handle('backup:restore', async () => {
       'فشل استبدال ملف القاعدة أثناء الاستعادة:',
       error
     );
+
+    // حذف ملف الاستبدال المؤقت الناقص قبل التراجع (المرحلة 11).
+    removeTempDbFile(restoreTmpPath);
 
     // محاولة أخيرة لإبقاء البرنامج قابلًا للعمل: إعادة نسخة
     // الأمان مكان القاعدة، ثم إعادة التشغيل في الحالتين.
@@ -5893,15 +5978,9 @@ ipcMain.handle('backup:restore', async () => {
     console.error('تعذر كتابة سجل الاستعادة الدائم:', logError);
   }
 
-  try {
-    fs.unlinkSync(snapshotPath);
-  } catch (cleanupError) {
-    console.error(
-      'تعذر حذف لقطة الاستعادة بعد تثبيتها:',
-      snapshotPath,
-      cleanupError
-    );
-  }
+  // حذف لقطة الاستعادة وملفيها الجانبيين بعد تثبيتها (المرحلة
+  // 11): فحص اللقطة كان يترك -wal/-shm يتيمين بجانب النسخ.
+  removeTempDbFile(snapshotPath);
 
   prunePreRestoreBackups(dir);
 
