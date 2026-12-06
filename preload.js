@@ -13,6 +13,12 @@ contextBridge.exposeInMainWorld('pharmacyAPI', {
   importMedicines: (rows) =>
     ipcRenderer.invoke('medicines:import', rows),
 
+  importMedicinesXlsx: (base64) =>
+    ipcRenderer.invoke('medicines:importXlsx', base64),
+
+  exportAllData: (format) =>
+    ipcRenderer.invoke('data:exportAll', format),
+
   addExpense: (expense) => 
     ipcRenderer.invoke('expenses:add', expense),
 

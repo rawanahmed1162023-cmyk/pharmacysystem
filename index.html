@@ -837,17 +837,18 @@ textarea:focus {
  </div>
 
  <div class="panel" id="medicineImportPanel">
-  <h3>استيراد الأدوية من ملف CSV</h3>
+  <h3>استيراد الأدوية من ملف CSV أو Excel</h3>
   <p>
-    اختر ملف CSV بترويسات: الاسم، الباركود، سعر البيع، سعر الشراء
-    (اختياري)، الحد الأدنى (اختياري — وعند غيابه يُستخدم حد النواقص
-    الافتراضي من الإعدادات). الأدوية ذات الباركود المسجل مسبقًا أو
-    المكرر داخل الملف تُتخطى، والكميات لا تُستورد — تدخل بالمشتريات
-    كالمعتاد.
+    اختر ملف CSV أو Excel ‏(.xlsx) بترويسات: الاسم، الباركود، سعر
+    البيع، سعر الشراء (اختياري)، الحد الأدنى (اختياري — وعند غيابه
+    يُستخدم حد النواقص الافتراضي من الإعدادات). الأدوية ذات
+    الباركود المسجل مسبقًا أو المكرر داخل الملف تُتخطى، والكميات
+    لا تُستورد — تدخل بالمشتريات كالمعتاد. ملفات Excel تُحلَّل في
+    البرنامج نفسه وتمر على نفس قواعد التحقق والتخطي.
   </p>
 
-  <label for="importCsvFile">ملف CSV</label>
-  <input id="importCsvFile" type="file" accept=".csv,text/csv">
+  <label for="importCsvFile">ملف CSV أو Excel</label>
+  <input id="importCsvFile" type="file" accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet">
 
   <button type="button" id="importCsvBtn">استيراد الملف المختار</button>
   <button type="button" id="showCsvTemplateBtn">عرض قالب CSV</button>
@@ -2852,6 +2853,27 @@ async function doManualBackup() {
   }
 }
 
+async function doExportAll(format) {
+  const message = document.getElementById('exportMessage');
+  message.textContent = '';
+
+  try {
+    const result = await api.exportAllData(format);
+
+    if (result.canceled) {
+      message.textContent = 'أُلغي التصدير.';
+      return;
+    }
+
+    message.textContent =
+      'تم التصدير الشامل بنجاح: ' + result.tables + ' جدولًا، ' +
+      result.rows + ' صفًا، إلى ' +
+      (format === 'csv' ? result.directory : result.filePath);
+  } catch (error) {
+    message.textContent = 'فشل التصدير الشامل: ' + error.message;
+  }
+}
+
 async function doRestoreBackup() {
   const message = document.getElementById('backupMessage');
   message.textContent = '';
@@ -3148,12 +3170,76 @@ document.getElementById('showCsvTemplateBtn').addEventListener('click', function
   document.getElementById('csvTemplateBox').classList.remove('hidden');
 });
 
+// قراءة ملف ثنائي (Excel) وتحويله إلى Base64 على دفعات حتى لا
+// ينهار تحويل الملفات الكبيرة بسلسلة واحدة عملاقة.
+function readFileAsBase64(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+
+    reader.onload = () => {
+      const bytes = new Uint8Array(reader.result);
+      let binary = '';
+
+      for (let i = 0; i < bytes.length; i += 32768) {
+        binary += String.fromCharCode.apply(
+          null, bytes.subarray(i, i + 32768)
+        );
+      }
+
+      resolve(btoa(binary));
+    };
+    reader.onerror = () => reject(new Error('تعذرت قراءة الملف'));
+    reader.readAsArrayBuffer(file);
+  });
+}
+
+// عرض نتيجة الاستيراد (مشترك بين مساري CSV وExcel).
+async function showImportResult(result) {
+  const lines = [
+    'نتيجة الاستيراد: أُدخل ' + result.inserted +
+    ' دواءً، تُخطي ' + result.skipped +
+    '، أخطاء ' + result.errors.length + '.'
+  ];
+
+  result.errors.slice(0, 5).forEach(entry => {
+    lines.push('خطأ في الصف ' + entry.row + ': ' + entry.reason);
+  });
+
+  if (result.errors.length > 5) {
+    lines.push('...و' + (result.errors.length - 5) + ' أخطاء أخرى.');
+  }
+
+  (result.skippedDetails || []).slice(0, 5).forEach(entry => {
+    lines.push('تُخطي الصف ' + entry.row + ': ' + entry.reason);
+  });
+
+  showImportLines(lines);
+  await loadMedicines();
+  loadLabelsPanel();
+}
+
 document.getElementById('importCsvBtn').addEventListener('click', async function() {
   const fileInput = document.getElementById('importCsvFile');
   const file = fileInput.files && fileInput.files[0];
 
   if (!file) {
-    showImportLines(['اختر ملف CSV أولًا.']);
+    showImportLines(['اختر ملف CSV أو Excel أولًا.']);
+    return;
+  }
+
+  // مسار Excel: يُرسل محتوى الملف إلى العملية الرئيسية حيث
+  // يُحلَّل ويُستورد بنفس نواة استيراد CSV حرفيًا.
+  if (/\.xlsx$/i.test(file.name)) {
+    try {
+      const result = await api.importMedicinesXlsx(
+        await readFileAsBase64(file)
+      );
+
+      await showImportResult(result);
+    } catch (error) {
+      showImportLines(['فشل استيراد ملف Excel: ' + error.message]);
+    }
+
     return;
   }
 
@@ -3172,29 +3258,7 @@ document.getElementById('importCsvBtn').addEventListener('click', async function
   }
 
   try {
-    const result = await api.importMedicines(medicines);
-
-    const lines = [
-      'نتيجة الاستيراد: أُدخل ' + result.inserted +
-      ' دواءً، تُخطي ' + result.skipped +
-      '، أخطاء ' + result.errors.length + '.'
-    ];
-
-    result.errors.slice(0, 5).forEach(entry => {
-      lines.push('خطأ في الصف ' + entry.row + ': ' + entry.reason);
-    });
-
-    if (result.errors.length > 5) {
-      lines.push('...و' + (result.errors.length - 5) + ' أخطاء أخرى.');
-    }
-
-    (result.skippedDetails || []).slice(0, 5).forEach(entry => {
-      lines.push('تُخطي الصف ' + entry.row + ': ' + entry.reason);
-    });
-
-    showImportLines(lines);
-    await loadMedicines();
-    loadLabelsPanel();
+    await showImportResult(await api.importMedicines(medicines));
   } catch (error) {
     showImportLines(['فشل الاستيراد: ' + error.message]);
   }
@@ -6493,6 +6557,22 @@ document.getElementById('editBatchBtn')
   </div>
 
   <div class="panel">
+    <h3>📤 تصدير شامل للبيانات (للمالك)</h3>
+    <p>
+      تصدير كل جداول النظام التشغيلية (الأدوية والتشغيلات والموردون
+      والمشتريات والمبيعات ومرتجعاتها والعملاء ومدفوعاتهم
+      والمصروفات وحركات الخزينة والجرد) بصيغتين: ملف Excel واحد
+      متعدد الأوراق (ورقة لكل جدول)، أو مجلد ملفات CSV (ملف لكل
+      جدول) يُنشأ داخل المجلد الذي تختاره. ورقة الأدوية في ملف
+      Excel تصلح لإعادة استيراد الأدوية من قسم الأدوية والمخزون.
+    </p>
+
+    <button type="button" id="exportXlsxBtn">تصدير شامل كملف Excel ‏(.xlsx)</button>
+    <button type="button" id="exportCsvFolderBtn">تصدير شامل كملفات CSV</button>
+    <div id="exportMessage"></div>
+  </div>
+
+  <div class="panel">
     <h3>النسخ المحفوظة في مجلد النسخ (backups)</h3>
 
     <button type="button" id="refreshBackupsBtn">تحديث القائمة</button>
@@ -6552,6 +6632,10 @@ document.getElementById('manualBackupBtn')
   .addEventListener('click', doManualBackup);
 document.getElementById('restoreBackupBtn')
   .addEventListener('click', doRestoreBackup);
+document.getElementById('exportXlsxBtn')
+  .addEventListener('click', () => doExportAll('xlsx'));
+document.getElementById('exportCsvFolderBtn')
+  .addEventListener('click', () => doExportAll('csv'));
 document.getElementById('refreshBackupsBtn')
   .addEventListener('click', loadBackups);
 </script>

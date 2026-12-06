@@ -4,6 +4,8 @@ const crypto = require('crypto');
 const fs = require('fs');
 const os = require('os');
 const { execFileSync } = require('child_process');
+// وحدة Excel النقية (المسار 4): بناء/قراءة xlsx بمكتبات Node فقط.
+const { buildXlsx, parseXlsx } = require('./xlsx');
 
 let db;
 let mainWindow = null;
@@ -1480,6 +1482,15 @@ ipcMain.handle('medicines:update', (event, data) => {
 ipcMain.handle('medicines:import', (event, rows) => {
   requirePermission('medicines:add');
 
+  return importMedicineRows(rows, 'CSV');
+});
+
+// نواة استيراد الأدوية المشتركة (المسار 4 — حزمة العمر الطويل):
+// منطق التحقق/التخطي/التقرير الذي كان داخل قناة medicines:import
+// حرفيًا، مُستخرجًا إلى دالة واحدة حتى يمر عليه مسارا CSV (من
+// الواجهة) وExcel (medicines:importXlsx) معًا دون أي تكرار.
+// sourceLabel يظهر في تفاصيل سجل التدقيق فقط ('CSV' أو 'Excel').
+function importMedicineRows(rows, sourceLabel) {
   if (!Array.isArray(rows)) {
     throw new Error('بيانات الاستيراد غير صحيحة');
   }
@@ -1662,13 +1673,138 @@ ipcMain.handle('medicines:import', (event, rows) => {
     'medicine_import',
     'medicines',
     null,
-    'استيراد أدوية من ملف CSV: ' +
+    'استيراد أدوية من ملف ' + sourceLabel + ': ' +
       'أُدخل ' + inserted +
       '، تُخطي ' + skipped +
       '، أخطاء ' + errors.length
   );
 
   return { inserted, skipped, errors, skippedDetails };
+}
+
+// أسماء ترويسات استيراد الأدوية المستعارة — نفس قائمة الواجهة
+// (CSV_HEADER_ALIASES) حرفيًا، حتى يقبل مسار Excel نفس الملفات
+// التي يقبلها مسار CSV بالترويسات العربية أو الإنجليزية.
+const MEDICINE_IMPORT_HEADER_ALIASES = {
+  name: ['name', 'الاسم', 'اسم الدواء', 'medicine', 'medicine_name'],
+  barcode: ['barcode', 'الباركود', 'باركود', 'code', 'الكود'],
+  selling_price: [
+    'selling_price', 'سعر البيع', 'sell_price', 'price', 'سعر بيع الوحدة'
+  ],
+  purchase_price: [
+    'purchase_price', 'سعر الشراء', 'buy_price', 'cost', 'سعر شراء الوحدة'
+  ],
+  min_stock: ['min_stock', 'الحد الأدنى', 'الحد الادنى', 'حد النواقص', 'minimum']
+};
+
+// تحويل صفوف جدول نصية (ترويسة + صفوف بيانات، كما يعيدها
+// parseXlsx) إلى كائنات أدوية — مرآة دقيقة لدالة csvRowsToMedicines
+// في الواجهة: الأرقام الصالحة تُمرَّر أرقامًا، والخانات الفارغة
+// تُحذف (فتسري الافتراضيات في النواة)، والقيم غير الرقمية تُمرَّر
+// كما هي لتُرفض في نواة الاستيراد كخطأ في صفها تحديدًا.
+function medicineObjectsFromTableRows(rows) {
+  if (!Array.isArray(rows) || rows.length === 0) {
+    throw new Error('الملف فارغ');
+  }
+
+  const normalizeHeader = (value) =>
+    String(value || '').trim().toLowerCase().replace(/\s+/g, ' ');
+
+  const headers = rows[0].map(normalizeHeader);
+  const columnFor = {};
+
+  Object.entries(MEDICINE_IMPORT_HEADER_ALIASES).forEach(([field, aliases]) => {
+    const index = headers.findIndex((h) => aliases.includes(h));
+
+    if (index >= 0) {
+      columnFor[field] = index;
+    }
+  });
+
+  if (columnFor.name === undefined || columnFor.selling_price === undefined) {
+    throw new Error(
+      'ترويسات الملف غير مكتملة: عمودا الاسم وسعر البيع مطلوبان'
+    );
+  }
+
+  const cell = (cells, field) => {
+    const index = columnFor[field];
+
+    if (index === undefined) {
+      return '';
+    }
+
+    return String(cells[index] ?? '').trim();
+  };
+
+  const numericOrRaw = (value) => {
+    if (value === '') {
+      return undefined;
+    }
+
+    const number = Number(value);
+
+    return Number.isFinite(number) ? number : value;
+  };
+
+  const medicines = [];
+
+  for (let i = 1; i < rows.length; i += 1) {
+    const medicine = {
+      name: cell(rows[i], 'name'),
+      selling_price: numericOrRaw(cell(rows[i], 'selling_price'))
+    };
+
+    const barcode = cell(rows[i], 'barcode');
+
+    if (barcode !== '') {
+      medicine.barcode = barcode;
+    }
+
+    const purchasePrice = numericOrRaw(cell(rows[i], 'purchase_price'));
+
+    if (purchasePrice !== undefined) {
+      medicine.purchase_price = purchasePrice;
+    }
+
+    const minStock = numericOrRaw(cell(rows[i], 'min_stock'));
+
+    if (minStock !== undefined) {
+      medicine.min_stock = minStock;
+    }
+
+    medicines.push(medicine);
+  }
+
+  return medicines;
+}
+
+// استيراد الأدوية من ملف Excel ‏(.xlsx): الواجهة ترسل محتوى الملف
+// Base64، ويُحلَّل هنا بـ parseXlsx (xlsx.js)، ثم تمر صفوفه على
+// نفس نواة الاستيراد المشتركة مع CSV حرفيًا. ملف فاسد أو مقطوع
+// أو ليس xlsx أصلًا يُرفض برسالة عربية واضحة من parseXlsx قبل
+// إدخال أي صف.
+ipcMain.handle('medicines:importXlsx', (event, base64) => {
+  requirePermission('medicines:add');
+
+  if (typeof base64 !== 'string' || !base64) {
+    throw new Error('بيانات ملف Excel غير صحيحة');
+  }
+
+  // سقف حجم معقول لملف استيراد أدوية (نحو 25MB قبل الترميز):
+  // يمنع ملفًا ضخمًا شاذًا من استنزاف ذاكرة العملية الرئيسية.
+  if (base64.length > 35000000) {
+    throw new Error('ملف Excel أكبر من الحد المسموح لملفات الاستيراد');
+  }
+
+  const rows = parseXlsx(Buffer.from(base64, 'base64'));
+  const medicines = medicineObjectsFromTableRows(rows);
+
+  if (medicines.length === 0) {
+    throw new Error('الملف لا يحتوي على صفوف بيانات');
+  }
+
+  return importMedicineRows(medicines, 'Excel');
 });
 
 ipcMain.handle('medicines:delete', (event, id) => {
@@ -5575,6 +5711,190 @@ function closeDatabase() {
     console.error('فشل إغلاق قاعدة البيانات:', error);
   }
 }
+
+// ===== التصدير الشامل للبيانات (المسار 4 — حزمة العمر الطويل) =====
+// كل الجداول التشغيلية بترتيب ثابت (الأدوية أولًا حتى تكون ورقة
+// الأدوية هي الأولى في ملف Excel فيقرأها مسار الاستيراد مباشرة).
+// أسماء الجداول مطابقة لما في database.js حرفيًا.
+const EXPORT_TABLES = [
+  'medicines',
+  'batches',
+  'suppliers',
+  'purchases',
+  'purchase_items',
+  'purchase_returns',
+  'purchase_return_items',
+  'sales',
+  'sale_items',
+  'sale_item_batches',
+  'sale_returns',
+  'sale_return_items',
+  'sale_return_item_batches',
+  'customers',
+  'customer_payments',
+  'expenses',
+  'cashbox_transactions',
+  'inventory_counts'
+];
+
+// نواة تجميع التصدير: لكل جدول أعمدته الفعلية (PRAGMA table_info)
+// وصفوفه مرتبة بـ rowid، والقيم كما هي في القاعدة (رقم/نص/null).
+// تأخذ اتصال القاعدة معاملًا حتى تعمل في الاختبارات على قاعدة
+// حقيقية من database.js دون Electron.
+function collectExportTables(database) {
+  return EXPORT_TABLES.map((name) => {
+    const columns = database
+      .prepare('PRAGMA table_info(' + name + ')')
+      .all()
+      .map((column) => column.name);
+
+    const rows = database
+      .prepare('SELECT * FROM ' + name + ' ORDER BY rowid')
+      .all()
+      .map((row) => columns.map(
+        (column) => (row[column] === undefined ? null : row[column])
+      ));
+
+    return { name, columns, rows };
+  });
+}
+
+// نص CSV لجدول واحد: ترويسة بأسماء الأعمدة ثم الصفوف، باقتباس
+// قياسي للحقول المحتوية فواصل أو اقتباسًا أو أسطرًا، وبعلامة BOM
+// في المقدمة حتى يقرأ Excel العربيَ صحيحًا.
+function buildCsvText(table) {
+  const escapeCell = (value) => {
+    if (value === null || value === undefined) {
+      return '';
+    }
+
+    const text = String(value);
+
+    return /[",\n\r]/.test(text)
+      ? '"' + text.replace(/"/g, '""') + '"'
+      : text;
+  };
+
+  const lines = [table.columns.map(escapeCell).join(',')];
+
+  for (const row of table.rows) {
+    lines.push(row.map(escapeCell).join(','));
+  }
+
+  return '﻿' + lines.join('\r\n') + '\r\n';
+}
+
+// كتابة مجلد CSV: ملف لكل جدول باسم الجدول.
+function writeExportCsvFolder(dirPath, tables) {
+  fs.mkdirSync(dirPath, { recursive: true });
+
+  for (const table of tables) {
+    fs.writeFileSync(
+      path.join(dirPath, table.name + '.csv'),
+      buildCsvText(table),
+      'utf8'
+    );
+  }
+
+  return tables.length;
+}
+// ===== نهاية نواة التصدير الشامل =====
+
+// التصدير الشامل (للمالك فقط — نفس حارس قنوات النسخ الاحتياطي
+// backup:manage): صيغة Excel ‏(ملف xlsx واحد متعدد الأوراق عبر
+// buildXlsx) أو صيغة CSV ‏(مجلد فيه ملف لكل جدول). العملية
+// تُدقَّق في سجل العمليات بـ data_export.
+ipcMain.handle('data:exportAll', async (event, format) => {
+  requirePermission('backup:manage');
+
+  const tables = collectExportTables(db);
+  const totalRows = tables.reduce((sum, t) => sum + t.rows.length, 0);
+
+  if (format === 'csv') {
+    const result = await dialog.showOpenDialog(mainWindow, {
+      title: 'اختيار مجلد لحفظ ملفات CSV المصدَّرة',
+      properties: ['openDirectory', 'createDirectory']
+    });
+
+    if (result.canceled || !result.filePaths.length) {
+      return { canceled: true };
+    }
+
+    const dirPath = path.join(
+      result.filePaths[0],
+      'pharmacy-export-' + backupTimestamp()
+    );
+
+    try {
+      writeExportCsvFolder(dirPath, tables);
+    } catch (error) {
+      console.error('فشل التصدير الشامل بصيغة CSV:', error);
+
+      throw new Error('فشل تصدير البيانات إلى CSV: ' + error.message);
+    }
+
+    logAudit(
+      'data_export',
+      'data',
+      null,
+      'تصدير شامل للبيانات بصيغة CSV: ' + tables.length +
+        ' جدولًا، ' + totalRows + ' صفًا، إلى المجلد ' + dirPath
+    );
+
+    return {
+      success: true,
+      format: 'csv',
+      directory: dirPath,
+      tables: tables.length,
+      rows: totalRows
+    };
+  }
+
+  const defaultName =
+    'pharmacy-export-' + backupTimestamp().slice(0, 13) + '.xlsx';
+
+  const result = await dialog.showSaveDialog(mainWindow, {
+    title: 'حفظ التصدير الشامل كملف Excel',
+    defaultPath: defaultName,
+    filters: [
+      { name: 'ملف Excel', extensions: ['xlsx'] }
+    ]
+  });
+
+  if (result.canceled || !result.filePath) {
+    return { canceled: true };
+  }
+
+  try {
+    fs.writeFileSync(
+      result.filePath,
+      buildXlsx(tables.map((table) => ({
+        name: table.name,
+        rows: [table.columns, ...table.rows]
+      })))
+    );
+  } catch (error) {
+    console.error('فشل التصدير الشامل بصيغة Excel:', error);
+
+    throw new Error('فشل تصدير البيانات إلى Excel: ' + error.message);
+  }
+
+  logAudit(
+    'data_export',
+    'data',
+    null,
+    'تصدير شامل للبيانات بصيغة Excel: ' + tables.length +
+      ' جدولًا، ' + totalRows + ' صفًا، إلى الملف ' + result.filePath
+  );
+
+  return {
+    success: true,
+    format: 'xlsx',
+    filePath: result.filePath,
+    tables: tables.length,
+    rows: totalRows
+  };
+});
 
 ipcMain.handle('backup:createManual', async () => {
   requirePermission('backup:manage');

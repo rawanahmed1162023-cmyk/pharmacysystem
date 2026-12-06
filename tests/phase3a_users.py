@@ -232,6 +232,9 @@ EXPECTED_GUARDS = {
     "backup:createManual": ("permission", "backup:manage"),
     "backup:restore": ("permission", "backup:manage"),
     "backup:listAuto": ("permission", "backup:manage"),
+    # Added in phase 13 / track 4 (full data export): owner-only,
+    # guarded exactly like the backup channels it sits beside.
+    "data:exportAll": ("permission", "backup:manage"),
     # Added in phase 4A (settings in the database): reading the
     # settings needs any logged-in user (the UI needs pharmacy info
     # for printing and the expiry-alert window); updating them is
@@ -243,6 +246,9 @@ EXPECTED_GUARDS = {
     # Added in phase 6B (CSV import): same permission as adding a
     # medicine by hand, so shifts are denied and the owner is allowed.
     "medicines:import": ("permission", "medicines:add"),
+    # Added in phase 13 / track 4 (Excel medicines import): the
+    # xlsx twin of the CSV import, same permission, same core.
+    "medicines:importXlsx": ("permission", "medicines:add"),
     # Added in the final-fixes batch (medicine edit): same
     # permission as adding a medicine.
     "medicines:update": ("permission", "medicines:add"),
