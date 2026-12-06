@@ -1706,6 +1706,18 @@ class Sim:
                 SQL["ret_prev_refunded"], (data["saleId"],)
             ).fetchone()["refunded"]
             factor = sale["total"] / subtotal if subtotal > 0 else 1
+            # Logic-sim mirror (v1.3.1): production computes the
+            # factored line value and the cumulative payment-means
+            # split in exact integer cents — float64 rounding
+            # drifted a whole cent whenever the exact result fell
+            # on a half cent. The float path survives only above
+            # the safe limit (net/subtotal over 50,000,000 cents).
+            net_cents = math.floor(sale["total"] * 100 + 0.5)
+            subtotal_cents = math.floor(subtotal * 100 + 0.5)
+            use_cents = (
+                0 <= net_cents <= 50000000
+                and subtotal_cents <= 50000000
+            )
             allowance = max(0.0, js_round2(sale["total"] - previously))
             returned_ids = set()
             total_refund = 0.0
@@ -1752,7 +1764,14 @@ class Sim:
                         f" الكمية المرتجعة أكبر من الكمية المتبقية من {sale_item['medicine_name']}"
                     )
                 gross = item["quantity"] * sale_item["unit_price"]
-                factored = js_round2(gross * factor)
+                if use_cents and subtotal_cents > 0:
+                    gross_cents = math.floor(gross * 100 + 0.5)
+                    factored = (
+                        (2 * gross_cents * net_cents + subtotal_cents)
+                        // (2 * subtotal_cents)
+                    ) / 100
+                else:
+                    factored = js_round2(gross * factor)
                 line_total = max(0.0, min(factored, allowance))
                 allowance = js_round2(allowance - line_total)
                 returned_items.append(
@@ -1794,6 +1813,10 @@ class Sim:
                 if remaining != 0:
                     raise SimError("تعذر توزيع كمية المرتجع على التشغيلات")
                 total_refund += line_total
+            # Logic-sim mirror (v1.3.1): the refund total is
+            # rounded to 2dp before the split and storage (the
+            # float sum of rounded lines stored sub-cent dust).
+            total_refund = js_round2(total_refund)
             # Final-fixes mirror: split the refund across the
             # original invoice's payment means with cumulative
             # rounding and STORE it on the return row; the
@@ -1806,40 +1829,79 @@ class Sim:
                 (data["saleId"],),
             ).fetchone()
             net_total = sale["total"]
-            card_share = deferred_share = 0.0
-            if net_total > 0:
-                effective_cash = (
-                    net_total
-                    if sale_payment["paid_cash"] is None
-                    else sale_payment["paid_cash"]
+            deferred_gross_cents = None
+            if use_cents:
+                previously_cents = math.floor(previously * 100 + 0.5)
+                total_cents = math.floor(total_refund * 100 + 0.5)
+                card_cents_total = math.floor(
+                    (sale_payment["paid_card"] or 0) * 100 + 0.5
                 )
-                card_share = (sale_payment["paid_card"] or 0) / net_total
-                deferred_share = (
-                    (sale["deferred_amount"] or 0) / net_total
+                deferred_cents_total = math.floor(
+                    (sale["deferred_amount"] or 0) * 100 + 0.5
                 )
-            card_refund = js_round2(
-                js_round2((previously + total_refund) * card_share)
-                - js_round2(previously * card_share)
-            )
-            deferred_gross = js_round2(
-                js_round2((previously + total_refund) * deferred_share)
-                - js_round2(previously * deferred_share)
-            )
-            cash_part = js_round2(
-                total_refund - card_refund - deferred_gross
-            )
-            if cash_part < 0:
-                card_refund = max(
-                    0.0, js_round2(card_refund + cash_part)
+
+                def share_cum(cum, part):
+                    if net_cents <= 0 or part <= 0 or cum <= 0:
+                        return 0
+                    return (2 * cum * part + net_cents) // (2 * net_cents)
+
+                card_refund_c = (
+                    share_cum(previously_cents + total_cents,
+                              card_cents_total)
+                    - share_cum(previously_cents, card_cents_total)
+                )
+                deferred_gross_c = (
+                    share_cum(previously_cents + total_cents,
+                              deferred_cents_total)
+                    - share_cum(previously_cents, deferred_cents_total)
+                )
+                cash_part_c = (
+                    total_cents - card_refund_c - deferred_gross_c
+                )
+                if cash_part_c < 0:
+                    card_refund_c = max(0, card_refund_c + cash_part_c)
+                    cash_part_c = (
+                        total_cents - card_refund_c - deferred_gross_c
+                    )
+                    if cash_part_c < 0:
+                        deferred_gross_c = total_cents - card_refund_c
+                        cash_part_c = 0
+                card_refund = card_refund_c / 100
+                deferred_gross = deferred_gross_c / 100
+                cash_part = cash_part_c / 100
+                deferred_gross_cents = deferred_gross_c
+            else:
+                card_share = deferred_share = 0.0
+                if net_total > 0:
+                    card_share = (
+                        (sale_payment["paid_card"] or 0) / net_total
+                    )
+                    deferred_share = (
+                        (sale["deferred_amount"] or 0) / net_total
+                    )
+                card_refund = js_round2(
+                    js_round2((previously + total_refund) * card_share)
+                    - js_round2(previously * card_share)
+                )
+                deferred_gross = js_round2(
+                    js_round2((previously + total_refund) * deferred_share)
+                    - js_round2(previously * deferred_share)
                 )
                 cash_part = js_round2(
                     total_refund - card_refund - deferred_gross
                 )
                 if cash_part < 0:
-                    deferred_gross = js_round2(
-                        total_refund - card_refund
+                    card_refund = max(
+                        0.0, js_round2(card_refund + cash_part)
                     )
-                    cash_part = 0.0
+                    cash_part = js_round2(
+                        total_refund - card_refund - deferred_gross
+                    )
+                    if cash_part < 0:
+                        deferred_gross = js_round2(
+                            total_refund - card_refund
+                        )
+                        cash_part = 0.0
             deferred_credit = deferred_gross
             if sale["customer_id"]:
                 debt = self.conn.execute(
@@ -1853,9 +1915,17 @@ class Sim:
                     " WHERE s.customer_id = ?), 0) AS balance",
                     (sale["customer_id"],) * 3,
                 ).fetchone()["balance"]
-                deferred_credit = max(
-                    0.0, min(deferred_gross, js_round2(debt))
-                )
+                if deferred_gross_cents is not None:
+                    current_debt_cents = math.floor(
+                        js_round2(debt) * 100 + 0.5
+                    )
+                    deferred_credit = max(
+                        0, min(deferred_gross_cents, current_debt_cents)
+                    ) / 100
+                else:
+                    deferred_credit = max(
+                        0.0, min(deferred_gross, js_round2(debt))
+                    )
             cash_refund = js_round2(
                 cash_part + (deferred_gross - deferred_credit)
             )
@@ -2250,7 +2320,10 @@ class Sim:
             )
             if cur.rowcount == 0:
                 raise SimError("المصروف غير موجود")
-            difference = amount - existing["amount"]
+            # Logic-sim mirror (v1.3.1): the adjustment difference
+            # is rounded to 2dp in production (unrounded float
+            # subtraction stored sub-cent dust amounts).
+            difference = js_round2(amount - existing["amount"])
             if difference > 0:
                 self._cashbox(
                     "out", "expense_adjustment", exp_id, difference,
@@ -3329,6 +3402,13 @@ class Model:
         credits model), the excess becoming cash."""
         subtotal = record["subtotal"]
         factor = record["total"] / subtotal if subtotal > 0 else 1
+        # Logic-sim mirror (v1.3.1): integer-cents factored value
+        # and split, exactly as the Sim handler mirror above.
+        net_cents = math.floor(record["total"] * 100 + 0.5)
+        subtotal_cents = math.floor(subtotal * 100 + 0.5)
+        use_cents = (
+            0 <= net_cents <= 50000000 and subtotal_cents <= 50000000
+        )
         allowance = max(0.0, js_round2(record["total"] - record["refunded"]))
         total_refund = 0.0
         for detail_index, qty in returns:
@@ -3339,7 +3419,14 @@ class Model:
             if qty > available:
                 raise ValueError("return exceeds remaining")
             gross = qty * detail["unit_price"]
-            factored = js_round2(gross * factor)
+            if use_cents and subtotal_cents > 0:
+                gross_cents = math.floor(gross * 100 + 0.5)
+                factored = (
+                    (2 * gross_cents * net_cents + subtotal_cents)
+                    // (2 * subtotal_cents)
+                ) / 100
+            else:
+                factored = js_round2(gross * factor)
             line = max(0.0, min(factored, allowance))
             allowance = js_round2(allowance - line)
             remaining = qty
@@ -3354,30 +3441,76 @@ class Model:
                 self.returns_cost += can * alloc["unit_cost"]
                 remaining -= can
             total_refund += line
+        total_refund = js_round2(total_refund)
         net = record["total"]
-        card_share = record["paid_card"] / net if net > 0 else 0
-        deferred_share = record["deferred"] / net if net > 0 else 0
-        card_part = js_round2(
-            js_round2((record["refunded"] + total_refund) * card_share)
-            - js_round2(record["refunded"] * card_share)
-        )
-        deferred_gross = js_round2(
-            js_round2((record["refunded"] + total_refund) * deferred_share)
-            - js_round2(record["refunded"] * deferred_share)
-        )
-        cash_part = js_round2(total_refund - card_part - deferred_gross)
-        if cash_part < 0:
-            card_part = max(0.0, js_round2(card_part + cash_part))
+        deferred_gross_cents = None
+        if use_cents:
+            previously_cents = math.floor(record["refunded"] * 100 + 0.5)
+            total_cents = math.floor(total_refund * 100 + 0.5)
+            card_cents_total = math.floor(record["paid_card"] * 100 + 0.5)
+            deferred_cents_total = math.floor(
+                record["deferred"] * 100 + 0.5
+            )
+
+            def share_cum(cum, part):
+                if net_cents <= 0 or part <= 0 or cum <= 0:
+                    return 0
+                return (2 * cum * part + net_cents) // (2 * net_cents)
+
+            card_part_c = (
+                share_cum(previously_cents + total_cents, card_cents_total)
+                - share_cum(previously_cents, card_cents_total)
+            )
+            deferred_gross_c = (
+                share_cum(previously_cents + total_cents,
+                          deferred_cents_total)
+                - share_cum(previously_cents, deferred_cents_total)
+            )
+            cash_part_c = total_cents - card_part_c - deferred_gross_c
+            if cash_part_c < 0:
+                card_part_c = max(0, card_part_c + cash_part_c)
+                cash_part_c = total_cents - card_part_c - deferred_gross_c
+                if cash_part_c < 0:
+                    deferred_gross_c = total_cents - card_part_c
+                    cash_part_c = 0
+            card_part = card_part_c / 100
+            deferred_gross = deferred_gross_c / 100
+            cash_part = cash_part_c / 100
+            deferred_gross_cents = deferred_gross_c
+        else:
+            card_share = record["paid_card"] / net if net > 0 else 0
+            deferred_share = record["deferred"] / net if net > 0 else 0
+            card_part = js_round2(
+                js_round2((record["refunded"] + total_refund) * card_share)
+                - js_round2(record["refunded"] * card_share)
+            )
+            deferred_gross = js_round2(
+                js_round2((record["refunded"] + total_refund)
+                          * deferred_share)
+                - js_round2(record["refunded"] * deferred_share)
+            )
             cash_part = js_round2(total_refund - card_part - deferred_gross)
             if cash_part < 0:
-                deferred_gross = js_round2(total_refund - card_part)
-                cash_part = 0.0
+                card_part = max(0.0, js_round2(card_part + cash_part))
+                cash_part = js_round2(
+                    total_refund - card_part - deferred_gross
+                )
+                if cash_part < 0:
+                    deferred_gross = js_round2(total_refund - card_part)
+                    cash_part = 0.0
         deferred_credit = deferred_gross
         if record["customer_id"]:
             balance = self.customer_balance(record["customer_id"])
-            deferred_credit = max(
-                0.0, min(deferred_gross, js_round2(balance))
-            )
+            if deferred_gross_cents is not None:
+                deferred_credit = max(
+                    0,
+                    min(deferred_gross_cents,
+                        math.floor(js_round2(balance) * 100 + 0.5)),
+                ) / 100
+            else:
+                deferred_credit = max(
+                    0.0, min(deferred_gross, js_round2(balance))
+                )
         cash_refund = js_round2(
             cash_part + (deferred_gross - deferred_credit)
         )
@@ -3420,7 +3553,9 @@ class Model:
 
     def expense_update(self, expense_id, new_amount):
         new_amount = js_round2(new_amount)
-        difference = new_amount - self.expenses_current[expense_id]
+        difference = js_round2(
+            new_amount - self.expenses_current[expense_id]
+        )
         self.expenses_current[expense_id] = new_amount
         if difference > 0:
             self._move("out", "expense_adjustment", difference)

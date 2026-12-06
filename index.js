@@ -2201,6 +2201,42 @@ ipcMain.handle('sales:return', (event, data) => {
       ? sale.total / itemsSubtotal
       : 1;
 
+    // حساب بقروش صحيحة (دفعة محاكاة منطق 3 سنوات): تقريب
+    // Math.round(قيمة × معامل) بالفاصلة العائمة ينحرف قرشًا
+    // كاملًا عن الحساب العشري الدقيق كلما وقع الناتج الدقيق
+    // على نصف قرش تمامًا (التمثيل الثنائي يقع أدنى منه بشعرة
+    // فيُقرَّب لأسفل) — رُصد في المحاكاة: بنود مرتجعات قلّ
+    // استردادها قرشًا، وقروش تنقلت بين الفيزا والآجل فأفسدت
+    // أرصدة عملاء بالقرش. لذلك تُحسب القيم المضروبة في المعامل
+    // ونسب التقسيم التراكمية بعدّ قروش صحيح دقيق:
+    // round_half_up(a × b / c) = floor((2ab + c) / 2c) بأعداد
+    // صحيحة لا كسور فيها. حد الأمان: الصافي ومجموع البنود حتى
+    // 50,000,000 قرش (500 ألف جنيه) يبقى معه 2ab أدنى من 2^53
+    // بهامش مريح فتظل العملية دقيقة تمامًا؛ ما فوقه (فاتورة
+    // تتجاوز نصف مليون جنيه — خارج واقع صيدلية) يسلك مسار
+    // الفاصلة العائمة الأصلي كما هو.
+    const CENTS_SAFE_LIMIT = 50000000;
+    const netCentsTotal = Math.round(sale.total * 100);
+    const subtotalCentsTotal = Math.round(itemsSubtotal * 100);
+    const useCentsMath =
+      netCentsTotal >= 0 &&
+      netCentsTotal <= CENTS_SAFE_LIMIT &&
+      subtotalCentsTotal <= CENTS_SAFE_LIMIT;
+
+    // النصيب التراكمي الدقيق لوسيلة دفع من مبلغ مسترد تراكمي:
+    // round_half_up(تراكمي × نصيب الوسيلة الأصلي / صافي الفاتورة)
+    // كله بالقروش الصحيحة.
+    const shareCumulativeCents = (cumCents, partCents) => {
+      if (netCentsTotal <= 0 || partCents <= 0 || cumCents <= 0) {
+        return 0;
+      }
+
+      return Math.floor(
+        (2 * cumCents * partCents + netCentsTotal) /
+          (2 * netCentsTotal)
+      );
+    };
+
     let refundAllowance = Math.max(
       0,
       Math.round((sale.total - previouslyRefunded) * 100) / 100
@@ -2324,9 +2360,23 @@ ipcMain.handle('sales:return', (event, data) => {
 
       // قيمة الصنف المسترد نقدًا: قيمته الأصلية بمعامل الخصم،
       // مقربة لخانتين، وبما لا يتجاوز السقف المتبقي للفاتورة.
+      // التقريب بعدّ قروش صحيح (انظر تعريف useCentsMath أعلاه)
+      // حتى لا ينقص الاسترداد قرشًا عند وقوع الناتج الدقيق
+      // على نصف قرش.
       const grossLineTotal = item.quantity * saleItem.unit_price;
-      const factoredLineTotal =
-        Math.round(grossLineTotal * discountFactor * 100) / 100;
+      let factoredLineTotal;
+
+      if (useCentsMath && subtotalCentsTotal > 0) {
+        const grossCents = Math.round(grossLineTotal * 100);
+
+        factoredLineTotal = Math.floor(
+          (2 * grossCents * netCentsTotal + subtotalCentsTotal) /
+            (2 * subtotalCentsTotal)
+        ) / 100;
+      } else {
+        factoredLineTotal =
+          Math.round(grossLineTotal * discountFactor * 100) / 100;
+      }
       const lineTotal = Math.max(
         0,
         Math.min(factoredLineTotal, refundAllowance)
@@ -2390,6 +2440,14 @@ ipcMain.handle('sales:return', (event, data) => {
       totalRefund += lineTotal;
     }
 
+    // إجمالي الاسترداد يُقرَّب لخانتين قبل التقسيم والحفظ
+    // (دفعة محاكاة منطق 3 سنوات): جمعه بالفاصلة العائمة من
+    // بنود مقربة كان يخزن كسورًا أدق من القرش (مثل
+    // 1319.8600000000001) في 134 من 2905 مرتجعًا بالمحاكاة،
+    // فيختلف المخزون عن مجموع أجزائه المقربة ويتسرب الغبار
+    // إلى مجاميع التقارير والخزينة.
+    totalRefund = Math.round(totalRefund * 100) / 100;
+
     // تقسيم الاسترداد على وسائل دفع الفاتورة الأصلية (دفعة
     // الإصلاحات النهائية): الاسترداد الكلي (totalRefund بمعامل
     // الخصم وسقفه كما هو) يُقسَّم تناسبيًا على نسب الكاش والفيزا
@@ -2407,59 +2465,111 @@ ipcMain.handle('sales:return', (event, data) => {
     ).get(data.saleId);
 
     const netTotal = sale.total;
-    let cashShare = 0;
-    let cardShare = 0;
-    let deferredShare = 0;
 
-    if (netTotal > 0) {
-      // paid_cash فارغ (NULL) في فواتير ما قبل تقسيم الدفع
-      // ويعني أن الصافي كله دُفع كاشًا.
-      const effectiveCash =
-        salePayment.paid_cash === null ||
-        salePayment.paid_cash === undefined
-          ? netTotal
-          : salePayment.paid_cash;
+    // paid_cash فارغ (NULL) في فواتير ما قبل تقسيم الدفع
+    // ويعني أن الصافي كله دُفع كاشًا.
+    const effectiveCash =
+      salePayment.paid_cash === null ||
+      salePayment.paid_cash === undefined
+        ? netTotal
+        : salePayment.paid_cash;
 
-      cashShare = effectiveCash / netTotal;
-      cardShare = (salePayment.paid_card || 0) / netTotal;
-      deferredShare = (sale.deferred_amount || 0) / netTotal;
-    }
+    let cardRefund = 0;
+    let deferredGross = 0;
+    let cashPart = 0;
+    // قيمة الآجل بالقروش حين يُستخدم مسار القروش الصحيحة،
+    // حتى يُطبَّق سقف الدين أدناه بالقروش دون عودة للفاصلة.
+    let deferredGrossCents = null;
 
-    const cardBefore =
-      Math.round(previouslyRefunded * cardShare * 100) / 100;
-    const cardAfter = Math.round(
-      (previouslyRefunded + totalRefund) * cardShare * 100
-    ) / 100;
-    let cardRefund =
-      Math.round((cardAfter - cardBefore) * 100) / 100;
+    if (useCentsMath) {
+      // التقسيم التراكمي بعدّ قروش صحيح (دفعة محاكاة منطق
+      // 3 سنوات): بصيغة الفاصلة العائمة كان النصيب التراكمي
+      // للفيزا/الآجل ينحرف قرشًا عند وقوع الناتج الدقيق على
+      // نصف قرش، فتتنقل قروش بين الوسائل وتختل أرصدة العملاء
+      // والدرج بالقرش عبر مرتجعات متكررة.
+      const previouslyCents = Math.round(previouslyRefunded * 100);
+      const totalRefundCents = Math.round(totalRefund * 100);
+      const cardCentsTotal =
+        Math.round((salePayment.paid_card || 0) * 100);
+      const deferredCentsTotal =
+        Math.round((sale.deferred_amount || 0) * 100);
 
-    const deferredBefore =
-      Math.round(previouslyRefunded * deferredShare * 100) / 100;
-    const deferredAfter = Math.round(
-      (previouslyRefunded + totalRefund) * deferredShare * 100
-    ) / 100;
-    let deferredGross =
-      Math.round((deferredAfter - deferredBefore) * 100) / 100;
+      let cardRefundCents =
+        shareCumulativeCents(
+          previouslyCents + totalRefundCents, cardCentsTotal
+        ) -
+        shareCumulativeCents(previouslyCents, cardCentsTotal);
 
-    let cashPart = Math.round(
-      (totalRefund - cardRefund - deferredGross) * 100
-    ) / 100;
+      let deferredGrossCentsCalc =
+        shareCumulativeCents(
+          previouslyCents + totalRefundCents, deferredCentsTotal
+        ) -
+        shareCumulativeCents(previouslyCents, deferredCentsTotal);
 
-    // حماية من كسور قرش سالبة في الحالات الحدّية: الفرق يُمتص
-    // من الفيزا ثم من الآجل حتى لا يخرج أي جزء سالبًا.
-    if (cashPart < 0) {
-      cardRefund = Math.max(
-        0, Math.round((cardRefund + cashPart) * 100) / 100
-      );
+      let cashPartCents =
+        totalRefundCents - cardRefundCents - deferredGrossCentsCalc;
+
+      // حماية من كسور قرش سالبة في الحالات الحدّية: الفرق
+      // يُمتص من الفيزا ثم من الآجل حتى لا يخرج أي جزء سالبًا.
+      if (cashPartCents < 0) {
+        cardRefundCents = Math.max(
+          0, cardRefundCents + cashPartCents
+        );
+        cashPartCents =
+          totalRefundCents - cardRefundCents - deferredGrossCentsCalc;
+
+        if (cashPartCents < 0) {
+          deferredGrossCentsCalc =
+            totalRefundCents - cardRefundCents;
+          cashPartCents = 0;
+        }
+      }
+
+      cardRefund = cardRefundCents / 100;
+      deferredGross = deferredGrossCentsCalc / 100;
+      cashPart = cashPartCents / 100;
+      deferredGrossCents = deferredGrossCentsCalc;
+    } else if (netTotal > 0) {
+      const cashShare = effectiveCash / netTotal;
+      const cardShare = (salePayment.paid_card || 0) / netTotal;
+      const deferredShare = (sale.deferred_amount || 0) / netTotal;
+
+      const cardBefore =
+        Math.round(previouslyRefunded * cardShare * 100) / 100;
+      const cardAfter = Math.round(
+        (previouslyRefunded + totalRefund) * cardShare * 100
+      ) / 100;
+      cardRefund =
+        Math.round((cardAfter - cardBefore) * 100) / 100;
+
+      const deferredBefore =
+        Math.round(previouslyRefunded * deferredShare * 100) / 100;
+      const deferredAfter = Math.round(
+        (previouslyRefunded + totalRefund) * deferredShare * 100
+      ) / 100;
+      deferredGross =
+        Math.round((deferredAfter - deferredBefore) * 100) / 100;
+
       cashPart = Math.round(
         (totalRefund - cardRefund - deferredGross) * 100
       ) / 100;
 
+      // حماية من كسور قرش سالبة في الحالات الحدّية: الفرق
+      // يُمتص من الفيزا ثم من الآجل حتى لا يخرج أي جزء سالبًا.
       if (cashPart < 0) {
-        deferredGross = Math.round(
-          (totalRefund - cardRefund) * 100
+        cardRefund = Math.max(
+          0, Math.round((cardRefund + cashPart) * 100) / 100
+        );
+        cashPart = Math.round(
+          (totalRefund - cardRefund - deferredGross) * 100
         ) / 100;
-        cashPart = 0;
+
+        if (cashPart < 0) {
+          deferredGross = Math.round(
+            (totalRefund - cardRefund) * 100
+          ) / 100;
+          cashPart = 0;
+        }
       }
     }
 
@@ -2496,10 +2606,19 @@ ipcMain.handle('sales:return', (event, data) => {
         (debtRow ? debtRow.balance : 0) * 100
       ) / 100;
 
-      deferredCredit = Math.max(
-        0, Math.min(deferredGross, currentDebt)
-      );
-      deferredCredit = Math.round(deferredCredit * 100) / 100;
+      if (deferredGrossCents !== null) {
+        // سقف الدين بالقروش الصحيحة على مسار القروش.
+        const currentDebtCents = Math.round(currentDebt * 100);
+
+        deferredCredit = Math.max(
+          0, Math.min(deferredGrossCents, currentDebtCents)
+        ) / 100;
+      } else {
+        deferredCredit = Math.max(
+          0, Math.min(deferredGross, currentDebt)
+        );
+        deferredCredit = Math.round(deferredCredit * 100) / 100;
+      }
     }
 
     const deferredExcess = Math.round(
@@ -2779,7 +2898,14 @@ ipcMain.handle('expenses:update', (event, expense) => {
     // قرار خزينة: لا تُعدَّل حركة الخزينة الأصلية عند تغيّر مبلغ
     // المصروف؛ تُسجَّل حركة تسوية بالفرق فقط (out عند الزيادة،
     // in عند النقص) ليبقى السجل التاريخي كما حدث فعلًا.
-    const difference = amount - existing.amount;
+    // الفرق مقرب لخانتين (دفعة محاكاة منطق 3 سنوات): طرح
+    // قيمتين مقربتين بالفاصلة العائمة كان يخزن مبالغ تسوية
+    // بكسور أدق من القرش (مثل 483.58000000000004) في أكثر من
+    // نصف حركات التسوية بالمحاكاة، مخالفًا اتفاق «كل مبلغ
+    // مخزون مقرب لخانتين» الساري في بقية المسارات.
+    const difference = Math.round(
+      (amount - existing.amount) * 100
+    ) / 100;
 
     if (difference > 0) {
       recordCashbox(

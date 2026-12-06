@@ -908,9 +908,11 @@ checks.check(
 checks.check(
     # Was "version badge is 1.2.0" in the v1.2.0 batch; the badge
     # tracks the current release, bumped to 1.3.0 by the
-    # licensing + idle-lock batch (phase 9).
-    "version badge is 1.3.0",
-    "الإصدار 1.3.0" in INDEX_HTML,
+    # licensing + idle-lock batch (phase 9), then to 1.3.1 by
+    # the 3-year logic-simulation fixes (exact integer-cents
+    # return arithmetic).
+    "version badge is 1.3.1",
+    "الإصدار 1.3.1" in INDEX_HTML,
 )
 checks.check(
     "guide: profit periods include the year",
