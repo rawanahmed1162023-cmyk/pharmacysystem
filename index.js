@@ -1270,7 +1270,6 @@ ipcMain.handle('medicines:getAll', (event, options) => {
       m.min_stock,
       m.is_archived,
       m.strips_per_box,
-      m.strip_price,
 
       COALESCE((
         SELECT SUM(b.quantity)
@@ -1322,30 +1321,20 @@ ipcMain.handle('medicines:getAll', (event, options) => {
 
   
 
-// تعريف البيع بالشريط (الإصدار 2.0.0): عدد الشرائط في العلبة
-// وسعر بيع الشريط، اختياريان معًا أو غائبان معًا. غيابهما (أو
-// حضورهما فارغين في الإضافة) يعني دواءً يباع بالعلبة فقط كما
-// كان دائمًا. في التعديل: غياب المفتاحين يعني «لا تغيير»،
-// وحضورهما فارغين يعني إلغاء التعريف. يعيد القيمتين مقربتين
-// أو null عند «لا تعريف/لا تغيير» بحسب سياق الاستدعاء.
+// تعريف البيع بالشريط: عدد الشرائط في العلبة وحده هو التعريف
+// (الإصدار 2.0.1 — قاعدة المالك: سعر الشريط ليس سعرًا مستقلًا
+// أبدًا، بل يُشتق من سعر بيع العلبة — انظر derivedStripPriceCents
+// أدناه). غياب العدد (أو حضوره فارغًا في الإضافة) يعني دواءً
+// يباع بالعلبة فقط كما كان دائمًا. في التعديل: غياب المفتاح
+// يعني «لا تغيير»، وحضوره فارغًا يعني إلغاء التعريف. أي حقل
+// سعر شريط في الحمولة (بقايا واجهات 2.0.0) يُتجاهل تمامًا:
+// لا يُتحقق منه ولا يُحفظ ولا يُقرأ.
 function validateStripDefinition(data) {
-  const hasStrips = data.strips_per_box !== undefined;
-  const hasPrice = data.strip_price !== undefined;
-
-  if (!hasStrips && !hasPrice) {
+  if (data.strips_per_box === undefined) {
     return undefined;
   }
 
   const strips = data.strips_per_box;
-  const price = data.strip_price;
-
-  // غياب أحد الحقلين (undefined) كإرساله فارغًا (null) تمامًا:
-  // واحد منهما فقط بلا قيمة = تعريف ناقص يُرفض برسالة الاقتران.
-  if ((strips == null) !== (price == null)) {
-    throw new Error(
-      'تعريف البيع بالشريط غير مكتمل: حدد عدد الشرائط في العلبة وسعر الشريط معًا أو اتركهما معًا'
-    );
-  }
 
   if (strips == null) {
     return null;
@@ -1359,21 +1348,32 @@ function validateStripDefinition(data) {
     );
   }
 
+  return { stripsPerBox: strips };
+}
+
+// سعر بيع الشريط المشتق (الإصدار 2.0.1 — قاعدة المالك): تمن
+// العلبة ÷ عدد شرائطها، مقرّبًا لأعلى دائمًا إلى أقرب نصف جنيه
+// (50 قرشًا) لأنه لا توجد فكة أصغر من ذلك («مفيش ربع، خليها
+// نص») — البائع يقرّب لصالحه (مثال المالك: الحصة 3.33 تُباع
+// 3.50). الحساب بقروش صحيحة فقط: ceil(قروش سعر العلبة /
+// (عدد الشرائط × 50)) × 50 بصيغة عدّ صحيح، فالحصة الواقعة
+// على نصف جنيه تمامًا تبقى كما هي (30.00 على 3 شرائط =
+// 10.00، وعلى شريطين = 15.00، أما
+// 10.00 على 3 شرائط فتخرج 3.50). يعيد 0 حين لا يمكن اشتقاق
+// سعر (لا تعريف أو سعر علبة صفر/غائب) فيُرفض بيع الشرائط.
+function derivedStripPriceCents(sellingPrice, stripsPerBox) {
+  const sellingCents = Math.round(Number(sellingPrice) * 100);
+
   if (
-    typeof price !== 'number' ||
-    !Number.isFinite(price) ||
-    price < 0
+    !Number.isInteger(stripsPerBox) || stripsPerBox < 2 ||
+    !Number.isFinite(sellingCents) || sellingCents <= 0
   ) {
-    throw new Error('سعر بيع الشريط غير صحيح');
+    return 0;
   }
 
-  const stripPrice = Math.round(price * 100) / 100;
+  const step = stripsPerBox * 50;
 
-  if (stripPrice > 1e9) {
-    throw new Error('سعر بيع الشريط أكبر من الحد المعقول (مليار)');
-  }
-
-  return { stripsPerBox: strips, stripPrice };
+  return Math.floor((sellingCents + step - 1) / step) * 50;
 }
 
 // حارس تغيير تعريف الشريط عند وجود رصيد مفتوح (الإصدار 2.0.0):
@@ -1441,9 +1441,9 @@ ipcMain.handle('medicines:add', (event, medicine) => {
     throw new Error('الحد الأدنى للمخزون غير صحيح');
   }
 
-  // تعريف البيع بالشريط (الإصدار 2.0.0): يُتحقق منه هنا
-  // ويُطبَّق بتحديث لاحق للإدخال كما في ختم created_by، حتى
-  // تبقى عبارة الإدخال التاريخية كما هي.
+  // تعريف البيع بالشريط: يُتحقق منه هنا ويُطبَّق بتحديث لاحق
+  // للإدخال كما في ختم created_by، حتى تبقى عبارة الإدخال
+  // التاريخية كما هي.
   const stripDefinition = validateStripDefinition(medicine);
 
   // فحص مسبق للباركود المكرر (دفعة إصلاحات المراجعة): رسالة
@@ -1492,11 +1492,10 @@ ipcMain.handle('medicines:add', (event, medicine) => {
   if (stripDefinition) {
     db.prepare(`
       UPDATE medicines
-      SET strips_per_box = ?, strip_price = ?
+      SET strips_per_box = ?
       WHERE id = ?
     `).run(
       stripDefinition.stripsPerBox,
-      stripDefinition.stripPrice,
       newId
     );
   }
@@ -1508,7 +1507,7 @@ ipcMain.handle('medicines:add', (event, medicine) => {
     'إضافة دواء: ' + medicine.name.trim() +
       (stripDefinition
         ? ' (بيع بالشريط: ' + stripDefinition.stripsPerBox +
-          ' شريط/علبة بسعر ' + stripDefinition.stripPrice + ')'
+          ' شريط/علبة)'
         : '')
   );
 
@@ -1554,11 +1553,11 @@ ipcMain.handle('medicines:update', (event, data) => {
     throw new Error('الدواء غير موجود');
   }
 
-  // تعريف البيع بالشريط (الإصدار 2.0.0): غياب المفتاحين في
-  // حمولة التعديل يعني إبقاء التعريف الحالي كما هو؛ حضورهما
-  // بقيمتين يعني تعريفًا جديدًا أو معدّلًا، وحضورهما فارغين
-  // يعني إلغاء التعريف — والتغيير الجذري (عدد الشرائط أو
-  // الإلغاء) محروس ضد وجود رصيد مفتوح متبقٍّ.
+  // تعريف البيع بالشريط: غياب مفتاح عدد الشرائط في حمولة
+  // التعديل يعني إبقاء التعريف الحالي كما هو؛ حضوره بقيمة
+  // يعني تعريفًا جديدًا أو معدّلًا، وحضوره فارغًا يعني إلغاء
+  // التعريف — والتغيير الجذري (عدد الشرائط أو الإلغاء) محروس
+  // ضد وجود رصيد مفتوح متبقٍّ.
   const stripDefinition = validateStripDefinition(data);
 
   if (stripDefinition !== undefined) {
@@ -1604,11 +1603,10 @@ ipcMain.handle('medicines:update', (event, data) => {
   if (stripDefinition !== undefined) {
     db.prepare(`
       UPDATE medicines
-      SET strips_per_box = ?, strip_price = ?
+      SET strips_per_box = ?
       WHERE id = ?
     `).run(
       stripDefinition ? stripDefinition.stripsPerBox : null,
-      stripDefinition ? stripDefinition.stripPrice : null,
       data.id
     );
   }
@@ -1626,13 +1624,11 @@ ipcMain.handle('medicines:update', (event, data) => {
       (stripDefinition !== undefined
         ? '، تعريف الشريط ' +
           (existing.strips_per_box
-            ? existing.strips_per_box + ' شريط/علبة بسعر ' +
-              existing.strip_price
+            ? existing.strips_per_box + ' شريط/علبة'
             : 'غير معرّف') +
           ' ← ' +
           (stripDefinition
-            ? stripDefinition.stripsPerBox + ' شريط/علبة بسعر ' +
-              stripDefinition.stripPrice
+            ? stripDefinition.stripsPerBox + ' شريط/علبة'
             : 'غير معرّف')
         : '')
   );
@@ -2382,6 +2378,25 @@ ipcMain.handle('sales:complete', (event, payload) => {
           Math.floor(group.stripQuantity / stripsPerBox);
         const remainderStrips = group.stripQuantity % stripsPerBox;
 
+        // سعر الشريط المشتق (الإصدار 2.0.1 — قاعدة المالك):
+        // يُحسب هنا لحظة البيع من سعر العلبة الحالي ويُختم على
+        // بند الفاتورة لقطةً، فتغيّر سعر العلبة لاحقًا لا يمس
+        // فواتير الماضي، ومرتجعاتها تُبنى على اللقطة كما
+        // دائمًا. بلا سعر علبة موجب لا يمكن اشتقاق سعر شريط
+        // فيُرفض بيع الشرائط (بيع العلب نفسها يبقى كما كان).
+        const stripUnitPriceCents = remainderStrips > 0
+          ? derivedStripPriceCents(
+              medicine.selling_price, stripsPerBox
+            )
+          : 0;
+
+        if (remainderStrips > 0 && stripUnitPriceCents <= 0) {
+          throw new Error(
+            'لا يمكن بيع شرائط «' + medicine.name + '» قبل ' +
+            'تحديد سعر بيع علبته؛ سعر الشريط يُحسب من سعر العلبة'
+          );
+        }
+
         // نسخ عمل قابلة للتعديل أثناء التخصيص داخل المعاملة.
         const batchRows = batches.map(batch => ({ ...batch }));
         const lotRows = getOpenedLots.all(medicine.id)
@@ -2579,7 +2594,7 @@ ipcMain.handle('sales:complete', (event, payload) => {
         }
 
         if (remainderStrips > 0) {
-          const unitPrice = medicine.strip_price;
+          const unitPrice = stripUnitPriceCents / 100;
           const lineTotal =
             Math.round(unitPrice * remainderStrips * 100) / 100;
 

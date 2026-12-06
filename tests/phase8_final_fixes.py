@@ -917,10 +917,13 @@ checks.check(
     # integer-cents percent conversion in the sales screen),
     # then to 1.6.0 by the customer-requests notebook feature,
     # then to 2.0.0 by the strip-selling feature (البيع
-    # بالشريط). The check targets the login badge line itself
-    # so a stray comment mention cannot satisfy it.
-    "version badge is 2.0.0",
-    "الإصدار 2.0.0" in INDEX_HTML,
+    # بالشريط), then to 2.0.1 by the derived strip-price
+    # correction (the strip price is computed from the box
+    # price, rounded up to a half pound — no stored field).
+    # The check targets the login badge line itself so a
+    # stray comment mention cannot satisfy it.
+    "version badge is 2.0.1",
+    "الإصدار 2.0.1" in INDEX_HTML,
 )
 checks.check(
     "guide: profit periods include the year",

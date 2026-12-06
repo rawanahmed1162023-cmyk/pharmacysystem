@@ -641,7 +641,7 @@ textarea:focus {
 <body>
 <header>
   <h1>نظام إدارة الصيدلية</h1>
-  <p>إدارة الصيدلية والمخزون — الإصدار 2.0.0</p>
+  <p>إدارة الصيدلية والمخزون — الإصدار 2.0.1</p>
   <div id="userBar" class="hidden">
     <span id="currentUserLabel"></span>
     <button type="button" id="changePasswordBtn">تغيير كلمة المرور</button>
@@ -841,8 +841,8 @@ textarea:focus {
     <label for="medStripsPerBox">عدد الشرائط في العلبة (اختياري — للبيع بالشريط)</label>
     <input id="medStripsPerBox" type="number" min="2" step="1" placeholder="اتركه فارغًا = يُباع بالعلبة فقط">
 
-    <label for="medStripPrice">سعر بيع الشريط بالجنيه (اختياري — مع عدد الشرائط)</label>
-    <input id="medStripPrice" type="number" min="0" step="0.01" placeholder="مثال: 11">
+    <label for="medStripPricePreview">سعر الشريط (محسوب ومقرّب لأقرب نصف جنيه)</label>
+    <input id="medStripPricePreview" readonly placeholder="يُحسب تلقائيًا: سعر العلبة ÷ عدد الشرائط، مقرّبًا لأعلى لأقرب نصف جنيه">
 
     <button type="submit" id="medicineSubmitBtn">حفظ الدواء</button>
     <button type="button" id="medicineCancelEditBtn" class="hidden" onclick="cancelMedicineEdit()">إلغاء التعديل</button>
@@ -1270,6 +1270,28 @@ function stockLabel(medicine) {
 
   return parts.boxes + ' علبة' +
     (parts.strips > 0 ? ' + ' + parts.strips + ' شريط' : '');
+}
+
+// سعر الشريط المشتق (الإصدار 2.0.1 — قاعدة المالك): تمن
+// العلبة ÷ عدد الشرائط، مقرّبًا لأعلى دائمًا إلى أقرب نصف
+// جنيه (50 قرشًا) لأنه لا توجد فكة أصغر — مرآة حساب الخادم
+// نفسه حتى تعرض الشاشات السعر الذي سيُختم على الفاتورة
+// تمامًا. يعيد null لدواء بلا تعريف، و0 حين لا سعر علبة
+// موجبًا يمكن الاشتقاق منه.
+function derivedStripPrice(medicine) {
+  if (!medicine || !medicine.strips_per_box) {
+    return null;
+  }
+
+  const sellingCents = Math.round(Number(medicine.selling_price) * 100);
+
+  if (!Number.isFinite(sellingCents) || sellingCents <= 0) {
+    return 0;
+  }
+
+  const step = medicine.strips_per_box * 50;
+
+  return Math.floor((sellingCents + step - 1) / step) * 50 / 100;
 }
 
 function medicineIsLowStock(medicine) {
@@ -1842,7 +1864,7 @@ function saleMedicineOptionText(medicine) {
     return ` ${medicine.name} — المتاح: ${medicine.quantity} — السعر: ${Number(medicine.selling_price).toFixed(2)} جنيه `;
   }
 
-  return ` ${medicine.name} — المتاح: ${stockLabel(medicine)} — سعر العلبة: ${Number(medicine.selling_price).toFixed(2)} — سعر الشريط: ${Number(medicine.strip_price).toFixed(2)} جنيه `;
+  return ` ${medicine.name} — المتاح: ${stockLabel(medicine)} — سعر العلبة: ${Number(medicine.selling_price).toFixed(2)} — سعر الشريط (محسوب): ${derivedStripPrice(medicine).toFixed(2)} جنيه `;
 }
 
 // وحدة البيع المتاحة تبعًا للدواء المختار: الشريط يُفعَّل فقط
@@ -1928,7 +1950,7 @@ async function openSales() {
 
       item.name = fresh.name;
       item.price = (item.unit || 'box') === 'strip'
-        ? Number(fresh.strip_price)
+        ? derivedStripPrice(fresh)
         : Number(fresh.selling_price);
       return true;
     });
@@ -2137,7 +2159,7 @@ function pushSaleLine(medicine, unit, quantity) {
       id: medicine.id,
       name: medicine.name,
       price: unit === 'strip'
-        ? Number(medicine.strip_price)
+        ? derivedStripPrice(medicine)
         : Number(medicine.selling_price),
       quantity,
       unit
@@ -3254,6 +3276,39 @@ function openReturns() {
 // يفرّق بين medicines:add وmedicines:update.
 let editingMedicineId = null;
 
+// معاينة سعر الشريط المحسوب في نموذج الدواء (الإصدار
+// 2.0.1): تُحدَّث مع كل تغيير في سعر العلبة أو عدد الشرائط
+// حتى يرى المالك السعر المشتق قبل الحفظ. السعر للعرض فقط
+// ولا يُرسل إلى الخادم أبدًا — الخادم يشتقه بنفسه لحظة البيع.
+function refreshStripPricePreview() {
+  const preview = document.getElementById('medStripPricePreview');
+
+  if (!preview) {
+    return;
+  }
+
+  const strips = Number(
+    document.getElementById('medStripsPerBox').value
+  );
+  const derived = Number.isInteger(strips) && strips >= 2
+    ? derivedStripPrice({
+        selling_price: Number(
+          document.getElementById('medSell').value
+        ),
+        strips_per_box: strips
+      })
+    : null;
+
+  preview.value = derived === null
+    ? ''
+    : derived.toFixed(2) + ' جنيه';
+}
+
+document.getElementById('medSell')
+  .addEventListener('input', refreshStripPricePreview);
+document.getElementById('medStripsPerBox')
+  .addEventListener('input', refreshStripPricePreview);
+
 function startMedicineEdit(medicine) {
   editingMedicineId = medicine.id;
   document.getElementById('medName').value = medicine.name || '';
@@ -3262,8 +3317,7 @@ function startMedicineEdit(medicine) {
   document.getElementById('medMinStock').value = medicine.min_stock;
   document.getElementById('medStripsPerBox').value =
     medicine.strips_per_box ?? '';
-  document.getElementById('medStripPrice').value =
-    medicine.strip_price ?? '';
+  refreshStripPricePreview();
   document.getElementById('medicineFormTitle').textContent =
     'تعديل دواء: ' + medicine.name;
   document.getElementById('medicineSubmitBtn').textContent =
@@ -3277,6 +3331,7 @@ function startMedicineEdit(medicine) {
 function cancelMedicineEdit() {
   editingMedicineId = null;
   document.getElementById('medicineForm').reset();
+  refreshStripPricePreview();
   document.getElementById('medicineFormTitle').textContent =
     'إضافة دواء جديد';
   document.getElementById('medicineSubmitBtn').textContent =
@@ -3306,24 +3361,16 @@ document.getElementById('medicineForm').addEventListener('submit', async functio
   return;
  }
 
- // تعريف البيع بالشريط (الإصدار 2.0.0): الحقلان معًا أو لا
- // شيء. في وضع التعديل تُرسل القيمتان دائمًا (فراغهما معًا =
+ // تعريف البيع بالشريط (الإصدار 2.0.1): عدد الشرائط وحده
+ // هو التعريف — سعر الشريط لا يُدخَل أبدًا بل يُحسب من سعر
+ // العلبة. في وضع التعديل تُرسل القيمة دائمًا (فراغها =
  // إلغاء التعريف) حتى يصل قصد المستخدم للخادم كما هو.
  const stripsValue =
    document.getElementById('medStripsPerBox').value.trim();
- const stripPriceValue =
-   document.getElementById('medStripPrice').value.trim();
 
- if (stripsValue !== '' || stripPriceValue !== '' || editingMedicineId) {
-  if ((stripsValue === '') !== (stripPriceValue === '')) {
-   alert('تعريف البيع بالشريط: حدد عدد الشرائط في العلبة وسعر الشريط معًا أو اتركهما معًا.');
-   return;
-  }
-
+ if (stripsValue !== '' || editingMedicineId) {
   medicine.strips_per_box =
     stripsValue === '' ? null : Number(stripsValue);
-  medicine.strip_price =
-    stripPriceValue === '' ? null : Number(stripPriceValue);
 
   if (
    medicine.strips_per_box !== null &&
@@ -3331,15 +3378,6 @@ document.getElementById('medicineForm').addEventListener('submit', async functio
      medicine.strips_per_box < 2)
   ) {
    alert('عدد الشرائط في العلبة يجب أن يكون عددًا صحيحًا من 2 فأكثر.');
-   return;
-  }
-
-  if (
-   medicine.strip_price !== null &&
-   (!Number.isFinite(medicine.strip_price) ||
-     medicine.strip_price < 0)
-  ) {
-   alert('راجع سعر بيع الشريط.');
    return;
   }
  }
@@ -3701,7 +3739,7 @@ function renderMedicines() {
      '—',
      Number(m.selling_price).toFixed(2) +
        (m.strips_per_box
-         ? ' (شريط: ' + Number(m.strip_price).toFixed(2) + ')'
+         ? ' (شريط محسوب: ' + derivedStripPrice(m).toFixed(2) + ')'
          : ''),
      expiry || 'غير محدد',
      status

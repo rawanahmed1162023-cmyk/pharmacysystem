@@ -1,16 +1,21 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-المرحلة 16 (الإصدار 2.0.0): البيع بالشريط (علبة / شريط).
+المرحلة 16 (الإصدار 2.0.0، وسعر الشريط المشتق في 2.0.1):
+البيع بالشريط (علبة / شريط).
 
 فحوص ساكنة (المخطط الإضافي، حارس القناة الجديدة، الواجهة،
-الدليل، الإصدار، غياب أي مستوى أقراص) + تشغيل بطاريتين Node
-بالـ Handlers الحقيقية:
-- phase16_strip_selling_node.js: التعريف والتحقق، البيع
-  بالشريط والفتح التلقائي من FEFO، التحليل لعلب + شرائط،
-  رفض النقص، المرتجعات لنفس دفعات الفرط، سلة مختلطة بخصم
-  مبلغ ونسبة ودفع مقسّم، حماية التعريف، جرد الشرائط،
-  التقارير، والتصدير الشامل (20 جدولًا).
+الدليل، الإصدار، غياب أي مستوى أقراص، وغياب أي سعر شريط
+مستقل منذ 2.0.1) + تشغيل بطاريتين Node بالـ Handlers
+الحقيقية:
+- phase16_strip_selling_node.js: التعريف (عدد الشرائط وحده
+  منذ 2.0.1) والتحقق، سعر الشريط المشتق من سعر العلبة
+  مقرّبًا لأعلى لأقرب نصف جنيه وعزل لقطته عن تغيّر سعر
+  العلبة لاحقًا، البيع بالشريط والفتح التلقائي من FEFO،
+  التحليل لعلب + شرائط، رفض النقص، المرتجعات لنفس دفعات
+  الفرط، سلة مختلطة بخصم مبلغ ونسبة ودفع مقسّم، حماية
+  التعريف، جرد الشرائط، التقارير، والتصدير الشامل
+  (20 جدولًا).
 - phase16_pre2_backup_node.js: نسخة ما قبل 2.0.0 تجتاز فحص
   الاستعادة الحقيقي، والترحيل عند أول تشغيل بلا فقدان.
 """
@@ -49,7 +54,8 @@ check("opened_stock table created", "CREATE TABLE IF NOT EXISTS opened_stock" in
 check("sale_item_opened table created", "CREATE TABLE IF NOT EXISTS sale_item_opened" in DATABASE_JS)
 check("sale_return_item_opened table created", "CREATE TABLE IF NOT EXISTS sale_return_item_opened" in DATABASE_JS)
 check("medicines gain strips_per_box", "ADD COLUMN strips_per_box INTEGER" in DATABASE_JS)
-check("medicines gain strip_price", "ADD COLUMN strip_price REAL" in DATABASE_JS)
+check("medicines keep the legacy strip_price column (unused since 2.0.1, never dropped)",
+      "ADD COLUMN strip_price REAL" in DATABASE_JS)
 check("sale_items gain unit flag", "ADD COLUMN unit INTEGER NOT NULL DEFAULT 0" in DATABASE_JS)
 check("inventory_counts gain opened_id", "ADD COLUMN opened_id INTEGER" in DATABASE_JS)
 check("opened_stock carries integer-cent box cost", "box_cost_cents INTEGER" in DATABASE_JS)
@@ -58,6 +64,9 @@ check("user_version doctrine kept (no bump to 2)", "user_version = 2" not in DAT
 print("== B) Server: definition, channels, lists ==")
 check("strip definition validator exists", "function validateStripDefinition" in INDEX_JS)
 check("opened-stock change guard exists", "function assertStripDefinitionChangeable" in INDEX_JS)
+check("server derives the strip price (2.0.1)", "function derivedStripPriceCents" in INDEX_JS)
+check("server never reads a stored strip price (2.0.1)",
+      "strip_price" not in INDEX_JS and "stripPrice" not in INDEX_JS)
 check("inventory:getOpened channel registered", "ipcMain.handle('inventory:getOpened'" in INDEX_JS)
 opened_block = INDEX_JS[INDEX_JS.index("ipcMain.handle('inventory:getOpened'"):]
 opened_block = opened_block[:opened_block.index("ipcMain.handle(") if "ipcMain.handle(" in opened_block[10:] else len(opened_block)]
@@ -79,20 +88,26 @@ for label, source in [("index.js", INDEX_JS), ("index.html", INDEX_HTML),
 print("== D) UI wiring ==")
 check("preload exposes getOpenedStock", "getOpenedStock" in PRELOAD and "inventory:getOpened" in PRELOAD)
 check("medicine form has strips-per-box input", 'id="medStripsPerBox"' in INDEX_HTML)
-check("medicine form has strip price input", 'id="medStripPrice"' in INDEX_HTML)
+check("medicine form has NO strip price input (2.0.1)", 'id="medStripPrice"' not in INDEX_HTML)
+check("medicine form shows the derived strip price preview (2.0.1)",
+      'id="medStripPricePreview"' in INDEX_HTML and "محسوب ومقرّب لأقرب نصف جنيه" in INDEX_HTML)
+check("renderer derives the strip price (2.0.1)", "function derivedStripPrice" in INDEX_HTML)
+check("renderer never reads a stored strip price (2.0.1)", "strip_price" not in INDEX_HTML)
 check("sales screen has unit selector", 'id="salesUnit"' in INDEX_HTML)
 check("sales unit selector offers strips", '<option value="strip">شريط</option>' in INDEX_HTML)
 check("cart decomposes strip entries", "Math.floor(quantity / stripsPerBox)" in INDEX_HTML)
 check("decomposed stock label helper exists", "function decomposedLabel" in INDEX_HTML)
 check("opened counts button exists", 'id="applyOpenedCountBtn"' in INDEX_HTML)
 check("sale payload carries the unit", "unit: item.unit || 'box'" in INDEX_HTML)
-check("UI version badge is 2.0.0", "الإصدار 2.0.0" in INDEX_HTML)
+check("UI version badge is 2.0.1", "الإصدار 2.0.1" in INDEX_HTML)
 
 print("== E) Docs and version ==")
-check("package.json version 2.0.0", PACKAGE_JSON["version"] == "2.0.0")
-check("package-lock version 2.0.0", PACKAGE_LOCK["version"] == "2.0.0")
+check("package.json version 2.0.1", PACKAGE_JSON["version"] == "2.0.1")
+check("package-lock version 2.0.1", PACKAGE_LOCK["version"] == "2.0.1")
 check("user guide documents strip selling", "البيع بالشريط" in USER_GUIDE)
-check("system report documents 2.0.0", "2.0.0" in SYSTEM_REPORT and "البيع بالشريط" in SYSTEM_REPORT)
+check("user guide documents the derived strip price (2.0.1)",
+      "مقرّبًا **لأعلى** إلى أقرب نصف جنيه" in USER_GUIDE)
+check("system report documents 2.0.1", "2.0.1" in SYSTEM_REPORT and "البيع بالشريط" in SYSTEM_REPORT)
 
 print("== F) Node batteries (real handlers) ==")
 for script in ["phase16_strip_selling_node.js", "phase16_pre2_backup_node.js"]:

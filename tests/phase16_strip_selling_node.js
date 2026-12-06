@@ -1,14 +1,17 @@
 'use strict';
 
 // =============================================================
-// المرحلة 16 (الإصدار 2.0.0): البيع بالشريط — بطارية Node
-// بالـ Handlers الحقيقية من index.js وقاعدة database.js
-// الحقيقية: تعريف الشرائط والتحقق منه، البيع بالشريط مع الفتح
-// التلقائي الخفي من تشغيلة FEFO، التحليل (4 شرائط عند 3/علبة =
-// علبة + شريط)، رفض نقص المخزون، المرتجعات إلى نفس دفعة الرصيد
-// المفتوح حتى بعد استنفادها، سلة مختلطة بخصم مبلغ ونسبة ودفع
-// مقسّم يغلق بالقرش، جرد الشرائط، والتقارير (أرباح/أكثر مبيعًا/
-// بطاقة حركة) بتكاليف الشرائط الدقيقة بالقروش.
+// المرحلة 16 (الإصدار 2.0.0، وسعر الشريط المشتق في 2.0.1):
+// البيع بالشريط — بطارية Node بالـ Handlers الحقيقية من
+// index.js وقاعدة database.js الحقيقية: تعريف الشرائط (عدد
+// الشرائط وحده منذ 2.0.1) والتحقق منه، سعر الشريط المشتق من
+// سعر العلبة مقرّبًا لأعلى لأقرب نصف جنيه وعزل لقطته عن تغيّر
+// سعر العلبة لاحقًا، البيع بالشريط مع الفتح التلقائي الخفي
+// من تشغيلة FEFO، التحليل (4 شرائط عند 3/علبة = علبة + شريط)،
+// رفض نقص المخزون، المرتجعات إلى نفس دفعة الرصيد المفتوح حتى
+// بعد استنفادها، سلة مختلطة بخصم مبلغ ونسبة ودفع مقسّم يغلق
+// بالقرش، جرد الشرائط، والتقارير (أرباح/أكثر مبيعًا/بطاقة
+// حركة) بتكاليف الشرائط الدقيقة بالقروش.
 // =============================================================
 
 const fs = require('fs');
@@ -54,7 +57,7 @@ const exportPath = path.join(tempDir, 'export.xlsx');
 
 const handlers = {};
 const electronStub = {
-  app: { getPath: () => tempDir, getVersion: () => '2.0.0-test' },
+  app: { getPath: () => tempDir, getVersion: () => '2.0.1-test' },
   ipcMain: {
     handle: (channel, fn) => { handlers[channel] = fn; }
   },
@@ -171,49 +174,50 @@ function batchQty(batchId) {
 }
 
 async function main() {
-  // ===== A) تعريف الشرائط والتحقق منه =====
+  // ===== A) تعريف الشرائط والتحقق منه (2.0.1: العدد وحده) =====
   const addMed = (data) => call('medicines:add', data);
 
-  expectError(
-    'definition: strips without price refused',
-    await addMed({ name: 'BadA', selling_price: 10, min_stock: 0, strips_per_box: 3 }),
-    'معًا'
-  );
-  expectError(
-    'definition: price without strips refused',
-    await addMed({ name: 'BadB', selling_price: 10, min_stock: 0, strip_price: 4 }),
-    'معًا'
-  );
+  // عدد الشرائط وحده هو التعريف منذ 2.0.1؛ أي حقل سعر شريط في
+  // الحمولة (بقايا واجهات 2.0.0) يُتجاهل تمامًا: لا يُتحقق
+  // منه ولا يُخزَّن — حتى لو كان عبثيًا أو سالبًا.
+  const legacyPayload = await addMed({
+    name: 'LegacyPayloadMed', selling_price: 10, min_stock: 0,
+    strips_per_box: 3, strip_price: 999
+  });
+  check('strips-only definition accepted; legacy strip price field ignored',
+    Number.isInteger(legacyPayload.id), JSON.stringify(legacyPayload));
+  const legacyRow = db.prepare('SELECT strip_price FROM medicines WHERE id = ?').get(legacyPayload.id);
+  check('ignored strip price is never stored', legacyRow.strip_price === null,
+    String(legacyRow.strip_price));
+  const negativeIgnored = await addMed({
+    name: 'NegativeIgnoredMed', selling_price: 10, min_stock: 0,
+    strips_per_box: 3, strip_price: -1
+  });
+  check('even a negative legacy strip price is ignored, not validated',
+    Number.isInteger(negativeIgnored.id), JSON.stringify(negativeIgnored));
+
   expectError(
     'definition: strips_per_box of 1 refused',
-    await addMed({ name: 'BadC', selling_price: 10, min_stock: 0, strips_per_box: 1, strip_price: 4 }),
+    await addMed({ name: 'BadC', selling_price: 10, min_stock: 0, strips_per_box: 1 }),
     'بين 2 و 10000'
   );
   expectError(
     'definition: fractional strips_per_box refused',
-    await addMed({ name: 'BadD', selling_price: 10, min_stock: 0, strips_per_box: 2.5, strip_price: 4 }),
+    await addMed({ name: 'BadD', selling_price: 10, min_stock: 0, strips_per_box: 2.5 }),
     'بين 2 و 10000'
   );
-  expectError(
-    'definition: negative strip price refused',
-    await addMed({ name: 'BadE', selling_price: 10, min_stock: 0, strips_per_box: 3, strip_price: -1 }),
-    'سعر بيع الشريط'
-  );
-  const subCent = await addMed({ name: 'SubCentMed', selling_price: 10, min_stock: 0, strips_per_box: 3, strip_price: 4.005 });
-  check('sub-cent strip price accepted per round-on-entry doctrine', Number.isInteger(subCent.id), JSON.stringify(subCent));
-  const subCentRow = db.prepare('SELECT strip_price FROM medicines WHERE id = ?').get(subCent.id);
-  check('stored strip price is exact cents (no sub-cent fraction)',
-    Math.abs(subCentRow.strip_price * 100 - Math.round(subCentRow.strip_price * 100)) < 1e-9,
-    String(subCentRow.strip_price));
 
   const plain = await addMed({ name: 'PlainMed', selling_price: 50, min_stock: 5 });
   check('plain medicine created without definition', Number.isInteger(plain.id), JSON.stringify(plain));
   const plainId = plain.id;
   const plainBatch = addBatch(plainId, 'PB1', 10, 30, '2028-01-01');
 
+  // حمولة StripMed تحمل سعر شريط قديمًا عبثيًا (999) عمدًا:
+  // كل أسعار شرائطه في هذه البطارية يجب أن تخرج مشتقة من سعر
+  // العلبة (33 ÷ 3 = 11.00) لا من الحقل المتجاهَل.
   const strip = await addMed({
     name: 'StripMed', selling_price: 33, min_stock: 1,
-    strips_per_box: 3, strip_price: 11
+    strips_per_box: 3, strip_price: 999
   });
   check('strip medicine created with definition', Number.isInteger(strip.id), JSON.stringify(strip));
   const stripId = strip.id;
@@ -223,11 +227,12 @@ async function main() {
   const allMeds = await call('medicines:getAll', null);
   const stripRow = allMeds.find((m) => m.id === stripId);
   eq('definition persisted: strips_per_box', stripRow.strips_per_box, 3);
-  eq('definition persisted: strip_price', stripRow.strip_price, 11);
+  check('getAll no longer exposes a stored strip price',
+    stripRow.strip_price === undefined);
   eq('getAll: sealed quantity', stripRow.quantity, 7);
   eq('getAll: opened quantity starts at zero', stripRow.opened_quantity, 0);
   const plainRow = allMeds.find((m) => m.id === plainId);
-  check('plain medicine has no definition', plainRow.strips_per_box === null && plainRow.strip_price === null);
+  check('plain medicine has no definition', plainRow.strips_per_box === null);
 
   // ===== B) بيع شريط: فتح تلقائي من تشغيلة FEFO =====
   const sell = (data) => call('sales:complete', data);
@@ -252,7 +257,7 @@ async function main() {
   const sale1Items = db.prepare('SELECT * FROM sale_items WHERE sale_id = ?').all(sale1.saleId);
   eq('strip sale has one line', sale1Items.length, 1);
   eq('line unit recorded as strip (1)', sale1Items[0].unit, 1);
-  eq('line unit price is the strip price snapshot', sale1Items[0].unit_price, 11);
+  eq('line unit price is the derived strip price snapshot (33/3 = 11.00, not the ignored 999)', sale1Items[0].unit_price, 11);
   const sale1Opened = db.prepare('SELECT * FROM sale_item_opened WHERE sale_item_id = ?').all(sale1Items[0].id);
   eq('one opened allocation for the strip line', sale1Opened.length, 1);
   eq('allocation strips', sale1Opened[0].quantity, 2);
@@ -282,7 +287,7 @@ async function main() {
   eq('box line: box price', sale3Items[0].unit_price, 33);
   eq('strip line: unit strip', sale3Items[1].unit, 1);
   eq('strip line: quantity 1 (remainder below a box)', sale3Items[1].quantity, 1);
-  eq('strip line: strip price', sale3Items[1].unit_price, 11);
+  eq('strip line: derived strip price', sale3Items[1].unit_price, 11);
   eq('decomposed sale total', sale3.total, 44);
   eq('strip remainder auto-opened the last NEAR box', batchQty(nearBatch), 0);
   eq('box line drew sealed from FAR', batchQty(farBatch), 4);
@@ -350,7 +355,7 @@ async function main() {
   // ===== F) نقص المخزون يُرفض نظيفًا =====
   const expiredMed = await addMed({
     name: 'ExpiredMed', selling_price: 10, min_stock: 0,
-    strips_per_box: 2, strip_price: 5
+    strips_per_box: 2
   });
   addBatch(expiredMed.id, 'OLD', 3, 6, '2020-01-01');
   const salesBefore = db.prepare('SELECT COUNT(*) AS c FROM sales').get().c;
@@ -362,7 +367,7 @@ async function main() {
   );
   const emptyMed = await addMed({
     name: 'EmptyMed', selling_price: 10, min_stock: 0,
-    strips_per_box: 2, strip_price: 5
+    strips_per_box: 2
   });
   expectError(
     'strip sale with no stock at all refused',
@@ -385,7 +390,7 @@ async function main() {
   // ===== G) علبة تُستوفى من الرصيد المفتوح بعد مرتجع =====
   const medG = await addMed({
     name: 'OpenBoxMed', selling_price: 12, min_stock: 0,
-    strips_per_box: 2, strip_price: 7
+    strips_per_box: 2
   });
   const gBatch = addBatch(medG.id, 'G1', 1, 10, '2028-06-01');
   const saleG1 = await sell({
@@ -492,7 +497,7 @@ async function main() {
     'changing strips_per_box with opened stock refused',
     await call('medicines:update', {
       id: stripId, name: 'StripMed', barcode: '', selling_price: 33,
-      min_stock: 1, strips_per_box: 4, strip_price: 11
+      min_stock: 1, strips_per_box: 4
     }),
     'رصيد مفتوح'
   );
@@ -500,24 +505,27 @@ async function main() {
     'clearing the definition with opened stock refused',
     await call('medicines:update', {
       id: stripId, name: 'StripMed', barcode: '', selling_price: 33,
-      min_stock: 1, strips_per_box: null, strip_price: null
+      min_stock: 1, strips_per_box: null
     }),
     'رصيد مفتوح'
   );
+  // تغيير سعر العلبة وحده (وعدد الشرائط ثابت) لا يمسّه الحارس:
+  // منذ 2.0.1 السعر ليس جزءًا من التعريف أصلًا — سعر الشريط
+  // يتبع سعر العلبة اشتقاقًا.
   const priceOnly = await call('medicines:update', {
-    id: stripId, name: 'StripMed', barcode: '', selling_price: 33,
-    min_stock: 1, strips_per_box: 3, strip_price: 12
+    id: stripId, name: 'StripMed', barcode: '', selling_price: 36,
+    min_stock: 1, strips_per_box: 3
   });
-  check('strip price change alone allowed', priceOnly.success === true, JSON.stringify(priceOnly));
+  check('box price change alone allowed (derived strip price follows it)', priceOnly.success === true, JSON.stringify(priceOnly));
   await call('medicines:update', {
     id: stripId, name: 'StripMed', barcode: '', selling_price: 33,
-    min_stock: 1, strips_per_box: 3, strip_price: 11
+    min_stock: 1, strips_per_box: 3
   });
 
   // إلغاء التعريف مسموح حين لا رصيد مفتوحًا متبقيًا
   const medTmp = await addMed({
     name: 'TmpMed', selling_price: 10, min_stock: 0,
-    strips_per_box: 2, strip_price: 5
+    strips_per_box: 2
   });
   addBatch(medTmp.id, 'T1', 1, 8, '2028-01-01');
   await sell({ items: [{ id: medTmp.id, quantity: 1, unit: 'strip' }], discount: 0 });
@@ -525,7 +533,7 @@ async function main() {
   eq('tmp lot exhausted', lotsOf(medTmp.id)[0].strips_remaining, 0);
   const cleared = await call('medicines:update', {
     id: medTmp.id, name: 'TmpMed', barcode: '', selling_price: 10,
-    min_stock: 0, strips_per_box: null, strip_price: null
+    min_stock: 0, strips_per_box: null
   });
   check('clearing allowed once no opened strips remain', cleared.success === true, JSON.stringify(cleared));
 
@@ -658,6 +666,113 @@ async function main() {
   check('opened_stock.csv header carries the strip columns',
     openedCsvLines[0].includes('strips_remaining') && openedCsvLines[0].includes('box_cost_cents'),
     openedCsvLines[0]);
+
+  // ===== N) سعر الشريط المشتق (2.0.1 — قاعدة المالك) =====
+  // 10.00 على 3 شرائط: الحصة الدقيقة 3.33 تُقرَّب لأعلى إلى
+  // أقرب نصف جنيه = 3.50، فبيع شرائط العلبة كلها فرطًا يجمع
+  // 10.50 — أكثر من سعر العلبة (مكسب البائع) ولا أقل أبدًا.
+  const medN = await addMed({
+    name: 'DerivedMed', selling_price: 10, min_stock: 0,
+    strips_per_box: 3
+  });
+  addBatch(medN.id, 'N1', 2, 6, '2028-01-01');
+
+  const nSale1 = await sell({
+    items: [{ id: medN.id, quantity: 1, unit: 'strip' }],
+    discount: 0
+  });
+  check('N: first strip sale succeeds', Number.isInteger(nSale1.saleId), JSON.stringify(nSale1));
+  const nItem1 = db.prepare('SELECT * FROM sale_items WHERE sale_id = ?').get(nSale1.saleId);
+  eq('N: 10.00 over 3 strips derives 3.50 (rounded up to a half pound)', nItem1.unit_price, 3.5);
+  eq('N: strip sale total is the derived price', nSale1.total, 3.5);
+
+  const nSale2 = await sell({
+    items: [{ id: medN.id, quantity: 1, unit: 'strip' }],
+    discount: 0
+  });
+  const nSale3 = await sell({
+    items: [{ id: medN.id, quantity: 1, unit: 'strip' }],
+    discount: 0
+  });
+  eq('N: selling all 3 strips separately totals 10.50 (seller gain, never less)',
+    Math.round((nSale1.total + nSale2.total + nSale3.total) * 100) / 100, 10.5);
+  eq('N: the opened box is exhausted by the three strip sales',
+    lotsOf(medN.id)[0].strips_remaining, 0);
+
+  // قسمة واقعة على نصف جنيه تمامًا تبقى كما هي بلا تقريب.
+  const medExact3 = await addMed({
+    name: 'Exact3Med', selling_price: 30, min_stock: 0,
+    strips_per_box: 3
+  });
+  addBatch(medExact3.id, 'E3', 1, 18, '2028-01-01');
+  const e3Sale = await sell({
+    items: [{ id: medExact3.id, quantity: 1, unit: 'strip' }],
+    discount: 0
+  });
+  eq('N: 30.00 over 3 strips stays exactly 10.00',
+    db.prepare('SELECT unit_price FROM sale_items WHERE sale_id = ?').get(e3Sale.saleId).unit_price, 10);
+
+  const medExact2 = await addMed({
+    name: 'Exact2Med', selling_price: 30, min_stock: 0,
+    strips_per_box: 2
+  });
+  addBatch(medExact2.id, 'E2', 1, 18, '2028-01-01');
+  const e2Sale = await sell({
+    items: [{ id: medExact2.id, quantity: 1, unit: 'strip' }],
+    discount: 0
+  });
+  eq('N: 30.00 over 2 strips stays exactly 15.00',
+    db.prepare('SELECT unit_price FROM sale_items WHERE sale_id = ?').get(e2Sale.saleId).unit_price, 15);
+
+  // مثال المالك الثاني: حصة محسوبة 3.10 (علبة 9.30 على 3
+  // شرائط) تصعد إلى 3.50 — لا توجد فكة ربع جنيه أصلًا.
+  const medShare = await addMed({
+    name: 'Share310Med', selling_price: 9.3, min_stock: 0,
+    strips_per_box: 3
+  });
+  addBatch(medShare.id, 'S310', 1, 5, '2028-01-01');
+  const shareSale = await sell({
+    items: [{ id: medShare.id, quantity: 1, unit: 'strip' }],
+    discount: 0
+  });
+  eq('N: a computed 3.10 share rounds up to 3.50 (half-pound steps only)',
+    db.prepare('SELECT unit_price FROM sale_items WHERE sale_id = ?').get(shareSale.saleId).unit_price, 3.5);
+
+  // عزل اللقطة: رفع سعر العلبة بعد البيع لا يمس بنود الماضي؛
+  // البيع الجديد يشتق من السعر الجديد (20.00 ÷ 3 = 6.67 ←
+  // 7.00)، ومرتجع بند قديم يردّ بلقطته (3.50) لا بالسعر الجديد.
+  await call('medicines:update', {
+    id: medN.id, name: 'DerivedMed', barcode: '', selling_price: 20,
+    min_stock: 0, strips_per_box: 3
+  });
+  const nSale4 = await sell({
+    items: [{ id: medN.id, quantity: 1, unit: 'strip' }],
+    discount: 0
+  });
+  const nItem4 = db.prepare('SELECT * FROM sale_items WHERE sale_id = ?').get(nSale4.saleId);
+  eq('N: after the box price rises to 20.00 the derived price is 7.00', nItem4.unit_price, 7);
+  eq('N: the earlier line keeps its 3.50 snapshot',
+    db.prepare('SELECT unit_price FROM sale_items WHERE id = ?').get(nItem1.id).unit_price, 3.5);
+
+  const nRet = await call('sales:return', {
+    saleId: nSale1.saleId,
+    items: [{ saleItemId: nItem1.id, quantity: 1 }],
+    reason: 'مرتجع لقطة'
+  });
+  check('N: return of a pre-change strip succeeds', nRet.success === true, JSON.stringify(nRet));
+  eq('N: refund follows the 3.50 snapshot, not the new price', nRet.cashRefund, 3.5);
+
+  // بلا سعر علبة موجب لا يمكن اشتقاق سعر شريط فتُرفض الشرائط.
+  const medZero = await addMed({
+    name: 'ZeroPriceMed', selling_price: 0, min_stock: 0,
+    strips_per_box: 2
+  });
+  addBatch(medZero.id, 'Z1', 1, 0, '2028-01-01');
+  expectError(
+    'N: strip sale refused while the box price is zero',
+    await sell({ items: [{ id: medZero.id, quantity: 1, unit: 'strip' }], discount: 0 }),
+    'سعر بيع علبته'
+  );
 
   console.log('RESULT checks=' + checks + ' failures=' + failures);
   process.exit(failures === 0 ? 0 : 1);

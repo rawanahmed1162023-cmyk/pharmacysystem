@@ -1124,13 +1124,17 @@ check(
 open_sales_body = js_function_body("openSales")
 check(
     # v2.0.0 adaptation: repricing is unit-aware now — a kept
-    # strip line reprices from fresh.strip_price, a box line
-    # from fresh.selling_price; both are fresh-data repricing.
+    # strip line reprices from the strip price, a box line from
+    # fresh.selling_price; both are fresh-data repricing.
+    # v2.0.1 adaptation: the strip price is no longer a stored
+    # field — the kept strip line reprices from the derived
+    # strip price of the fresh medicine data
+    # (derivedStripPrice(fresh)).
     "openSales resets quantity and reprices the kept cart",
     "salesQty').value = '1'" in open_sales_body
     and "item.price = " in open_sales_body
     and "Number(fresh.selling_price)" in open_sales_body
-    and "Number(fresh.strip_price)" in open_sales_body
+    and "derivedStripPrice(fresh)" in open_sales_body
     and "removedNames" in open_sales_body,
 )
 check(
