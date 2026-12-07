@@ -21,6 +21,28 @@ if (!gotSingleInstanceLock) {
   app.quit();
 }
 
+// ---------------------------------------------------------------------------
+// وضع العرض والتدريب (الإصدار 2.1.0): علامة ملف في مجلد بيانات
+// النسخة الحقيقية. عند وجودها يبدأ البرنامج على مجلد بيانات مستقل
+// تمامًا (قاعدة تجريبية منفصلة) تُزرع فيها بيانات وهمية، فلا تُفتح
+// قاعدة البيانات الحقيقية ولا تُمس بأي شكل أثناء العرض أو التدريب.
+// القرار يُتخذ هنا قبل require('./database') لأن database.js يبني
+// مسار القاعدة من userData لحظة تحميله.
+// ---------------------------------------------------------------------------
+const REAL_USER_DATA_PATH = app.getPath('userData');
+const TRAINING_FLAG_PATH = path.join(
+  REAL_USER_DATA_PATH,
+  'training-mode.flag'
+);
+const TRAINING_MODE = fs.existsSync(TRAINING_FLAG_PATH);
+
+if (TRAINING_MODE) {
+  app.setPath(
+    'userData',
+    path.join(app.getPath('appData'), 'pharmacysystem-training')
+  );
+}
+
 app.on('second-instance', () => {
   if (mainWindow) {
     if (mainWindow.isMinimized()) {
@@ -35,7 +57,9 @@ function createWindow() {
   const win = new BrowserWindow({
     width: 1200,
     height: 800,
-    title: 'نظام إدارة الصيدلية',
+    title: TRAINING_MODE
+      ? 'نظام إدارة الصيدلية — وضع العرض والتدريب'
+      : 'نظام إدارة الصيدلية',
     icon: path.join(__dirname, 'icon.png'),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
@@ -391,6 +415,418 @@ function validateUserFields(data) {
   }
 
   return { username, displayName, password };
+}
+
+
+// ---------------------------------------------------------------------------
+// قنوات وضع العرض والتدريب (2.1.0): الدخول يكتب علامة الوضع ثم يعيد
+// تشغيل البرنامج ليبدأ على القاعدة التجريبية، والخروج يحذف العلامة
+// ويعيد التشغيل ليعود للقاعدة الحقيقية. getMode بلا حارس حتى ترسم
+// الواجهة شريط التنبيه قبل تسجيل الدخول.
+// ---------------------------------------------------------------------------
+ipcMain.handle('app:getMode', () => {
+  return { training: TRAINING_MODE };
+});
+
+ipcMain.handle('training:enter', () => {
+  requireLogin();
+
+  fs.writeFileSync(TRAINING_FLAG_PATH, new Date().toISOString());
+
+  setTimeout(() => {
+    app.relaunch();
+    app.exit(0);
+  }, 200);
+
+  return true;
+});
+
+ipcMain.handle('training:exit', () => {
+  if (!TRAINING_MODE) {
+    throw new Error('البرنامج ليس في وضع التدريب');
+  }
+
+  try {
+    fs.unlinkSync(TRAINING_FLAG_PATH);
+  } catch (error) {
+    // العلامة غير موجودة أصلًا — الخروج يتم على أي حال
+  }
+
+  setTimeout(() => {
+    app.relaunch();
+    app.exit(0);
+  }, 200);
+
+  return true;
+});
+
+// زرع البيانات الوهمية في قاعدة التدريب عند أول دخول فقط (عند وجود
+// أي مستخدم نتوقف — القاعدة مزروعة من قبل). كل شيء داخل معاملة
+// واحدة: إعدادات ومستخدمون وموردون وأدوية بدفعاتها وعملاء وسجل
+// مبيعات تاريخي بحركات خزينة مطابقة، بنفس كتابات مسار البيع الحقيقي
+// (بنود وتخصيصات دفعات بترتيب الأقرب انتهاءً وحركات كاش للمدفوع
+// الكاش فقط)، فتخرج التقارير والخزينة والأرصدة متسقة تمامًا.
+function seedTrainingData() {
+  const userCount = db.prepare(
+    'SELECT COUNT(*) AS count FROM users'
+  ).get().count;
+
+  if (userCount > 0) {
+    return;
+  }
+
+  const round2 = value => Math.round(value * 100) / 100;
+  const now = new Date();
+
+  const dateAfterMonths = months => {
+    const d = new Date(
+      now.getFullYear(),
+      now.getMonth() + months,
+      now.getDate()
+    );
+
+    return d.toISOString().slice(0, 10);
+  };
+
+  const stampDaysAgo = (days, hour) => {
+    const d = new Date(
+      now.getFullYear(),
+      now.getMonth(),
+      now.getDate() - days,
+      hour,
+      30,
+      0
+    );
+    const pad = n => String(n).padStart(2, '0');
+
+    return (
+      d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' +
+      pad(d.getDate()) + ' ' + pad(d.getHours()) + ':' +
+      pad(d.getMinutes()) + ':00'
+    );
+  };
+
+  const seedAll = db.transaction(() => {
+    const setSetting = db.prepare(
+      'INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)'
+    );
+
+    setSetting.run('pharmacy_name', 'صيدلية النور — عرض تجريبي');
+    setSetting.run('pharmacy_address', 'شارع الجمهورية — عنوان تجريبي');
+    setSetting.run('pharmacy_phone', '01000000000');
+    setSetting.run('receipt_footer', 'نسخة تجريبية للعرض والتدريب');
+    setSetting.run('low_stock_default', '10');
+    setSetting.run('expiry_alert_days', '30');
+    setSetting.run('backup_reminder', '1');
+
+    const insertUser = db.prepare(`
+      INSERT INTO users (username, display_name, password_hash, role)
+      VALUES (?, ?, ?, ?)
+    `);
+
+    const ownerId = Number(insertUser.run(
+      'demo', 'مالك تجريبي', hashPassword('demo1234'), 'owner'
+    ).lastInsertRowid);
+
+    insertUser.run(
+      'shift', 'وردية تجريبية', hashPassword('shift1234'), 'morning'
+    );
+
+    const insertSupplier = db.prepare(`
+      INSERT INTO suppliers (name, phone, address, notes)
+      VALUES (?, ?, ?, ?)
+    `);
+
+    insertSupplier.run(
+      'شركة النور للأدوية (تجريبي)', '0223456789',
+      'القاهرة — عنوان تجريبي', 'بيانات وهمية للتدريب'
+    );
+    insertSupplier.run(
+      'المتحدة لتوزيع الأدوية (تجريبي)', '0234567890',
+      'الجيزة — عنوان تجريبي', 'بيانات وهمية للتدريب'
+    );
+
+    const insertMedicine = db.prepare(`
+      INSERT INTO medicines (
+        name, barcode, quantity, purchase_price, selling_price,
+        expiry_date, min_stock, strips_per_box
+      )
+      VALUES (?, ?, 0, ?, ?, ?, ?, ?)
+    `);
+
+    const insertBatch = db.prepare(`
+      INSERT INTO batches (
+        medicine_id, batch_number, quantity,
+        purchase_price, selling_price, expiry_date
+      )
+      VALUES (?, ?, ?, ?, ?, ?)
+    `);
+
+    // [الاسم، الباركود، الشراء، البيع، الحد الأدنى، شرائط/علبة،
+    //  [[كمية الدفعة، شهور حتى الانتهاء], ...]]
+    const catalog = [
+      ['بانادول ٥٠٠ مجم', '622100000001', 32, 45, 10, 2, [[60, 14], [40, 5]]],
+      ['أموكسيسيلين ٥٠٠ مجم', '622100000002', 68, 95, 6, 3, [[36, 8]]],
+      ['إيبوبروفين ٤٠٠ مجم', '622100000003', 28, 40, 10, 2, [[50, 11]]],
+      ['سيتريزين ١٠ مجم', '622100000004', 14, 22, 10, null, [[40, 12]]],
+      ['أوميبرازول ٢٠ مجم', '622100000005', 42, 60, 8, 2, [[30, 9]]],
+      ['فيتامين سي فوار', '622100000006', 25, 38, 12, null, [[48, 16]]],
+      ['أسبرين ١٠٠ مجم', '622100000007', 9, 15, 20, null, [[80, 20]]],
+      ['ديكلوفيناك جل', '622100000008', 21, 32, 8, null, [[25, 7]]],
+      ['شراب سعال للأطفال', '622100000009', 18, 27, 6, null, [[20, 2], [6, -1]]],
+      ['قطرة عين مرطبة', '622100000010', 16, 25, 6, null, [[15, 12]]],
+      ['كريم مضاد للفطريات', '622100000011', 19, 29, 6, null, [[18, 10]]],
+      ['ميتفورمين ٨٥٠ مجم', '622100000012', 22, 34, 10, 3, [[45, 13]]],
+      ['أملوديبين ٥ مجم', '622100000013', 17, 26, 10, 2, [[40, 15]]],
+      ['أتورفاستاتين ٢٠ مجم', '622100000014', 55, 78, 6, 2, [[22, 6]]],
+      ['أقراص حديد', '622100000015', 24, 36, 8, null, [[28, 18]]],
+      ['مطهر جروح ٢٥٠ مل', '622100000016', 12, 19, 10, null, [[30, 24]]],
+      ['شاش طبي معقم', '622100000017', 6, 10, 20, null, [[100, 30]]],
+      ['واقي شمس SPF50', '622100000018', 85, 130, 4, null, [[12, 9]]],
+      ['شراب مسكن للأطفال', '622100000019', 15, 23, 8, null, [[8, 1]]],
+      ['أقراص زنك ٢٠ مجم', '622100000020', 30, 44, 8, 2, [[26, 12]]]
+    ];
+
+    const meds = [];
+
+    for (const entry of catalog) {
+      const [name, barcode, purchase, selling, minStock, strips, batchList] =
+        entry;
+
+      const medId = Number(insertMedicine.run(
+        name, barcode, purchase, selling,
+        dateAfterMonths(24), minStock, strips
+      ).lastInsertRowid);
+
+      const batches = batchList.map((batchEntry, index) => {
+        const [qty, months] = batchEntry;
+        const expiry = dateAfterMonths(months);
+        const batchId = Number(insertBatch.run(
+          medId,
+          'DEMO-' + barcode.slice(-3) + '-' + (index + 1),
+          qty, purchase, selling, expiry
+        ).lastInsertRowid);
+
+        return { id: batchId, qty, expiry };
+      }).sort((a, b) => (a.expiry < b.expiry ? -1 : 1));
+
+      meds.push({ id: medId, name, selling, purchase, batches });
+    }
+
+    const insertCustomer = db.prepare(`
+      INSERT INTO customers (name, phone, notes, created_by)
+      VALUES (?, ?, ?, ?)
+    `);
+
+    const customerIds = [
+      Number(insertCustomer.run(
+        'أحمد محمود (تجريبي)', '01012345678',
+        'عميل وهمي للتدريب', ownerId
+      ).lastInsertRowid),
+      Number(insertCustomer.run(
+        'سارة عبد الرحمن (تجريبي)', '01123456789',
+        'عميلة وهمية للتدريب', ownerId
+      ).lastInsertRowid),
+      Number(insertCustomer.run(
+        'محمد السيد (تجريبي)', '01234567890',
+        'عميل وهمي للتدريب', ownerId
+      ).lastInsertRowid)
+    ];
+
+    const insertSale = db.prepare(`
+      INSERT INTO sales (
+        total, discount, paid_cash, paid_card, customer_id,
+        deferred_amount, customer_name, created_by, created_at
+      )
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+
+    const insertItem = db.prepare(`
+      INSERT INTO sale_items (
+        sale_id, medicine_id, medicine_name, quantity,
+        unit_price, line_total, unit_cost, cost_recorded
+      )
+      VALUES (?, ?, ?, ?, ?, ?, ?, 1)
+    `);
+
+    const insertAllocation = db.prepare(`
+      INSERT INTO sale_item_batches (
+        sale_item_id, batch_id, quantity, unit_cost
+      )
+      VALUES (?, ?, ?, ?)
+    `);
+
+    const deductBatch = db.prepare(`
+      UPDATE batches
+      SET quantity = quantity - ?
+      WHERE id = ? AND quantity >= ?
+    `);
+
+    const insertCashIn = db.prepare(`
+      INSERT INTO cashbox_transactions (
+        direction, source, reference_id, amount, notes,
+        created_by, created_at
+      )
+      VALUES ('in', 'sale', ?, ?, NULL, ?, ?)
+    `);
+
+    // [قبل كم يوم، الساعة، [[رقم الدواء، الكمية], ...]، الخصم،
+    //  طريقة الدفع، رقم العميل أو null]
+    const salesPlan = [
+      [6, 11, [[0, 2], [5, 1]], 0, 'cash', null],
+      [6, 12, [[6, 3]], 0, 'card', null],
+      [5, 11, [[1, 1], [0, 1]], 0, 'cash', null],
+      [4, 18, [[11, 2], [12, 1]], 0, 'deferred', 0],
+      [4, 12, [[7, 1], [2, 2]], 5, 'cash', null],
+      [3, 17, [[8, 1], [18, 1]], 0, 'cash', null],
+      [2, 11, [[4, 1], [3, 2]], 0, 'card', null],
+      [2, 13, [[0, 3], [16, 5]], 0, 'cash', null],
+      [1, 12, [[13, 1], [6, 2]], 0, 'mixed', null],
+      [1, 19, [[14, 2]], 0, 'part-deferred', 1],
+      [0, 10, [[9, 1], [17, 1]], 0, 'cash', null]
+    ];
+
+    for (const saleEntry of salesPlan) {
+      const [daysAgo, hour, items, discount, payKind, customerIndex] =
+        saleEntry;
+
+      let gross = 0;
+
+      const lines = items.map(itemEntry => {
+        const [medIndex, qty] = itemEntry;
+        const med = meds[medIndex];
+        const lineTotal = round2(med.selling * qty);
+
+        gross = round2(gross + lineTotal);
+
+        return { med, qty, lineTotal };
+      });
+
+      const net = round2(gross - discount);
+
+      let paidCash = 0;
+      let paidCard = 0;
+      let deferred = 0;
+      let customerId = null;
+      let customerName = null;
+
+      if (payKind === 'cash') {
+        paidCash = net;
+      } else if (payKind === 'card') {
+        paidCard = net;
+      } else if (payKind === 'mixed') {
+        paidCash = Math.floor(net / 2);
+        paidCard = round2(net - paidCash);
+      } else if (payKind === 'deferred') {
+        deferred = net;
+        customerId = customerIds[customerIndex];
+      } else if (payKind === 'part-deferred') {
+        paidCash = 20;
+        deferred = round2(net - paidCash);
+        customerId = customerIds[customerIndex];
+      }
+
+      if (customerId) {
+        customerName = db.prepare(
+          'SELECT name FROM customers WHERE id = ?'
+        ).get(customerId).name;
+      }
+
+      const createdAt = stampDaysAgo(daysAgo, hour);
+
+      const saleId = Number(insertSale.run(
+        net, discount, paidCash, paidCard, customerId,
+        deferred, customerName, ownerId, createdAt
+      ).lastInsertRowid);
+
+      for (const line of lines) {
+        const itemId = Number(insertItem.run(
+          saleId, line.med.id, line.med.name, line.qty,
+          line.med.selling, line.lineTotal, line.med.purchase
+        ).lastInsertRowid);
+
+        let remaining = line.qty;
+
+        for (const batch of line.med.batches) {
+          if (remaining <= 0) break;
+
+          const take = Math.min(remaining, batch.qty);
+
+          if (take <= 0) continue;
+
+          const update = deductBatch.run(take, batch.id, take);
+
+          if (update.changes !== 1) {
+            throw new Error('تعذر خصم دفعة في بيانات التدريب');
+          }
+
+          insertAllocation.run(itemId, batch.id, take, line.med.purchase);
+          batch.qty -= take;
+          remaining -= take;
+        }
+
+        if (remaining > 0) {
+          throw new Error('مخزون غير كافٍ في بيانات التدريب');
+        }
+      }
+
+      if (paidCash > 0) {
+        insertCashIn.run(saleId, paidCash, ownerId, createdAt);
+      }
+    }
+
+    const updateMedicineQty = db.prepare(
+      'UPDATE medicines SET quantity = ? WHERE id = ?'
+    );
+
+    for (const med of meds) {
+      const remainingQty = med.batches.reduce(
+        (sum, batch) => sum + batch.qty, 0
+      );
+
+      updateMedicineQty.run(remainingQty, med.id);
+    }
+
+    const expenseAt = stampDaysAgo(2, 13);
+
+    const expenseId = Number(db.prepare(`
+      INSERT INTO expenses (
+        title, amount, category, notes, created_by, created_at
+      )
+      VALUES (?, ?, ?, ?, ?, ?)
+    `).run(
+      'أكياس ولوازم (تجريبي)', 150, 'أخرى',
+      'مصروف وهمي للتدريب', ownerId, expenseAt
+    ).lastInsertRowid);
+
+    db.prepare(`
+      INSERT INTO cashbox_transactions (
+        direction, source, reference_id, amount, notes,
+        created_by, created_at
+      )
+      VALUES ('out', 'expense', ?, 150, ?, ?, ?)
+    `).run(expenseId, 'أكياس ولوازم (تجريبي)', ownerId, expenseAt);
+
+    const insertRequest = db.prepare(`
+      INSERT INTO customer_requests (
+        customer_name, phone, medicine_id, medicine_name,
+        quantity, notes, created_by
+      )
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+    `);
+
+    insertRequest.run(
+      'أحمد محمود (تجريبي)', '01012345678',
+      meds[1].id, meds[1].name, 2, 'طلب وهمي للتدريب', ownerId
+    );
+    insertRequest.run(
+      'سارة عبد الرحمن (تجريبي)', '01123456789',
+      null, 'فيتامين د ٥٠٠٠ (غير مسجل)', 1,
+      'طلب وهمي للتدريب', ownerId
+    );
+  });
+
+  seedAll();
 }
 
 ipcMain.handle('auth:status', () => {
@@ -766,6 +1202,18 @@ function readStoredLicenseKey() {
 // حالة الترخيص الحالية: تُحسب طازجة في كل مرة (لا جلسة ولا
 // ذاكرة)، فيسري أي تغيير فورًا.
 function computeLicenseStatus() {
+  // وضع التدريب يعمل على قاعدة وهمية منفصلة ولا يحتاج تفعيلًا؛
+  // البوابة الحقيقية خارج هذا الوضع لم تتغير إطلاقًا.
+  if (TRAINING_MODE) {
+    return {
+      licensed: true,
+      machineCode: '',
+      reason: 'training',
+      licenseName: 'وضع العرض والتدريب',
+      expiresAt: null
+    };
+  }
+
   const machineCode = getMachineCode();
   const stored = readStoredLicenseKey();
 
@@ -7813,6 +8261,27 @@ app.on('before-quit', (event) => {
       app.quit();
     });
 });
+
+  // وضع التدريب: زرع البيانات الوهمية عند أول دخول ودخول تلقائي
+  // بحساب المالك التجريبي — العرض يبدأ من القائمة الرئيسية مباشرة.
+  if (TRAINING_MODE) {
+    seedTrainingData();
+
+    const demoOwner = db.prepare(
+      "SELECT id, username, display_name, role FROM users " +
+      "WHERE username = 'demo'"
+    ).get();
+
+    if (demoOwner) {
+      currentUser = {
+        id: demoOwner.id,
+        username: demoOwner.username,
+        display_name: demoOwner.display_name,
+        role: demoOwner.role,
+        startedAt: new Date().toISOString()
+      };
+    }
+  }
 
   createWindow();
 });

@@ -149,6 +149,15 @@ contextBridge.exposeInMainWorld('pharmacyAPI', {
  getAuthStatus: () =>
   ipcRenderer.invoke('auth:status'),
 
+ getMode: () =>
+  ipcRenderer.invoke('app:getMode'),
+
+ enterTraining: () =>
+  ipcRenderer.invoke('training:enter'),
+
+ exitTraining: () =>
+  ipcRenderer.invoke('training:exit'),
+
  getLicenseStatus: () =>
   ipcRenderer.invoke('license:getStatus'),
 

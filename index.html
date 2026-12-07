@@ -639,9 +639,13 @@ textarea:focus {
 </style>
 </head>
 <body>
+<div id="trainingBanner" style="display: none; position: sticky; top: 0; z-index: 999; background: #b45309; color: #fff; padding: 10px 16px; text-align: center; font-weight: bold;">
+  🎓 وضع العرض والتدريب — كل البيانات المعروضة هنا وهمية ولا تؤثر إطلاقًا على بيانات الصيدلية الحقيقية
+  <button type="button" onclick="exitTrainingMode()" style="margin-inline-start: 12px;">الخروج من وضع التدريب</button>
+</div>
 <header>
   <h1>نظام إدارة الصيدلية</h1>
-  <p>إدارة الصيدلية والمخزون — الإصدار 2.0.1</p>
+  <p>إدارة الصيدلية والمخزون — الإصدار 2.1.0</p>
   <div id="userBar" class="hidden">
     <span id="currentUserLabel"></span>
     <button type="button" id="changePasswordBtn">تغيير كلمة المرور</button>
@@ -681,6 +685,7 @@ textarea:focus {
 
       <button type="button" id="loginBtn">دخول</button>
       <div id="loginMessage"></div>
+      <p id="trainingLoginHint" class="hidden">وضع التدريب — حساب الدخول: demo وكلمة المرور: demo1234 (وحساب وردية: shift وكلمة المرور: shift1234)</p>
     </div>
   </section>
 
@@ -719,6 +724,7 @@ textarea:focus {
       <div class="card" data-perm="audit:view"><h3>📜 سجل العمليات</h3><p>من فعل ماذا ومتى</p><button onclick="openAudit()">فتح القسم</button></div>
       <div class="card" data-perm="backup:manage"><h3>💾 النسخ الاحتياطي</h3><p>حماية البيانات والنسخ الاحتياطي والاستعادة</p><button onclick="openBackup()">فتح القسم</button></div>
       <div class="card" data-perm="settings:manage"><h3>⚙️ إعدادات الصيدلية</h3><p>بيانات الصيدلية والطباعة والتنبيهات</p><button onclick="openSettings()">فتح القسم</button></div>
+      <div class="card"><h3>🎓 وضع العرض والتدريب</h3><p>بيانات وهمية منفصلة تمامًا: اعرض النظام على العملاء ودرّب الموظفين من غير ما تلمس بيانات الصيدلية الحقيقية</p><button onclick="enterTrainingMode()">الدخول إلى وضع التدريب</button></div>
     </div>
   </section>
 
@@ -2685,7 +2691,58 @@ async function onLoggedIn(user) {
   loadMedicines();
 }
 
+async function initTrainingUi() {
+  try {
+    const mode = await api.getMode();
+
+    if (mode && mode.training) {
+      document.getElementById('trainingBanner').style.display = 'block';
+
+      const hint = document.getElementById('trainingLoginHint');
+
+      if (hint) {
+        hint.classList.remove('hidden');
+      }
+    }
+  } catch (error) {
+    // حالة الوضع غير متاحة — نتابع التشغيل كالمعتاد
+  }
+}
+
+async function enterTrainingMode() {
+  if (
+    !confirm(
+      'سيتم إغلاق البرنامج وإعادة فتحه في وضع العرض والتدريب ' +
+      'ببيانات وهمية منفصلة تمامًا.\n' +
+      'بيانات الصيدلية الحقيقية لن تتأثر إطلاقًا.\n\nمتابعة؟'
+    )
+  ) {
+    return;
+  }
+
+  try {
+    await api.enterTraining();
+  } catch (error) {
+    // البرنامج يعيد تشغيل نفسه — تجاهل أي خطأ في القناة
+  }
+}
+
+async function exitTrainingMode() {
+  if (
+    !confirm('الخروج من وضع التدريب والعودة إلى بيانات الصيدلية الحقيقية؟')
+  ) {
+    return;
+  }
+
+  try {
+    await api.exitTraining();
+  } catch (error) {
+    // البرنامج يعيد تشغيل نفسه — تجاهل أي خطأ في القناة
+  }
+}
+
 async function initAuth() {
+  initTrainingUi();
   try {
     // بوابة الترخيص أولًا (الإصدار 1.3.0): بلا تفعيل صالح لهذا
     // الجهاز لا تظهر حتى شاشتا الإعداد والدخول — شاشة التفعيل

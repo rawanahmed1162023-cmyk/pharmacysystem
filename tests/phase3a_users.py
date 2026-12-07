@@ -218,6 +218,15 @@ EXPECTED_GUARDS = {
     # (requireValidLicense), which the phase 9 battery checks.
     "license:getStatus": (None, None),
     "license:activate": (None, None),
+    # Added in v2.1.0 (training/demo mode): app:getMode must be
+    # readable before login so the UI can paint the training
+    # banner; training:exit carries no session guard because its
+    # whole body is gated on TRAINING_MODE itself (outside the
+    # mode it throws) and all it can do is remove the flag file
+    # and relaunch into the real database.
+    "app:getMode": (None, None),
+    "training:enter": ("login", None),
+    "training:exit": (None, None),
     "auth:changePassword": ("login", None),
     "users:list": ("permission", "users:manage"),
     "users:create": ("permission", "users:manage"),
@@ -240,6 +249,11 @@ EXPECTED_GUARDS = {
     # for printing and the expiry-alert window); updating them is
     # owner-only via settings:manage.
     "settings:getAll": ("login", None),
+    # Added in v2.0.3 (direct receipt printing): both channels
+    # only need a logged-in session (any role that can sell can
+    # print; the printer choice itself is an owner setting).
+    "printers:list": ("login", None),
+    "print:direct": ("login", None),
     "settings:update": ("permission", "settings:manage"),
     "medicines:getAll": ("permission", "medicines:view"),
     "medicines:add": ("permission", "medicines:add"),
