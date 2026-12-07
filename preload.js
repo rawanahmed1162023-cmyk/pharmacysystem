@@ -203,4 +203,10 @@ contextBridge.exposeInMainWorld('pharmacyAPI', {
  updateSettings: (settings) =>
   ipcRenderer.invoke('settings:update', settings),
 
+ listPrinters: () =>
+  ipcRenderer.invoke('printers:list'),
+
+ printDirect: (deviceName) =>
+  ipcRenderer.invoke('print:direct', { deviceName }),
+
 });

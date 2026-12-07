@@ -301,7 +301,7 @@ check(
     SETTINGS_KEYS == [
         "pharmacy_name", "pharmacy_address", "pharmacy_phone",
         "pharmacy_logo_text", "receipt_footer", "low_stock_default",
-        "expiry_alert_days", "backup_reminder",
+        "expiry_alert_days", "backup_reminder", "receipt_printer",
     ],
     f"(got {SETTINGS_KEYS})",
 )
@@ -620,9 +620,11 @@ check(
     "print-thermal" in INDEX_HTML and "80mm" in INDEX_HTML,
 )
 check(
-    "each print view offers A4 and thermal buttons",
+    "each print view offers A4 plus its receipt/thermal print button",
     INDEX_HTML.count("printDocument('a4')") >= 3
-    and INDEX_HTML.count("printDocument('thermal')") >= 3,
+    and INDEX_HTML.count("printDocument('thermal')") >= 1
+    and INDEX_HTML.count("printReceiptDirect('invoicePrint')") >= 1
+    and INDEX_HTML.count("printReceiptDirect('returnPrint')") >= 1,
 )
 print_doc = js_function_body(INDEX_HTML, "printDocument")
 check(

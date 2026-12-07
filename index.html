@@ -788,7 +788,7 @@ textarea:focus {
     <input id="salePaidDeferred" type="number" min="0" step="0.01" disabled>
 
     <button type="button" id="completeSaleBtn" onclick="completeSale()">إتمام البيع</button>
-    <button type="button" id="printLastSaleBtn" class="hidden" onclick="printLastSale()">🖨 طباعة آخر فاتورة بيع</button>
+    <button type="button" id="printLastSaleBtn" class="hidden" onclick="printLastSale()">🖨 طباعة الفاتورة</button>
     <button type="button" onclick="showHome()">رجوع للقائمة الرئيسية</button>
   </div>
  </section>
@@ -1171,7 +1171,7 @@ textarea:focus {
     تأكيد المرتجع وإعادة الكمية للمخزون
   </button>
 
-  <button type="button" id="printLastReturnBtn" class="hidden" onclick="printLastReturn()">🖨 طباعة آخر مرتجع بيع</button>
+  <button type="button" id="printLastReturnBtn" class="hidden" onclick="printLastReturn()">🖨 طباعة المرتجع</button>
 
   <div id="returnMessage"></div>
   <button type="button" onclick="showHome()">رجوع للقائمة الرئيسية</button>
@@ -4673,7 +4673,8 @@ const SETTINGS_UI_DEFAULTS = {
   receipt_footer: '',
   low_stock_default: '',
   expiry_alert_days: '30',
-  backup_reminder: '1'
+  backup_reminder: '1',
+  receipt_printer: ''
 };
 
 let appSettings = { ...SETTINGS_UI_DEFAULTS };
@@ -4695,6 +4696,37 @@ function fillSettingsForm() {
   const reminder = document.getElementById('settingBackupReminder');
   if (reminder) {
     reminder.checked = appSettings.backup_reminder !== '0';
+  }
+
+  refreshPrinterList();
+}
+
+async function refreshPrinterList() {
+  const sel = document.getElementById('settingReceiptPrinter');
+  if (!sel) return;
+
+  try {
+    const printers = await api.listPrinters();
+    const current = appSettings.receipt_printer || sel.value || '';
+
+    sel.innerHTML = '';
+
+    const none = document.createElement('option');
+    none.value = '';
+    none.textContent = '— لم يتم الاختيار (تُستخدم نافذة الطباعة) —';
+    sel.appendChild(none);
+
+    (printers || []).forEach(printer => {
+      const opt = document.createElement('option');
+      opt.value = printer.name;
+      opt.textContent =
+        printer.displayName + (printer.isDefault ? ' (الافتراضية)' : '');
+      sel.appendChild(opt);
+    });
+
+    sel.value = current;
+  } catch (error) {
+    // قائمة الطابعات غير متاحة — يبقى الاختيار الحالي كما هو
   }
 }
 
@@ -4817,6 +4849,8 @@ async function savePharmacySettings() {
       document.getElementById('settingLogoText').value.trim(),
     receipt_footer:
       document.getElementById('settingReceiptFooter').value.trim(),
+    receipt_printer:
+      document.getElementById('settingReceiptPrinter').value,
     low_stock_default:
       document.getElementById('settingLowStockDefault').value.trim(),
     expiry_alert_days:
@@ -4897,6 +4931,34 @@ function printDocument(size) {
   window.print();
 }
 
+// طباعة مباشرة للإيصال الحراري على الطابعة المختارة في الإعدادات
+// (receipt_printer): فورًا وبلا نافذة طباعة. عند غياب الاختيار أو
+// فشل الطباعة المباشرة نرجع لنافذة الطباعة بالمقاس الحراري.
+async function printReceiptDirect(sectionId) {
+  const printer =
+    appSettings && appSettings.receipt_printer
+      ? appSettings.receipt_printer
+      : '';
+
+  document.body.classList.add('print-thermal');
+
+  if (!printer) {
+    window.print();
+    return;
+  }
+
+  try {
+    await api.printDirect(printer);
+    hidePrintSection(sectionId);
+  } catch (error) {
+    alert(
+      'تعذرت الطباعة المباشرة: ' + error.message +
+      ' — ستُفتح نافذة الطباعة بدلًا منها.'
+    );
+    window.print();
+  }
+}
+
 window.addEventListener('afterprint', () => {
   document.body.classList.remove('print-thermal');
 });
@@ -4917,6 +4979,16 @@ async function printLastSale() {
 
   try {
     await printSaleById(window.lastCompletedSaleId);
+
+    // إن كانت طابعة الإيصالات مختارة في الإعدادات نطبع فورًا عليها
+    const section = document.getElementById('invoicePrint');
+
+    if (
+      appSettings && appSettings.receipt_printer &&
+      section && section.style.display !== 'none'
+    ) {
+      await printReceiptDirect('invoicePrint');
+    }
   } catch (error) {
     alert('تعذر عرض الفاتورة للطباعة: ' + error.message);
   }
@@ -5162,10 +5234,19 @@ function showPrintableReturn(data) {
   showPrintSection('returnPrint');
 }
 
-function printLastReturn() {
+async function printLastReturn() {
   if (!window.lastCompletedReturn) return;
 
   showPrintableReturn(window.lastCompletedReturn);
+
+  const section = document.getElementById('returnPrint');
+
+  if (
+    appSettings && appSettings.receipt_printer &&
+    section && section.style.display !== 'none'
+  ) {
+    await printReceiptDirect('returnPrint');
+  }
 }
 
 async function addExpense() {
@@ -6668,6 +6749,12 @@ document.getElementById('editBatchBtn')
     <label>تذييل الإيصال (يظهر أسفل الفواتير المطبوعة)</label>
     <input id="settingReceiptFooter" type="text" placeholder="مثال: شكرًا لثقتكم">
 
+    <label>طابعة فواتير البيع (الإيصال الحراري)</label>
+    <select id="settingReceiptPrinter">
+      <option value="">— لم يتم الاختيار (تُستخدم نافذة الطباعة) —</option>
+    </select>
+    <button type="button" onclick="refreshPrinterList()">تحديث قائمة الطابعات</button>
+
     <label>الحد الأدنى الافتراضي للمخزون (للأصناف الجديدة)</label>
     <input id="settingLowStockDefault" type="number" min="0" step="1" placeholder="10">
 
@@ -6736,7 +6823,7 @@ document.getElementById('editBatchBtn')
 
   <div class="no-print">
     <button type="button" onclick="printDocument('a4')">🖨 طباعة A4</button>
-    <button type="button" onclick="printDocument('thermal')">🧾 طباعة حراري 80mm</button>
+    <button type="button" onclick="printReceiptDirect('invoicePrint')">🧾 طباعة الفاتورة</button>
     <button type="button" onclick="hidePrintSection('invoicePrint')">
       إغلاق الفاتورة
     </button>
@@ -6839,7 +6926,7 @@ document.getElementById('editBatchBtn')
 
   <div class="no-print">
     <button type="button" onclick="printDocument('a4')">🖨 طباعة A4</button>
-    <button type="button" onclick="printDocument('thermal')">🧾 طباعة حراري 80mm</button>
+    <button type="button" onclick="printReceiptDirect('returnPrint')">🧾 طباعة المرتجع</button>
     <button type="button" onclick="hidePrintSection('returnPrint')">
       إغلاق المرتجع
     </button>

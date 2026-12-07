@@ -1119,7 +1119,8 @@ const SETTINGS_KEYS = [
   'receipt_footer',
   'low_stock_default',
   'expiry_alert_days',
-  'backup_reminder'
+  'backup_reminder',
+  'receipt_printer'
 ];
 
 const SETTINGS_DEFAULTS = {
@@ -1130,7 +1131,8 @@ const SETTINGS_DEFAULTS = {
   receipt_footer: '',
   low_stock_default: '',
   expiry_alert_days: '30',
-  backup_reminder: '1'
+  backup_reminder: '1',
+  receipt_printer: ''
 };
 
 // مفاتيح يجب أن تكون أعدادًا صحيحة غير سالبة عند إدخالها.
@@ -1158,6 +1160,60 @@ function readAllSettings() {
 
   return result;
 }
+
+// ---------------------------------------------------------------------------
+// الطباعة المباشرة (v2.0.3): قائمة طابعات الجهاز وطباعة صامتة على
+// طابعة مختارة بالاسم — لزرار «طباعة الفاتورة» الذي يطبع الإيصال
+// الحراري فورًا بلا نافذة طباعة. متاحة لأي مستخدم مسجل دخوله.
+// ---------------------------------------------------------------------------
+ipcMain.handle('printers:list', async (event) => {
+  requireLogin();
+
+  const printers = await event.sender.getPrintersAsync();
+
+  return printers.map(printer => ({
+    name: printer.name,
+    displayName: printer.displayName || printer.name,
+    isDefault: Boolean(printer.isDefault)
+  }));
+});
+
+ipcMain.handle('print:direct', async (event, data) => {
+  requireLogin();
+
+  const deviceName =
+    data && typeof data.deviceName === 'string'
+      ? data.deviceName.trim()
+      : '';
+
+  if (!deviceName) {
+    throw new Error('لم يتم اختيار طابعة للطباعة المباشرة');
+  }
+
+  const failure = await new Promise(resolve => {
+    try {
+      event.sender.print(
+        {
+          silent: true,
+          deviceName,
+          printBackground: true,
+          margins: { marginType: 'none' },
+          pageSize: { width: 80000, height: 297000 }
+        },
+        (success, failureReason) =>
+          resolve(success ? '' : failureReason || 'unknown')
+      );
+    } catch (error) {
+      resolve(error.message || 'unknown');
+    }
+  });
+
+  if (failure) {
+    throw new Error('فشلت الطباعة على الطابعة المختارة: ' + failure);
+  }
+
+  return true;
+});
 
 ipcMain.handle('settings:getAll', () => {
   requireLogin();
