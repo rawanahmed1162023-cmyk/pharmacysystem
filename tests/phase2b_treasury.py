@@ -657,7 +657,7 @@ expect_reject(
 # A row from yesterday must not count in today's totals.
 conn.execute(
     "INSERT INTO cashbox_transactions (direction, source, reference_id, amount, notes, created_at) "
-    "VALUES ('in', 'manual', NULL, 1000, 'أمس', datetime('now', 'localtime', '-1 day'))"
+    "VALUES ('in', 'manual', NULL, 1000, 'أمس', datetime('now', '-1 day'))"
 )
 summary = treasury_summary(conn)
 check(

@@ -416,7 +416,7 @@ check(
 
 print("== Scenario: top medicines ==")
 
-NOW = datetime.now()
+NOW = datetime.utcnow()  # UTC, matching the app's CURRENT_TIMESTAMP writes
 TODAY = NOW.strftime("%Y-%m-%d %H:%M:%S")
 D40 = (NOW - timedelta(days=40)).strftime("%Y-%m-%d %H:%M:%S")
 D400 = (NOW - timedelta(days=400)).strftime("%Y-%m-%d %H:%M:%S")
