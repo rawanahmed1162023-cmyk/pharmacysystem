@@ -9,6 +9,7 @@
     "files": [
       "index.js",
       "xlsx.js",
+    "qrcode.js",
       "database.js",
       "preload.js",
       "index.html",
@@ -53,5 +54,5 @@
     "start": "electron ."
   },
   "type": "commonjs",
-  "version": "2.1.0"
+  "version": "2.2.0"
 }

@@ -514,6 +514,7 @@ function seedTrainingData() {
     setSetting.run('pharmacy_name', 'صيدلية النور — عرض تجريبي');
     setSetting.run('pharmacy_address', 'شارع الجمهورية — عنوان تجريبي');
     setSetting.run('pharmacy_phone', '01000000000');
+    setSetting.run('whatsapp_number', '01012345678');
     setSetting.run('receipt_footer', 'نسخة تجريبية للعرض والتدريب');
     setSetting.run('low_stock_default', '10');
     setSetting.run('expiry_alert_days', '30');
@@ -1568,7 +1569,8 @@ const SETTINGS_KEYS = [
   'low_stock_default',
   'expiry_alert_days',
   'backup_reminder',
-  'receipt_printer'
+  'receipt_printer',
+  'whatsapp_number'
 ];
 
 const SETTINGS_DEFAULTS = {
@@ -1580,7 +1582,8 @@ const SETTINGS_DEFAULTS = {
   low_stock_default: '',
   expiry_alert_days: '30',
   backup_reminder: '1',
-  receipt_printer: ''
+  receipt_printer: '',
+  whatsapp_number: ''
 };
 
 // مفاتيح يجب أن تكون أعدادًا صحيحة غير سالبة عند إدخالها.

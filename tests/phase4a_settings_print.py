@@ -302,6 +302,7 @@ check(
         "pharmacy_name", "pharmacy_address", "pharmacy_phone",
         "pharmacy_logo_text", "receipt_footer", "low_stock_default",
         "expiry_alert_days", "backup_reminder", "receipt_printer",
+        "whatsapp_number",
     ],
     f"(got {SETTINGS_KEYS})",
 )
