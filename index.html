@@ -762,7 +762,7 @@ textarea:focus {
 
     <h3 id="salesTotal">الإجمالي: 0.00 جنيه</h3>
 
-    <label for="saleDiscountValue">خصم على الفاتورة (اختياري)</label>
+    <label for="saleDiscountValue">خصم على الفاتورة</label>
     <input id="saleDiscountValue" type="number" min="0" step="0.01" value="0">
     <select id="saleDiscountType" aria-label="نوع الخصم">
       <option value="amount">مبلغ (جنيه)</option>
@@ -773,7 +773,7 @@ textarea:focus {
 
     <p id="saleSplitWarning" class="hidden" style="color: #b00020; font-weight: bold;"></p>
 
-    <label for="saleCustomer">العميل (اختياري — اختره للبيع الآجل أو لربط الفاتورة بحسابه)</label>
+    <label for="saleCustomer">العميل (اختره للبيع الآجل أو لربط الفاتورة بحسابه)</label>
     <select id="saleCustomer">
       <option value="">عميل نقدي (بدون حساب)</option>
     </select>
@@ -829,7 +829,7 @@ textarea:focus {
     <label for="medName">اسم الدواء</label>
     <input id="medName" required placeholder="مثال: Panadol">
 
-    <label for="medCode">الباركود (اختياري)</label>
+    <label for="medCode">الباركود</label>
     <input id="medCode" placeholder="اكتب الباركود">
 
     <label for="medSell">سعر بيع الوحدة بالجنيه</label>
@@ -838,7 +838,7 @@ textarea:focus {
     <label for="medMinStock">الحد الأدنى للمخزون</label>
     <input id="medMinStock" type="number" min="0" step="1" value="10" required>
 
-    <label for="medStripsPerBox">عدد الشرائط في العلبة (اختياري — للبيع بالشريط)</label>
+    <label for="medStripsPerBox">عدد الشرائط في العلبة (لبيع الدواء بالشريط)</label>
     <input id="medStripsPerBox" type="number" min="2" step="1" placeholder="اتركه فارغًا = يُباع بالعلبة فقط">
 
     <label for="medStripPricePreview">سعر الشريط (محسوب ومقرّب لأقرب نصف جنيه)</label>
@@ -853,8 +853,7 @@ textarea:focus {
   <h3>استيراد الأدوية من ملف CSV أو Excel</h3>
   <p>
     اختر ملف CSV أو Excel ‏(.xlsx) بترويسات: الاسم، الباركود، سعر
-    البيع، سعر الشراء (اختياري)، الحد الأدنى (اختياري — وعند غيابه
-    يُستخدم حد النواقص الافتراضي من الإعدادات). الأدوية ذات
+    البيع، سعر الشراء، الحد الأدنى (وإن لم يُدخل يُستخدم حد النواقص الافتراضي من الإعدادات). الأدوية ذات
     الباركود المسجل مسبقًا أو المكرر داخل الملف تُتخطى، والكميات
     لا تُستورد — تدخل بالمشتريات كالمعتاد. ملفات Excel تُحلَّل في
     البرنامج نفسه وتمر على نفس قواعد التحقق والتخطي.
@@ -1051,7 +1050,7 @@ textarea:focus {
   <label>المورد</label>
   <select id="purchaseSupplier"></select>
 
-  <label>رقم فاتورة المورد (اختياري)</label>
+  <label>رقم فاتورة المورد</label>
   <input type="text" id="purchaseInvoiceNumber" maxlength="50">
 
   <h3>إضافة صنف للفاتورة</h3>
@@ -6663,7 +6662,7 @@ document.getElementById('editBatchBtn')
     <label>رقم التليفون</label>
     <input id="settingPharmacyPhone" type="text" placeholder="رقم التليفون">
 
-    <label>نص الشعار (اختياري — يظهر تحت اسم الصيدلية في الفواتير)</label>
+    <label>نص الشعار (يظهر تحت اسم الصيدلية في الفواتير)</label>
     <input id="settingLogoText" type="text" placeholder="مثال: صيدلية الشفاء — خدمة 24 ساعة">
 
     <label>تذييل الإيصال (يظهر أسفل الفواتير المطبوعة)</label>
@@ -7045,7 +7044,7 @@ document.getElementById('editBatchBtn')
     </select>
 
     <label>ملاحظات:</label>
-    <textarea id="expenseNotes" placeholder="ملاحظات اختيارية"></textarea>
+    <textarea id="expenseNotes" placeholder="ملاحظات"></textarea>
 
     <button onclick="addExpense()">حفظ المصروف</button>
     <button onclick="showHome()">رجوع للقائمة الرئيسية</button>
@@ -7136,10 +7135,10 @@ document.getElementById('editBatchBtn')
     <label>اسم العميل:</label>
     <input id="customerName" type="text" placeholder="مثال: الحاج محمود">
 
-    <label>رقم التليفون (اختياري):</label>
+    <label>رقم التليفون:</label>
     <input id="customerPhone" type="text">
 
-    <label>ملاحظات (اختياري):</label>
+    <label>ملاحظات:</label>
     <textarea id="customerNotes" placeholder="مثال: جار الصيدلية — يدفع أول الشهر"></textarea>
 
     <button type="button" onclick="addCustomerFromForm()">حفظ العميل</button>
@@ -7199,7 +7198,7 @@ document.getElementById('editBatchBtn')
     <label>المبلغ بالجنيه:</label>
     <input id="customerPaymentAmount" type="number" min="0.01" step="0.01">
 
-    <label>ملاحظات (اختياري):</label>
+    <label>ملاحظات:</label>
     <input id="customerPaymentNotes" type="text" placeholder="مثال: دفعة من الحساب">
 
     <button type="button" id="recordPaymentBtn" onclick="recordCustomerPaymentFromForm()">حفظ الدفعة</button>
@@ -7230,7 +7229,7 @@ document.getElementById('editBatchBtn')
     <label>الكمية المطلوبة:</label>
     <input id="requestQuantity" type="number" min="1" step="1" value="1">
 
-    <label>ملاحظات (اختياري):</label>
+    <label>ملاحظات:</label>
     <textarea id="requestNotes" placeholder="مثال: بيعدي بعد الشغل — كلمه قبل 9 بالليل"></textarea>
 
     <button type="button" onclick="addRequestFromForm()">حفظ الطلب</button>
