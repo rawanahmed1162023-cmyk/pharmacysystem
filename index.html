@@ -647,12 +647,12 @@ textarea:focus {
 </head>
 <body>
 <div id="trainingBanner" style="display: none; position: sticky; top: 0; z-index: 999; background: #b45309; color: #fff; padding: 10px 16px; text-align: center; font-weight: bold;">
-  🎓 وضع العرض والتدريب — كل البيانات المعروضة هنا وهمية ولا تؤثر إطلاقًا على بيانات الصيدلية الحقيقية
+  🎓 وضع التدريب — كل اللي شايفه هنا بيانات تجريبية للتعلم فقط، وبيانات صيدليتك الحقيقية محفوظة ومش مفتوحة دلوقتي
   <button type="button" onclick="exitTrainingMode()" style="margin-inline-start: 12px;">الخروج من وضع التدريب</button>
 </div>
 <header>
   <h1>نظام إدارة الصيدلية</h1>
-  <p>إدارة الصيدلية والمخزون — الإصدار 2.2.1</p>
+  <p>إدارة الصيدلية والمخزون — الإصدار 2.2.2</p>
   <div id="userBar" class="hidden">
     <span id="currentUserLabel"></span>
     <button type="button" id="changePasswordBtn">تغيير كلمة المرور</button>
@@ -731,7 +731,7 @@ textarea:focus {
       <div class="card" data-perm="audit:view"><h3>📜 سجل العمليات</h3><p>من فعل ماذا ومتى</p><button onclick="openAudit()">فتح القسم</button></div>
       <div class="card" data-perm="backup:manage"><h3>💾 النسخ الاحتياطي</h3><p>حماية البيانات والنسخ الاحتياطي والاستعادة</p><button onclick="openBackup()">فتح القسم</button></div>
       <div class="card" data-perm="settings:manage"><h3>⚙️ إعدادات الصيدلية</h3><p>بيانات الصيدلية والطباعة والتنبيهات</p><button onclick="openSettings()">فتح القسم</button></div>
-      <div class="card"><h3>🎓 وضع العرض والتدريب</h3><p>بيانات وهمية منفصلة تمامًا: اعرض النظام على العملاء ودرّب الموظفين من غير ما تلمس بيانات الصيدلية الحقيقية</p><button onclick="enterTrainingMode()">الدخول إلى وضع التدريب</button></div>
+      <div class="card"><h3>🎓 وضع التدريب</h3><p>مساحة تدريب منفصلة تمامًا عن بيانات صيدليتك الحقيقية: درّب الموظفين الجدد وجرّب أي عملية براحتك — أي غلطة هنا مش بتأثر على شغلك الحقيقي إطلاقًا</p><button onclick="enterTrainingMode()">الدخول إلى وضع التدريب</button></div>
     </div>
   </section>
 
@@ -2719,8 +2719,8 @@ async function initTrainingUi() {
 async function enterTrainingMode() {
   if (
     !confirm(
-      'سيتم إغلاق البرنامج وإعادة فتحه في وضع العرض والتدريب ' +
-      'ببيانات وهمية منفصلة تمامًا.\n' +
+      'سيتم إغلاق البرنامج وإعادة فتحه في وضع التدريب ' +
+      'ببيانات تجريبية منفصلة تمامًا عن بيانات صيدليتك.\n' +
       'بيانات الصيدلية الحقيقية لن تتأثر إطلاقًا.\n\nمتابعة؟'
     )
   ) {

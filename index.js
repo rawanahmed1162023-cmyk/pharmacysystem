@@ -58,7 +58,7 @@ function createWindow() {
     width: 1200,
     height: 800,
     title: TRAINING_MODE
-      ? 'نظام إدارة الصيدلية — وضع العرض والتدريب'
+      ? 'نظام إدارة الصيدلية — وضع التدريب'
       : 'نظام إدارة الصيدلية',
     icon: path.join(__dirname, 'icon.png'),
     webPreferences: {
@@ -511,11 +511,11 @@ function seedTrainingData() {
       'INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)'
     );
 
-    setSetting.run('pharmacy_name', 'صيدلية النور — عرض تجريبي');
+    setSetting.run('pharmacy_name', 'صيدلية النور — وضع التدريب');
     setSetting.run('pharmacy_address', 'شارع الجمهورية — عنوان تجريبي');
     setSetting.run('pharmacy_phone', '01000000000');
     setSetting.run('whatsapp_number', '01012345678');
-    setSetting.run('receipt_footer', 'نسخة تجريبية للعرض والتدريب');
+    setSetting.run('receipt_footer', 'نسخة تدريبية للتعلم فقط — ليست فاتورة حقيقية');
     setSetting.run('low_stock_default', '10');
     setSetting.run('expiry_alert_days', '30');
     setSetting.run('backup_reminder', '1');
@@ -1210,7 +1210,7 @@ function computeLicenseStatus() {
       licensed: true,
       machineCode: '',
       reason: 'training',
-      licenseName: 'وضع العرض والتدريب',
+      licenseName: 'وضع التدريب',
       expiresAt: null
     };
   }

@@ -105,7 +105,7 @@ checks.check(
 )
 checks.check(
     "window title announces training mode",
-    "وضع العرض والتدريب" in INDEX_JS and "TRAINING_MODE" in INDEX_JS,
+    "وضع التدريب" in INDEX_JS and "TRAINING_MODE" in INDEX_JS,
 )
 
 # ---------------------------------------------------------------------------
@@ -175,12 +175,12 @@ checks.check(
     "persistent training banner with exit button exists",
     'id="trainingBanner"' in INDEX_HTML
     and 'onclick="exitTrainingMode()"' in INDEX_HTML
-    and "لا تؤثر إطلاقًا على بيانات الصيدلية الحقيقية" in INDEX_HTML,
+    and "بيانات تجريبية للتعلم فقط" in INDEX_HTML,
 )
 checks.check(
     "home screen has the training entry card",
     'onclick="enterTrainingMode()"' in INDEX_HTML
-    and "وضع العرض والتدريب" in INDEX_HTML,
+    and "درّب الموظفين الجدد" in INDEX_HTML,
 )
 checks.check(
     "login screen shows the demo credentials hint in training",
@@ -192,8 +192,8 @@ checks.check(
     and "api.getMode()" in INDEX_HTML,
 )
 checks.check(
-    "package version is 2.2.1",
-    '"version": "2.2.1"' in PACKAGE_JSON,
+    "package version is 2.2.2",
+    '"version": "2.2.2"' in PACKAGE_JSON,
 )
 
 # ---------------------------------------------------------------------------

@@ -99,11 +99,11 @@ check("cart decomposes strip entries", "Math.floor(quantity / stripsPerBox)" in 
 check("decomposed stock label helper exists", "function decomposedLabel" in INDEX_HTML)
 check("opened counts button exists", 'id="applyOpenedCountBtn"' in INDEX_HTML)
 check("sale payload carries the unit", "unit: item.unit || 'box'" in INDEX_HTML)
-check("UI version badge is 2.2.1", "الإصدار 2.2.1" in INDEX_HTML)
+check("UI version badge is 2.2.2", "الإصدار 2.2.2" in INDEX_HTML)
 
 print("== E) Docs and version ==")
-check("package.json version 2.2.1", PACKAGE_JSON["version"] == "2.2.1")
-check("package-lock version 2.2.1", PACKAGE_LOCK["version"] == "2.2.1")
+check("package.json version 2.2.2", PACKAGE_JSON["version"] == "2.2.2")
+check("package-lock version 2.2.2", PACKAGE_LOCK["version"] == "2.2.2")
 check("user guide documents strip selling", "البيع بالشريط" in USER_GUIDE)
 check("user guide documents the derived strip price (2.0.1)",
       "مقرّبًا **لأعلى** إلى أقرب نصف جنيه" in USER_GUIDE)

@@ -82,7 +82,7 @@ check('customer 1 deferred balance is 94',
 check('customer 2 deferred balance is 52',
   Math.abs(one('SELECT COALESCE(SUM(deferred_amount),0) v FROM sales WHERE customer_id = 2').v - 52) < 0.001);
 check('pharmacy name is the demo name',
-  (one("SELECT value v FROM settings WHERE key = 'pharmacy_name'") || {}).v === 'صيدلية النور — عرض تجريبي');
+  (one("SELECT value v FROM settings WHERE key = 'pharmacy_name'") || {}).v === 'صيدلية النور — وضع التدريب');
 check('2 customer requests seeded',
   one('SELECT COUNT(*) c FROM customer_requests').c === 2);
 check('an expired demo batch exists',
