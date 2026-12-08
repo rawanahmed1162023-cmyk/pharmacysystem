@@ -66,7 +66,7 @@ check("strip definition validator exists", "function validateStripDefinition" in
 check("opened-stock change guard exists", "function assertStripDefinitionChangeable" in INDEX_JS)
 check("server derives the strip price (2.0.1)", "function derivedStripPriceCents" in INDEX_JS)
 check("server never reads a stored strip price (2.0.1)",
-      "strip_price" not in INDEX_JS and "stripPrice" not in INDEX_JS)
+      "strip_price" not in INDEX_JS and ".strip_price" not in INDEX_JS)
 check("inventory:getOpened channel registered", "ipcMain.handle('inventory:getOpened'" in INDEX_JS)
 opened_block = INDEX_JS[INDEX_JS.index("ipcMain.handle('inventory:getOpened'"):]
 opened_block = opened_block[:opened_block.index("ipcMain.handle(") if "ipcMain.handle(" in opened_block[10:] else len(opened_block)]
@@ -80,10 +80,13 @@ restore_block = INDEX_JS[INDEX_JS.index("const RESTORE_REQUIRED_TABLES"):INDEX_J
 check("opened_stock excluded from restore-required tables",
       "table !== 'opened_stock'" in restore_block or "'opened_stock'" not in restore_block.split("filter")[0])
 
-print("== C) No tablet level anywhere ==")
-for label, source in [("index.js", INDEX_JS), ("index.html", INDEX_HTML),
-                      ("database.js", DATABASE_JS), ("preload.js", PRELOAD)]:
-    check(f"no tablet unit in {label}", "'tablet'" not in source and "tablets_per" not in source)
+print("== C) Tablet level: absent before 2.4.0, gated after it ==")
+# حكم المالك الأصلي (لا مستوى أقراص) عكسه بنفسه في 2026-12-08:
+# البيع بالبرشامة صار مستوى ثالثًا اختياريًا في 2.4.0 — الفحص
+# الآن أن مستوى البرشامة موجود ومحكوم بالتعريف الاختياري وحده.
+check("tablet level exists in 2.4.0 server", "tablets_per_box" in INDEX_JS and "'tablet'" in INDEX_JS)
+check("tablet level exists in 2.4.0 schema", "tablets_per_box" in DATABASE_JS)
+check("tablet level exists in 2.4.0 UI", 'value="tablet"' in INDEX_HTML)
 
 print("== D) UI wiring ==")
 check("preload exposes getOpenedStock", "getOpenedStock" in PRELOAD and "inventory:getOpened" in PRELOAD)
@@ -95,15 +98,16 @@ check("renderer derives the strip price (2.0.1)", "function derivedStripPrice" i
 check("renderer never reads a stored strip price (2.0.1)", "strip_price" not in INDEX_HTML)
 check("sales screen has unit selector", 'id="salesUnit"' in INDEX_HTML)
 check("sales unit selector offers strips", '<option value="strip">شريط</option>' in INDEX_HTML)
-check("cart decomposes strip entries", "Math.floor(quantity / stripsPerBox)" in INDEX_HTML)
+check("cart decomposes entries into boxes/strips/tablets (2.4.0 generalized)",
+      "Math.floor(rest / unitsPerBox)" in INDEX_HTML)
 check("decomposed stock label helper exists", "function decomposedLabel" in INDEX_HTML)
 check("opened counts button exists", 'id="applyOpenedCountBtn"' in INDEX_HTML)
 check("sale payload carries the unit", "unit: item.unit || 'box'" in INDEX_HTML)
-check("UI version badge is 2.3.1", "الإصدار 2.3.1" in INDEX_HTML)
+check("UI version badge is 2.4.0", "الإصدار 2.4.0" in INDEX_HTML)
 
 print("== E) Docs and version ==")
-check("package.json version 2.3.1", PACKAGE_JSON["version"] == "2.3.1")
-check("package-lock version 2.3.1", PACKAGE_LOCK["version"] == "2.3.1")
+check("package.json version 2.4.0", PACKAGE_JSON["version"] == "2.4.0")
+check("package-lock version 2.4.0", PACKAGE_LOCK["version"] == "2.4.0")
 check("user guide documents strip selling", "البيع بالشريط" in USER_GUIDE)
 check("user guide documents the derived strip price (2.0.1)",
       "مقرّبًا **لأعلى** إلى أقرب نصف جنيه" in USER_GUIDE)

@@ -672,8 +672,21 @@ if (!medicineStripColumns.some(column => column.name === 'strip_price')) {
   db.exec('ALTER TABLE medicines ADD COLUMN strip_price REAL');
 }
 
+// البيع بالبرشامة (الإصدار 2.4.0 — قرار المالك 2026-12-08 بعكس
+// استبعاد مستوى الحباية السابق): tablets_per_box هو إجمالي عدد
+// البرشامات (الحبايات) في العلبة الكاملة — اختياري تمامًا
+// (NULL = الدواء لا يباع بالبرشامة ويعمل كما كان بالحرف)،
+// ولا يوجد إلا مع تعريف شرائط ويقسمه بالتساوي دائمًا
+// (برشامات الشريط الواحد = tablets_per_box / strips_per_box
+// عدد صحيح — يُفرض عند الإدخال والتعديل في index.js). سعر
+// البرشامة مشتق كسعر الشريط تمامًا ولا يُخزَّن مستقلًا أبدًا.
+if (!medicineStripColumns.some(column => column.name === 'tablets_per_box')) {
+  db.exec('ALTER TABLE medicines ADD COLUMN tablets_per_box INTEGER');
+}
+
 // وحدة بيع بند الفاتورة: 0 = علبة (الافتراضي التاريخي لكل البنود
-// القائمة والجديدة بالعلب)، 1 = شريط. عمود على sale_items بنفس
+// القائمة والجديدة بالعلب)، 1 = شريط، 2 = برشامة (الإصدار
+// 2.4.0، للأدوية معرّفة البرشامات فقط). عمود على sale_items بنفس
 // نمط فحوص PRAGMA أعلاه، وبقيمة افتراضية رقمية فتبقى كل بنود
 // الماضي علبًا دون أي تحديث رجعي.
 const saleItemUnitColumns = db.prepare(
@@ -690,7 +703,8 @@ if (!saleItemUnitColumns.some(column => column.name === 'unit')) {
 // تشغيلة مقفلة دائمًا (unit = 0 وكمياته بالعلب)، وصف جرد الرصيد
 // المفتوح يحمل unit = 1 وكمياته بالشرائط وopened_id مشيرًا إلى
 // دفعة الفرط المعدودة، وbatch_id فيها هو تشغيلة مصدر الدفعة
-// حتى تبقى تقارير الجرد والحركة مفهومة.
+// حتى تبقى تقارير الجرد والحركة مفهومة. جرد دفعة فرط برشامات
+// (الإصدار 2.4.0) يحمل unit = 2 وكمياته بالبرشامات.
 const inventoryCountColumns = db.prepare(
   'PRAGMA table_info(inventory_counts)'
 ).all();
@@ -775,6 +789,30 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_sale_return_item_opened_item
   ON sale_return_item_opened(sale_return_item_id);
 `);
+
+// البيع بالبرشامة (الإصدار 2.4.0): لقطة «برشامات الشريط الواحد»
+// على دفعة الفرط وتخصيصاتها. دفعة فرط برشامات (tablets_per_strip
+// غير فارغ) عدّاداها strips_total/strips_remaining يعملان
+// بالبرشامات لا بالشرائط (إجمالي العلبة بالبرشامات ومتبقيها)،
+// فتعمل كل آليات التكلفة التراكمية الدقيقة بالقرش والاستعادة
+// في المرتجعات كما هي بوحدة الدفعة الأصلية، وتعرض الواجهة
+// المتبقي مفككًا (شرائط كاملة + برشامات) بالقسمة على اللقطة.
+// دفعات الشرائط التاريخية تبقى فارغة اللقطة وتعمل كما كانت.
+const openedTabletColumns = db.prepare(
+  'PRAGMA table_info(opened_stock)'
+).all();
+
+if (!openedTabletColumns.some(column => column.name === 'tablets_per_strip')) {
+  db.exec('ALTER TABLE opened_stock ADD COLUMN tablets_per_strip INTEGER');
+}
+
+const saleItemOpenedTabletColumns = db.prepare(
+  'PRAGMA table_info(sale_item_opened)'
+).all();
+
+if (!saleItemOpenedTabletColumns.some(column => column.name === 'tablets_per_strip')) {
+  db.exec('ALTER TABLE sale_item_opened ADD COLUMN tablets_per_strip INTEGER');
+}
 
 // أعمدة created_by (المرحلة 3أ): تُضاف هنا في نهاية الملف — بعد أن تكون
 // كل الجداول المستهدفة قد أُنشئت أعلاه في نفس هذا الملف — وبفحص

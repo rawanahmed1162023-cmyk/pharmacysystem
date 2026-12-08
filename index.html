@@ -490,6 +490,13 @@ textarea {
   color: var(--ph-text);
 }
 
+input::placeholder,
+textarea::placeholder {
+  color: #a7bcae;
+  opacity: 1;
+  font-weight: 400;
+}
+
 input:focus,
 select:focus,
 textarea:focus {
@@ -652,7 +659,7 @@ textarea:focus {
 </div>
 <header>
   <h1><img src="icon.png" alt="برشامة" style="width: 42px; height: 42px; border-radius: 10px; vertical-align: -10px; margin-inline-end: 10px;">برشامة Bershama</h1>
-  <p>نظام إدارة الصيدلية والمخزون — الإصدار 2.3.1</p>
+  <p>نظام إدارة الصيدلية والمخزون — الإصدار 2.4.0</p>
   <div id="userBar" class="hidden">
     <span id="currentUserLabel"></span>
     <button type="button" id="changePasswordBtn">تغيير كلمة المرور</button>
@@ -754,6 +761,7 @@ textarea:focus {
     <select id="salesUnit">
       <option value="box">علبة</option>
       <option value="strip">شريط</option>
+      <option value="tablet">برشامة</option>
     </select>
 
     <button type="button" onclick="addSaleItem()">إضافة للفاتورة</button>
@@ -857,6 +865,12 @@ textarea:focus {
     <label for="medStripPricePreview">سعر الشريط (محسوب ومقرّب لأقرب نصف جنيه)</label>
     <input id="medStripPricePreview" readonly placeholder="يُحسب تلقائيًا: سعر العلبة ÷ عدد الشرائط، مقرّبًا لأعلى لأقرب نصف جنيه">
 
+    <label for="medTabletsPerBox">إجمالي عدد البرشامات في العلبة — لبيع الدواء بالبرشامة</label>
+    <input id="medTabletsPerBox" type="number" min="1" step="1" placeholder="اختياري — اتركه فارغًا = لا بيع بالبرشامة — يتطلب عدد الشرائط، ويقسمه بالتساوي">
+
+    <label for="medTabletPricePreview">سعر البرشامة (محسوب ومقرّب لأقرب نصف جنيه)</label>
+    <input id="medTabletPricePreview" readonly placeholder="يُحسب تلقائيًا: سعر الشريط ÷ برشامات الشريط، مقرّبًا لأعلى لأقرب نصف جنيه">
+
     <button type="submit" id="medicineSubmitBtn">حفظ الدواء</button>
     <button type="button" id="medicineCancelEditBtn" class="hidden" onclick="cancelMedicineEdit()">إلغاء التعديل</button>
   </form>
@@ -957,7 +971,7 @@ textarea:focus {
         ✏️ تعديل رقم/صلاحية التشغيلة المختارة
       </button>
 
-      <label for="countQuantity">العدد الفعلي في المخزون (علب للتشغيلة — شرائط للدفعة المفتوحة)</label>
+      <label for="countQuantity">العدد الفعلي في المخزون (علب للتشغيلة — شرائط للدفعة المفتوحة — برشامات لدفعة البرشامات)</label>
       <input id="countQuantity" type="number" min="0" step="1">
 
       <label for="countReason">سبب التسوية (مطلوب عند وجود فرق)</label>
@@ -1257,6 +1271,32 @@ function medicineTotalStrips(medicine) {
     (medicine.opened_quantity || 0);
 }
 
+// البيع بالبرشامة (الإصدار 2.4.0): مجموع الدواء بأصغر وحدة
+// يعيش بها رصيده المفتوح — برشامات لأدوية البرشامات (علب
+// مقفلة × برشاماتها + رصيد مفتوح بالبرشامات)، وشرائط لغيرها.
+function medicineTotalUnits(medicine) {
+  if (!medicine.strips_per_box) {
+    return null;
+  }
+
+  if (medicine.tablets_per_box) {
+    return medicine.quantity * medicine.tablets_per_box +
+      (medicine.opened_tablets_quantity || 0);
+  }
+
+  return medicineTotalStrips(medicine);
+}
+
+function medicineUnitsPerBox(medicine) {
+  return medicine.tablets_per_box || medicine.strips_per_box;
+}
+
+function medicineUnitsPerStrip(medicine) {
+  return medicine.tablets_per_box
+    ? medicine.tablets_per_box / medicine.strips_per_box
+    : 1;
+}
+
 function decomposeStrips(totalStrips, stripsPerBox) {
   return {
     boxes: Math.floor(totalStrips / stripsPerBox),
@@ -1272,12 +1312,24 @@ function decomposedLabel(totalStrips, stripsPerBox) {
 }
 
 function stockLabel(medicine) {
-  const totalStrips = medicineTotalStrips(medicine);
-
-  if (totalStrips === null) {
+  if (!medicine.strips_per_box) {
     return String(medicine.quantity);
   }
 
+  if (medicine.tablets_per_box) {
+    const totalUnits = medicineTotalUnits(medicine);
+    const perStrip = medicineUnitsPerStrip(medicine);
+    const boxes = Math.floor(totalUnits / medicine.tablets_per_box);
+    const rest = totalUnits % medicine.tablets_per_box;
+    const strips = Math.floor(rest / perStrip);
+    const tablets = rest % perStrip;
+
+    return boxes + ' علبة' +
+      (strips > 0 ? ' + ' + strips + ' شريط' : '') +
+      (tablets > 0 ? ' + ' + tablets + ' برشامة' : '');
+  }
+
+  const totalStrips = medicineTotalStrips(medicine);
   const parts = decomposeStrips(totalStrips, medicine.strips_per_box);
 
   return parts.boxes + ' علبة' +
@@ -1307,13 +1359,37 @@ function derivedStripPrice(medicine) {
 }
 
 function medicineIsLowStock(medicine) {
-  const totalStrips = medicineTotalStrips(medicine);
+  const totalUnits = medicineTotalUnits(medicine);
 
-  if (totalStrips === null) {
+  if (totalUnits === null) {
     return medicine.quantity <= medicine.min_stock;
   }
 
-  return totalStrips <= medicine.min_stock * medicine.strips_per_box;
+  return totalUnits <= medicine.min_stock * medicineUnitsPerBox(medicine);
+}
+
+// سعر البرشامة المشتق (الإصدار 2.4.0 — مرآة حساب الخادم):
+// سعر الشريط المشتق ÷ برشامات الشريط، مقرّبًا لأعلى دائمًا
+// إلى أقرب نصف جنيه. يعيد null لدواء بلا تعريف برشامات،
+// و0 حين لا يمكن الاشتقاق.
+function derivedTabletPrice(medicine) {
+  if (!medicine || !medicine.tablets_per_box) {
+    return null;
+  }
+
+  const sellingCents = Math.round(Number(medicine.selling_price) * 100);
+
+  if (!Number.isFinite(sellingCents) || sellingCents <= 0) {
+    return 0;
+  }
+
+  const stripStep = medicine.strips_per_box * 50;
+  const stripCents =
+    Math.floor((sellingCents + stripStep - 1) / stripStep) * 50;
+  const perStrip = medicine.tablets_per_box / medicine.strips_per_box;
+  const step = perStrip * 50;
+
+  return Math.floor((stripCents + step - 1) / step) * 50 / 100;
 }
 
 // وصف رصيد العميل (دفعة الإصلاحات النهائية): الرصيد السالب
@@ -1876,7 +1952,11 @@ function saleMedicineOptionText(medicine) {
     return ` ${medicine.name} — المتاح: ${medicine.quantity} — السعر: ${Number(medicine.selling_price).toFixed(2)} جنيه `;
   }
 
-  return ` ${medicine.name} — المتاح: ${stockLabel(medicine)} — سعر العلبة: ${Number(medicine.selling_price).toFixed(2)} — سعر الشريط (محسوب): ${derivedStripPrice(medicine).toFixed(2)} جنيه `;
+  const base = ` ${medicine.name} — المتاح: ${stockLabel(medicine)} — سعر العلبة: ${Number(medicine.selling_price).toFixed(2)} — سعر الشريط (محسوب): ${derivedStripPrice(medicine).toFixed(2)} جنيه `;
+
+  return medicine.tablets_per_box
+    ? base + `— سعر البرشامة (محسوب): ${derivedTabletPrice(medicine).toFixed(2)} جنيه `
+    : base;
 }
 
 // وحدة البيع المتاحة تبعًا للدواء المختار: الشريط يُفعَّل فقط
@@ -1900,7 +1980,22 @@ function refreshSaleUnitOptions() {
     stripOption.disabled = !canStrip;
   }
 
-  if (!canStrip) {
+  const tabletOption = unitSelect.querySelector('option[value="tablet"]');
+  const canTablet = !!(medicine && medicine.tablets_per_box);
+
+  if (tabletOption) {
+    tabletOption.disabled = !canTablet;
+  }
+
+  if (!canStrip && unitSelect.value === 'strip') {
+    unitSelect.value = 'box';
+  }
+
+  if (!canTablet && unitSelect.value === 'tablet') {
+    unitSelect.value = 'box';
+  }
+
+  if (!medicine) {
     unitSelect.value = 'box';
   }
 }
@@ -1960,10 +2055,18 @@ async function openSales() {
         return false;
       }
 
+      // بند برشامة لدواء أُلغي تعريف برشاماته لا يمكن بيعه.
+      if ((item.unit || 'box') === 'tablet' && !fresh.tablets_per_box) {
+        removedNames.push(item.name + ' (برشامة)');
+        return false;
+      }
+
       item.name = fresh.name;
       item.price = (item.unit || 'box') === 'strip'
         ? derivedStripPrice(fresh)
-        : Number(fresh.selling_price);
+        : (item.unit || 'box') === 'tablet'
+          ? derivedTabletPrice(fresh)
+          : Number(fresh.selling_price);
       return true;
     });
 
@@ -2172,7 +2275,9 @@ function pushSaleLine(medicine, unit, quantity) {
       name: medicine.name,
       price: unit === 'strip'
         ? derivedStripPrice(medicine)
-        : Number(medicine.selling_price),
+        : unit === 'tablet'
+          ? derivedTabletPrice(medicine)
+          : Number(medicine.selling_price),
       quantity,
       unit
     });
@@ -2200,52 +2305,65 @@ function addSaleItem() {
     return false;
   }
 
-  const unit = document.getElementById('salesUnit').value === 'strip'
+  const unitValue = document.getElementById('salesUnit').value;
+  const unit = unitValue === 'strip'
     ? 'strip'
-    : 'box';
+    : unitValue === 'tablet'
+      ? 'tablet'
+      : 'box';
 
   if (unit === 'strip' && !medicine.strips_per_box) {
     alert('هذا الدواء غير معرّف له البيع بالشريط.');
     return false;
   }
 
+  if (unit === 'tablet' && !medicine.tablets_per_box) {
+    alert('هذا الدواء غير معرّف له البيع بالبرشامة.');
+    return false;
+  }
+
   if (medicine.strips_per_box) {
-    // التوفر لدواء الشرائط يُفحص بالشرائط على مجموع السلة
-    // والجديد معًا (العلبة بعدد شرائطها) كما يفحصه الخادم.
-    const stripsPerBox = medicine.strips_per_box;
-    const inCartStrips = saleItems
+    // التوفر لدواء الشرائط/البرشامات يُفحص بأصغر وحدة على
+    // مجموع السلة والجديد معًا كما يفحصه الخادم تمامًا.
+    const unitsPerBox = medicineUnitsPerBox(medicine);
+    const unitsPerStrip = medicineUnitsPerStrip(medicine);
+    const factorOf = u => u === 'box'
+      ? unitsPerBox
+      : u === 'strip'
+        ? unitsPerStrip
+        : 1;
+    const inCartUnits = saleItems
       .filter(item => item.id === medicine.id)
       .reduce(
         (sum, item) => sum +
-          ((item.unit || 'box') === 'strip'
-            ? item.quantity
-            : item.quantity * stripsPerBox),
+          item.quantity * factorOf(item.unit || 'box'),
         0
       );
-    const addedStrips = unit === 'strip'
-      ? quantity
-      : quantity * stripsPerBox;
+    const addedUnits = quantity * factorOf(unit);
 
-    if (inCartStrips + addedStrips > medicineTotalStrips(medicine)) {
+    if (inCartUnits + addedUnits > medicineTotalUnits(medicine)) {
       alert('الكمية المطلوبة أكبر من المتاح في المخزون.');
       return false;
     }
 
-    if (unit === 'strip') {
-      // تحليل الإدخال (قاعدة المالك): الشرائط المدخلة تظهر
-      // في السلة علبًا كاملة + باقي شرائط أقل من علبة.
-      const boxes = Math.floor(quantity / stripsPerBox);
-      const strips = quantity % stripsPerBox;
+    // تحليل الإدخال (قاعدة المالك ممتدة): الكمية المدخلة
+    // تظهر في السلة علبًا كاملة + شرائط + برشامات.
+    let rest = addedUnits;
+    const boxes = Math.floor(rest / unitsPerBox);
+    rest -= boxes * unitsPerBox;
+    const strips = Math.floor(rest / unitsPerStrip);
+    rest -= strips * unitsPerStrip;
 
-      if (boxes > 0) {
-        pushSaleLine(medicine, 'box', boxes);
-      }
+    if (boxes > 0) {
+      pushSaleLine(medicine, 'box', boxes);
+    }
 
-      if (strips > 0) {
-        pushSaleLine(medicine, 'strip', strips);
-      }
-    } else {
-      pushSaleLine(medicine, 'box', quantity);
+    if (strips > 0) {
+      pushSaleLine(medicine, 'strip', strips);
+    }
+
+    if (rest > 0) {
+      pushSaleLine(medicine, 'tablet', rest);
     }
   } else {
     const existing = saleItems.find(
@@ -2286,7 +2404,9 @@ function renderSaleItems() {
     [
       (item.unit || 'box') === 'strip'
         ? item.name + ' (شريط)'
-        : item.name,
+        : (item.unit || 'box') === 'tablet'
+          ? item.name + ' (برشامة)'
+          : item.name,
       item.quantity,
       item.price.toFixed(2),
       itemTotal.toFixed(2)
@@ -3372,6 +3492,45 @@ document.getElementById('medSell')
 document.getElementById('medStripsPerBox')
   .addEventListener('input', refreshStripPricePreview);
 
+// معاينة سعر البرشامة المحسوب (الإصدار 2.4.0): من سعر الشريط
+// المشتق وبرشامات الشريط — للعرض فقط كسعر الشريط تمامًا.
+function refreshTabletPricePreview() {
+  const preview = document.getElementById('medTabletPricePreview');
+
+  if (!preview) {
+    return;
+  }
+
+  const strips = Number(
+    document.getElementById('medStripsPerBox').value
+  );
+  const tablets = Number(
+    document.getElementById('medTabletsPerBox').value
+  );
+  const derived = Number.isInteger(strips) && strips >= 2 &&
+      Number.isInteger(tablets) && tablets >= 1 &&
+      tablets % strips === 0
+    ? derivedTabletPrice({
+        selling_price: Number(
+          document.getElementById('medSell').value
+        ),
+        strips_per_box: strips,
+        tablets_per_box: tablets
+      })
+    : null;
+
+  preview.value = derived === null
+    ? ''
+    : derived.toFixed(2) + ' جنيه';
+}
+
+document.getElementById('medSell')
+  .addEventListener('input', refreshTabletPricePreview);
+document.getElementById('medStripsPerBox')
+  .addEventListener('input', refreshTabletPricePreview);
+document.getElementById('medTabletsPerBox')
+  .addEventListener('input', refreshTabletPricePreview);
+
 function startMedicineEdit(medicine) {
   editingMedicineId = medicine.id;
   document.getElementById('medName').value = medicine.name || '';
@@ -3380,7 +3539,10 @@ function startMedicineEdit(medicine) {
   document.getElementById('medMinStock').value = medicine.min_stock;
   document.getElementById('medStripsPerBox').value =
     medicine.strips_per_box ?? '';
+  document.getElementById('medTabletsPerBox').value =
+    medicine.tablets_per_box ?? '';
   refreshStripPricePreview();
+  refreshTabletPricePreview();
   document.getElementById('medicineFormTitle').textContent =
     'تعديل دواء: ' + medicine.name;
   document.getElementById('medicineSubmitBtn').textContent =
@@ -3395,6 +3557,7 @@ function cancelMedicineEdit() {
   editingMedicineId = null;
   document.getElementById('medicineForm').reset();
   refreshStripPricePreview();
+  refreshTabletPricePreview();
   document.getElementById('medicineFormTitle').textContent =
     'إضافة دواء جديد';
   document.getElementById('medicineSubmitBtn').textContent =
@@ -3441,6 +3604,44 @@ document.getElementById('medicineForm').addEventListener('submit', async functio
      medicine.strips_per_box < 2)
   ) {
    alert('عدد الشرائط في العلبة يجب أن يكون عددًا صحيحًا من 2 فأكثر.');
+   return;
+  }
+ }
+
+ // تعريف البيع بالبرشامة (الإصدار 2.4.0): إجمالي برشامات
+ // العلبة — اختياري تمامًا، ويتطلب عدد الشرائط ويقسمه
+ // بالتساوي. في وضع التعديل تُرسل القيمة دائمًا كالشرائط.
+ const tabletsValue =
+   document.getElementById('medTabletsPerBox').value.trim();
+
+ if (tabletsValue !== '' || editingMedicineId) {
+  medicine.tablets_per_box =
+    tabletsValue === '' ? null : Number(tabletsValue);
+
+  if (
+   medicine.tablets_per_box !== null &&
+   (!Number.isInteger(medicine.tablets_per_box) ||
+     medicine.tablets_per_box < 1)
+  ) {
+   alert('إجمالي عدد البرشامات في العلبة يجب أن يكون عددًا صحيحًا موجبًا.');
+   return;
+  }
+
+  if (
+   medicine.tablets_per_box !== null &&
+   (medicine.strips_per_box === null ||
+     medicine.strips_per_box === undefined)
+  ) {
+   alert('البيع بالبرشامة يتطلب كتابة عدد الشرائط في العلبة أولًا.');
+   return;
+  }
+
+  if (
+   medicine.tablets_per_box !== null &&
+   medicine.strips_per_box &&
+   medicine.tablets_per_box % medicine.strips_per_box !== 0
+  ) {
+   alert('إجمالي البرشامات يجب أن يقسم عدد الشرائط بالتساوي (شرائط العلبة متساوية البرشامات).');
    return;
   }
  }
@@ -3774,7 +3975,8 @@ function renderMedicines() {
 
     let status = 'طبيعي';
 
-    if (m.expired_quantity > 0 || (m.expired_opened_quantity || 0) > 0) {
+    if (m.expired_quantity > 0 || (m.expired_opened_quantity || 0) > 0 ||
+        (m.expired_opened_tablets_quantity || 0) > 0) {
      status = 'يوجد منتهي الصلاحية';
      } else if (expiry && expiry <= expiryLimit) {
      status = 'قرب انتهاء الصلاحية';
@@ -3790,6 +3992,15 @@ function renderMedicines() {
       status === 'المخزون منخفض' ? 'status-low' :
       'status-normal';
 
+    const expiredOpenedTablets = m.expired_opened_tablets_quantity || 0;
+    const expiredOpenedTabletsLabel = expiredOpenedTablets > 0 &&
+        m.tablets_per_box
+      ? ' + ' + Math.floor(expiredOpenedTablets / (m.tablets_per_box / m.strips_per_box)) + ' شريط' +
+        (expiredOpenedTablets % (m.tablets_per_box / m.strips_per_box) > 0
+          ? ' + ' + (expiredOpenedTablets % (m.tablets_per_box / m.strips_per_box)) + ' برشامة'
+          : '')
+      : '';
+
     const values = [
      m.is_archived ? m.name + ' (مؤرشف)' : m.name,
      m.barcode || '—',
@@ -3797,12 +4008,16 @@ function renderMedicines() {
      m.expired_quantity +
        ((m.expired_opened_quantity || 0) > 0
          ? ' + ' + m.expired_opened_quantity + ' شريط'
-         : ''),
+         : '') +
+       expiredOpenedTabletsLabel,
      m.min_stock,
      '—',
      Number(m.selling_price).toFixed(2) +
        (m.strips_per_box
          ? ' (شريط محسوب: ' + derivedStripPrice(m).toFixed(2) + ')'
+         : '') +
+       (m.tablets_per_box
+         ? ' (برشامة محسوبة: ' + derivedTabletPrice(m).toFixed(2) + ')'
          : ''),
      expiry || 'غير محدد',
      status
@@ -4484,11 +4699,21 @@ async function loadRequests() {
         availability = '⏳ معلّق (اسم حر — بلا تنبيه وصول تلقائي)';
       } else if (Number(request.available_quantity) > 0) {
         availability = '✅ متوفر الآن (' +
-          (request.strips_per_box
-            ? decomposedLabel(
-                request.available_quantity, request.strips_per_box
-              )
-            : request.available_quantity) +
+          (request.tablets_per_box
+            ? stockLabel({
+                quantity: Math.floor(
+                  request.available_quantity / request.tablets_per_box
+                ),
+                strips_per_box: request.strips_per_box,
+                tablets_per_box: request.tablets_per_box,
+                opened_tablets_quantity:
+                  request.available_quantity % request.tablets_per_box
+              })
+            : request.strips_per_box
+              ? decomposedLabel(
+                  request.available_quantity, request.strips_per_box
+                )
+              : request.available_quantity) +
           ')';
       } else {
         availability = '⏳ غير متوفر بعد';
@@ -5229,7 +5454,9 @@ async function showPrintableInvoice(saleId, details) {
     [
       item.unit === 1
         ? item.medicine_name + ' (شريط)'
-        : item.medicine_name,
+        : item.unit === 2
+          ? item.medicine_name + ' (برشامة)'
+          : item.medicine_name,
       item.quantity,
       Number(item.unit_price).toFixed(2) + ' جنيه',
       Number(item.line_total).toFixed(2) + ' جنيه'
@@ -5365,7 +5592,9 @@ function showPrintableReturn(data) {
     [
       item.unit === 'strip'
         ? item.medicine_name + ' (شريط)'
-        : item.medicine_name,
+        : item.unit === 'tablet'
+          ? item.medicine_name + ' (برشامة)'
+          : item.medicine_name,
       item.quantity,
       Number(item.unit_price).toFixed(2) + ' جنيه',
       Number(item.line_total).toFixed(2) + ' جنيه'
@@ -5498,8 +5727,18 @@ async function loadTopMedicines() {
       const row = document.createElement('tr');
 
       // كميات دواء الشرائط تأتي بالشرائط من الخادم فتُعرض
-      // متقسمة (علب + شرائط) كما في كل عروض المخزون.
+      // متقسمة (علب + شرائط) كما في كل عروض المخزون، وكميات
+      // دواء البرشامات تأتي بالبرشامات فتُعرض بثلاثة مستويات.
       const qtyLabel = (value) => {
+        if (item.tablets_per_box) {
+          return stockLabel({
+            quantity: Math.floor(value / item.tablets_per_box),
+            strips_per_box: item.strips_per_box,
+            tablets_per_box: item.tablets_per_box,
+            opened_tablets_quantity: value % item.tablets_per_box
+          });
+        }
+
         if (!item.strips_per_box) {
           return value;
         }
@@ -5610,7 +5849,27 @@ async function loadMedicineMovement() {
 
     // البيع بالشريط (الإصدار 2.0.0): لدواء معرّف الشرائط
     // تُضاف صفوف التقسيم بالعلب والشرائط والرصيد المفتوح.
-    if (card.strips_per_box) {
+    if (card.tablets_per_box) {
+      entries.push(
+        ['مباع — علب', card.sold_boxes_qty],
+        ['مباع — شرائط', card.sold_strips_qty],
+        ['مباع — برشامات', card.sold_tablets_qty],
+        ['مرتجع — علب', card.returned_boxes_qty],
+        ['مرتجع — شرائط', card.returned_strips_qty],
+        ['مرتجع — برشامات', card.returned_tablets_qty],
+        ['تسويات جرد البرشامات', card.tablet_adjustments_net],
+        ['رصيد مفتوح حالي (برشامات صالحة)', card.opened_tablets_stock],
+        ['رصيد مفتوح منتهي (برشامات)', card.expired_opened_tablets_stock],
+        ['المخزون الحالي متقسمًا',
+          card.current_boxes + ' علبة' +
+          (card.current_strips > 0
+            ? ' + ' + card.current_strips + ' شريط'
+            : '') +
+          (card.current_tablets > 0
+            ? ' + ' + card.current_tablets + ' برشامة'
+            : '')]
+      );
+    } else if (card.strips_per_box) {
       entries.push(
         ['مباع — علب', card.sold_boxes_qty],
         ['مباع — شرائط', card.sold_strips_qty],
@@ -6290,7 +6549,9 @@ async function searchReturnSale() {
       const values = [
         item.unit === 1
           ? item.medicine_name + ' (شريط)'
-          : item.medicine_name,
+          : item.unit === 2
+            ? item.medicine_name + ' (برشامة)'
+            : item.medicine_name,
         item.quantity,
         item.returned_quantity,
         item.remaining_quantity,
@@ -6674,11 +6935,14 @@ async function loadInventoryCountPanel() {
       openedDefault.textContent = 'اختر دفعة مفتوحة';
       openedSelect.appendChild(openedDefault);
 
+      openedLotsCache = openedLots;
+
       openedLots.forEach(lot => {
         const option = document.createElement('option');
         option.value = lot.id;
-        option.textContent =
-          `${lot.medicine_name} — من تشغيلة ${lot.batch_number} — المتبقي: ${lot.strips_remaining} من ${lot.strips_total} شريط — الصلاحية: ${lot.expiry_date}`;
+        option.textContent = lot.tablets_per_strip
+          ? `${lot.medicine_name} — من تشغيلة ${lot.batch_number} — المتبقي: ${lot.strips_remaining} من ${lot.strips_total} برشامة (${Math.floor(lot.strips_remaining / lot.tablets_per_strip)} شريط${lot.strips_remaining % lot.tablets_per_strip > 0 ? ' + ' + (lot.strips_remaining % lot.tablets_per_strip) + ' برشامة' : ''}) — الصلاحية: ${lot.expiry_date}`
+          : `${lot.medicine_name} — من تشغيلة ${lot.batch_number} — المتبقي: ${lot.strips_remaining} من ${lot.strips_total} شريط — الصلاحية: ${lot.expiry_date}`;
         openedSelect.appendChild(option);
       });
     }
@@ -6702,16 +6966,22 @@ async function loadInventoryCountPanel() {
       const row = document.createElement('tr');
 
       const isStripCount = count.unit === 1;
+      const isTabletCount = count.unit === 2;
+      const countUnitName = isTabletCount
+        ? 'برشامة'
+        : isStripCount
+          ? 'شريط'
+          : null;
 
       const values = [
         count.medicine_name,
         (count.batch_number || '—') +
-          (isStripCount ? ' (رصيد مفتوح)' : ''),
-        isStripCount
-          ? count.system_quantity + ' شريط'
+          (countUnitName ? ' (رصيد مفتوح)' : ''),
+        countUnitName
+          ? count.system_quantity + ' ' + countUnitName
           : count.system_quantity,
-        isStripCount
-          ? count.counted_quantity + ' شريط'
+        countUnitName
+          ? count.counted_quantity + ' ' + countUnitName
           : count.counted_quantity,
         count.difference > 0
           ? `+${count.difference}`
@@ -6810,10 +7080,16 @@ async function applyOpenedCount() {
       reason
     });
 
+    const countedLot = (openedLotsCache || [])
+      .find(lot => lot.id === openedId);
+    const unitWord = countedLot && countedLot.tablets_per_strip
+      ? 'برشامة'
+      : 'شريط';
+
     message.textContent =
       result.difference === 0
-        ? `تم تسجيل جرد الرصيد المفتوح لـ ${result.medicineName}: لا يوجد فرق (الكمية ${result.countedQuantity} شريط).`
-        : `تمت تسوية الرصيد المفتوح لـ ${result.medicineName}: كمية النظام ${result.systemQuantity} شريط ← العدد الفعلي ${result.countedQuantity} شريط (الفرق ${result.difference > 0 ? '+' : ''}${result.difference}).`;
+        ? `تم تسجيل جرد الرصيد المفتوح لـ ${result.medicineName}: لا يوجد فرق (الكمية ${result.countedQuantity} ${unitWord}).`
+        : `تمت تسوية الرصيد المفتوح لـ ${result.medicineName}: كمية النظام ${result.systemQuantity} ${unitWord} ← العدد الفعلي ${result.countedQuantity} ${unitWord} (الفرق ${result.difference > 0 ? '+' : ''}${result.difference}).`;
 
     document.getElementById('countQuantity').value = '';
     document.getElementById('countReason').value = '';
@@ -6833,6 +7109,7 @@ document.getElementById('applyOpenedCountBtn')
 // الصلاحية فقط، للتشغيلة المختارة في قائمة الجرد نفسها، عبر
 // batches:update. الكمية والأسعار لا تُعدَّل من هنا.
 let inventoryBatchesCache = [];
+let openedLotsCache = [];
 
 async function editSelectedBatch() {
   const batchId = Number(document.getElementById('countBatch').value);

@@ -379,10 +379,18 @@ async function main() {
     await sell({ items: [{ id: plainId, quantity: 1, unit: 'strip' }], discount: 0 }),
     'غير معرّف له البيع بالشريط'
   );
+  // 'tablet' كانت الوحدة غير الصالحة في عصر ما قبل 2.4.0؛
+  // منذ 2.4.0 صارت وحدة مشروعة محكومة بالتعريف — فالفحص
+  // يستخدم وحدة غير موجودة أصلًا.
   expectError(
     'invalid unit refused',
-    await sell({ items: [{ id: plainId, quantity: 1, unit: 'tablet' }], discount: 0 }),
+    await sell({ items: [{ id: plainId, quantity: 1, unit: 'piece' }], discount: 0 }),
     'وحدة بيع الصنف'
+  );
+  expectError(
+    'tablet unit on an undefined medicine refused (2.4.0)',
+    await sell({ items: [{ id: plainId, quantity: 1, unit: 'tablet' }], discount: 0 }),
+    'غير معرّف له البيع'
   );
   eq('refused sales wrote no sale rows', db.prepare('SELECT COUNT(*) AS c FROM sales').get().c, salesBefore);
   eq('refused sales opened no lots', db.prepare('SELECT COUNT(*) AS c FROM opened_stock').get().c, lotsBefore);
@@ -522,20 +530,45 @@ async function main() {
     min_stock: 1, strips_per_box: 3
   });
 
-  // إلغاء التعريف مسموح حين لا رصيد مفتوحًا متبقيًا
+  // إلغاء التعريف (قاعدة 2.4.0 الممتدة): بيع فرط غير مُرجَع
+  // يمنع الإلغاء ولو فرغت الدفعة — مرتجع متأخر قد يحييها
+  // بتعريفها الأصلي وسط تعريف جديد فيختلط العصران. الإلغاء
+  // يُسمح فقط حين لا رصيد مفتوحًا ولا بيع فرط قابلًا للإحياء.
   const medTmp = await addMed({
     name: 'TmpMed', selling_price: 10, min_stock: 0,
     strips_per_box: 2
   });
   addBatch(medTmp.id, 'T1', 1, 8, '2028-01-01');
-  await sell({ items: [{ id: medTmp.id, quantity: 1, unit: 'strip' }], discount: 0 });
-  await sell({ items: [{ id: medTmp.id, quantity: 1, unit: 'strip' }], discount: 0 });
+  const tmpSale1 = await sell({ items: [{ id: medTmp.id, quantity: 1, unit: 'strip' }], discount: 0 });
+  const tmpSale2 = await sell({ items: [{ id: medTmp.id, quantity: 1, unit: 'strip' }], discount: 0 });
   eq('tmp lot exhausted', lotsOf(medTmp.id)[0].strips_remaining, 0);
+  expectError(
+    'clearing refused while strip sales are still unreturned (2.4.0 extended guard)',
+    await call('medicines:update', {
+      id: medTmp.id, name: 'TmpMed', barcode: '', selling_price: 10,
+      min_stock: 0, strips_per_box: null
+    }),
+    'لم تُرجَع بعد'
+  );
+  for (const tmpSale of [tmpSale1, tmpSale2]) {
+    const tmpItem = db.prepare('SELECT id FROM sale_items WHERE sale_id = ?').get(tmpSale.saleId);
+    const tmpRet = await call('sales:return', {
+      saleId: tmpSale.saleId,
+      items: [{ saleItemId: tmpItem.id, quantity: 1 }],
+      reason: 'إرجاع كامل قبل إلغاء التعريف'
+    });
+    check('tmp full return succeeds', tmpRet.success === true, JSON.stringify(tmpRet));
+  }
+  eq('tmp lot revived in full by the returns', lotsOf(medTmp.id)[0].strips_remaining, 2);
+  const tmpCount = await call('inventory:adjust', {
+    openedId: lotsOf(medTmp.id)[0].id, countedQuantity: 0, reason: 'تصفية'
+  });
+  check('tmp count to zero succeeds', tmpCount.success === true, JSON.stringify(tmpCount));
   const cleared = await call('medicines:update', {
     id: medTmp.id, name: 'TmpMed', barcode: '', selling_price: 10,
     min_stock: 0, strips_per_box: null
   });
-  check('clearing allowed once no opened strips remain', cleared.success === true, JSON.stringify(cleared));
+  check('clearing allowed once nothing can revive the old definition', cleared.success === true, JSON.stringify(cleared));
 
   // ===== J) جرد الرصيد المفتوح =====
   const adjust = (data) => call('inventory:adjust', data);
@@ -608,13 +641,17 @@ async function main() {
     'SELECT COALESCE(SUM(total_cost), 0) AS s FROM sale_return_item_opened'
   ).get().s;
   const expectedCost = batchCost + openedCost - returnedBatchCost - returnedOpenedCost;
-  // تسوية جرد الشرائط: −2 شريط × 8.00 = −16
+  // تسويات جرد الشرائط في الفترة (تُقيَّم بتكلفة شريط دفعتها):
+  // دفعة StripMed: −2 شريط × (24.00 ÷ 3 = 8.00) = −16.00
+  // تصفية دفعة TmpMed (سيناريو قاعدة 2.4.0 الممتدة): −2 شريط
+  // × (8.00 ÷ 2 = 4.00) = −8.00 — وجرد التشغيلة العادية فرقه صفر.
+  // المجموع الصحيح: −24.00
   eq('profit revenue matches sales minus returns',
     profit.total_sales, Math.round((expectedRevenue - expectedReturnValue) * 100) / 100);
   eq('profit cost includes opened-strip costs exactly',
     profit.total_cost, Math.round(expectedCost * 100) / 100);
   eq('profit counts the strip count adjustment at strip cost',
-    profit.total_inventory_adjustment, -16);
+    profit.total_inventory_adjustment, -24);
   eq('net profit closes from its parts',
     profit.net_profit,
     Math.round((profit.total_sales - profit.total_cost - profit.total_expenses + profit.total_inventory_adjustment) * 100) / 100);

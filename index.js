@@ -1837,6 +1837,7 @@ ipcMain.handle('medicines:getAll', (event, options) => {
       m.min_stock,
       m.is_archived,
       m.strips_per_box,
+      m.tablets_per_box,
 
       COALESCE((
         SELECT SUM(b.quantity)
@@ -1859,6 +1860,7 @@ ipcMain.handle('medicines:getAll', (event, options) => {
         FROM opened_stock o
         WHERE o.medicine_id = m.id
           AND o.strips_remaining > 0
+          AND o.tablets_per_strip IS NULL
           AND date(o.expiry_date) >= date('now', 'localtime')
       ), 0) AS opened_quantity,
 
@@ -1867,8 +1869,27 @@ ipcMain.handle('medicines:getAll', (event, options) => {
         FROM opened_stock o
         WHERE o.medicine_id = m.id
           AND o.strips_remaining > 0
+          AND o.tablets_per_strip IS NULL
           AND date(o.expiry_date) < date('now', 'localtime')
       ), 0) AS expired_opened_quantity,
+
+      COALESCE((
+        SELECT SUM(o.strips_remaining)
+        FROM opened_stock o
+        WHERE o.medicine_id = m.id
+          AND o.strips_remaining > 0
+          AND o.tablets_per_strip IS NOT NULL
+          AND date(o.expiry_date) >= date('now', 'localtime')
+      ), 0) AS opened_tablets_quantity,
+
+      COALESCE((
+        SELECT SUM(o.strips_remaining)
+        FROM opened_stock o
+        WHERE o.medicine_id = m.id
+          AND o.strips_remaining > 0
+          AND o.tablets_per_strip IS NOT NULL
+          AND date(o.expiry_date) < date('now', 'localtime')
+      ), 0) AS expired_opened_tablets_quantity,
 
       (
         SELECT MIN(b.expiry_date)
@@ -1943,6 +1964,72 @@ function derivedStripPriceCents(sellingPrice, stripsPerBox) {
   return Math.floor((sellingCents + step - 1) / step) * 50;
 }
 
+// سعر بيع البرشامة المشتق (الإصدار 2.4.0 — قاعدة المالك ممتدة
+// بمستوى واحد): سعر الشريط المشتق نفسه ÷ برشامات الشريط،
+// مقرّبًا لأعلى دائمًا إلى أقرب نصف جنيه بقروش صحيحة — فالبرشامة
+// بنت الشريط كما الشريط ابن العلبة، وسلسلة الاشتقاق واحدة:
+// علبة ← شريط ← برشامة. يعيد 0 حين لا يمكن الاشتقاق.
+function derivedTabletPriceCents(stripPriceCents, tabletsPerStrip) {
+  if (
+    !Number.isInteger(stripPriceCents) || stripPriceCents <= 0 ||
+    !Number.isInteger(tabletsPerStrip) || tabletsPerStrip < 1
+  ) {
+    return 0;
+  }
+
+  const step = tabletsPerStrip * 50;
+
+  return Math.floor((stripPriceCents + step - 1) / step) * 50;
+}
+
+// تعريف البيع بالبرشامة (الإصدار 2.4.0): tablets_per_box هو
+// إجمالي برشامات العلبة الكاملة — اختياري تمامًا بقرار المالك:
+// غيابه في الإضافة يعني «لا بيع بالبرشامة»، وغياب مفتاحه في
+// التعديل يعني «لا تغيير»، وحضوره فارغًا يعني إلغاء التعريف.
+// لا يوجد إلا فوق تعريف شرائط قائم (الفعال بعد هذا التعديل)،
+// ويجب أن يقسمه بالتساوي — شرائط العلبة متساوية البرشامات في
+// الواقع، وبرشامات الشريط = الإجمالي ÷ الشرائط عددًا صحيحًا.
+function validateTabletDefinition(data, effectiveStripsPerBox) {
+  if (data.tablets_per_box === undefined) {
+    return undefined;
+  }
+
+  const tablets = data.tablets_per_box;
+
+  if (tablets == null) {
+    return null;
+  }
+
+  if (
+    !Number.isInteger(tablets) || tablets < 1 || tablets > 100000
+  ) {
+    throw new Error(
+      'إجمالي عدد البرشامات في العلبة يجب أن يكون عددًا صحيحًا ' +
+      'بين 1 و 100000'
+    );
+  }
+
+  if (
+    !Number.isInteger(effectiveStripsPerBox) ||
+    effectiveStripsPerBox < 2
+  ) {
+    throw new Error(
+      'البيع بالبرشامة يتطلب تعريف عدد الشرائط في العلبة أولًا؛ ' +
+      'البرشامات تعيش داخل الشرائط'
+    );
+  }
+
+  if (tablets % effectiveStripsPerBox !== 0) {
+    throw new Error(
+      'إجمالي البرشامات (' + tablets + ') لا يقسم عدد الشرائط (' +
+      effectiveStripsPerBox + ') بالتساوي؛ شرائط العلبة الواحدة ' +
+      'متساوية البرشامات دائمًا — راجع العددين'
+    );
+  }
+
+  return { tabletsPerBox: tablets };
+}
+
 // حارس تغيير تعريف الشريط عند وجود رصيد مفتوح (الإصدار 2.0.0):
 // دفعات الفرط القائمة تحمل عدد شرائط علبتها لقطةً منذ فتحها،
 // وتغيير عدد الشرائط أو إلغاء التعريف بينما شرائط مفتوحة متبقية
@@ -1970,6 +2057,71 @@ function assertStripDefinitionChangeable(medicineId, existing, next) {
       'لا يمكن تغيير عدد شرائط العلبة أو إلغاء تعريف الشريط ' +
       'وهناك رصيد مفتوح متبقٍّ لهذا الدواء (' + opened.remaining +
       ' شريط)؛ بِع الرصيد المفتوح أو سوِّه بالجرد أولًا'
+    );
+  }
+}
+
+// حارس تغيير تعريف التعبئة كاملًا (الإصدار 2.4.0): تغيير عدد
+// الشرائط أو إجمالي البرشامات أو إلغاء أيٍّ منهما بينما رصيد
+// مفتوح متبقٍّ يجعل دفعات الفرط القائمة (التي تحمل تعريفها
+// لقطةً منذ فتحها) بلا مرجع ثابت — يُرفض حتى يُستهلك الرصيد
+// المفتوح أو يُسوّى بالجرد، تمامًا كحارس الشرائط الأصلي.
+function assertPackagingDefinitionChangeable(
+  medicineId, existing, nextStripsPerBox, nextTabletsPerBox
+) {
+  if (!existing || !existing.strips_per_box) {
+    return;
+  }
+
+  if (
+    nextStripsPerBox === existing.strips_per_box &&
+    nextTabletsPerBox === (existing.tablets_per_box || null)
+  ) {
+    return;
+  }
+
+  const opened = db.prepare(`
+    SELECT COALESCE(SUM(strips_remaining), 0) AS remaining
+    FROM opened_stock
+    WHERE medicine_id = ?
+  `).get(medicineId);
+
+  if (opened && opened.remaining > 0) {
+    throw new Error(
+      'لا يمكن تغيير تعريف الشرائط أو البرشامات أو إلغاؤه وهناك ' +
+      'رصيد مفتوح متبقٍّ لهذا الدواء؛ بِع الرصيد المفتوح أو ' +
+      'سوِّه بالجرد أولًا'
+    );
+  }
+
+  // امتداد الحارس (الإصدار 2.4.0 — وجدته محاكاة الخمس سنوات):
+  // دفعة فرط فارغة ليست ميتة — مرتجع بيع قديم يعيد إليها
+  // وحداتها بلقطة تعريفها الأصلي. فلو تغيّر التعريف وبقي بيع
+  // فرط غير مُرجَع، أمكن أن يعود فيحيي دفعة بتعريف قديم وسط
+  // دفعات التعريف الجديد، وتختلط وحدات العصرين في بيع واحد.
+  // التعريف إذن لا يتغير وهناك أي تخصيص فرط لم يُرجَع كاملًا
+  // بعد؛ من تغيّرت عبوات دوائه فعلًا يعرّفه صنفًا مستقلًا.
+  const unreturned = db.prepare(`
+    SELECT COUNT(*) AS count
+    FROM sale_item_opened sio
+    JOIN sale_items si ON si.id = sio.sale_item_id
+    WHERE si.medicine_id = ?
+      AND sio.quantity > COALESCE((
+        SELECT SUM(srio.quantity)
+        FROM sale_return_item_opened srio
+        JOIN sale_return_items sri
+          ON sri.id = srio.sale_return_item_id
+        WHERE sri.sale_item_id = sio.sale_item_id
+          AND srio.opened_id = sio.opened_id
+      ), 0)
+  `).get(medicineId);
+
+  if (unreturned && unreturned.count > 0) {
+    throw new Error(
+      'لا يمكن تغيير تعريف الشرائط أو البرشامات وهناك مبيعات ' +
+      'فرط لهذا الدواء لم تُرجَع بعد؛ إرجاعها لاحقًا يعيدها ' +
+      'بتعريفها الأصلي فيختلط التعريفان. إن تغيّرت عبوات ' +
+      'الدواء فعلًا، عرّفه كصنف جديد مستقل'
     );
   }
 }
@@ -2012,6 +2164,13 @@ ipcMain.handle('medicines:add', (event, medicine) => {
   // للإدخال كما في ختم created_by، حتى تبقى عبارة الإدخال
   // التاريخية كما هي.
   const stripDefinition = validateStripDefinition(medicine);
+
+  // تعريف البيع بالبرشامة (الإصدار 2.4.0): اختياري، ويُبنى على
+  // تعريف الشرائط القادم في نفس الحمولة (لا شرائط = لا برشامات).
+  const tabletDefinition = validateTabletDefinition(
+    medicine,
+    stripDefinition ? stripDefinition.stripsPerBox : null
+  );
 
   // فحص مسبق للباركود المكرر (دفعة إصلاحات المراجعة): رسالة
   // عربية واضحة للمستخدم بدل خطأ قيد SQLite الخام.
@@ -2067,6 +2226,17 @@ ipcMain.handle('medicines:add', (event, medicine) => {
     );
   }
 
+  if (tabletDefinition) {
+    db.prepare(`
+      UPDATE medicines
+      SET tablets_per_box = ?
+      WHERE id = ?
+    `).run(
+      tabletDefinition.tabletsPerBox,
+      newId
+    );
+  }
+
   logAudit(
     'medicine_add',
     'medicines',
@@ -2075,6 +2245,10 @@ ipcMain.handle('medicines:add', (event, medicine) => {
       (stripDefinition
         ? ' (بيع بالشريط: ' + stripDefinition.stripsPerBox +
           ' شريط/علبة)'
+        : '') +
+      (tabletDefinition
+        ? ' (بيع بالبرشامة: ' + tabletDefinition.tabletsPerBox +
+          ' برشامة/علبة)'
         : '')
   );
 
@@ -2133,6 +2307,49 @@ ipcMain.handle('medicines:update', (event, data) => {
     );
   }
 
+  // تعريف البيع بالبرشامة (الإصدار 2.4.0): التعريف الفعال بعد
+  // هذا التعديل هو المرجع — الشرائط الفعالة (جديدة إن حُملت،
+  // وإلا الحالية)، والبرشامات الفعالة كذلك. برشامات بلا شرائط
+  // فعالة مرفوضة، وشرائط جديدة لا تقسم البرشامات القائمة
+  // بالتساوي مرفوضة، وأي تغيير في التعريفين معًا محروس ضد
+  // الرصيد المفتوح بالحارس الممتد.
+  const effectiveStrips = stripDefinition !== undefined
+    ? (stripDefinition ? stripDefinition.stripsPerBox : null)
+    : existing.strips_per_box;
+
+  const tabletDefinition = validateTabletDefinition(
+    data, effectiveStrips
+  );
+
+  const effectiveTablets = tabletDefinition !== undefined
+    ? (tabletDefinition ? tabletDefinition.tabletsPerBox : null)
+    : (existing.tablets_per_box || null);
+
+  if (effectiveTablets !== null && effectiveStrips === null) {
+    throw new Error(
+      'لا يمكن إلغاء تعريف الشرائط وعدد البرشامات معرّف؛ ' +
+      'ألغِ تعريف البرشامات أولًا أو معه'
+    );
+  }
+
+  if (
+    effectiveTablets !== null &&
+    effectiveStrips !== null &&
+    effectiveTablets % effectiveStrips !== 0
+  ) {
+    throw new Error(
+      'عدد الشرائط الجديد (' + effectiveStrips + ') لا يقسم ' +
+      'إجمالي البرشامات (' + effectiveTablets + ') بالتساوي؛ ' +
+      'عدّل العددين معًا'
+    );
+  }
+
+  if (stripDefinition !== undefined || tabletDefinition !== undefined) {
+    assertPackagingDefinitionChangeable(
+      data.id, existing, effectiveStrips, effectiveTablets
+    );
+  }
+
   if (barcode !== null && barcode !== existing.barcode) {
     const duplicate = db.prepare(
       'SELECT id FROM medicines WHERE barcode = ? AND id <> ?'
@@ -2178,6 +2395,17 @@ ipcMain.handle('medicines:update', (event, data) => {
     );
   }
 
+  if (tabletDefinition !== undefined) {
+    db.prepare(`
+      UPDATE medicines
+      SET tablets_per_box = ?
+      WHERE id = ?
+    `).run(
+      tabletDefinition ? tabletDefinition.tabletsPerBox : null,
+      data.id
+    );
+  }
+
   logAudit(
     'medicine_update',
     'medicines',
@@ -2196,6 +2424,16 @@ ipcMain.handle('medicines:update', (event, data) => {
           ' ← ' +
           (stripDefinition
             ? stripDefinition.stripsPerBox + ' شريط/علبة'
+            : 'غير معرّف')
+        : '') +
+      (tabletDefinition !== undefined
+        ? '، تعريف البرشامات ' +
+          (existing.tablets_per_box
+            ? existing.tablets_per_box + ' برشامة/علبة'
+            : 'غير معرّف') +
+          ' ← ' +
+          (tabletDefinition
+            ? tabletDefinition.tabletsPerBox + ' برشامة/علبة'
             : 'غير معرّف')
         : '')
   );
@@ -2728,7 +2966,7 @@ ipcMain.handle('sales:complete', (event, payload) => {
         ? 'box'
         : item.unit;
 
-      if (unit !== 'box' && unit !== 'strip') {
+      if (unit !== 'box' && unit !== 'strip' && unit !== 'tablet') {
         throw new Error('وحدة بيع الصنف غير صحيحة');
       }
 
@@ -2784,9 +3022,10 @@ ipcMain.handle('sales:complete', (event, payload) => {
         expiry_date,
         strips_total,
         strips_remaining,
-        box_cost_cents
+        box_cost_cents,
+        tablets_per_strip
        )
-       VALUES (?, ?, ?, ?, ?, ?)
+       VALUES (?, ?, ?, ?, ?, ?, ?)
      `);
 
     const updateOpenedLot = db.prepare(`
@@ -2830,13 +3069,18 @@ ipcMain.handle('sales:complete', (event, payload) => {
       let group = medicineGroupById.get(item.id);
 
       if (!group) {
-        group = { id: item.id, boxQuantity: 0, stripQuantity: 0 };
+        group = {
+          id: item.id, boxQuantity: 0, stripQuantity: 0,
+          tabletQuantity: 0
+        };
         medicineGroupById.set(item.id, group);
         medicineGroups.push(group);
       }
 
       if (item.unit === 'strip') {
         group.stripQuantity += item.quantity;
+      } else if (item.unit === 'tablet') {
+        group.tabletQuantity += item.quantity;
       } else {
         group.boxQuantity += item.quantity;
       }
@@ -2872,6 +3116,7 @@ ipcMain.handle('sales:complete', (event, payload) => {
         // المخزون الفعلي المعروض متقسمًا في الواجهة.
         if (
           group.stripQuantity === 0 &&
+          group.tabletQuantity === 0 &&
           (
             !medicine.strips_per_box ||
             batches.reduce(
@@ -2937,13 +3182,48 @@ ipcMain.handle('sales:complete', (event, payload) => {
           );
         }
 
-        // تحليل الكمية (قاعدة المالك): أي كمية شرائط تُحفظ
-        // وتُعرض علبًا كاملة + باقي شرائط أقل من علبة دائمًا —
-        // 4 شرائط والعلبة 3 = علبة + شريط.
-        const totalBoxes =
-          group.boxQuantity +
-          Math.floor(group.stripQuantity / stripsPerBox);
-        const remainderStrips = group.stripQuantity % stripsPerBox;
+        // البيع بالبرشامة (الإصدار 2.4.0): تعريف البرشامات
+        // الاختياري — إجمالي برشامات العلبة يقسم شرائطها
+        // بالتساوي دائمًا (مفروض عند الإدخال)، فبرشامات الشريط
+        // عدد صحيح ثابت للدواء.
+        const tabletsPerBox = medicine.tablets_per_box || null;
+
+        if (group.tabletQuantity > 0 && !tabletsPerBox) {
+          throw new Error(
+            'الدواء «' + medicine.name + '» غير معرّف له البيع ' +
+            'بالبرشامة؛ عرّف إجمالي عدد البرشامات في العلبة من ' +
+            'شاشة الأدوية أولًا'
+          );
+        }
+
+        const tabletsPerStrip = tabletsPerBox
+          ? tabletsPerBox / stripsPerBox
+          : null;
+
+        // أصغر وحدة تعيش بها دفعات فرط هذا الدواء: الشريط
+        // عادة، والبرشامة لأدوية البرشامات (عدّادا دفعاتها
+        // بالبرشامات حينها) — وكل حساب المسار التالي بوحدة
+        // الدفعة الأصلية، فيعمل بلا تغيير لأدوية الشرائط.
+        const unitsPerBox = tabletsPerBox || stripsPerBox;
+        const unitsPerStrip = tabletsPerStrip || 1;
+
+        // تحليل الكمية (قاعدة المالك ممتدة بمستوى): الطلب كله
+        // يُجمع بأصغر وحدة ثم يُحلَّل علبًا كاملة + شرائط +
+        // برشامات — 4 شرائط والعلبة 3 = علبة + شريط، وبنفس
+        // الروح برشامات تتجمع شرائط وعلبًا في العرض والحفظ.
+        const demandUnits =
+          group.boxQuantity * unitsPerBox +
+          group.stripQuantity * unitsPerStrip +
+          group.tabletQuantity;
+
+        const totalBoxes = Math.floor(demandUnits / unitsPerBox);
+        const remainderUnits = demandUnits % unitsPerBox;
+        const remainderStrips = tabletsPerBox
+          ? Math.floor(remainderUnits / tabletsPerStrip)
+          : remainderUnits;
+        const remainderTablets = tabletsPerBox
+          ? remainderUnits % tabletsPerStrip
+          : 0;
 
         // سعر الشريط المشتق (الإصدار 2.0.1 — قاعدة المالك):
         // يُحسب هنا لحظة البيع من سعر العلبة الحالي ويُختم على
@@ -2951,16 +3231,37 @@ ipcMain.handle('sales:complete', (event, payload) => {
         // فواتير الماضي، ومرتجعاتها تُبنى على اللقطة كما
         // دائمًا. بلا سعر علبة موجب لا يمكن اشتقاق سعر شريط
         // فيُرفض بيع الشرائط (بيع العلب نفسها يبقى كما كان).
-        const stripUnitPriceCents = remainderStrips > 0
-          ? derivedStripPriceCents(
-              medicine.selling_price, stripsPerBox
-            )
-          : 0;
+        const stripUnitPriceCents =
+          remainderStrips > 0 || remainderTablets > 0
+            ? derivedStripPriceCents(
+                medicine.selling_price, stripsPerBox
+              )
+            : 0;
 
-        if (remainderStrips > 0 && stripUnitPriceCents <= 0) {
+        if (
+          (remainderStrips > 0 || remainderTablets > 0) &&
+          stripUnitPriceCents <= 0
+        ) {
           throw new Error(
             'لا يمكن بيع شرائط «' + medicine.name + '» قبل ' +
             'تحديد سعر بيع علبته؛ سعر الشريط يُحسب من سعر العلبة'
+          );
+        }
+
+        // سعر البرشامة المشتق (الإصدار 2.4.0): من لقطة سعر
+        // الشريط أعلاه ÷ برشاماته، مقرّبًا لأعلى لأقرب نصف
+        // جنيه — ويُختم على بند الفاتورة كسعر الشريط تمامًا.
+        const tabletUnitPriceCents = remainderTablets > 0
+          ? derivedTabletPriceCents(
+              stripUnitPriceCents, tabletsPerStrip
+            )
+          : 0;
+
+        if (remainderTablets > 0 && tabletUnitPriceCents <= 0) {
+          throw new Error(
+            'لا يمكن بيع برشامات «' + medicine.name + '» قبل ' +
+            'تحديد سعر بيع علبته؛ سعر البرشامة يُحسب من سعر ' +
+            'الشريط المحسوب من سعر العلبة'
           );
         }
 
@@ -2980,8 +3281,8 @@ ipcMain.handle('sales:complete', (event, payload) => {
         // الكفاية تُفحص بالشرائط على المجموع الكلي (علب مقفلة
         // × شرائطها + رصيد مفتوح) مقابل الطلب الكلي بالشرائط.
         if (
-          sealedAvailable() * stripsPerBox + openedAvailable() <
-          totalBoxes * stripsPerBox + remainderStrips
+          sealedAvailable() * unitsPerBox + openedAvailable() <
+          demandUnits
         ) {
           throw new Error(` الكمية المتاحة من ${medicine.name} غير كافية `);
         }
@@ -3007,7 +3308,10 @@ ipcMain.handle('sales:complete', (event, payload) => {
             openedId: lot.id,
             quantity: take,
             totalCost: costCents / 100,
-            stripsPerBox
+            stripsPerBox,
+            tabletsPerStrip: lot.tablets_per_strip != null
+              ? lot.tablets_per_strip
+              : null
           });
 
           return costCents / 100;
@@ -3037,9 +3341,10 @@ ipcMain.handle('sales:complete', (event, payload) => {
             medicine.id,
             batch.id,
             batch.expiry_date,
-            stripsPerBox,
-            stripsPerBox,
-            Math.round(batch.purchase_price * 100)
+            unitsPerBox,
+            unitsPerBox,
+            Math.round(batch.purchase_price * 100),
+            tabletsPerStrip
           );
 
           const lotId = Number(lotResult.lastInsertRowid);
@@ -3051,10 +3356,11 @@ ipcMain.handle('sales:complete', (event, payload) => {
             medicine_id: medicine.id,
             source_batch_id: batch.id,
             expiry_date: batch.expiry_date,
-            strips_total: stripsPerBox,
-            strips_remaining: stripsPerBox,
+            strips_total: unitsPerBox,
+            strips_remaining: unitsPerBox,
             box_cost_cents: Math.round(batch.purchase_price * 100),
-            cost_out_cents: 0
+            cost_out_cents: 0,
+            tablets_per_strip: tabletsPerStrip
           };
 
           // الدفعة الجديدة تدخل قائمة العمل بترتيب الصلاحية
@@ -3073,13 +3379,13 @@ ipcMain.handle('sales:complete', (event, payload) => {
           return lot;
         };
 
-        // 1) باقي الشرائط أولًا: من الرصيد المفتوح FEFO، مع
-        // فتح علب تلقائيًا حتى يكتمل — بلا أي خطوة على الكاشير.
-        const stripAllocations = [];
-        let stripCost = 0;
-
-        if (remainderStrips > 0) {
-          let need = remainderStrips;
+        // 1) البواقي أولًا بأصغر وحدة: من الرصيد المفتوح FEFO،
+        // مع فتح علب تلقائيًا حتى يكتمل — بلا أي خطوة على
+        // الكاشير. البرشامات تُستهلك أولًا ثم الشرائط (بوحدة
+        // الدفعة)، وكلٌّ يُسجَّل على بنده.
+        const consumeUnits = (needUnits, sink) => {
+          let cost = 0;
+          let need = needUnits;
 
           while (need > 0) {
             let lot = lotRows.find(l => l.strips_remaining > 0);
@@ -3089,9 +3395,29 @@ ipcMain.handle('sales:complete', (event, payload) => {
             }
 
             const take = Math.min(lot.strips_remaining, need);
-            stripCost += takeFromLot(lot, take, stripAllocations);
+            cost += takeFromLot(lot, take, sink);
             need -= take;
           }
+
+          return cost;
+        };
+
+        const tabletAllocations = [];
+        let tabletCost = 0;
+
+        if (remainderTablets > 0) {
+          tabletCost = consumeUnits(
+            remainderTablets, tabletAllocations
+          );
+        }
+
+        const stripAllocations = [];
+        let stripCost = 0;
+
+        if (remainderStrips > 0) {
+          stripCost = consumeUnits(
+            remainderStrips * unitsPerStrip, stripAllocations
+          );
         }
 
         // 2) العلب الكاملة: من التشغيلات المقفلة FEFO كما في
@@ -3123,7 +3449,7 @@ ipcMain.handle('sales:complete', (event, payload) => {
         }
 
         while (boxesRemaining > 0) {
-          let stripsForBox = stripsPerBox;
+          let stripsForBox = unitsPerBox;
 
           while (stripsForBox > 0) {
             const lot = lotRows.find(l => l.strips_remaining > 0);
@@ -3177,6 +3503,26 @@ ipcMain.handle('sales:complete', (event, payload) => {
             lineTotal,
             allocations: [],
             openedAllocations: stripAllocations
+          });
+        }
+
+        if (remainderTablets > 0) {
+          const unitPrice = tabletUnitPriceCents / 100;
+          const lineTotal =
+            Math.round(unitPrice * remainderTablets * 100) / 100;
+
+          total += lineTotal;
+
+          details.push({
+            id: medicine.id,
+            name: medicine.name,
+            quantity: remainderTablets,
+            unit: 2,
+            unitCost: tabletCost / remainderTablets,
+            unitPrice,
+            lineTotal,
+            allocations: [],
+            openedAllocations: tabletAllocations
           });
         }
  }
@@ -3316,7 +3662,7 @@ ipcMain.handle('sales:complete', (event, payload) => {
       // في جدولها الموازي.
       const setItemUnit = db.prepare(`
        UPDATE sale_items
-       SET unit = 1
+       SET unit = ?
        WHERE id = ?
      `);
 
@@ -3326,9 +3672,10 @@ ipcMain.handle('sales:complete', (event, payload) => {
         opened_id,
         quantity,
         total_cost,
-        strips_per_box
+        strips_per_box,
+        tablets_per_strip
        )
-       VALUES (?, ?, ?, ?, ?)
+       VALUES (?, ?, ?, ?, ?, ?)
      `);
 
       const updateBatch = db.prepare(`
@@ -3370,8 +3717,8 @@ ipcMain.handle('sales:complete', (event, payload) => {
     );
   }
 
-  if (item.unit === 1) {
-    setItemUnit.run(saleItemId);
+  if (item.unit === 1 || item.unit === 2) {
+    setItemUnit.run(item.unit, saleItemId);
   }
 
   for (const openedAllocation of item.openedAllocations || []) {
@@ -3380,7 +3727,10 @@ ipcMain.handle('sales:complete', (event, payload) => {
       openedAllocation.openedId,
       openedAllocation.quantity,
       openedAllocation.totalCost,
-      openedAllocation.stripsPerBox
+      openedAllocation.stripsPerBox,
+      openedAllocation.tabletsPerStrip != null
+        ? openedAllocation.tabletsPerStrip
+        : null
     );
   }
 }
@@ -3565,6 +3915,7 @@ ipcMain.handle('sales:return', (event, data) => {
         sio.quantity,
         sio.total_cost,
         sio.strips_per_box,
+        sio.tablets_per_strip,
         sio.quantity - COALESCE((
           SELECT SUM(srio.quantity)
           FROM sale_return_item_opened srio
@@ -3663,12 +4014,27 @@ ipcMain.handle('sales:return', (event, data) => {
       // التخصيص هي مرجع التحويل لا تعريف الدواء الحالي.
       const openedAllocations = getOpenedAllocations.all(saleItem.id);
       const isStripLine = saleItem.unit === 1;
+      const isTabletLine = saleItem.unit === 2;
 
       const batchAllocated = allocations.reduce(
         (sum, a) => sum + a.quantity, 0
       );
-      const openedAllocated = openedAllocations.reduce(
+      // البيع بالبرشامة (الإصدار 2.4.0): كميات التخصيصات
+      // محفوظة بوحدة دفعتها الأصلية (شرائط لدفعات الشرائط،
+      // برشامات لدفعات البرشامات). تخصيصات بند واحد متجانسة
+      // دائمًا (بيع واحد في لحظة واحدة)، والفحص يكون على
+      // المجاميع بوحدة الدفعة — لا على كل تخصيص منفردًا —
+      // لأن شريطًا أو علبة قد يمتد بيعُه على دفعتين فلا يكون
+      // نصيب الدفعة الواحدة عددًا كاملًا من وحدة البند.
+      const allocTps = a => a.tablets_per_strip || 1;
+      const openedTps = openedAllocations.length > 0
+        ? allocTps(openedAllocations[0])
+        : 1;
+      const openedAllocatedNative = openedAllocations.reduce(
         (sum, a) => sum + a.quantity, 0
+      );
+      const openedRemainingNative = openedAllocations.reduce(
+        (sum, a) => sum + a.remaining_quantity, 0
       );
       const openedStripsPerBox = openedAllocations.length > 0
         ? openedAllocations[0].strips_per_box
@@ -3676,24 +4042,38 @@ ipcMain.handle('sales:return', (event, data) => {
 
       let allocationsComplete;
 
-      if (isStripLine) {
+      if (isTabletLine) {
         allocationsComplete =
           openedAllocations.length > 0 &&
           batchAllocated === 0 &&
-          openedAllocated === saleItem.quantity;
+          openedAllocations.every(a => a.tablets_per_strip) &&
+          openedAllocatedNative === saleItem.quantity;
+      } else if (isStripLine) {
+        allocationsComplete =
+          openedAllocations.length > 0 &&
+          batchAllocated === 0 &&
+          openedAllocations.every(
+            a => allocTps(a) === openedTps
+          ) &&
+          openedAllocatedNative === saleItem.quantity * openedTps;
       } else {
         allocationsComplete =
           (allocations.length > 0 || openedAllocations.length > 0) &&
-          openedAllocated % (openedStripsPerBox || 1) === 0 &&
+          openedAllocations.every(
+            a => allocTps(a) === openedTps
+          ) &&
+          openedAllocatedNative %
+            ((openedStripsPerBox || 1) * openedTps) === 0 &&
           batchAllocated +
             (openedStripsPerBox
-              ? openedAllocated / openedStripsPerBox
+              ? openedAllocatedNative /
+                (openedStripsPerBox * openedTps)
               : 0) === saleItem.quantity;
       }
 
       if (!allocationsComplete) {
         throw new Error(
-          isStripLine
+          isStripLine || isTabletLine
             ? 'لا يمكن إرجاع هذا الصنف لعدم وجود بيانات الرصيد المفتوح الأصلية'
             : 'لا يمكن إرجاع هذا الصنف لعدم وجود بيانات التشغيلات الأصلية'
         );
@@ -3703,16 +4083,17 @@ ipcMain.handle('sales:return', (event, data) => {
         (sum, a) => sum + a.remaining_quantity,
         0
       );
-      const openedAvailableStrips = openedAllocations.reduce(
-        (sum, a) => sum + a.remaining_quantity,
-        0
-      );
-      const available = isStripLine
-        ? openedAvailableStrips
-        : batchAvailable +
-          (openedStripsPerBox
-            ? Math.floor(openedAvailableStrips / openedStripsPerBox)
-            : 0);
+      const available = isTabletLine
+        ? openedRemainingNative
+        : isStripLine
+          ? Math.floor(openedRemainingNative / openedTps)
+          : batchAvailable +
+            (openedStripsPerBox
+              ? Math.floor(
+                  openedRemainingNative /
+                    (openedStripsPerBox * openedTps)
+                )
+              : 0);
 
       if (item.quantity > available) {
         throw new Error(
@@ -3752,7 +4133,11 @@ ipcMain.handle('sales:return', (event, data) => {
         quantity: item.quantity,
         unit_price: saleItem.unit_price,
         line_total: lineTotal,
-        unit: isStripLine ? 'strip' : 'box'
+        unit: isTabletLine
+          ? 'tablet'
+          : isStripLine
+            ? 'strip'
+            : 'box'
       });
 
       const returnItemResult = insertReturnItem.run(
@@ -3796,27 +4181,35 @@ ipcMain.handle('sales:return', (event, data) => {
         remaining -= canReturn;
       }
 
-      // إعادة شرائط الفرط إلى دفعاتها (الإصدار 2.0.0): بند
-      // الشريط تُرجع كميته شرائطَ كما هي، وبند العلبة تُرجع
-      // حصته الفرطية علبًا كاملة بعدد شرائط لقطة التخصيص.
-      // تكلفة الجزء المرتجع من كل تخصيص تُحسب تراكميًا بعدّ
-      // قروش صحيح على تكلفة التخصيص الكلية فتغلق عند إرجاعه
-      // كله على تكلفته بالضبط، وتُخصم من تكلفة الدفعة الخارجة
-      // (cost_out_cents) بقدرها.
-      for (const allocation of openedAllocations) {
-        if (remaining === 0) break;
+      // إعادة كميات الفرط إلى دفعاتها (الإصدار 2.0.0، وبوحدة
+      // الدفعة الأصلية منذ 2.4.0): بند البرشامة يُرجع برشاماته
+      // كما هي، وبند الشريط يُرجع شرائطه × برشامات الشريط،
+      // وحصة بند العلبة الفرطية تُرجع × شرائط العلبة ×
+      // برشامات الشريط — والتوزيع على التخصيصات بوحدة الدفعة
+      // فيعبر حدود الدفعات كما خرج البيع تمامًا (شريط أو علبة
+      // امتد على دفعتين يعود عليهما معًا). تكلفة الجزء
+      // المرتجع من كل تخصيص تُحسب تراكميًا بعدّ قروش صحيح على
+      // تكلفة التخصيص الكلية فتغلق عند إرجاعه كله على تكلفته
+      // بالضبط، وتُخصم من تكلفة الدفعة الخارجة (cost_out_cents)
+      // بقدرها.
+      let remainingNative = isTabletLine
+        ? item.quantity
+        : isStripLine
+          ? item.quantity * openedTps
+          : openedAllocations.length > 0
+            ? remaining * (openedStripsPerBox || 1) * openedTps
+            : 0;
 
-        const stripsPerUnit = isStripLine ? 1 : openedStripsPerBox;
-        const canReturnUnits = Math.min(
-          Math.floor(
-            allocation.remaining_quantity / stripsPerUnit
-          ),
-          remaining
+      for (const allocation of openedAllocations) {
+        if (remainingNative === 0) break;
+
+        const returnStrips = Math.min(
+          allocation.remaining_quantity,
+          remainingNative
         );
 
-        if (canReturnUnits <= 0) continue;
+        if (returnStrips <= 0) continue;
 
-        const returnStrips = canReturnUnits * stripsPerUnit;
         const returnedBefore =
           allocation.quantity - allocation.remaining_quantity;
         const allocationCostCents = Math.round(
@@ -3850,12 +4243,14 @@ ipcMain.handle('sales:return', (event, data) => {
           returnCostCents / 100
         );
 
-        remaining -= canReturnUnits;
+        remainingNative -= returnStrips;
       }
 
-      if (remaining !== 0) {
+      if (remainingNative !== 0) {
         throw new Error('تعذر توزيع كمية المرتجع على التشغيلات');
       }
+
+      remaining = 0;
 
       totalRefund += lineTotal;
     }
@@ -4574,7 +4969,7 @@ ipcMain.handle('reports:getProfit', (event, period) => {
   const adjustmentReport = db.prepare(`
     SELECT COALESCE(
       SUM(
-        CASE WHEN ic.unit = 1
+        CASE WHEN ic.unit IN (1, 2)
         THEN ic.difference * os.box_cost_cents * 1.0
           / os.strips_total / 100.0
         ELSE ic.difference * b.purchase_price END
@@ -4732,6 +5127,7 @@ ipcMain.handle('reports:topMedicines', (event, payload) => {
       m.name AS name,
       m.barcode AS barcode,
       m.strips_per_box AS strips_per_box,
+      m.tablets_per_box AS tablets_per_box,
       COALESCE(sold.sold_qty, 0) AS sold_qty,
       COALESCE(ret.returned_qty, 0) AS returned_qty,
       COALESCE(sold.sold_qty, 0) -
@@ -4751,8 +5147,13 @@ ipcMain.handle('reports:topMedicines', (event, payload) => {
     LEFT JOIN (
       SELECT
         si.medicine_id AS medicine_id,
-        SUM(si.quantity * CASE WHEN si.unit = 1 THEN 1
-          ELSE COALESCE(med.strips_per_box, 1) END) AS sold_qty,
+        SUM(si.quantity * CASE
+          WHEN si.unit = 2 THEN 1
+          WHEN si.unit = 1 THEN COALESCE(
+            med.tablets_per_box / med.strips_per_box, 1)
+          ELSE COALESCE(
+            med.tablets_per_box, med.strips_per_box, 1)
+        END) AS sold_qty,
         SUM(si.line_total * s.total / NULLIF((
           SELECT SUM(si2.line_total)
           FROM sale_items si2
@@ -4790,8 +5191,13 @@ ipcMain.handle('reports:topMedicines', (event, payload) => {
     LEFT JOIN (
       SELECT
         si.medicine_id AS medicine_id,
-        SUM(sri.quantity * CASE WHEN si.unit = 1 THEN 1
-          ELSE COALESCE(med.strips_per_box, 1) END) AS returned_qty,
+        SUM(sri.quantity * CASE
+          WHEN si.unit = 2 THEN 1
+          WHEN si.unit = 1 THEN COALESCE(
+            med.tablets_per_box / med.strips_per_box, 1)
+          ELSE COALESCE(
+            med.tablets_per_box, med.strips_per_box, 1)
+        END) AS returned_qty,
         SUM(sri.line_total) AS revenue
       FROM sale_return_items sri
       JOIN sale_items si ON si.id = sri.sale_item_id
@@ -4846,7 +5252,7 @@ ipcMain.handle('reports:medicineMovement', (event, payload) => {
   }
 
   const medicine = db.prepare(`
-    SELECT id, name, barcode, strips_per_box
+    SELECT id, name, barcode, strips_per_box, tablets_per_box
     FROM medicines
     WHERE id = ?
   `).get(medicineId);
@@ -4960,15 +5366,26 @@ ipcMain.handle('reports:medicineMovement', (event, payload) => {
   // والتقسيم الدقيق في الحقول الجديدة. الاستعلامات هنا منفصلة
   // حتى يبقى استعلام الحركة الأساسي أعلاه كما هو حرفيًا.
   const stripsPerBox = medicine.strips_per_box || null;
+  const tabletsPerBox = medicine.tablets_per_box || null;
 
   const openedRow = db.prepare(`
     SELECT
       COALESCE(SUM(CASE
-        WHEN date(expiry_date) >= date('now', 'localtime')
+        WHEN tablets_per_strip IS NULL AND
+          date(expiry_date) >= date('now', 'localtime')
         THEN strips_remaining ELSE 0 END), 0) AS opened_stock,
       COALESCE(SUM(CASE
-        WHEN date(expiry_date) < date('now', 'localtime')
-        THEN strips_remaining ELSE 0 END), 0) AS expired_opened_stock
+        WHEN tablets_per_strip IS NULL AND
+          date(expiry_date) < date('now', 'localtime')
+        THEN strips_remaining ELSE 0 END), 0) AS expired_opened_stock,
+      COALESCE(SUM(CASE
+        WHEN tablets_per_strip IS NOT NULL AND
+          date(expiry_date) >= date('now', 'localtime')
+        THEN strips_remaining ELSE 0 END), 0) AS opened_tablets_stock,
+      COALESCE(SUM(CASE
+        WHEN tablets_per_strip IS NOT NULL AND
+          date(expiry_date) < date('now', 'localtime')
+        THEN strips_remaining ELSE 0 END), 0) AS expired_opened_tablets_stock
     FROM opened_stock
     WHERE medicine_id = ? AND strips_remaining > 0
   `).get(medicineId);
@@ -5010,13 +5427,44 @@ ipcMain.handle('reports:medicineMovement', (event, payload) => {
         FROM inventory_counts ic
         WHERE ic.medicine_id = ? AND ic.unit = 1
         ${periodFilter(period, 'ic')}
-      ) AS strip_adjustments_net
+      ) AS strip_adjustments_net,
+      (
+        SELECT COALESCE(SUM(si.quantity), 0)
+        FROM sale_items si
+        JOIN sales s ON s.id = si.sale_id
+        WHERE si.medicine_id = ? AND si.unit = 2
+        ${periodFilter(period, 's')}
+      ) AS sold_tablets_qty,
+      (
+        SELECT COALESCE(SUM(sri.quantity), 0)
+        FROM sale_return_items sri
+        JOIN sale_items si ON si.id = sri.sale_item_id
+        JOIN sale_returns sr ON sr.id = sri.sale_return_id
+        WHERE si.medicine_id = ? AND si.unit = 2
+        ${periodFilter(period, 'sr')}
+      ) AS returned_tablets_qty,
+      (
+        SELECT COALESCE(SUM(ic.difference), 0)
+        FROM inventory_counts ic
+        WHERE ic.medicine_id = ? AND ic.unit = 2
+        ${periodFilter(period, 'ic')}
+      ) AS tablet_adjustments_net
   `).get(
-    medicineId, medicineId, medicineId, medicineId, medicineId
+    medicineId, medicineId, medicineId, medicineId, medicineId,
+    medicineId, medicineId, medicineId
   );
 
-  const totalStripsNow = stripsPerBox
+  const totalStripsNow = stripsPerBox && !tabletsPerBox
     ? movement.current_stock * stripsPerBox + openedRow.opened_stock
+    : null;
+
+  // مخزون دواء البرشامات الحالي بالبرشامات (الإصدار 2.4.0)
+  const totalTabletsNow = tabletsPerBox
+    ? movement.current_stock * tabletsPerBox +
+      openedRow.opened_tablets_stock
+    : null;
+  const tabletsPerStripNow = tabletsPerBox
+    ? tabletsPerBox / stripsPerBox
     : null;
 
   // الإيراد المعروض صافي: بعد خصم الفاتورة الموزع وبعد قيمة
@@ -5038,19 +5486,34 @@ ipcMain.handle('reports:medicineMovement', (event, payload) => {
     current_stock: movement.current_stock,
     expired_stock: movement.expired_stock,
     strips_per_box: stripsPerBox,
+    tablets_per_box: tabletsPerBox,
     opened_stock: openedRow.opened_stock,
     expired_opened_stock: openedRow.expired_opened_stock,
+    opened_tablets_stock: openedRow.opened_tablets_stock,
+    expired_opened_tablets_stock: openedRow.expired_opened_tablets_stock,
     sold_boxes_qty: unitSplit.sold_boxes_qty,
     sold_strips_qty: unitSplit.sold_strips_qty,
     returned_boxes_qty: unitSplit.returned_boxes_qty,
     returned_strips_qty: unitSplit.returned_strips_qty,
     strip_adjustments_net: unitSplit.strip_adjustments_net,
-    current_boxes: totalStripsNow === null
-      ? null
-      : Math.floor(totalStripsNow / stripsPerBox),
-    current_strips: totalStripsNow === null
-      ? null
-      : totalStripsNow % stripsPerBox
+    sold_tablets_qty: unitSplit.sold_tablets_qty,
+    returned_tablets_qty: unitSplit.returned_tablets_qty,
+    tablet_adjustments_net: unitSplit.tablet_adjustments_net,
+    current_boxes: totalTabletsNow !== null
+      ? Math.floor(totalTabletsNow / tabletsPerBox)
+      : totalStripsNow === null
+        ? null
+        : Math.floor(totalStripsNow / stripsPerBox),
+    current_strips: totalTabletsNow !== null
+      ? Math.floor(
+          (totalTabletsNow % tabletsPerBox) / tabletsPerStripNow
+        )
+      : totalStripsNow === null
+        ? null
+        : totalStripsNow % stripsPerBox,
+    current_tablets: totalTabletsNow !== null
+      ? (totalTabletsNow % tabletsPerBox) % tabletsPerStripNow
+      : null
   };
 });
 
@@ -5978,11 +6441,14 @@ function applyOpenedStockCount(data) {
       throw new Error('دفعة الرصيد المفتوح غير موجودة');
     }
 
+    const lotUnitName = lot.tablets_per_strip ? 'برشامة' : 'شريط';
+
     if (data.countedQuantity > lot.strips_total) {
       throw new Error(
         'العدد الفعلي (' + data.countedQuantity + ') أكبر من عدد ' +
-        'شرائط العلبة التي فُتحت منها هذه الدفعة (' +
-        lot.strips_total + ')؛ الشرائط الزائدة تخص علبًا مفتوحة ' +
+        (lot.tablets_per_strip ? 'برشامات' : 'شرائط') +
+        ' العلبة التي فُتحت منها هذه الدفعة (' +
+        lot.strips_total + ')؛ الزائد يخص علبًا مفتوحة ' +
         'أخرى — وزّع العدّ على دفعات الرصيد المفتوح لهذا الدواء'
       );
     }
@@ -6007,7 +6473,7 @@ function applyOpenedStockCount(data) {
         opened_id,
         unit
       )
-      VALUES (?, ?, ?, ?, ?, ?, ?, 1)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       lot.medicine_id,
       lot.source_batch_id,
@@ -6015,7 +6481,8 @@ function applyOpenedStockCount(data) {
       systemQuantity,
       difference,
       reason || null,
-      lot.id
+      lot.id,
+      lot.tablets_per_strip ? 2 : 1
     );
 
     const outAfter = lot.strips_total - data.countedQuantity;
@@ -6049,7 +6516,7 @@ function applyOpenedStockCount(data) {
       'جرد رصيد مفتوح (تشغيلة ' + lot.batch_number +
         ') للدواء ' + lot.medicine_name +
         ': نظام ' + systemQuantity +
-        ' شريط / فعلي ' + data.countedQuantity +
+        ' ' + lotUnitName + ' / فعلي ' + data.countedQuantity +
         ' / فرق ' + difference
     );
 
@@ -6238,7 +6705,10 @@ ipcMain.handle('inventory:getOpened', () => {
       b.batch_number,
       o.expiry_date,
       o.strips_total,
-      o.strips_remaining
+      o.strips_remaining,
+      o.tablets_per_strip,
+      m.strips_per_box,
+      m.tablets_per_box
     FROM opened_stock o
     JOIN medicines m ON m.id = o.medicine_id
     JOIN batches b ON b.id = o.source_batch_id
@@ -7075,13 +7545,23 @@ ipcMain.handle('requests:list', (event, data) => {
       SELECT
         m.id,
         m.strips_per_box,
+        m.tablets_per_box,
         COALESCE((
           SELECT SUM(o.strips_remaining)
           FROM opened_stock o
           WHERE o.medicine_id = m.id
             AND o.strips_remaining > 0
+            AND o.tablets_per_strip IS NULL
             AND date(o.expiry_date) >= date('now', 'localtime')
-        ), 0) AS opened_quantity
+        ), 0) AS opened_quantity,
+        COALESCE((
+          SELECT SUM(o.strips_remaining)
+          FROM opened_stock o
+          WHERE o.medicine_id = m.id
+            AND o.strips_remaining > 0
+            AND o.tablets_per_strip IS NOT NULL
+            AND date(o.expiry_date) >= date('now', 'localtime')
+        ), 0) AS opened_tablets_quantity
       FROM medicines m
       WHERE m.id IN (${placeholders})
     `).all(...medicineIds);
@@ -7096,8 +7576,14 @@ ipcMain.handle('requests:list', (event, data) => {
         : undefined;
 
       row.strips_per_box = info ? info.strips_per_box : null;
+      row.tablets_per_box = info ? info.tablets_per_box : null;
 
-      if (info && info.strips_per_box) {
+      if (info && info.tablets_per_box) {
+        // توفر دواء البرشامات يُقاس بالبرشامات (الإصدار 2.4.0)
+        row.available_quantity =
+          row.available_quantity * info.tablets_per_box +
+          info.opened_tablets_quantity;
+      } else if (info && info.strips_per_box) {
         row.available_quantity =
           row.available_quantity * info.strips_per_box +
           info.opened_quantity;
