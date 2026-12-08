@@ -620,12 +620,40 @@ check(
     "thermal 80mm print CSS is present",
     "print-thermal" in INDEX_HTML and "80mm" in INDEX_HTML,
 )
+def print_section(section_id):
+    match = re.search(
+        r'<section id="' + section_id + r'"[\s\S]*?</section>', INDEX_HTML
+    )
+    return match.group(0) if match else ""
+
+
+invoice_section = print_section("invoicePrint")
+return_section = print_section("returnPrint")
+purchase_section = print_section("purchasePrint")
+shift_section = print_section("shiftPrint")
 check(
-    "each print view offers A4 plus its receipt/thermal print button",
-    INDEX_HTML.count("printDocument('a4')") >= 3
-    and INDEX_HTML.count("printDocument('thermal')") >= 1
-    and INDEX_HTML.count("printReceiptDirect('invoicePrint')") >= 1
-    and INDEX_HTML.count("printReceiptDirect('returnPrint')") >= 1,
+    "sale invoice preview is thermal-only: no A4 option, direct print + close remain (v2.4.2)",
+    "printDocument('a4')" not in invoice_section
+    and "طباعة A4" not in invoice_section
+    and "printReceiptDirect('invoicePrint')" in invoice_section
+    and "hidePrintSection('invoicePrint')" in invoice_section,
+)
+check(
+    "sale return preview is thermal-only: no A4 option, direct print + close remain (v2.4.2)",
+    "printDocument('a4')" not in return_section
+    and "طباعة A4" not in return_section
+    and "printReceiptDirect('returnPrint')" in return_section
+    and "hidePrintSection('returnPrint')" in return_section,
+)
+check(
+    "large documents keep their A4 option: purchase invoice (A4 + thermal) and shift summary (A4)",
+    "printDocument('a4')" in purchase_section
+    and "printDocument('thermal')" in purchase_section
+    and "printDocument('a4')" in shift_section,
+)
+check(
+    "exactly three printDocument('a4') buttons remain (purchase, shift, labels)",
+    INDEX_HTML.count("printDocument('a4')") == 3,
 )
 print_doc = js_function_body(INDEX_HTML, "printDocument")
 check(
