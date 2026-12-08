@@ -192,8 +192,8 @@ checks.check(
     and "api.getMode()" in INDEX_HTML,
 )
 checks.check(
-    "package version is 2.2.0",
-    '"version": "2.2.0"' in PACKAGE_JSON,
+    "package version is 2.2.1",
+    '"version": "2.2.1"' in PACKAGE_JSON,
 )
 
 # ---------------------------------------------------------------------------

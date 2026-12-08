@@ -6454,6 +6454,58 @@ ipcMain.handle('customers:getAll', () => {
   `).all();
 });
 
+// توحيد رقم التليفون للمقارنة بين العملاء: أرقام فقط، والصيغ
+// المختلفة لنفس الرقم المصري (01... / ‎+20... / ‎0020...) ترجع
+// لصيغة دولية واحدة حتى لا يفلت التكرار بتغيير طريقة الكتابة.
+function normalizePhoneForCompare(rawPhone) {
+  const digits = String(rawPhone || '').replace(/\D/g, '');
+  if (!digits) return '';
+  if (digits.startsWith('0020')) return digits.slice(2);
+  if (digits.startsWith('20') && digits.length === 12) return digits;
+  if (digits.startsWith('0')) return '20' + digits.slice(1);
+  if (digits.startsWith('1') && digits.length === 10) return '20' + digits;
+  return digits;
+}
+
+function normalizeCustomerNameForCompare(rawName) {
+  return String(rawName || '').trim().replace(/\s+/g, ' ');
+}
+
+// منع تسجيل نفس العميل مرتين (طلب المالك 2026-12-08): نفس رقم
+// التليفون بأي صيغة كتابة يعني نفس العميل، ونفس الاسم من غير
+// تليفون على الجانبين يعني نفس البيانات حرفيًا. التكرار بيشقّ
+// حساب الآجل على سجلين ويلخبط كشوف الحساب والمطالبات، فيُرفض
+// من المعالج نفسه وليس من الواجهة فقط. يرجع سجل العميل الموجود
+// أو null.
+function findDuplicateCustomer(name, phone, excludeId) {
+  const wantedName = normalizeCustomerNameForCompare(name);
+  const wantedPhone = normalizePhoneForCompare(phone);
+  const rows = db.prepare(
+    'SELECT id, name, phone FROM customers'
+  ).all();
+
+  for (const row of rows) {
+    if (excludeId && Number(row.id) === Number(excludeId)) continue;
+    const rowPhone = normalizePhoneForCompare(row.phone);
+    if (wantedPhone && rowPhone && wantedPhone === rowPhone) {
+      return row;
+    }
+    if (!wantedPhone && !rowPhone &&
+        normalizeCustomerNameForCompare(row.name) === wantedName) {
+      return row;
+    }
+  }
+  return null;
+}
+
+function duplicateCustomerError(duplicate, phone) {
+  return normalizePhoneForCompare(phone)
+    ? 'رقم التليفون ده مسجل بالفعل لعميل موجود: «' + duplicate.name +
+      '» — استخدم العميل الموجود بدل تسجيل نسخة تانية بنفس البيانات'
+    : 'العميل «' + duplicate.name +
+      '» مسجل بالفعل بنفس الاسم ومن غير رقم تليفون';
+}
+
 ipcMain.handle('customers:add', (event, data) => {
   requirePermission('customers:view');
 
@@ -6469,6 +6521,11 @@ ipcMain.handle('customers:add', (event, data) => {
 
   if (!name) {
     throw new Error('اسم العميل مطلوب');
+  }
+
+  const duplicateOnAdd = findDuplicateCustomer(name, phone, null);
+  if (duplicateOnAdd) {
+    throw new Error(duplicateCustomerError(duplicateOnAdd, phone));
   }
 
   const result = db.prepare(`
@@ -6518,6 +6575,11 @@ ipcMain.handle('customers:update', (event, data) => {
 
   if (!existing) {
     throw new Error('العميل غير موجود');
+  }
+
+  const duplicateOnUpdate = findDuplicateCustomer(name, phone, data.id);
+  if (duplicateOnUpdate) {
+    throw new Error(duplicateCustomerError(duplicateOnUpdate, phone));
   }
 
   db.prepare(`
