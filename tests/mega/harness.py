@@ -513,7 +513,11 @@ for _tpl in re.findall(r"`([^`]*)`", _PF_BODY, re.S):
         _PF_TEMPLATES["month"] = _tpl
     elif "%Y" in _norm:
         _PF_TEMPLATES["year"] = _tpl
-    elif "date(" in _norm:
+    elif "= date('now', 'localtime')" in _norm:
+        # v2.6.0: periodFilter gained a custom-range template
+        # that also contains "date(" (with ${period.from});
+        # the 'today' template is the one equating the row
+        # date to date('now', 'localtime').
         _PF_TEMPLATES["today"] = _tpl
 
 
@@ -2810,6 +2814,12 @@ class Sim:
                 "${periodFilter(period, '" + alias + "')}",
                 period_filter(period, alias),
             )
+        # v2.6.0 (س-م6): production interpolates a whitelisted
+        # ORDER BY into this query; the sim never passes a
+        # sort option, so substitute the production default.
+        query = query.replace(
+            "${orderBy}", "net_qty DESC, revenue DESC"
+        )
         return [
             dict(r) for r in self.conn.execute(query, (limit,))
         ]
@@ -2944,7 +2954,11 @@ class Sim:
             "SELECT COUNT(*) AS c FROM cashbox_transactions"
             " WHERE created_by IS NULL"
             " AND datetime(created_at) >= datetime(?)"
-            " AND datetime(created_at) <= datetime(?)",
+            # v2.6.0 (س-م1): production windows are half-open
+            # [from, to) — mirror the same bound here (the other
+            # shift queries are extracted from production and
+            # already carry it).
+            " AND datetime(created_at) < datetime(?)",
             (from_iso, to_iso),
         ).fetchone()["c"]
         for row in cashbox_rows:

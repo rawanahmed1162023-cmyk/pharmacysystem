@@ -405,12 +405,17 @@ status_block = handler_block(INDEX_JS, "auth:status")
 activate_block = handler_block(INDEX_JS, "license:activate")
 
 checks.check(
-    "auth:login is gated by requireValidLicense",
-    "requireValidLicense();" in login_block,
+    "auth:login is gated by the license status check",
+    # v2.6.0 (و-م11): login reads computeLicenseStatus() and
+    # refuses every state except licensed or authentic-expired
+    # (the latter enters read-only mode) — the hard
+    # requireValidLicense gate remains on setupOwner only.
+    "computeLicenseStatus()" in login_block
+    and "loginLicenseStatus.reason !== 'expired'" in login_block,
 )
 checks.check(
     "license gate runs before the user lookup in auth:login",
-    login_block.index("requireValidLicense();")
+    login_block.index("computeLicenseStatus()")
     < login_block.index("SELECT * FROM users WHERE username = ?"),
 )
 checks.check(
@@ -424,7 +429,12 @@ checks.check(
 )
 checks.check(
     "auth:status reports licensed",
-    "licensed: computeLicenseStatus().licensed" in status_block,
+    # v2.6.0 (و-م11): the status is computed once into a local
+    # and both the flag and the full status object are
+    # reported (the UI needs the expired reason).
+    "const licenseStatus = computeLicenseStatus();" in status_block
+    and "licensed: licenseStatus.licensed" in status_block
+    and "license: licenseStatus" in status_block,
 )
 checks.check(
     "license:getStatus handler exists",

@@ -107,6 +107,11 @@ function sliceBetween(a, b) {
   if (start < 0 || end < 0) throw new Error('slice failed: ' + a);
   return INDEX_JS.slice(start, end);
 }
+// v2.6.0: handlers now call assertWritable() (read-only license
+// mode gate). The simulation always runs fully licensed, so the
+// gate is a no-op here — same stub as phase22/phase24 drivers.
+function assertWritable() {}
+
 const combined =
   sliceBetween('const insertCashbox', '// ===== المرحلة 3أ') +
   sliceBetween('const insertAudit', 'function validateUserFields') +

@@ -11,10 +11,12 @@ came out of the five-pass logic review:
     before the availability check (so the "insufficient quantity"
     message is always truthful) and refuses archived medicines;
     purchases:complete refuses archived medicines too.
-  * customers:deletePayment (new, owner-only): deleting a
-    customer payment reverses its cashbox movement ('out',
-    source 'customer_payment', same amount) in one transaction,
-    so the customer balance and the drawer both return to their
+  * customers:deletePayment (new; owner-only at birth,
+    relaxed in v2.6.0 per و-ك8 to login + an in-handler
+    ownership rule): deleting a customer payment reverses
+    its cashbox movement ('out', source 'customer_payment',
+    same amount) in one transaction, so the customer
+    balance and the drawer both return to their
     pre-payment state.
   * Deferred return credits use CUMULATIVE rounding per invoice
     in sales:return, customers:getAll and customers:getStatement:
@@ -385,8 +387,14 @@ check(
     "medicine_delete" in MED_DELETE_BLOCK,
 )
 check(
-    "customers:deletePayment exists, owner-guarded, reverses the cashbox",
-    "requirePermission('customers:manage')" in DELETE_PAYMENT_BLOCK
+    # v2.6.0 (و-ك8): the guard changed on purpose — login +
+    # an in-handler rule (managers: any payment, old ones
+    # need a reason; shift accounts: only their own same-day
+    # payment). The cashbox reversal contract is unchanged.
+    "customers:deletePayment exists, login-gated with the "
+    "in-handler ownership rule, reverses the cashbox",
+    "requireLogin()" in DELETE_PAYMENT_BLOCK
+    and "hasPermission(actor, 'customers:manage')" in DELETE_PAYMENT_BLOCK
     and "recordCashbox(" in DELETE_PAYMENT_BLOCK
     and "'out'" in DELETE_PAYMENT_BLOCK
     and "'customer_payment'" in DELETE_PAYMENT_BLOCK

@@ -250,10 +250,22 @@ def section_static(checks):
         "event.repeat" in html,
     )
 
-    # License gate placement: exactly two call sites (setup + login).
+    # License gate placement: setupOwner keeps the hard gate.
+    # v2.6.0 (و-م11): login no longer calls requireValidLicense
+    # directly — it reads computeLicenseStatus() and admits an
+    # authentic-but-expired license into the read-only session
+    # instead of locking the owner out of his own data, while
+    # every other unlicensed state is still refused at login.
     call_sites = js.count("requireValidLicense();")
     checks.eq(
-        "license gate called only by setupOwner and login", call_sites, 2
+        "license hard gate called only by setupOwner (v2.6.0 login "
+        "uses the status gate for read-only expired mode)",
+        call_sites, 1,
+    )
+    checks.check(
+        "login gate admits only licensed or expired-authentic states",
+        "loginLicenseStatus.reason !== 'expired'" in js
+        and "sessionReadOnly =" in js,
     )
 
     # Strict typeof-number guards (production rejects numeric

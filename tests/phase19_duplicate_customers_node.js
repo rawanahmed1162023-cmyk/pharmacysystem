@@ -54,7 +54,8 @@ db.exec(`
     phone TEXT,
     notes TEXT,
     created_at TEXT DEFAULT CURRENT_TIMESTAMP,
-    created_by INTEGER
+    created_by INTEGER,
+    phone_normalized TEXT
   );
 `);
 
@@ -62,9 +63,19 @@ eval(extractFunction(INDEX_JS, 'normalizePhoneForCompare'));
 eval(extractFunction(INDEX_JS, 'normalizeCustomerNameForCompare'));
 eval(extractFunction(INDEX_JS, 'findDuplicateCustomer'));
 
-const add = db.prepare(
-  'INSERT INTO customers (name, phone) VALUES (?, ?)'
+// v2.6.0 (س-ب12): app writes stamp phone_normalized (and the
+// startup backfill covers legacy rows), so rows simulated here
+// must carry it too — the guard now prefilters on that column.
+const addStatement = db.prepare(
+  'INSERT INTO customers (name, phone, phone_normalized) VALUES (?, ?, ?)'
 );
+const add = {
+  run(name, phone) {
+    return addStatement.run(
+      name, phone, normalizePhoneForCompare(phone) || null
+    );
+  }
+};
 const ahmed = add.run('أحمد محمد', '01012345678').lastInsertRowid;
 add.run('سارة علي', null);                       // no phone at all
 add.run('محمود حسن', '01198765432');

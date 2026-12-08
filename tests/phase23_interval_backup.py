@@ -85,10 +85,11 @@ check("audit wording for the interval trigger exists",
 print("== C) Retention, version, docs ==")
 check("auto backups are pruned to the newest 14", "files.slice(14)" in INDEX_JS)
 check("no stale keep-7 pruning remains", "files.slice(7)" not in INDEX_JS)
-check("package.json version 2.4.2", PACKAGE_JSON["version"] == "2.4.2")
-check("UI version badge is 2.4.2", "الإصدار 2.4.2" in INDEX_HTML)
+check("package.json version 2.6.0", PACKAGE_JSON["version"] == "2.6.0")
+check("UI version badge is 2.6.0", "— الإصدار 2.6.0" in INDEX_HTML)
 check("backup UI text states the 12h backups and the keep-14 retention",
-      "12 ساعة أثناء التشغيل" in INDEX_HTML and "آخر 14 نسخة تلقائية" in INDEX_HTML)
+      "نسخة إضافية كل 12 ساعة أثناء التشغيل" in INDEX_HTML
+      and "يحتفظ بآخر 14 نسخة" in INDEX_HTML)
 check("user guide states the keep-14 retention", "آخر 14" in USER_GUIDE)
 
 print("== D) Node battery (real production functions) ==")

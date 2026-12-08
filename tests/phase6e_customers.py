@@ -141,7 +141,19 @@ def build_schema(conn, database_js):
         existing = [
             row[1] for row in conn.execute(f"PRAGMA table_info({table})")
         ]
-        if column not in existing:
+        # v2.6.0: an ALTER whose table the stripped old schema
+        # lacks entirely (customers.phone_normalized against the
+        # pre-6E schema) is skipped — in production the main
+        # schema exec recreates every table (IF NOT EXISTS)
+        # before the guarded ALTER sections run, so the table
+        # always exists there; PRAGMA on a missing table yields
+        # no rows here, which production would read the same way
+        # only after creating the table.
+        table_exists = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
+            (table,),
+        ).fetchone()
+        if column not in existing and table_exists:
             conn.execute(" ".join(stmt.split()).rstrip(")"))
 
     m = re.search(r"const createdByTables = \[(.*?)\];", database_js, re.S)

@@ -190,7 +190,13 @@ for alter in (
     "ALTER TABLE inventory_counts ADD COLUMN created_by INTEGER",
     "ALTER TABLE cashbox_transactions ADD COLUMN created_by INTEGER",
 ):
-    con.execute(alter)
+    # v2.6.0: production guards every ALTER with a PRAGMA table_info
+    # check; newer CREATE TABLEs may already carry the column (e.g.
+    # cashbox_transactions.created_by). Mirror the guard here.
+    _m = re.match(r"ALTER TABLE (\w+) ADD COLUMN (\w+)", alter)
+    _cols = {r[1] for r in con.execute(f"PRAGMA table_info({_m.group(1)})")}
+    if _m.group(2) not in _cols:
+        con.execute(alter)
 con.execute("PRAGMA user_version = 1")
 cur = con.cursor()
 
@@ -221,10 +227,14 @@ anchor("صيغة السعر المشتق (خطوة نصف الجنيه)",
        "const step = stripsPerBox * 50;", SRC_JS)
 anchor("صيغة السعر المشتق (تقريب لأعلى بعدّ صحيح)",
        "Math.floor((sellingCents + step - 1) / step) * 50", SRC_JS)
-anchor("تحليل الشرائط لعلب وباقٍ في الخادم",
-       "Math.floor(group.stripQuantity / stripsPerBox)", SRC_JS)
-anchor("باقي الشرائط بمعامل القسمة",
-       "group.stripQuantity % stripsPerBox", SRC_JS)
+# v2.4.0 generalized the decomposition: demand is aggregated
+# in the medicine's smallest unit (demandUnits) and split by
+# unitsPerBox — for strip-only medicines this reduces exactly
+# to the old stripQuantity formulas these anchors pinned.
+anchor("تحليل الطلب لعلب كاملة في الخادم",
+       "Math.floor(demandUnits / unitsPerBox)", SRC_JS)
+anchor("باقي الطلب بعد العلب بمعامل القسمة",
+       "demandUnits % unitsPerBox", SRC_JS)
 anchor("التكلفة التراكمية الدقيقة لدفعة الفرط",
        "(2 * outCount * lot.box_cost_cents + lot.strips_total) /",
        SRC_JS)
@@ -249,8 +259,11 @@ anchor("ملخص وردية: حدود datetime شاملة الطرفين",
        "datetime(s.created_at) >= datetime(?)", SRC_JS)
 anchor("كشف حساب: رتبة الدمج بيع ثم مرتجع ثم دفعة",
        "const typeRank = { sale: 0, return: 1, payment: 2 };", SRC_JS)
-anchor("أكثر مبيعًا: كمية العلبة بعدد شرائط تعريفها الحالي",
-       "ELSE COALESCE(med.strips_per_box, 1) END) AS sold_qty",
+# v2.4.0: box lines convert by tablets_per_box when defined
+# (falling back to strips_per_box) — the current-definition
+# conversion this anchor pins.
+anchor("أكثر مبيعًا: كمية العلبة بأصغر وحدة تعريفها الحالي",
+       "med.tablets_per_box, med.strips_per_box, 1)",
        SRC_JS)
 
 # ------------------------------------------------------------------

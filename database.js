@@ -530,7 +530,8 @@ db.exec(`
     reference_id INTEGER,
     amount REAL NOT NULL CHECK(amount > 0),
     notes TEXT,
-    created_at TEXT DEFAULT CURRENT_TIMESTAMP
+    created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+    created_by INTEGER
   );
 
   CREATE INDEX IF NOT EXISTS idx_cashbox_created
@@ -547,7 +548,8 @@ db.exec(`
     password_hash TEXT NOT NULL,
     role TEXT NOT NULL CHECK(role IN ('owner', 'morning', 'evening')),
     is_active INTEGER NOT NULL DEFAULT 1,
-    created_at TEXT DEFAULT CURRENT_TIMESTAMP
+    created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+    permissions_override TEXT
   );
 
   CREATE TABLE IF NOT EXISTS audit_log (
@@ -594,7 +596,8 @@ db.exec(`
     phone TEXT,
     notes TEXT,
     created_at TEXT DEFAULT CURRENT_TIMESTAMP,
-    created_by INTEGER
+    created_by INTEGER,
+    phone_normalized TEXT
   );
 
   CREATE TABLE IF NOT EXISTS customer_payments (
@@ -839,6 +842,67 @@ for (const tableName of createdByTables) {
       'ALTER TABLE ' + tableName + ' ADD COLUMN created_by INTEGER'
     );
   }
+}
+
+// جدول تقافيل الورديات (الإصدار 2.6.0 — مراجعة «أربع عيون» ع-1):
+// سجل دائم لكل تقفيل: الفترة والمستخدم والمتوقع من ملخص الوردية
+// والمعدود فعليًا في الدرج والفرق بينهما. سجل كتابي فقط — لا
+// يقرأه أي حساب مالي ولا يدخل في أي رصيد؛ قيمته رقابية بحتة
+// (إثبات أن وردية قُفّلت وبمَ سلّم الكاشير الدرج). المبالغ
+// بقروش صحيحة حتى لا تتسرب كسور عائمة لسجل رقابي. الإنشاء
+// بـ CREATE TABLE IF NOT EXISTS آمن على القواعد القديمة
+// والجديدة معًا فلا يحتاج رفع user_version كسوابقه.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS shift_closings (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    username TEXT,
+    display_name TEXT,
+    period_from TEXT NOT NULL,
+    period_to TEXT NOT NULL,
+    expected_cents INTEGER NOT NULL,
+    counted_cents INTEGER NOT NULL,
+    variance_cents INTEGER NOT NULL,
+    created_at TEXT DEFAULT CURRENT_TIMESTAMP
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_shift_closings_created
+  ON shift_closings(created_at);
+
+  CREATE INDEX IF NOT EXISTS idx_shift_closings_user
+  ON shift_closings(user_id);
+`);
+
+// تجاوزات صلاحيات فردية (الإصدار 2.6.0 — مراجعة «أربع عيون»
+// و-م4): JSON على صف المستخدم نفسه بصيغة
+// {"add":[...],"remove":[...]} تُطبَّق فوق قالب دور المستخدم
+// في index.js (permissionsForUser)؛ NULL تعني القالب كما هو.
+// المالك لا يتأثر بها أبدًا (صلاحياته كاملة دائمًا). الإضافة
+// بفحص PRAGMA كسوابقها فلا تحتاج رفع user_version.
+const userOverrideColumns = db.prepare(
+  'PRAGMA table_info(users)'
+).all();
+
+if (!userOverrideColumns.some(column => column.name === 'permissions_override')) {
+  db.exec('ALTER TABLE users ADD COLUMN permissions_override TEXT');
+}
+
+// رقم هاتف مطبّع للعملاء (الإصدار 2.6.0 — مراجعة «أربع عيون»
+// س-ب12): نسخة مفهرسة من الهاتف بعد التطبيع المصري نفسه الذي
+// تستخدمه مقارنات منع التكرار في index.js، تُكتب عند كل إضافة/
+// تعديل عميل وتُستكمل للصفوف القديمة عند بدء التشغيل في
+// index.js (حيث تعيش دالة التطبيع)، حتى تصبح مطابقة التكرار
+// بحثًا مفهرسًا في SQL بدل مسح كل العملاء في الذاكرة عند كل
+// إضافة. العمود لا يغيّر أي مقارنة: القيم تُشتق دائمًا من
+// phone بدالة التطبيع نفسها.
+const customerPhoneColumns = db.prepare(
+  'PRAGMA table_info(customers)'
+).all();
+
+if (!customerPhoneColumns.some(column => column.name === 'phone_normalized')) {
+  db.exec('ALTER TABLE customers ADD COLUMN phone_normalized TEXT');
+
+  db.exec('CREATE INDEX IF NOT EXISTS idx_customers_phone_normalized ON customers(phone_normalized)');
 }
 
 // ترقيم إصدار المخطط: كل ما سبق (إنشاء الجداول وفحوص الأعمدة) هو الإصدار 1

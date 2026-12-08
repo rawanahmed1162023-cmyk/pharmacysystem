@@ -116,12 +116,18 @@ license_body = fn_body(INDEX_JS, "computeLicenseStatus")
 
 checks.check(
     "license bypass is an early TRAINING_MODE return",
-    license_body.index("TRAINING_MODE") < license_body.index("getMachineCode()"),
+    # v2.6.0 (و-ب3): the status now reads the GUID-first code
+    # list via getMachineCodes(); the bypass must still come
+    # before any machine-code work.
+    license_body.index("TRAINING_MODE") < license_body.index("getMachineCodes()"),
 )
 checks.check(
     "real license verification path is intact",
-    "verifyLicenseKey(" in license_body
-    and "LICENSE_PUBLIC_KEY_PEM" in license_body,
+    # v2.6.0 (و-ب3): verification goes through the dual-code
+    # helper, which itself wraps the original verifyLicenseKey.
+    "verifyLicenseKeyForThisMachine(" in license_body
+    and "LICENSE_PUBLIC_KEY_PEM" in license_body
+    and "function verifyLicenseKey(" in INDEX_JS,
 )
 
 enter_block = handler_block(INDEX_JS, "training:enter")
@@ -192,8 +198,8 @@ checks.check(
     and "api.getMode()" in INDEX_HTML,
 )
 checks.check(
-    "package version is 2.4.2",
-    '"version": "2.4.2"' in PACKAGE_JSON,
+    "package version is 2.6.0",
+    '"version": "2.6.0"' in PACKAGE_JSON,
 )
 
 # ---------------------------------------------------------------------------

@@ -303,6 +303,10 @@ check(
         "pharmacy_logo_text", "receipt_footer", "low_stock_default",
         "expiry_alert_days", "backup_reminder", "receipt_printer",
         "whatsapp_number",
+        # v2.6.0 (ع-3/ع-4): shift discount cap % and shift
+        # return limit — owner-tunable control settings.
+        "shift_discount_cap_percent",
+        "shift_return_limit",
     ],
     f"(got {SETTINGS_KEYS})",
 )
@@ -311,8 +315,16 @@ check(
     SETTINGS_DEFAULTS.get("expiry_alert_days") == "30",
 )
 check(
-    "integer-validated keys are low_stock_default + expiry_alert_days",
-    INTEGER_KEYS == ["low_stock_default", "expiry_alert_days"],
+    "SETTINGS_DEFAULTS v2.6.0 control defaults are conservative",
+    SETTINGS_DEFAULTS.get("shift_discount_cap_percent") == "20"
+    and SETTINGS_DEFAULTS.get("shift_return_limit") == "500",
+)
+check(
+    "integer-validated keys include the v2.6.0 control keys",
+    INTEGER_KEYS == [
+        "low_stock_default", "expiry_alert_days",
+        "shift_discount_cap_percent", "shift_return_limit",
+    ],
 )
 check(
     "settings:manage is an owner permission",
@@ -652,8 +664,8 @@ check(
     and "printDocument('a4')" in shift_section,
 )
 check(
-    "exactly three printDocument('a4') buttons remain (purchase, shift, labels)",
-    INDEX_HTML.count("printDocument('a4')") == 3,
+    "exactly four printDocument('a4') buttons remain (purchase, shift, labels, reports v2.6.0)",
+    INDEX_HTML.count("printDocument('a4')") == 4,
 )
 print_doc = js_function_body(INDEX_HTML, "printDocument")
 check(

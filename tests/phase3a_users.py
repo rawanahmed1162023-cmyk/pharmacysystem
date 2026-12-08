@@ -286,6 +286,29 @@ EXPECTED_GUARDS = {
     # summarise his own shift; the handler itself forces the
     # target to the session user unless the actor is the owner.
     "reports:shiftSummary": ("login", None),
+    # Added in v2.6.0 (four-eyes review): counted shift closing
+    # is counter work for any logged-in user (the closing is
+    # always the actor's own), the closings register and the
+    # expiry-loss valuation are owner reports, the home summary
+    # is any logged-in user, and the single-sale fetch shares
+    # sales:view with the other sale reads.
+    "reports:closeShift": ("login", None),
+    # getShiftClosings is login-gated like the shift summary
+    # itself (shift accounts hold no reports:view); non-owners
+    # are restricted to their own closings inside the handler.
+    "reports:getShiftClosings": ("login", None),
+    "reports:getExpiryLosses": ("permission", "reports:view"),
+    "reports:getHomeSummary": ("login", None),
+    "sales:getById": ("permission", "sales:view"),
+    # v2.6.0 (س-م4): reprint auditing shares sales:view.
+    "sales:logReprint": ("permission", "sales:view"),
+    # Added in v2.6.0: per-user permission overrides are
+    # owner-only user management; the backup status read shares
+    # backup:manage; owner-password recovery is a pre-login
+    # channel guarded by the signed code itself, like activate.
+    "users:setPermissions": ("permission", "users:manage"),
+    "backup:getStatus": ("permission", "backup:manage"),
+    "auth:recoverOwnerPassword": (None, None),
     "suppliers:getAll": ("permission", "suppliers:view"),
     "suppliers:add": ("permission", "suppliers:add"),
     # Added in the final-fixes batch (supplier edit): same
@@ -318,7 +341,11 @@ EXPECTED_GUARDS = {
     # Added by the five-pass review fixes: deleting a customer
     # payment reverses its cashbox movement, so it is owner-only
     # via customers:manage like customer update/delete.
-    "customers:deletePayment": ("permission", "customers:manage"),
+    # v2.6.0 (و-ك8): login gate + in-handler rule — managers
+    # delete any payment (old ones need a written reason);
+    # shift accounts delete only their own same-day payment,
+    # enforced inside the transaction from the stored row.
+    "customers:deletePayment": ("login", None),
     # Added in v1.6.0 (customer requests notebook): listing,
     # adding and fulfilling/cancelling requests are counter work
     # guarded by requests:view (shifts included, exactly like
@@ -357,6 +384,13 @@ SHIFT_ALLOWED_CHANNELS = {
     "requests:list",
     "requests:add",
     "requests:setStatus",
+    # v2.6.0 (و-ك8): treasury:manual joined the shift set, so
+    # the manual-movement channel is shift-reachable now.
+    "treasury:addManual",
+    # v2.6.0: sales:getById shares sales:view with shifts.
+    "sales:getById",
+    # v2.6.0 (س-م4): reprint auditing shares sales:view too.
+    "sales:logReprint",
 }
 
 
@@ -588,13 +622,18 @@ for perm in [
     "sales:create", "sales:view", "sales:return", "medicines:view",
     "suppliers:view", "purchases:create", "purchases:view",
     "expenses:view", "customers:view", "requests:view",
+    # v2.6.0 (و-ك8): manual treasury movements were dead code
+    # for shifts (button visible, handler owner-only); the
+    # shift set now includes treasury:manual deliberately —
+    # every manual movement is audited and stamped.
+    "treasury:manual",
 ]:
     check(f"shift HAS {perm}", perm in SHIFT_PERMISSIONS)
 for perm in [
     "medicines:add", "medicines:delete", "medicines:archive",
     "suppliers:add", "purchases:return", "expenses:add",
     "expenses:manage", "reports:view", "treasury:view",
-    "treasury:manual", "inventory:adjust", "users:manage",
+    "inventory:adjust", "users:manage",
     "audit:view", "backup:manage", "settings:manage",
     "customers:manage", "requests:manage",
 ]:
@@ -677,6 +716,8 @@ check(
     users_cols == [
         "id", "username", "display_name", "password_hash", "role",
         "is_active", "created_at",
+        # v2.6.0 (و-م4): per-user permission override JSON.
+        "permissions_override",
     ],
     f"(got {users_cols})",
 )
@@ -808,8 +849,14 @@ check(
     "shift CAN view expenses (read-only)",
     session.guard_for("expenses:getAll") is not None,
 )
+check(
+    # v2.6.0 (و-ك8): shifts may now record manual treasury
+    # movements (was a visible-but-dead button for them).
+    "shift CAN record a manual treasury movement (v2.6.0)",
+    session.guard_for("treasury:addManual") is not None,
+)
 for channel in [
-    "reports:getProfit", "treasury:getSummary", "treasury:addManual",
+    "reports:getProfit", "treasury:getSummary",
     "users:list", "users:create", "audit:getLog",
     "inventory:adjust", "purchases:return", "medicines:setArchived",
     "medicines:add", "medicines:delete", "expenses:add",

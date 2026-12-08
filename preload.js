@@ -22,8 +22,8 @@ contextBridge.exposeInMainWorld('pharmacyAPI', {
   addExpense: (expense) => 
     ipcRenderer.invoke('expenses:add', expense),
 
-  getExpenses: () => 
-    ipcRenderer.invoke('expenses:getAll'),
+  getExpenses: (options) => 
+    ipcRenderer.invoke('expenses:getAll', options),
 
   deleteExpense: (id) => 
     ipcRenderer.invoke('expenses:delete', id),
@@ -43,8 +43,13 @@ contextBridge.exposeInMainWorld('pharmacyAPI', {
   returnSale: (data) =>
     ipcRenderer.invoke('sales:return', data),
 
-  getSales: () =>
-    ipcRenderer.invoke('sales:getAll'),
+  getSales: (options) =>
+    ipcRenderer.invoke('sales:getAll', options),
+
+  getSaleById: (saleId) =>
+    ipcRenderer.invoke('sales:getById', saleId),
+  logSaleReprint: (saleId) =>
+    ipcRenderer.invoke('sales:logReprint', saleId),
 
   getSaleReturnDetails: (saleId) =>
     ipcRenderer.invoke('sales:getReturnDetails', saleId),
@@ -56,8 +61,24 @@ contextBridge.exposeInMainWorld('pharmacyAPI', {
   getProfitReport: (period) =>
     ipcRenderer.invoke('reports:getProfit', period),
 
-  getTopMedicines: (period, limit) =>
-    ipcRenderer.invoke('reports:topMedicines', { period, limit }),
+  getTopMedicines: (period, limit, sort, range) =>
+    ipcRenderer.invoke('reports:topMedicines', {
+      period, limit, sort,
+      from: range && range.from ? range.from : undefined,
+      to: range && range.to ? range.to : undefined
+    }),
+
+  closeShift: (data) =>
+    ipcRenderer.invoke('reports:closeShift', data),
+
+  getShiftClosings: (options) =>
+    ipcRenderer.invoke('reports:getShiftClosings', options),
+
+  getExpiryLosses: () =>
+    ipcRenderer.invoke('reports:getExpiryLosses'),
+
+  getHomeSummary: () =>
+    ipcRenderer.invoke('reports:getHomeSummary'),
 
   getMedicineMovement: (medicineId, period) =>
     ipcRenderer.invoke('reports:medicineMovement', { medicineId, period }),
@@ -77,8 +98,8 @@ contextBridge.exposeInMainWorld('pharmacyAPI', {
  completePurchase: (purchase) =>
    ipcRenderer.invoke('purchases:complete', purchase),
 
- getPurchases: () =>
-  ipcRenderer.invoke('purchases:getAll'),
+ getPurchases: (options) =>
+  ipcRenderer.invoke('purchases:getAll', options),
 
  getPurchaseDetails: (purchaseId) =>
   ipcRenderer.invoke('purchases:getDetails', purchaseId),
@@ -95,11 +116,11 @@ contextBridge.exposeInMainWorld('pharmacyAPI', {
  getInventoryCounts: () =>
   ipcRenderer.invoke('inventory:getCounts'),
 
- getInventoryBatches: () =>
-  ipcRenderer.invoke('inventory:getBatches'),
+ getInventoryBatches: (options) =>
+  ipcRenderer.invoke('inventory:getBatches', options),
 
-  getOpenedStock: () =>
-  ipcRenderer.invoke('inventory:getOpened'),
+  getOpenedStock: (options) =>
+  ipcRenderer.invoke('inventory:getOpened', options),
 
  updateBatch: (data) =>
   ipcRenderer.invoke('batches:update', data),
@@ -131,8 +152,8 @@ contextBridge.exposeInMainWorld('pharmacyAPI', {
   recordCustomerPayment: (data) =>
   ipcRenderer.invoke('customers:recordPayment', data),
 
-  deleteCustomerPayment: (paymentId) =>
-  ipcRenderer.invoke('customers:deletePayment', { paymentId }),
+  deleteCustomerPayment: (paymentId, reason) =>
+  ipcRenderer.invoke('customers:deletePayment', { paymentId, reason }),
 
   getCustomerRequests: (filters) =>
   ipcRenderer.invoke('requests:list', filters),
@@ -179,6 +200,9 @@ contextBridge.exposeInMainWorld('pharmacyAPI', {
  changePassword: (data) =>
   ipcRenderer.invoke('auth:changePassword', data),
 
+ recoverOwnerPassword: (data) =>
+  ipcRenderer.invoke('auth:recoverOwnerPassword', data),
+
  listUsers: () =>
   ipcRenderer.invoke('users:list'),
 
@@ -194,8 +218,11 @@ contextBridge.exposeInMainWorld('pharmacyAPI', {
  updateUser: (data) =>
   ipcRenderer.invoke('users:update', data),
 
- getAuditLog: (limit) =>
-  ipcRenderer.invoke('audit:getLog', limit),
+ setUserPermissions: (data) =>
+  ipcRenderer.invoke('users:setPermissions', data),
+
+ getAuditLog: (options) =>
+  ipcRenderer.invoke('audit:getLog', options),
 
  createManualBackup: () =>
   ipcRenderer.invoke('backup:createManual'),
@@ -205,6 +232,9 @@ contextBridge.exposeInMainWorld('pharmacyAPI', {
 
  listAutoBackups: () =>
   ipcRenderer.invoke('backup:listAuto'),
+
+ getBackupStatus: () =>
+  ipcRenderer.invoke('backup:getStatus'),
 
  getSettings: () =>
   ipcRenderer.invoke('settings:getAll'),

@@ -19,6 +19,7 @@ re-verifies day 15 from the backdated timestamps.
 import copy
 import random
 import sys
+import time
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
@@ -186,6 +187,13 @@ def main():
                 model.inventory_adjust(batch_id, counted)
 
         # Daily shift closing for the operator, on the live day.
+        # v2.6.0 (س-م1): shift windows are half-open [from, to)
+        # at second granularity (created_at is stored per
+        # second), so a summary printed in the same second as
+        # the last sale would leave that sale to the next
+        # window — the simulated cashier lets a second pass
+        # before printing, exactly like the real counter.
+        time.sleep(1.05)
         summary = sim.reports_shift_summary({})
         day_moves = model.movements[moves_before:]
         expected_net = sum(

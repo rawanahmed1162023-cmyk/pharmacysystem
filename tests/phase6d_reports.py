@@ -194,8 +194,11 @@ _pf_templates = [
     " ".join(t.split())
     for t in re.findall(r"`([^`]*)`", _pf_body, re.S)
 ]
-assert len(_pf_templates) == 4, (
-    f"expected 4 periodFilter templates, got {len(_pf_templates)}"
+# v2.6.0 (س-م5): a fifth template — the custom {from,to}
+# range branch — was appended AFTER the four named periods,
+# so the positional mapping below is unchanged.
+assert len(_pf_templates) == 5, (
+    f"expected 5 periodFilter templates, got {len(_pf_templates)}"
 )
 FILTER_TEMPLATES = {
     "today": _pf_templates[0],
@@ -225,6 +228,10 @@ SQL = {
 
 
 def substitute_filters(sql, period):
+    # v2.6.0 (س-م6): the top-medicines query now also carries a
+    # whitelisted ${orderBy} interpolation; this battery never
+    # passes a sort, so substitute the production default.
+    sql = sql.replace("${orderBy}", "net_qty DESC, revenue DESC")
     return re.sub(
         r"\$\{periodFilter\(period, '(\w+)'\)\}",
         lambda m: build_filter(period, m.group(1)),

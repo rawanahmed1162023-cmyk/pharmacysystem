@@ -444,7 +444,12 @@ for block, needle in [
     (_SALE_RETURN_BLOCK, "recordCashbox('out', 'sale_return', returnId, cashRefund)"),
     (_PURCHASE_BLOCK, "recordCashbox('out', 'purchase', purchaseId, total)"),
     (_PURCHASE_RETURN_BLOCK, "recordCashbox('in', 'purchase_return', returnId, totalRefund)"),
-    (_EXP_ADD_BLOCK, "recordCashbox('out', 'expense', expenseId, amount, title)"),
+    # Phase 24 (v2.5.0): the expense call passes a 7th argument —
+    # the chosen expense date's noon timestamp (or null) — so a
+    # backdated expense's cashbox movement lands on the expense's
+    # own day. The first five arguments are unchanged; only the
+    # wiring needle grew, as with 6C/6E above.
+    (_EXP_ADD_BLOCK, "recordCashbox(\n      'out', 'expense', expenseId, amount, title,\n      undefined, expenseCreatedAt\n    )"),
     (_EXP_DELETE_BLOCK, "'expense_reversal'"),
     (_EXP_UPDATE_BLOCK, "'expense_adjustment'"),
 ]:

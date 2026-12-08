@@ -15,6 +15,7 @@ cashbox ledger, customer balance and profit against the model.
 """
 
 import sys
+import time
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -201,6 +202,10 @@ def main():
     checks.eq("movement A current stock", move_a["current_stock"], 98)
 
     # Shift summary for the morning user (owner asking about him).
+    # v2.6.0 (س-م1): windows are half-open at second
+    # granularity — let a second pass so the day's last
+    # operations sit inside the window, as on a real counter.
+    time.sleep(1.05)
     summary = sim.reports_shift_summary({"userId": morning["id"]})
     checks.eq("shift sales count", summary["sales_count"], 3)
     checks.money(

@@ -4,11 +4,19 @@
 //
 // الاستخدام:
 //   node generate-license.js <machineCode> <customerName> [days]
+//   node generate-license.js --reset <machineCode> [days]
 //
 //   machineCode : بصمة الجهاز التي يعرضها البرنامج على شاشة
 //                 التفعيل عند العميل (بشرطات أو بدونها — تُطبَّع هنا).
 //   customerName: اسم العميل/الصيدلية كما سيظهر في الترخيص.
 //   days        : اختياري — مدة الترخيص بالأيام. غيابه = دائم.
+//
+//   --reset     : كود استعادة كلمة مرور المالك (الإصدار 2.6.0):
+//                 يوقّع حمولة kind:'owner-reset' قصيرة العمر
+//                 (يومان افتراضيًا) يستخدمها المالك من شاشة
+//                 الدخول لضبط كلمة مرور جديدة عندما ينساها،
+//                 بدل أي تدخل خارجي على قاعدة بياناته. الكود
+//                 يعمل مرة واحدة فقط على جهاز العميل نفسه.
 //
 // المفتاح الخاص يُقرأ من متغير البيئة LICENSE_PRIVATE_KEY_PATH
 // أو من ملف private-key.pem بجانب هذا السكربت. المفتاح الخاص
@@ -24,12 +32,18 @@ function fail(message) {
   process.exit(1);
 }
 
-const [machineCode, customerName, daysArg] = process.argv.slice(2);
+const rawArgs = process.argv.slice(2);
+const resetMode = rawArgs[0] === '--reset';
+
+const [machineCode, customerName, daysArg] = resetMode
+  ? [rawArgs[1], 'OWNER-RESET', rawArgs[2]]
+  : rawArgs;
 
 if (!machineCode || !customerName) {
   fail(
     'الاستخدام: node generate-license.js ' +
-    '<machineCode> <customerName> [days]'
+    '<machineCode> <customerName> [days]\n' +
+    'أو: node generate-license.js --reset <machineCode> [days]'
   );
 }
 
@@ -41,6 +55,12 @@ if (daysArg !== undefined) {
   if (!Number.isInteger(days) || days <= 0) {
     fail('عدد الأيام يجب أن يكون عددًا صحيحًا موجبًا');
   }
+}
+
+// كود الاستعادة قصير العمر دائمًا: يومان إن لم تُحدَّد مدة،
+// ولا يتجاوز 7 أيام أبدًا حتى لا يبقى مفتاحًا دائمًا متنقلًا.
+if (resetMode) {
+  days = days === null ? 2 : Math.min(days, 7);
 }
 
 const keyPath =
@@ -93,6 +113,10 @@ const payload = {
     ? new Date(now.getTime() + days * 24 * 60 * 60 * 1000).toISOString()
     : null
 };
+
+if (resetMode) {
+  payload.kind = 'owner-reset';
+}
 
 const payloadB64 = Buffer
   .from(JSON.stringify(payload), 'utf8')

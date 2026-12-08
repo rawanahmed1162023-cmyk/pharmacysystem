@@ -144,6 +144,13 @@ const mainWindow = null;
 function requirePermission() {
   return ownerUser;
 }
+// v2.6.0: handlers now call assertWritable() (read-only license
+// mode) and userFacingError(); these harness sessions are
+// writable, so both are environment stubs here — the real
+// read-only gate is covered by the phase25 battery.
+function assertWritable() {}
+function userFacingError(error) { return error; }
+
 
 const combined =
   // cashbox recording (used by sales:complete)
