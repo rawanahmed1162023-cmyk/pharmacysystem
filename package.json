@@ -1,8 +1,8 @@
 {
-  "author": "Pharmacy System",
+  "author": "Bershama",
   "build": {
     "appId": "com.pharmacysystem.app",
-    "artifactName": "Pharmacy-System-Setup-${version}.${ext}",
+    "artifactName": "Bershama-Setup-${version}.${ext}",
     "directories": {
       "output": "dist"
     },
@@ -26,9 +26,9 @@
         "en_US"
       ],
       "oneClick": false,
-      "shortcutName": "Pharmacy System"
+      "shortcutName": "برشامة Bershama"
     },
-    "productName": "Pharmacy System",
+    "productName": "Bershama",
     "win": {
       "target": "nsis",
       "icon": "icon.ico"
@@ -37,7 +37,7 @@
   "dependencies": {
     "better-sqlite3": "^13.0.3"
   },
-  "description": "نظام إدارة صيدليات مكتبي لنظام Windows يعمل بالكامل دون اتصال بالإنترنت: مخزون بالتشغيلات مع الصرف بأسبقية انتهاء الصلاحية (FEFO)، مبيعات ومشتريات ومرتجعات، خزينة وتقارير أرباح بعد المرتجعات، مستخدمون بصلاحيات (مالك وورديتان)، سجل عمليات، ونسخ احتياطي آمن واستعادة.",
+  "description": "برشامة (Bershama) — نظام إدارة صيدليات مكتبي لنظام Windows يعمل بالكامل دون اتصال بالإنترنت: مخزون بالتشغيلات مع الصرف بأسبقية انتهاء الصلاحية (FEFO)، مبيعات ومشتريات ومرتجعات، خزينة وتقارير أرباح بعد المرتجعات، مستخدمون بصلاحيات (مالك وورديتان)، سجل عمليات، ونسخ احتياطي آمن واستعادة.",
   "devDependencies": {
     "@electron/rebuild": "^4.2.1",
     "electron": "^45.0.0",
@@ -54,5 +54,5 @@
     "start": "electron ."
   },
   "type": "commonjs",
-  "version": "2.2.3"
+  "version": "2.3.0"
 }
