@@ -34,6 +34,14 @@ const TRAINING_FLAG_PATH = path.join(
   REAL_USER_DATA_PATH,
   'training-mode.flag'
 );
+// ملف جانبي صغير يحمل اسم الصيدلية الحقيقية إلى وضع التدريب
+// (طلب المالك 2026-12-08): يُكتب لحظة الدخول من الإعدادات
+// الحقيقية، فيظهر اسم صيدلية المالك نفسه داخل وضع التدريب بدل
+// أي اسم تجريبي — من غير فتح قاعدة البيانات الحقيقية إطلاقًا.
+const TRAINING_NAME_PATH = path.join(
+  REAL_USER_DATA_PATH,
+  'training-pharmacy-name.txt'
+);
 const TRAINING_MODE = fs.existsSync(TRAINING_FLAG_PATH);
 
 if (TRAINING_MODE) {
@@ -431,6 +439,21 @@ ipcMain.handle('app:getMode', () => {
 ipcMain.handle('training:enter', () => {
   requireLogin();
 
+  // نلتقط اسم الصيدلية الحقيقية الحالي قبل الانتقال، ليحمله
+  // وضع التدريب معه (انظر syncTrainingPharmacyName). أي فشل هنا
+  // لا يمنع الدخول — يبقى الاسم التجريبي الافتراضي.
+  try {
+    const nameRow = db.prepare(
+      "SELECT value FROM settings WHERE key = 'pharmacy_name'"
+    ).get();
+    const realName = nameRow && typeof nameRow.value === 'string'
+      ? nameRow.value.trim()
+      : '';
+    fs.writeFileSync(TRAINING_NAME_PATH, realName);
+  } catch (error) {
+    // تجاهل: الدخول للتدريب أهم من نقل الاسم
+  }
+
   fs.writeFileSync(TRAINING_FLAG_PATH, new Date().toISOString());
 
   setTimeout(() => {
@@ -452,6 +475,12 @@ ipcMain.handle('training:exit', () => {
     // العلامة غير موجودة أصلًا — الخروج يتم على أي حال
   }
 
+  try {
+    fs.unlinkSync(TRAINING_NAME_PATH);
+  } catch (error) {
+    // ملف الاسم غير موجود أصلًا — لا مشكلة
+  }
+
   setTimeout(() => {
     app.relaunch();
     app.exit(0);
@@ -459,6 +488,27 @@ ipcMain.handle('training:exit', () => {
 
   return true;
 });
+
+// تطبيق اسم الصيدلية الحقيقية داخل وضع التدريب: نقرأ الاسم من
+// الملف الجانبي الذي كتبه معالج الدخول من الإعدادات الحقيقية
+// ونكتبه في إعدادات قاعدة التدريب، فيرى المالك اسم صيدليته
+// نفسه في الشاشات والفواتير أثناء التدريب. اسم فارغ أو ملف
+// مفقود = يبقى الاسم التجريبي الذي زرعه seedTrainingData.
+function syncTrainingPharmacyName() {
+  if (!TRAINING_MODE) return;
+
+  let realName = '';
+  try {
+    realName = fs.readFileSync(TRAINING_NAME_PATH, 'utf8').trim();
+  } catch (error) {
+    return;
+  }
+  if (!realName) return;
+
+  db.prepare(
+    'INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)'
+  ).run('pharmacy_name', realName);
+}
 
 // زرع البيانات الوهمية في قاعدة التدريب عند أول دخول فقط (عند وجود
 // أي مستخدم نتوقف — القاعدة مزروعة من قبل). كل شيء داخل معاملة
@@ -8331,6 +8381,7 @@ app.on('before-quit', (event) => {
   // بحساب المالك التجريبي — العرض يبدأ من القائمة الرئيسية مباشرة.
   if (TRAINING_MODE) {
     seedTrainingData();
+    syncTrainingPharmacyName();
 
     const demoOwner = db.prepare(
       "SELECT id, username, display_name, role FROM users " +
