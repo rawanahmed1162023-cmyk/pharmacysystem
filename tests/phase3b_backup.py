@@ -12,7 +12,7 @@ database.js + better-sqlite3 `db.backup()`). This Python battery adds:
     backup handlers and their owner-only guard, the restore ordering
     (validate -> safety backup -> close -> replace -> delete WAL/SHM
     -> relaunch), the auto-backup rules (backups/ in userData, one
-    per day at startup, keep last 7), the single-instance lock, the
+    at startup, every 12h while running, and at shutdown; keep last 14), the single-instance lock, the
     safe-close path, and the startup pragmas in database.js.
   * A functional SQLite cycle with Python's stdlib sqlite3 in WAL
     mode, simulating the restore validation (`inspectDatabaseFile`)
@@ -231,8 +231,8 @@ check(
     and "fs.renameSync(tmpPath, destPath)" in auto_fn,
 )
 check(
-    "auto backups are pruned to the last 7",
-    "files.slice(7)" in INDEX_JS,
+    "auto backups are pruned to the last 14",
+    "files.slice(14)" in INDEX_JS,
 )
 check(
     "auto backup runs at startup and at shutdown",
@@ -551,7 +551,7 @@ sconn.close()
 # --- Auto-backup pruning (documented simulation of pruneAutoBackups) --
 bdir = os.path.join(tmp, "backups")
 os.makedirs(bdir)
-names = [f"pharmacy-auto-202612{d:02d}-120000.db" for d in range(1, 10)]
+names = [f"pharmacy-auto-202612{d:02d}-120000.db" for d in range(1, 21)]
 names.append("pre-restore-20261205-010000.db")
 for name in names:
     open(os.path.join(bdir, name), "wb").close()
@@ -561,15 +561,15 @@ auto = sorted(
      if re.match(r"^pharmacy-auto-(\d{8})-\d{6}\.db$", n)),
     reverse=True,
 )
-for old in auto[7:]:
+for old in auto[14:]:
     os.unlink(os.path.join(bdir, old))
 remaining = sorted(os.listdir(bdir))
 check(
-    "pruning keeps the newest 7 auto backups and never touches "
+    "pruning keeps the newest 14 auto backups and never touches "
     "pre-restore safety backups",
-    len([n for n in remaining if n.startswith("pharmacy-auto-")]) == 7
+    len([n for n in remaining if n.startswith("pharmacy-auto-")]) == 14
     and "pre-restore-20261205-010000.db" in remaining
-    and "pharmacy-auto-20261209-120000.db" in remaining
+    and "pharmacy-auto-20261220-120000.db" in remaining
     and "pharmacy-auto-20261201-120000.db" not in remaining,
     str(remaining),
 )
