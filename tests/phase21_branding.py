@@ -85,15 +85,20 @@ checks.check(
 checks.check(
     "page title and header brand carry the name",
     "<title>برشامة Bershama — نظام إدارة الصيدلية</title>" in INDEX_HTML
-    and "<h1>💊 برشامة Bershama</h1>" in INDEX_HTML,
+    and '<img src="icon.png"' in INDEX_HTML and "برشامة Bershama</h1>" in INDEX_HTML,
 )
 checks.check(
     "activation heading carries the brand",
     "<h2>🔑 تفعيل برشامة Bershama</h2>" in INDEX_HTML,
 )
 checks.check(
-    "package version is 2.3.0",
-    PACKAGE["version"] == "2.3.0",
+    "the pill icon files exist and are real artwork",
+    (ROOT / "icon.ico").stat().st_size > 20000
+    and (ROOT / "icon.png").stat().st_size > 20000,
+)
+checks.check(
+    "package version is 2.3.1",
+    PACKAGE["version"] == "2.3.1",
 )
 
 sys.exit(checks.finish())
