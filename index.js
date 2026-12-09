@@ -6823,11 +6823,20 @@ ipcMain.handle('reports:shiftSummary', (event, payload) => {
   // عملية ملخص واحد فقط. الخصومات وإجمالي المرتجعات
   // يُجمعان هنا أيضًا (ع-3 وو-م5) لعرضهما في شاشة الوردية
   // وطباعتها — أرقام عرض من نفس الجداول، لا حساب جديد.
+  // مدفوع الفيزا/الكارت وحده (الإصدار 2.6.1 — بطلب المالك):
+  // الكاشير نفسه يراه عند التقفيل فيراجع مجموع الكارت مع
+  // تسوية ماكينة الكارت ويبلّغ المالك بأي فرق. رقم عرض من
+  // نفس الجدول ونفس النافذة: لا يُحفظ ولا يدخل أي حساب.
+  // فواتير ما قبل تقسيم الدفع paid_cash فيها NULL وpaid_card
+  // فيها صفر افتراضيًا فتسهم بصفر كما هو متوقع.
   const sales = db.prepare(`
     SELECT
       COUNT(*) AS sales_count,
       COALESCE(SUM(s.total), 0) AS sales_total,
-      COALESCE(SUM(s.discount), 0) AS discounts_total
+      COALESCE(SUM(s.discount), 0) AS discounts_total,
+      COALESCE(SUM(s.paid_card), 0) AS card_total,
+      COALESCE(SUM(CASE WHEN s.paid_card > 0 THEN 1 ELSE 0 END), 0)
+        AS card_count
     FROM sales s
     WHERE s.created_by = ?
       AND datetime(s.created_at) >= datetime(?)
@@ -6922,6 +6931,8 @@ ipcMain.handle('reports:shiftSummary', (event, payload) => {
     to: toIso,
     sales_count: sales.sales_count,
     sales_total: Math.round(sales.sales_total * 100) / 100,
+    card_total: Math.round(sales.card_total * 100) / 100,
+    card_count: sales.card_count,
     discounts_total: Math.round(sales.discounts_total * 100) / 100,
     returns_count: returns.returns_count,
     returns_total: Math.round(returns.returns_total * 100) / 100,

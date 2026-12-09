@@ -57,7 +57,7 @@ const exportPath = path.join(tempDir, 'export.xlsx');
 
 const handlers = {};
 const electronStub = {
-  app: { getPath: () => tempDir, getVersion: () => '2.6.0-test' },
+  app: { getPath: () => tempDir, getVersion: () => '2.6.1-test' },
   ipcMain: {
     handle: (channel, fn) => { handlers[channel] = fn; }
   },

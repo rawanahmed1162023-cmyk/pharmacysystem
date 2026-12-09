@@ -688,7 +688,7 @@ textarea:focus {
 </div>
 <header>
   <h1><img src="icon.png" alt="برشامة" style="width: 42px; height: 42px; border-radius: 10px; vertical-align: -10px; margin-inline-end: 10px;">برشامة Bershama</h1>
-  <p>نظام إدارة الصيدلية والمخزون — الإصدار 2.6.0</p>
+  <p>نظام إدارة الصيدلية والمخزون — الإصدار 2.6.1</p>
   <div id="userBar" class="hidden">
     <span id="currentUserLabel"></span>
     <span id="licenseStatusLabel"></span>
@@ -8230,6 +8230,15 @@ function shiftSummaryEntries(summary) {
     // الفواتير بكل وسائل الدفع، فلا يُقارن بصافي الدرج النقدي.
     ['إجمالي المبيعات (شامل فيزا وآجل — ليس نقد درج)',
       Number(summary.sales_total).toFixed(2) + ' جنيه'],
+    // مدفوع الكارت وحده (الإصدار 2.6.1 — بطلب المالك):
+    // الكاشير يراجعه مع تسوية ماكينة الكارت عند التقفيل
+    // ويبلّغ المالك بأي فرق. نفس قائمة البنود تطبع في ملخص
+    // الوردية فيظهر السطر في المطبوع أيضًا.
+    ['منها مدفوع بالفيزا/الكارت — يُراجَع مع تسوية ماكينة الكارت',
+      Number(summary.card_total || 0).toFixed(2) + ' جنيه' +
+        (Number(summary.card_count) > 0
+          ? ' (' + summary.card_count + ' فاتورة)'
+          : '')],
     ['عدد مرتجعات البيع', summary.returns_count],
     ['استرداد مرتجعات نقدي',
       Number(summary.returns_cash_total).toFixed(2) + ' جنيه'],
