@@ -4,8 +4,11 @@
 // المرحلة 25 (الإصدار 2.6.0): ضبط المالك والإسناد — بطارية
 // Node بالـ Handlers الحقيقية من index.js وقاعدة database.js
 // الحقيقية وصلاحيات حقيقية (requirePermission الفعلي لا
-// بديلًا عنه): سقف خصم الوردية (ع-3)، حد مرتجعات الوردية
-// (ع-4)، سبب المرتجع الإلزامي للفواتير النقدية (و-م5)، تقفيل
+// بديلًا عنه): سقف خصم الوردية (ع-3)، مرتجعات الوردية بلا
+// حد مبلغ (ع-4 أُلغي بقرار المالك في الإصدار 2.6.2: البائع
+// يرجّع بأي مبلغ ورقابة المالك مراجعة لاحقة — نسبة للمنفّذ
+// وإجمالي في ملخص الوردية)، سبب المرتجع الإلزامي للفواتير
+// النقدية (و-م5)، تقفيل
 // الوردية بالمبلغ المعدود وسجله (ع-1)، تدقيق تغيير سعر البيع
 // عند الاستلام (ع-2)، تجاوزات الصلاحيات الفردية (و-م4)،
 // استعادة كلمة مرور المالك بكود البائع الموقّع (و-م12)، وضع
@@ -57,7 +60,7 @@ const exportPath = path.join(tempDir, 'export.xlsx');
 
 const handlers = {};
 const electronStub = {
-  app: { getPath: () => tempDir, getVersion: () => '2.6.1-test' },
+  app: { getPath: () => tempDir, getVersion: () => '2.6.2-test' },
   ipcMain: {
     handle: (channel, fn) => { handlers[channel] = fn; }
   },
@@ -268,12 +271,21 @@ async function main() {
   check('sale audit details carry the discount attribution',
     Boolean(saleAudit), 'no discounted sale_create audit row');
 
-  // ===== و-م5 + ع-4: مرتجعات الوردية =====
+  // ===== و-م5 + ع-4 بصيغة 2.6.2: مرتجعات الوردية =====
+  // قرار المالك (2026-12-09): أُلغي حد مبلغ مرتجع الوردية —
+  // البائع يرجّع بأي مبلغ بلا سقف ولا موافقة، ورقابة المالك
+  // مراجعة لاحقة: كل مرتجع منسوب لمنفّذه (created_by) ومدقّق
+  // ويظهر مجمّعًا في ملخص ورديته. سبب المرتجع الإلزامي
+  // للفواتير النقدية (و-م5) باقٍ كما هو بلا تغيير.
   asUser(owner);
   const bigSale = await call('sales:complete', {
     items: [{ id: med.id, quantity: 10, unit: 'box' }]
   });
   check('big cash sale seeded', Number.isInteger(bigSale.saleId));
+
+  const stockQty = () => Number(db.prepare(
+    'SELECT COALESCE(SUM(quantity), 0) AS q FROM batches WHERE medicine_id = ?'
+  ).get(med.id).q);
 
   asUser(shift);
   const noReason = await call('sales:return', {
@@ -284,27 +296,74 @@ async function main() {
   expectError('cash sale return without a reason is refused',
     noReason, 'سبب المرتجع');
 
+  // مرتجع 600 جنيه — فوق الحد الملغى (500): يتم كاملًا الآن
+  const qtyBeforeBigReturn = stockQty();
   const bigReturn = await call('sales:return', {
     saleId: bigSale.saleId,
     items: [{ saleItemId: saleItemIdOf(bigSale.saleId), quantity: 6 }],
     reason: 'عميل رجع في كلامه'
   });
-  expectError('shift return above the 500 limit is refused',
-    bigReturn, '500');
+  check('shift return above the old 500 limit now completes ' +
+    '(v2.6.2 owner decision: no return cap)',
+    Number.isInteger(bigReturn.returnId), JSON.stringify(bigReturn));
+  eq('large shift return refund', bigReturn.totalRefund, 600);
+  eq('large shift return restores stock',
+    stockQty(), qtyBeforeBigReturn + 6);
+
+  const bigReturnRow = db.prepare(
+    'SELECT * FROM sale_returns WHERE id = ?'
+  ).get(bigReturn.returnId);
+  check('large return is attributed to the shift user for owner review',
+    bigReturnRow && bigReturnRow.created_by === shift.id,
+    JSON.stringify(bigReturnRow));
 
   const smallReturn = await call('sales:return', {
     saleId: bigSale.saleId,
     items: [{ saleItemId: saleItemIdOf(bigSale.saleId), quantity: 2 }],
     reason: 'تالف'
   });
-  check('shift return under the limit passes with a reason',
+  check('further shift return passes with a reason',
     Number.isInteger(smallReturn.returnId), JSON.stringify(smallReturn));
   eq('small return refund', smallReturn.totalRefund, 200);
 
-  // ع-5: ما سبق استرداده يظهر في تفاصيل المرتجع
+  // ع-5: ما سبق استرداده يظهر في تفاصيل المرتجع (600 + 200)
   const details = await call('sales:getReturnDetails', bigSale.saleId);
   eq('previouslyRefunded reflects earlier returns',
-    details.previouslyRefunded, 200);
+    details.previouslyRefunded, 800);
+
+  // مراجعة المالك اللاحقة: مرتجعات الوردية مجمّعة في ملخصها.
+  // نافذة صريحة بسقف بعد دقيقة: نافذة «الآن» الحية نصف مفتوحة
+  // وdatetime() يقتطع كسور الثانية، فعملية نفس ثانية الاستدعاء
+  // تُستبعد منها بتصميم 2.6.0 (س-م1) — والبطارية كلها تجري
+  // داخل ثانية واحدة، فالسقف الصريح هنا لفحص التجميع والنسبة
+  // لا الحدّ الزمني.
+  const shiftSummary = await call('reports:shiftSummary', {
+    to: new Date(Date.now() + 60000).toISOString()
+  });
+  eq('shift summary returns total aggregates his returns for review',
+    shiftSummary.returns_total, 800);
+  eq('shift summary returns count', shiftSummary.returns_count, 2);
+
+  // تكافؤ مع مرتجع المالك: نفس شكل الفاتورة والكميات يعطي
+  // نفس الاسترداد ونفس استعادة المخزون حرفيًا
+  asUser(owner);
+  const bigSale2 = await call('sales:complete', {
+    items: [{ id: med.id, quantity: 10, unit: 'box' }]
+  });
+  check('second big cash sale seeded for owner parity',
+    Number.isInteger(bigSale2.saleId), JSON.stringify(bigSale2));
+  const qtyBeforeOwnerReturn = stockQty();
+  const ownerReturn = await call('sales:return', {
+    saleId: bigSale2.saleId,
+    items: [{ saleItemId: saleItemIdOf(bigSale2.saleId), quantity: 6 }],
+    reason: 'عميل رجع في كلامه'
+  });
+  check('owner return of the same shape completes',
+    Number.isInteger(ownerReturn.returnId), JSON.stringify(ownerReturn));
+  eq('owner return refund equals the shift return refund',
+    ownerReturn.totalRefund, bigReturn.totalRefund);
+  eq('owner return restores stock identically',
+    stockQty(), qtyBeforeOwnerReturn + 6);
 
   // س-ب6: فاتورة واحدة بمصدر واحد
   const byId = await call('sales:getById', bigSale.saleId);
@@ -319,18 +378,20 @@ async function main() {
   check('closeShift records a closing', closing && Number.isInteger(closing.id),
     JSON.stringify(closing));
   // مبيعات الوردية النقدية: 80 (بعد خصم 20) + 70 (بعد خصم 30) = 150
-  // ناقص استرداد 200 كاش؟ الاسترداد كان من فاتورة المالك لكن
-  // حركة الخزينة بمنفّذ الوردية فتدخل ملخصه: 150 - 200 = -50.
-  eq('expected drawer recomputed server-side', closing.expected, -50);
-  eq('variance = counted - expected', closing.variance, 50);
+  // ناقص استرداد 800 كاش (600 + 200 — مرتجعا الوردية الكبيران
+  // منذ 2.6.2 من فاتورة المالك، لكن حركتا الخزينة بمنفّذ
+  // الوردية فتدخلان ملخصه): 150 - 800 = -650. مرتجع المالك
+  // الموازي حركته بمنفّذ المالك فلا يدخل هنا.
+  eq('expected drawer recomputed server-side', closing.expected, -650);
+  eq('variance = counted - expected', closing.variance, 650);
 
   const closingRow = db.prepare(
     'SELECT * FROM shift_closings WHERE id = ?'
   ).get(closing.id);
   check('closing row persisted with cents',
-    closingRow && closingRow.expected_cents === -5000 &&
+    closingRow && closingRow.expected_cents === -65000 &&
     closingRow.counted_cents === 0 &&
-    closingRow.variance_cents === 5000 &&
+    closingRow.variance_cents === 65000 &&
     closingRow.username === 'shift1',
     JSON.stringify(closingRow));
 

@@ -5,10 +5,12 @@
 (المخطط الإضافي shift_closings وعمودا permissions_override
 وphone_normalized، قنوات preload، إعدادات التحكم الافتراضية)
 + بطارية Node بالـ Handlers الحقيقية
-(phase25_owner_control_node.js): سقف الخصم وحد المرتجعات
-وسبب المرتجع، التقفيل المعدود وسجله، تدقيق تغيير السعر،
-تجاوزات الصلاحيات، الاستعادة، وضع القراءة، ملخص الرئيسية،
-خسائر الصلاحية، تصفية التدقيق، getSaleById وما سبق استرداده.
+(phase25_owner_control_node.js): سقف الخصم ومرتجعات الوردية
+بلا حد مبلغ (حدّ ع-4 أُلغي بقرار المالك في 2.6.2 — البائع
+يرجّع بأي مبلغ والرقابة مراجعة لاحقة) وسبب المرتجع، التقفيل
+المعدود وسجله، تدقيق تغيير السعر، تجاوزات الصلاحيات،
+الاستعادة، وضع القراءة، ملخص الرئيسية، خسائر الصلاحية،
+تصفية التدقيق، getSaleById وما سبق استرداده.
 """
 
 import re
@@ -50,12 +52,16 @@ print("== B) Control settings ==")
 check("discount cap setting registered with default 20",
       "'shift_discount_cap_percent'" in INDEX_JS
       and "shift_discount_cap_percent: '20'" in INDEX_JS)
-check("return limit setting registered with default 500",
+check("return limit key retained in storage with default 500 "
+      "(v2.6.2: kept so stored values still read; no longer enforced)",
       "'shift_return_limit'" in INDEX_JS
       and "shift_return_limit: '500'" in INDEX_JS)
-check("settings UI exposes both control settings",
-      'id="settingShiftDiscountCap"' in INDEX_HTML
-      and 'id="settingShiftReturnLimit"' in INDEX_HTML)
+check("settings UI exposes the discount cap setting",
+      'id="settingShiftDiscountCap"' in INDEX_HTML)
+check("settings UI no longer exposes the return-limit field (v2.6.2)",
+      'id="settingShiftReturnLimit"' not in INDEX_HTML)
+check("return handler no longer refuses by amount (v2.6.2)",
+      "returnLimit" not in INDEX_JS)
 
 print("== C) Handler wiring ==")
 for channel in (

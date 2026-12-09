@@ -688,7 +688,7 @@ textarea:focus {
 </div>
 <header>
   <h1><img src="icon.png" alt="برشامة" style="width: 42px; height: 42px; border-radius: 10px; vertical-align: -10px; margin-inline-end: 10px;">برشامة Bershama</h1>
-  <p>نظام إدارة الصيدلية والمخزون — الإصدار 2.6.1</p>
+  <p>نظام إدارة الصيدلية والمخزون — الإصدار 2.6.2</p>
   <div id="userBar" class="hidden">
     <span id="currentUserLabel"></span>
     <span id="licenseStatusLabel"></span>
@@ -7045,7 +7045,6 @@ function fillSettingsForm() {
   setValue(
     'settingShiftDiscountCap', appSettings.shift_discount_cap_percent
   );
-  setValue('settingShiftReturnLimit', appSettings.shift_return_limit);
 
   const reminder = document.getElementById('settingBackupReminder');
   if (reminder) {
@@ -7270,8 +7269,6 @@ async function savePharmacySettings() {
       document.getElementById('settingExpiryAlertDays').value.trim(),
     shift_discount_cap_percent:
       document.getElementById('settingShiftDiscountCap').value.trim(),
-    shift_return_limit:
-      document.getElementById('settingShiftReturnLimit').value.trim(),
     backup_reminder:
       document.getElementById('settingBackupReminder').checked
         ? '1'
@@ -9867,8 +9864,13 @@ document.getElementById('countOpened')
     <label>أقصى خصم لحسابات الوردية (٪ من إجمالي الفاتورة — حساب المالك بلا حد)</label>
     <input id="settingShiftDiscountCap" type="number" min="0" max="100" step="1" placeholder="20">
 
-    <label>أقصى مبلغ مرتجع بيع لحسابات الوردية (بالجنيه — حساب المالك بلا حد)</label>
-    <input id="settingShiftReturnLimit" type="number" min="0" step="1" placeholder="500">
+    <!-- خانة «حد مرتجع الوردية» أُزيلت من النموذج في الإصدار
+         2.6.2 بقرار المالك: مرتجعات الوردية بلا حد مبلغ (البائع
+         يرجّع بأي مبلغ، ورقابة المالك مراجعة لاحقة للفواتير)،
+         فبقاء خانة لا تُفرض كسرٌ للثقة كخانة التذكير أسفلها.
+         إعداد shift_return_limit نفسه وقيمته المحفوظة باقيان في
+         قاعدة البيانات للتوافق، لكن لا يُعرض هنا ولا يُحفظ من
+         هنا ولا يقرأه أي مسار. -->
 
     <!-- مفتاح تذكير النسخ الاحتياطي مخفي منذ الإصدار 2.5.0:
          كان ظاهرًا وهو لا يفعل شيئًا بعد («يُحفظ فقط») فبدا
