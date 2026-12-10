@@ -718,7 +718,7 @@ textarea:focus {
 </div>
 <header>
   <h1><img src="icon.png" alt="برشامة" style="width: 42px; height: 42px; border-radius: 10px; vertical-align: -10px; margin-inline-end: 10px;">برشامة Bershama</h1>
-  <p>نظام إدارة الصيدلية والمخزون — الإصدار 2.7.0</p>
+  <p>نظام إدارة الصيدلية والمخزون — الإصدار 2.7.1</p>
   <div id="userBar" class="hidden">
     <span id="currentUserLabel"></span>
     <span id="licenseStatusLabel"></span>
@@ -4693,6 +4693,7 @@ const AUDIT_ACTION_LABELS = {
   purchase_create: 'شراء',
   purchase_return: 'مرتجع شراء',
   medicine_price_change: 'تغيير سعر بيع دواء',
+  medicine_purchase_price_change: 'تغيير سعر شراء دواء',
   shift_close: 'تقفيل وردية بالمبلغ المعدود',
   customer_payment: 'تحصيل من عميل',
   customer_payment_delete: 'حذف تحصيل عميل',
@@ -6326,6 +6327,15 @@ const STATEMENT_TYPE_LABELS = {
   payment: 'دفعة'
 };
 
+// وسائل دفع سداد الآجل في كشف العميل (الإصدار 2.7.1):
+// الدفعة القديمة بلا وسيلة مسجلة كانت كاش درج فعلًا.
+const CUSTOMER_PAYMENT_METHOD_LABELS = {
+  cash: 'كاش',
+  card: 'فيزا/كارت',
+  wallet: 'محفظة إلكترونية',
+  instapay: 'إنستا باي'
+};
+
 async function showCustomerStatement(customerId) {
   selectedCustomerId = customerId;
 
@@ -6424,7 +6434,13 @@ async function showCustomerStatement(customerId) {
         details = 'مرتجع #' + entry.id + ' على فاتورة #' + entry.sale_id +
           ' — قيمته الكلية ' + Number(entry.total_refund).toFixed(2) + ' جنيه';
       } else {
-        details = entry.notes || '—';
+        // وسيلة السداد باينة في الكشف (الإصدار 2.7.1) قبل
+        // الملاحظات: المالك يعرف الدين اتسدد إزاي من سطرها.
+        details = 'وسيلة الدفع: ' +
+          (CUSTOMER_PAYMENT_METHOD_LABELS[
+            entry.payment_method || 'cash'
+          ] || entry.payment_method) +
+          (entry.notes ? ' — ' + entry.notes : '');
       }
 
       const signed = entry.type === 'sale'
@@ -6474,8 +6490,10 @@ async function showCustomerStatement(customerId) {
         deletePaymentButton.addEventListener('click', async () => {
           if (
             !confirm(
-              'حذف هذه الدفعة؟ سيُعاد مبلغها إلى مستحق العميل ' +
-              'وسيخرج من الخزينة.'
+              'حذف هذه الدفعة؟ سيُعاد مبلغها إلى مستحق العميل' +
+              ((entry.payment_method || 'cash') === 'cash'
+                ? ' وسيخرج من الخزينة.'
+                : '، وهي غير نقدية فلا تمس الخزينة.')
             )
           ) return;
 
@@ -6552,12 +6570,18 @@ async function recordCustomerPaymentFromForm() {
     await api.recordCustomerPayment({
       customerId: selectedCustomerId,
       amount,
+      paymentMethod:
+        document.getElementById('customerPaymentMethod').value,
       notes: document.getElementById('customerPaymentNotes').value.trim()
     });
 
     message.textContent = 'تم تسجيل الدفعة بنجاح';
     document.getElementById('customerPaymentAmount').value = '';
     document.getElementById('customerPaymentNotes').value = '';
+    // الوسيلة ترجع كاش بعد كل دفعة (الإصدار 2.7.1): بقاؤها
+    // على محفظة الدفعة السابقة قد يسجّل كاش الدفعة التالية
+    // محفظةً بصمت فيختفي من الدرج المتوقع.
+    document.getElementById('customerPaymentMethod').value = 'cash';
 
     await loadCustomers();
     await showCustomerStatement(selectedCustomerId);
@@ -8693,31 +8717,55 @@ function shiftSummaryEntries(summary) {
     // الكاشير يراجعه مع تسوية ماكينة الكارت عند التقفيل
     // ويبلّغ المالك بأي فرق. نفس قائمة البنود تطبع في ملخص
     // الوردية فيظهر السطر في المطبوع أيضًا.
-    ['منها مدفوع بالفيزا/الكارت — يُراجَع مع تسوية ماكينة الكارت',
+    // سطور تسوية الوسائل غير النقدية (الإصدار 2.7.1): كل
+    // سطر يجمع مبيعات وسيلته وتحصيلات آجلها معًا، فإجماليه
+    // هو ما يطابق كشف تسوية الوسيلة — لا مبيعاتها وحدها.
+    // لذلك لم يعد «منها» (من إجمالي المبيعات) وعددها عمليات
+    // لا فواتير فقط.
+    ['مدفوع بالفيزا/الكارت (بيع وتحصيل آجل) — يُراجَع مع تسوية ماكينة الكارت',
       Number(summary.card_total || 0).toFixed(2) + ' جنيه' +
         (Number(summary.card_count) > 0
-          ? ' (' + summary.card_count + ' فاتورة)'
+          ? ' (' + summary.card_count + ' عملية)'
           : '')],
     // المحفظة وإنستا باي بنفس منطق سطر الفيزا (الإصدار
     // 2.7.0): صورة التقفيل كما أكدها المالك — العدّ والفرق
     // للكاش، وكل وسيلة غير نقدية تُراجَع بإجماليها وعدد
-    // فواتيرها مع تسويتها، على الشاشة والمطبوع معًا.
-    ['منها مدفوع بالمحفظة الإلكترونية — يُراجَع مع تسويتها',
+    // عملياتها مع تسويتها، على الشاشة والمطبوع معًا.
+    ['مدفوع بالمحفظة الإلكترونية (بيع وتحصيل آجل) — يُراجَع مع تسويتها',
       Number(summary.wallet_total || 0).toFixed(2) + ' جنيه' +
         (Number(summary.wallet_count) > 0
-          ? ' (' + summary.wallet_count + ' فاتورة)'
+          ? ' (' + summary.wallet_count + ' عملية)'
           : '')],
-    ['منها مدفوع بإنستا باي — يُراجَع مع تسويته',
+    ['مدفوع بإنستا باي (بيع وتحصيل آجل) — يُراجَع مع تسويته',
       Number(summary.instapay_total || 0).toFixed(2) + ' جنيه' +
         (Number(summary.instapay_count) > 0
-          ? ' (' + summary.instapay_count + ' فاتورة)'
+          ? ' (' + summary.instapay_count + ' عملية)'
           : '')],
     ['عدد مرتجعات البيع', summary.returns_count],
     ['استرداد مرتجعات نقدي',
       Number(summary.returns_cash_total).toFixed(2) + ' جنيه'],
     ['عدد تحصيلات العملاء', summary.customer_payments_count],
+    // تقسيم التحصيلات بالوسيلة (الإصدار 2.7.1): النقدي وحده
+    // داخل الدرج، وغير النقدي في سطور تسوياته أعلاه — فيبان
+    // للكاشير ليه إجمالي التحصيلات أكبر من وارد الدرج منها.
     ['إجمالي تحصيلات العملاء',
-      Number(summary.customer_payments_total).toFixed(2) + ' جنيه'],
+      Number(summary.customer_payments_total).toFixed(2) + ' جنيه' +
+        ((Number(summary.customer_payments_card_total) > 0 ||
+          Number(summary.customer_payments_wallet_total) > 0 ||
+          Number(summary.customer_payments_instapay_total) > 0)
+          ? ' (كاش ' +
+            Number(summary.customer_payments_cash_total || 0)
+              .toFixed(2) +
+            ' — فيزا ' +
+            Number(summary.customer_payments_card_total || 0)
+              .toFixed(2) +
+            ' — محفظة ' +
+            Number(summary.customer_payments_wallet_total || 0)
+              .toFixed(2) +
+            ' — إنستا باي ' +
+            Number(summary.customer_payments_instapay_total || 0)
+              .toFixed(2) + ')'
+          : '')],
     // خصومات ومرتجعات الفترة ظاهرة للمالك في ملخص الوردية
     // (الإصدار 2.6.0 — و-م5) بدل غيابها الكامل عن التسليم.
     ['إجمالي خصومات الفواتير في الفترة',
@@ -11047,6 +11095,14 @@ document.getElementById('countOpened')
 
     <label>المبلغ بالجنيه:</label>
     <input id="customerPaymentAmount" type="number" min="0.01" step="0.01">
+
+    <label>وسيلة الدفع:</label>
+    <select id="customerPaymentMethod">
+      <option value="cash" selected>كاش</option>
+      <option value="card">فيزا/كارت</option>
+      <option value="wallet">محفظة إلكترونية</option>
+      <option value="instapay">إنستا باي</option>
+    </select>
 
     <label>ملاحظات:</label>
     <input id="customerPaymentNotes" type="text" placeholder="مثال: دفعة من الحساب">

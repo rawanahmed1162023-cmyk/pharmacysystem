@@ -83,7 +83,7 @@ def build_schema(conn, database_js):
 
     seen = set()
     for stmt, table, column in re.findall(
-        r"(ALTER TABLE\s+(\w+)\s+ADD COLUMN\s+(\w+)[^'\"`]+)",
+        r"(ALTER TABLE\s+(\w+)\s+ADD COLUMN\s+(\w+)(?:[^'\"`]|(?<=DEFAULT )'[^']*')+)",  # v2.7.1: quoted DEFAULT (payment_method)
         database_js,
     ):
         if (table, column) in seen:

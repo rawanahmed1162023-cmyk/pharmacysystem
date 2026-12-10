@@ -123,7 +123,9 @@ const combined =
   sliceBetween("ipcMain.handle('purchases:complete'", "ipcMain.handle('purchases:return'") +
   sliceBetween("ipcMain.handle('sales:complete'", "ipcMain.handle('sales:return'") +
   sliceBetween("ipcMain.handle('sales:return'", "ipcMain.handle('sales:getAll'") +
-  sliceBetween("ipcMain.handle('customers:recordPayment'", "ipcMain.handle('customers:deletePayment'") +
+  // v2.7.1: slice starts at the payment-method labels const
+  // that now precedes the recordPayment handler.
+  sliceBetween('const CUSTOMER_PAYMENT_METHOD_LABELS', "ipcMain.handle('customers:deletePayment'") +
   sliceBetween("ipcMain.handle('reports:getProfit'", "ipcMain.handle('reports:shiftSummary'") +
   sliceBetween('function applyOpenedStockCount', "ipcMain.handle('batches:update'") +
   sliceBetween("ipcMain.handle('data:exportAll'", "ipcMain.handle('backup:createManual'");

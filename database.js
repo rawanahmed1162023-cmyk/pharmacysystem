@@ -653,6 +653,24 @@ db.exec(`
   ON customer_payments(created_at);
 `);
 
+// وسيلة دفع سداد آجل العميل (الإصدار 2.7.1 — قرار المالك
+// 2026-12-10): كانت كل دفعة آجل تُسجَّل نقد درج، فسداد
+// العميل بمحفظة أو إنستا باي من بيته كان يرفع الدرج المتوقع
+// بمبلغ لم يدخله ويصنع عجزًا وهميًا عند التقفيل. العمود
+// إضافي PRAGMA-guarded كسوابقه، وافتراضيه 'cash' لأن كل
+// الدفعات القديمة كانت فعلًا نقدًا دخل الدرج. القيم:
+// cash/card/wallet/instapay — وغير النقدي لا يلمس الخزينة
+// أبدًا ويُراجَع مع تسوية وسيلته في ملخص الوردية.
+const customerPaymentColumns = db.prepare(
+  'PRAGMA table_info(customer_payments)'
+).all();
+
+if (!customerPaymentColumns.some(
+  column => column.name === 'payment_method'
+)) {
+  db.exec("ALTER TABLE customer_payments ADD COLUMN payment_method TEXT NOT NULL DEFAULT 'cash'");
+}
+
 // جدول طلبات العملاء (الإصدار 1.6.0): دفتر طلبات الأدوية الناقصة —
 // عميل سأل عن دواء غير متوفر فيُسجَّل طلبه، وعند وصول الصنف في
 // فاتورة شراء لاحقة يُنبَّه الكاشير بالطالبين وأرقامهم. الإنشاء

@@ -39,12 +39,12 @@ def check(name, condition, detail=""):
         print("FAIL:", name, detail)
 
 
-print("== Version 2.7.0 ==")
-check("package.json version 2.7.0", PACKAGE_JSON["version"] == "2.7.0")
-check("package-lock version 2.7.0", PACKAGE_LOCK["version"] == "2.7.0")
-check("package-lock root package version 2.7.0",
-      PACKAGE_LOCK["packages"][""]["version"] == "2.7.0")
-check("UI version badge is 2.7.0", "— الإصدار 2.7.0" in INDEX_HTML)
+print("== Version 2.7.1 ==")
+check("package.json version 2.7.1", PACKAGE_JSON["version"] == "2.7.1")
+check("package-lock version 2.7.1", PACKAGE_LOCK["version"] == "2.7.1")
+check("package-lock root package version 2.7.1",
+      PACKAGE_LOCK["packages"][""]["version"] == "2.7.1")
+check("UI version badge is 2.7.1", "— الإصدار 2.7.1" in INDEX_HTML)
 
 print("== Item 1: purchase receiving clears everything ==")
 add_start = INDEX_HTML.index("function addPurchaseItem")
@@ -109,19 +109,21 @@ check("history deferred part reads deferred_amount",
 entries_start = INDEX_HTML.index("function shiftSummaryEntries")
 entries_end = INDEX_HTML.index("function fillShiftRows", entries_start)
 entries_fn = INDEX_HTML[entries_start:entries_end]
+# v2.7.1 adaptation: settlement lines join sale + debt
+# repayment; labels say «(بيع وتحصيل آجل)» instead of «منها».
 check("wallet line in shift summary entries",
-      "منها مدفوع بالمحفظة الإلكترونية — يُراجَع مع تسويتها"
+      "مدفوع بالمحفظة الإلكترونية (بيع وتحصيل آجل) — يُراجَع مع تسويتها"
       in entries_fn
       and "summary.wallet_total" in entries_fn
       and "summary.wallet_count" in entries_fn)
 check("instapay line in shift summary entries",
-      "منها مدفوع بإنستا باي — يُراجَع مع تسويته" in entries_fn
+      "مدفوع بإنستا باي (بيع وتحصيل آجل) — يُراجَع مع تسويته" in entries_fn
       and "summary.instapay_total" in entries_fn
       and "summary.instapay_count" in entries_fn)
 check("wallet line sits after card line before returns",
-      entries_fn.index("منها مدفوع بالفيزا/الكارت")
-      < entries_fn.index("منها مدفوع بالمحفظة الإلكترونية")
-      < entries_fn.index("منها مدفوع بإنستا باي")
+      entries_fn.index("مدفوع بالفيزا/الكارت")
+      < entries_fn.index("مدفوع بالمحفظة الإلكترونية")
+      < entries_fn.index("مدفوع بإنستا باي")
       < entries_fn.index("عدد مرتجعات البيع"))
 check("invoice print carries wallet/instapay parts",
       'id="printInvoicePaidWallet"' in INDEX_HTML

@@ -7061,10 +7061,37 @@ ipcMain.handle('reports:shiftSummary', (event, payload) => {
       AND datetime(sr.created_at) < datetime(?)
   `).get(targetId, fromIso, toIso);
 
+  // تحصيلات الآجل مقسمة بالوسيلة (الإصدار 2.7.1): غير
+  // النقدي منها ينضم لسطر تسوية وسيلته مع مبيعاتها بالأسفل
+  // حتى يطابق إجمالي الوسيلة كشف تسويتها فعلًا (سداد محفظة
+  // يظهر في تسوية المحفظة لا في الدرج)، والنقدي يبقى وحده
+  // داخل حركات الخزينة كالمعتاد. الصفوف القديمة وسيلتها
+  // 'cash' افتراضيًا لأنها كانت نقد درج فعلًا.
   const customerPayments = db.prepare(`
     SELECT
       COUNT(*) AS payments_count,
-      COALESCE(SUM(cp.amount), 0) AS payments_total
+      COALESCE(SUM(cp.amount), 0) AS payments_total,
+      COALESCE(SUM(CASE
+        WHEN COALESCE(cp.payment_method, 'cash') = 'cash'
+        THEN cp.amount ELSE 0 END), 0) AS payments_cash_total,
+      COALESCE(SUM(CASE
+        WHEN cp.payment_method = 'card'
+        THEN cp.amount ELSE 0 END), 0) AS payments_card_total,
+      COALESCE(SUM(CASE
+        WHEN cp.payment_method = 'card' THEN 1 ELSE 0 END), 0)
+        AS payments_card_count,
+      COALESCE(SUM(CASE
+        WHEN cp.payment_method = 'wallet'
+        THEN cp.amount ELSE 0 END), 0) AS payments_wallet_total,
+      COALESCE(SUM(CASE
+        WHEN cp.payment_method = 'wallet' THEN 1 ELSE 0 END), 0)
+        AS payments_wallet_count,
+      COALESCE(SUM(CASE
+        WHEN cp.payment_method = 'instapay'
+        THEN cp.amount ELSE 0 END), 0) AS payments_instapay_total,
+      COALESCE(SUM(CASE
+        WHEN cp.payment_method = 'instapay' THEN 1 ELSE 0 END), 0)
+        AS payments_instapay_count
     FROM customer_payments cp
     WHERE cp.created_by = ?
       AND datetime(cp.created_at) >= datetime(?)
@@ -7139,12 +7166,29 @@ ipcMain.handle('reports:shiftSummary', (event, payload) => {
     to: toIso,
     sales_count: sales.sales_count,
     sales_total: Math.round(sales.sales_total * 100) / 100,
-    card_total: Math.round(sales.card_total * 100) / 100,
-    card_count: sales.card_count,
-    wallet_total: Math.round(sales.wallet_total * 100) / 100,
-    wallet_count: sales.wallet_count,
-    instapay_total: Math.round(sales.instapay_total * 100) / 100,
-    instapay_count: sales.instapay_count,
+    // سطور تسوية الوسائل غير النقدية (الإصدار 2.7.1): مبيعات
+    // الوسيلة + تحصيلات آجلها في الفترة، بالمبلغ وعدد
+    // العمليات — فإجمالي كل وسيلة هو ما يجب أن يطابق كشف
+    // تسويتها، لا مبيعاتها وحدها.
+    card_total: Math.round(
+      (sales.card_total + customerPayments.payments_card_total)
+        * 100
+    ) / 100,
+    card_count:
+      sales.card_count + customerPayments.payments_card_count,
+    wallet_total: Math.round(
+      (sales.wallet_total +
+        customerPayments.payments_wallet_total) * 100
+    ) / 100,
+    wallet_count:
+      sales.wallet_count + customerPayments.payments_wallet_count,
+    instapay_total: Math.round(
+      (sales.instapay_total +
+        customerPayments.payments_instapay_total) * 100
+    ) / 100,
+    instapay_count:
+      sales.instapay_count +
+        customerPayments.payments_instapay_count,
     discounts_total: Math.round(sales.discounts_total * 100) / 100,
     returns_count: returns.returns_count,
     returns_total: Math.round(returns.returns_total * 100) / 100,
@@ -7152,6 +7196,20 @@ ipcMain.handle('reports:shiftSummary', (event, payload) => {
     customer_payments_count: customerPayments.payments_count,
     customer_payments_total:
       Math.round(customerPayments.payments_total * 100) / 100,
+    // تقسيم التحصيلات بالوسيلة لعرضه مع إجماليها (2.7.1):
+    // النقدي وحده داخل الدرج، والباقي في سطور تسوياته أعلاه.
+    customer_payments_cash_total: Math.round(
+      customerPayments.payments_cash_total * 100
+    ) / 100,
+    customer_payments_card_total: Math.round(
+      customerPayments.payments_card_total * 100
+    ) / 100,
+    customer_payments_wallet_total: Math.round(
+      customerPayments.payments_wallet_total * 100
+    ) / 100,
+    customer_payments_instapay_total: Math.round(
+      customerPayments.payments_instapay_total * 100
+    ) / 100,
     cashbox: cashboxRows,
     total_in: Math.round(totalIn * 100) / 100,
     total_out: Math.round(totalOut * 100) / 100,
@@ -7958,6 +8016,35 @@ ipcMain.handle('purchases:complete', (event, purchase) => {
 
     total = Math.round(total * 100) / 100;
 
+    // لقطة آخر سعر شراء معروف لكل صنف قبل إدخال هذه الفاتورة
+    // (الإصدار 2.7.1 — قرار المالك 2026-12-10): سعر الشراء
+    // هو باب الفلوس الخارجة — تضخيمه على الورق (الصنف بـ2.5
+    // يُكتب 3) يطلع الفرق من الخزينة لجيب الموظف، وكان هذا
+    // التغيير صامتًا تمامًا بينما سعر البيع وحده متدقَّق.
+    // «آخر سعر» هو أحدث بند شراء مسجل (MAX(id)) — نفس تعريف
+    // تعبئة شاشة الاستلام — ويُلتقط قبل إدخال بنود الفاتورة
+    // الحالية حتى لا يقارن السطر بنفسه ولا بسطر أخيه في نفس
+    // الفاتورة. صنف بلا شراء سابق لا سعر له في اللقطة،
+    // فأول شراء له ليس «تغييرًا» ولا يُدوَّن.
+    const lastPurchasePriceByMedicine = new Map();
+    const lastPurchasePriceQuery = db.prepare(`
+      SELECT purchase_price
+      FROM purchase_items
+      WHERE medicine_id = ?
+      ORDER BY id DESC
+      LIMIT 1
+    `);
+
+    for (const item of purchase.items) {
+      if (!lastPurchasePriceByMedicine.has(item.medicineId)) {
+        const lastRow = lastPurchasePriceQuery.get(item.medicineId);
+        lastPurchasePriceByMedicine.set(
+          item.medicineId,
+          lastRow ? Number(lastRow.purchase_price) : null
+        );
+      }
+    }
+
     const result = db.prepare(`
       INSERT INTO purchases (supplier_id, invoice_number, total, notes)
       VALUES (?, ?, ?, ?)
@@ -8043,6 +8130,35 @@ ipcMain.handle('purchases:complete', (event, purchase) => {
           'تغيّر سعر بيع «' + priceBefore.name +
             '» من ' + priceBefore.selling_price +
             ' إلى ' + item.sellingPrice +
+            ' جنيه عبر فاتورة شراء رقم ' + purchaseId
+        );
+      }
+
+      // تدقيق تغيير سعر الشراء (الإصدار 2.7.1): أي سطر سعر
+      // شراؤه يختلف — بالقروش الصحيحة، فلا فروق كسور وهمية —
+      // عن آخر سعر شراء مسجل لنفس الدواء قبل هذه الفاتورة
+      // يُدوَّن هنا داخل نفس المعاملة باسم الدواء والقديم
+      // والجديد ورقم الفاتورة، وفاعل التدقيق هو منفّذ
+      // الاستلام كالمعتاد. سجل كتابي فقط لا يدخل في أي حساب:
+      // المالك يراه وهو يراجع بدل أن يقارن بنفسه فاتورة
+      // فاتورة. السعر المطابق وأول شراء لا يُدوَّنان.
+      const lastPurchasePrice =
+        lastPurchasePriceByMedicine.get(item.medicineId);
+
+      if (
+        lastPurchasePrice !== null &&
+        lastPurchasePrice !== undefined &&
+        Math.round(lastPurchasePrice * 100) !==
+          Math.round(item.purchasePrice * 100)
+      ) {
+        logAudit(
+          'medicine_purchase_price_change',
+          'medicines',
+          item.medicineId,
+          'تغيّر سعر شراء «' +
+            (priceBefore ? priceBefore.name : item.medicineId) +
+            '» من ' + lastPurchasePrice +
+            ' إلى ' + item.purchasePrice +
             ' جنيه عبر فاتورة شراء رقم ' + purchaseId
         );
       }
@@ -9492,7 +9608,8 @@ ipcMain.handle('customers:getStatement', (event, data) => {
   `).all(customerId);
 
   const payments = db.prepare(`
-    SELECT id, amount, notes, created_at, created_by
+    SELECT id, amount, notes, created_at, created_by,
+           payment_method
     FROM customer_payments
     WHERE customer_id = ?
     ORDER BY created_at ASC, id ASC
@@ -9557,7 +9674,9 @@ ipcMain.handle('customers:getStatement', (event, data) => {
       created_at: payment.created_at,
       amount: payment.amount,
       notes: payment.notes,
-      created_by: payment.created_by
+      created_by: payment.created_by,
+      // وسيلة السداد في الكشف (الإصدار 2.7.1)؛ القديم كاش.
+      payment_method: payment.payment_method || 'cash'
     });
   }
 
@@ -9667,6 +9786,17 @@ ipcMain.handle('customers:getStatement', (event, data) => {
   };
 });
 
+// وسائل دفع سداد الآجل (الإصدار 2.7.1): نفس وسائل فاتورة
+// البيع. غياب الوسيلة من الطلب يعني كاش (سلوك ما قبل هذا
+// الإصدار حرفيًا)، وقيمة غريبة تُرفض بدل أن تُفسَّر بصمت
+// فتروح الفلوس لمكان غلط.
+const CUSTOMER_PAYMENT_METHOD_LABELS = {
+  cash: 'كاش',
+  card: 'فيزا/كارت',
+  wallet: 'محفظة إلكترونية',
+  instapay: 'إنستا باي'
+};
+
 ipcMain.handle('customers:recordPayment', (event, data) => {
   requirePermission('customers:view');
   assertWritable();
@@ -9701,6 +9831,20 @@ ipcMain.handle('customers:recordPayment', (event, data) => {
     ? data.notes.trim() || null
     : null;
 
+  const paymentMethod =
+    data.paymentMethod === undefined ||
+    data.paymentMethod === null ||
+    data.paymentMethod === ''
+      ? 'cash'
+      : data.paymentMethod;
+
+  if (!CUSTOMER_PAYMENT_METHOD_LABELS[paymentMethod]) {
+    throw new Error(
+      'وسيلة دفع الدفعة غير صحيحة؛ اختر كاش أو فيزا/كارت ' +
+      'أو محفظة إلكترونية أو إنستا باي'
+    );
+  }
+
   const recordPayment = db.transaction(() => {
     const customer = db.prepare(
       'SELECT id, name FROM customers WHERE id = ?'
@@ -9711,27 +9855,38 @@ ipcMain.handle('customers:recordPayment', (event, data) => {
     }
 
     const result = db.prepare(`
-      INSERT INTO customer_payments (customer_id, amount, notes)
-      VALUES (?, ?, ?)
-    `).run(data.customerId, amount, notes);
+      INSERT INTO customer_payments
+        (customer_id, amount, notes, payment_method)
+      VALUES (?, ?, ?, ?)
+    `).run(data.customerId, amount, notes, paymentMethod);
 
     const paymentId = Number(result.lastInsertRowid);
 
     stampCreatedBy('customer_payments', paymentId);
 
-    // الدفعة نقد يدخل الدرج فعليًا فيُسجَّل واردًا في الخزينة
-    // داخل نفس المعاملة، بنوع مستقل يميزه عن نقد المبيعات.
-    recordCashbox('in', 'customer_payment', paymentId, amount);
+    // الكاش وحده نقد يدخل الدرج فعليًا فيُسجَّل واردًا في
+    // الخزينة داخل نفس المعاملة، بنوع مستقل يميزه عن نقد
+    // المبيعات. غير النقدي (فيزا/محفظة/إنستا باي) لا يلمس
+    // الدرج أبدًا (الإصدار 2.7.1): سداد العميل من بيته
+    // بمحفظة كان يرفع الدرج المتوقع بمبلغ لم يدخله فيصنع
+    // عجزًا وهميًا عند التقفيل؛ مكانه الصحيح سطر تسوية
+    // وسيلته في ملخص الوردية. رصيد العميل ينقص بالمبلغ
+    // كاملًا أيًا كانت الوسيلة — الدين سُدّد فعلًا.
+    if (paymentMethod === 'cash') {
+      recordCashbox('in', 'customer_payment', paymentId, amount);
+    }
 
     logAudit(
       'customer_payment',
       'customer_payments',
       paymentId,
       'دفعة آجل من العميل ' + customer.name +
-        ' بمبلغ ' + amount
+        ' بمبلغ ' + amount +
+        ' بوسيلة دفع: ' +
+        CUSTOMER_PAYMENT_METHOD_LABELS[paymentMethod]
     );
 
-    return { success: true, id: paymentId };
+    return { success: true, id: paymentId, paymentMethod };
   });
 
   return recordPayment();
@@ -9769,6 +9924,7 @@ ipcMain.handle('customers:deletePayment', (event, data) => {
     const payment = db.prepare(`
       SELECT
         p.id, p.customer_id, p.amount, p.created_by, p.created_at,
+        p.payment_method,
         c.name AS customer_name
       FROM customer_payments p
       JOIN customers c ON c.id = p.customer_id
@@ -9826,15 +9982,23 @@ ipcMain.handle('customers:deletePayment', (event, data) => {
     // حركة العكس تُختم بجامع الدفعة الأصلي (دفعة الإصلاحات
     // النهائية) لا بالحاذف: ملخص وردية الجامع كان يبقى موجبًا
     // بمبلغ لم يعد في الدرج بعد الحذف. سجل التدقيق يبقى باسم
-    // الحاذف (المالك) لأنه فعله هو.
-    recordCashbox(
-      'out',
-      'customer_payment',
-      payment.id,
-      payment.amount,
-      'عكس تحصيل محذوف من العميل ' + payment.customer_name,
-      payment.created_by
-    );
+    // الحاذف (المالك) لأنه فعله هو. والعكس للكاش وحده
+    // (الإصدار 2.7.1) بنفس قاعدة الإنشاء: دفعة غير نقدية لم
+    // تدخل الخزينة أصلًا فحذفها لا يخرج منها شيئًا، وغيابها
+    // من سطر تسوية وسيلتها بعد الحذف تلقائي لأن السطر يُجمع
+    // من صفوف الدفعات نفسها.
+    const paymentMethod = payment.payment_method || 'cash';
+
+    if (paymentMethod === 'cash') {
+      recordCashbox(
+        'out',
+        'customer_payment',
+        payment.id,
+        payment.amount,
+        'عكس تحصيل محذوف من العميل ' + payment.customer_name,
+        payment.created_by
+      );
+    }
 
     logAudit(
       'customer_payment_delete',
@@ -9842,7 +10006,12 @@ ipcMain.handle('customers:deletePayment', (event, data) => {
       payment.id,
       'حذف دفعة عميل ' + payment.customer_name +
         ' بمبلغ ' + payment.amount +
-        ' (عُكست حركتها في الخزينة)' +
+        ' بوسيلة دفع: ' +
+        (CUSTOMER_PAYMENT_METHOD_LABELS[paymentMethod] ||
+          paymentMethod) +
+        (paymentMethod === 'cash'
+          ? ' (عُكست حركتها في الخزينة)'
+          : ' (غير نقدية — لم تمس الخزينة)') +
         (deleteReason ? ' — السبب: ' + deleteReason : '')
     );
 

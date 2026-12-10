@@ -620,7 +620,8 @@ def build_schema(conn, skip_sales_money_columns=False):
         else set()
     )
     for m in re.finditer(
-        r"ALTER TABLE\s+(\w+)\s+ADD COLUMN\s+(\w+)([^'`;]*)", DATABASE_JS
+        # v2.7.1: quoted DEFAULT (payment_method) in the ALTER.
+        r"ALTER TABLE\s+(\w+)\s+ADD COLUMN\s+(\w+)((?:[^'`;\"]|(?<=DEFAULT )'[^']*')*)", DATABASE_JS
     ):
         table, column, rest = m.group(1), m.group(2), m.group(3)
         if (table, column) in skip:
@@ -2629,6 +2630,9 @@ class Sim:
                     "created_at": payment["created_at"],
                     "amount": payment["amount"],
                     "notes": payment["notes"],
+                    # v2.7.1: repayment method in the statement.
+                    "payment_method":
+                        payment["payment_method"] or "cash",
                 }
             )
         rank = {"sale": 0, "return": 1, "payment": 2}
@@ -2675,6 +2679,15 @@ class Sim:
             if isinstance(data.get("notes"), str)
             else None
         )
+        # v2.7.1: repayment payment method; absent = cash,
+        # unknown value rejected, drawer only for cash.
+        method_labels = {
+            "cash": "كاش", "card": "فيزا/كارت",
+            "wallet": "محفظة إلكترونية", "instapay": "إنستا باي",
+        }
+        payment_method = data.get("paymentMethod") or "cash"
+        if payment_method not in method_labels:
+            raise SimError("وسيلة دفع الدفعة غير صحيحة")
 
         def work():
             customer = self.conn.execute(
@@ -2683,18 +2696,22 @@ class Sim:
             if not customer:
                 raise SimError("العميل غير موجود")
             cur = self.conn.execute(
-                SQL["pay_insert"], (data["customerId"], amount, notes)
+                SQL["pay_insert"],
+                (data["customerId"], amount, notes, payment_method),
             )
             payment_id = cur.lastrowid
             self._stamp("customer_payments", payment_id)
-            self._cashbox(
-                "in", "customer_payment", payment_id, amount
-            )
+            if payment_method == "cash":
+                self._cashbox(
+                    "in", "customer_payment", payment_id, amount
+                )
             self._audit(
                 "customer_payment", "customer_payments", payment_id,
-                f"دفعة آجل من العميل {customer['name']} بمبلغ {amount}",
+                f"دفعة آجل من العميل {customer['name']} بمبلغ {amount}"
+                f" بوسيلة دفع: {method_labels[payment_method]}",
             )
-            return {"success": True, "id": payment_id}
+            return {"success": True, "id": payment_id,
+                    "paymentMethod": payment_method}
 
         return self._tx(work)
 
@@ -2714,16 +2731,28 @@ class Sim:
             if not payment:
                 raise SimError("الدفعة غير موجودة")
             self.conn.execute(SQL["delpay_delete"], (payment["id"],))
-            self._cashbox(
-                "out", "customer_payment", payment["id"],
-                payment["amount"],
-                "عكس تحصيل محذوف من العميل " + payment["customer_name"],
-            )
+            # v2.7.1: reversal only for cash repayments.
+            method_labels = {
+                "cash": "كاش", "card": "فيزا/كارت",
+                "wallet": "محفظة إلكترونية", "instapay": "إنستا باي",
+            }
+            payment_method = payment["payment_method"] or "cash"
+            if payment_method == "cash":
+                self._cashbox(
+                    "out", "customer_payment", payment["id"],
+                    payment["amount"],
+                    "عكس تحصيل محذوف من العميل "
+                    + payment["customer_name"],
+                )
             self._audit(
                 "customer_payment_delete", "customer_payments",
                 payment["id"],
                 f"حذف دفعة عميل {payment['customer_name']} بمبلغ "
-                f"{payment['amount']} (عُكست حركتها في الخزينة)",
+                f"{payment['amount']} بوسيلة دفع: "
+                f"{method_labels.get(payment_method, payment_method)}"
+                + (" (عُكست حركتها في الخزينة)"
+                   if payment_method == "cash"
+                   else " (غير نقدية — لم تمس الخزينة)"),
             )
             return {"success": True, "id": payment["id"]}
 
@@ -2973,11 +3002,43 @@ class Sim:
             "to": to_iso,
             "sales_count": sales["sales_count"],
             "sales_total": js_round2(sales["sales_total"]),
+            # v2.7.1: settlement lines = sales + repayments.
+            "card_total": js_round2(
+                sales["card_total"] + payments["payments_card_total"]
+            ),
+            "card_count":
+                sales["card_count"] + payments["payments_card_count"],
+            "wallet_total": js_round2(
+                sales["wallet_total"]
+                + payments["payments_wallet_total"]
+            ),
+            "wallet_count":
+                sales["wallet_count"]
+                + payments["payments_wallet_count"],
+            "instapay_total": js_round2(
+                sales["instapay_total"]
+                + payments["payments_instapay_total"]
+            ),
+            "instapay_count":
+                sales["instapay_count"]
+                + payments["payments_instapay_count"],
             "returns_count": returns["returns_count"],
             "returns_cash_total": js_round2(returns_cash),
             "customer_payments_count": payments["payments_count"],
             "customer_payments_total": js_round2(
                 payments["payments_total"]
+            ),
+            "customer_payments_cash_total": js_round2(
+                payments["payments_cash_total"]
+            ),
+            "customer_payments_card_total": js_round2(
+                payments["payments_card_total"]
+            ),
+            "customer_payments_wallet_total": js_round2(
+                payments["payments_wallet_total"]
+            ),
+            "customer_payments_instapay_total": js_round2(
+                payments["payments_instapay_total"]
             ),
             "cashbox": cashbox_rows,
             "total_in": js_round2(total_in),

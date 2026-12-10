@@ -43,10 +43,14 @@ check("shiftSummary aggregates paid_card as card_total",
 check("shiftSummary counts card sales as card_count",
       "AS card_count" in handler
       and "s.paid_card > 0" in handler)
+# v2.7.1 adaptation: card_total/card_count now join card sales
+# with card debt repayments (settlement line = sale + repayment).
 check("summary result carries card_total rounded to 2dp",
-      "card_total: Math.round(sales.card_total * 100) / 100" in handler)
+      "sales.card_total + customerPayments.payments_card_total"
+      in handler)
 check("summary result carries card_count",
-      "card_count: sales.card_count" in handler)
+      "sales.card_count + customerPayments.payments_card_count"
+      in handler)
 check("card aggregation uses the same user + window filter",
       handler.count("s.created_by = ?") >= 1
       and "datetime(s.created_at) < datetime(?)" in handler)
@@ -56,7 +60,9 @@ entries_start = INDEX_HTML.index("function shiftSummaryEntries")
 entries_end = INDEX_HTML.index("function fillShiftRows", entries_start)
 entries_fn = INDEX_HTML[entries_start:entries_end]
 
-CARD_LABEL = "منها مدفوع بالفيزا/الكارت — يُراجَع مع تسوية ماكينة الكارت"
+# v2.7.1 adaptation: settlement lines now join sale + debt
+# repayment, so «منها» (of sales total) became «(بيع وتحصيل آجل)».
+CARD_LABEL = "مدفوع بالفيزا/الكارت (بيع وتحصيل آجل) — يُراجَع مع تسوية ماكينة الكارت"
 check("card line label exists inside shiftSummaryEntries",
       CARD_LABEL in entries_fn)
 check("card line reads summary.card_total / card_count",

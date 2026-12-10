@@ -132,7 +132,7 @@ def build_schema(conn, database_js):
 
     seen = set()
     for stmt, table, column in re.findall(
-        r"(ALTER TABLE\s+(\w+)\s+ADD COLUMN\s+(\w+)[^'\"`]+)",
+        r"(ALTER TABLE\s+(\w+)\s+ADD COLUMN\s+(\w+)(?:[^'\"`]|(?<=DEFAULT )'[^']*')+)",  # v2.7.1: quoted DEFAULT (payment_method)
         database_js,
     ):
         if (table, column) in seen:
@@ -1043,6 +1043,8 @@ def customers_get_statement(conn, data, role="owner"):
             "created_at": payment["created_at"],
             "amount": payment["amount"],
             "notes": payment["notes"],
+            # v2.7.1: repayment method in the statement.
+            "payment_method": payment["payment_method"] or "cash",
         })
 
     type_rank = {"sale": 0, "return": 1, "payment": 2}
@@ -1101,6 +1103,16 @@ def customers_record_payment(conn, data, role="owner"):
         else None
     )
 
+    # v2.7.1: repayment payment method; absent = cash,
+    # unknown rejected, drawer movement only for cash.
+    method_labels = {
+        "cash": "كاش", "card": "فيزا/كارت",
+        "wallet": "محفظة إلكترونية", "instapay": "إنستا باي",
+    }
+    payment_method = data.get("paymentMethod") or "cash"
+    if payment_method not in method_labels:
+        raise HandlerError("وسيلة دفع الدفعة غير صحيحة")
+
     conn.execute("BEGIN")
     try:
         customer = conn.execute(
@@ -1110,20 +1122,26 @@ def customers_record_payment(conn, data, role="owner"):
             raise HandlerError("العميل غير موجود")
 
         cur = conn.execute(
-            SQL["payment_insert"], (data["customerId"], amount, notes)
+            SQL["payment_insert"],
+            (data["customerId"], amount, notes, payment_method),
         )
         payment_id = cur.lastrowid
 
-        record_cashbox(conn, "in", "customer_payment", payment_id, amount)
+        if payment_method == "cash":
+            record_cashbox(
+                conn, "in", "customer_payment", payment_id, amount
+            )
 
         log_audit(
             conn, "customer_payment", "customer_payments", payment_id,
             "دفعة آجل من العميل " + customer["name"]
-            + " بمبلغ " + str(amount),
+            + " بمبلغ " + str(amount)
+            + " بوسيلة دفع: " + method_labels[payment_method],
         )
 
         conn.execute("COMMIT")
-        return {"success": True, "id": payment_id}
+        return {"success": True, "id": payment_id,
+                "paymentMethod": payment_method}
     except Exception:
         conn.execute("ROLLBACK")
         raise
