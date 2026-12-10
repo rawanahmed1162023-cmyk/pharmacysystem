@@ -317,10 +317,12 @@ check(
     and "items: returnedItems" in BLOCKS["sales:return"],
 )
 check(
+    # v2.7.0: the same cumulative formula now runs in integer
+    # cents across all five payment components.
     "sales:return splits the refund by the CUMULATIVE deferred formula",
-    "previouslyRefunded + totalRefund" in BLOCKS["sales:return"]
-    and "deferredBefore" in BLOCKS["sales:return"]
-    and "deferredAfter" in BLOCKS["sales:return"],
+    "previouslyCents + totalRefundCents" in BLOCKS["sales:return"]
+    and "shareCumulativeCents" in BLOCKS["sales:return"]
+    and "deferredGrossCentsCalc" in BLOCKS["sales:return"],
 )
 check(
     # Final-fixes: the balance now reads the STORED per-return
@@ -910,9 +912,10 @@ check(
     # so the current table count is 22, not 21.
     # v2.0.0 adaptation: opened_stock joined the core list the
     # same way (counted/verified, not restore-required), so the
-    # current table count is 23, not 22.
-    "parsed BACKUP_CORE_TABLES has all 23 current tables",
-    len(CORE_TABLES) == 23,
+    # count became 23. v2.7.0 adaptation: shift_notes joined
+    # the same way, so the current table count is 24.
+    "parsed BACKUP_CORE_TABLES has all 24 current tables",
+    len(CORE_TABLES) == 24,
     str(len(CORE_TABLES)),
 )
 check(

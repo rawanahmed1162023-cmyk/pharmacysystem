@@ -99,7 +99,7 @@ SQL = {
     # part (0), so again only the call parameters changed.
     "insert_sale": _find_sql(
         _SALE_BLOCK,
-        "INSERT INTO sales (total, discount, paid_cash, paid_card, customer_id, deferred_amount)",
+        "INSERT INTO sales (total, discount, paid_cash, paid_card, customer_id, deferred_amount, paid_wallet, paid_instapay)",
     ),
     "insert_sale_item": _find_sql(_SALE_BLOCK, "INSERT INTO sale_items"),
     "insert_alloc": _find_sql(_SALE_BLOCK, "INSERT INTO sale_item_batches"),
@@ -259,7 +259,8 @@ def complete_sale(conn, items):
         # paid_card) — no discount here, so net == total, all cash.
         # Phase 6E parameters appended: (customer_id, deferred_amount)
         # — no customer and no deferred part in this battery.
-        cur = conn.execute(SQL["insert_sale"], (total, 0, total, 0, None, 0))
+        # v2.7.0: paid_wallet/paid_instapay appended (0 here).
+        cur = conn.execute(SQL["insert_sale"], (total, 0, total, 0, None, 0, 0, 0))
         sale_id = cur.lastrowid
 
         for item in details:

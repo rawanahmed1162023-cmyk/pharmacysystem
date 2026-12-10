@@ -167,6 +167,24 @@ contextBridge.exposeInMainWorld('pharmacyAPI', {
   deleteCustomerRequest: (id) =>
   ipcRenderer.invoke('requests:delete', id),
 
+  // دفتر ملاحظات الورديات (الإصدار 2.7.0)
+  getShiftNotes: (options) =>
+  ipcRenderer.invoke('notes:list', options),
+
+  addShiftNote: (data) =>
+  ipcRenderer.invoke('notes:add', data),
+
+  setShiftNoteDone: (data) =>
+  ipcRenderer.invoke('notes:setDone', data),
+
+  deleteShiftNote: (id) =>
+  ipcRenderer.invoke('notes:delete', id),
+
+  // إبلاغ العملية الرئيسية بعدد أصناف سلة البيع المفتوحة
+  // (الإصدار 2.7.0) حتى يعرف تأكيد الخروج حالة السلة.
+  reportCartState: (count) =>
+  ipcRenderer.send('app:cartState', count),
+
  getAuthStatus: () =>
   ipcRenderer.invoke('auth:status'),
 

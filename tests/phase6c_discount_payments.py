@@ -236,7 +236,7 @@ SQL = {
     ),
     "insert_sale": _find_sql(
         SALE_BLOCK,
-        "INSERT INTO sales (total, discount, paid_cash, paid_card, customer_id, deferred_amount)",
+        "INSERT INTO sales (total, discount, paid_cash, paid_card, customer_id, deferred_amount, paid_wallet, paid_instapay)",
     ),
     "insert_sale_item": _find_sql(SALE_BLOCK, "INSERT INTO sale_items"),
     "insert_alloc": _find_sql(SALE_BLOCK, "INSERT INTO sale_item_batches"),
@@ -476,7 +476,8 @@ def complete_sale(conn, payload, role="owner"):
         # — always (None, 0) in this battery: no customer, no deferred.
         cur = conn.execute(
             SQL["insert_sale"],
-            (net_total, discount, paid_cash, paid_card, None, 0),
+            # v2.7.0: paid_wallet/paid_instapay appended (0 here).
+            (net_total, discount, paid_cash, paid_card, None, 0, 0, 0),
         )
         sale_id = cur.lastrowid
 
@@ -677,7 +678,7 @@ def complete_return(conn, data, role="owner"):
         # paid 80 by card, so its returns now split 60/40
         # cash/card and the drawer sees only the cash part.)
         payment = conn.execute(
-            "SELECT discount, paid_cash, paid_card FROM sales"
+            "SELECT discount, paid_cash, paid_card, paid_wallet, paid_instapay FROM sales"
             " WHERE id = ?",
             (data["saleId"],),
         ).fetchone()

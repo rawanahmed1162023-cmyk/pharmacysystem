@@ -630,10 +630,12 @@ print("== A3) Backup / restore / export table lists ==")
 
 check(
     # v2.0.0 adaptation: opened_stock joined the core list the
-    # same way customer_requests did, so the count is now 23.
-    "BACKUP_CORE_TABLES counts customer_requests (23 tables)",
+    # same way customer_requests did, so the count became 23.
+    # v2.7.0 adaptation: shift_notes (دفتر ملاحظات الورديات)
+    # joined the same way, so the count is now 24.
+    "BACKUP_CORE_TABLES counts customer_requests (24 tables)",
     "customer_requests" in BACKUP_CORE_TABLES
-    and len(BACKUP_CORE_TABLES) == 23,
+    and len(BACKUP_CORE_TABLES) == 24,
     f"(got {len(BACKUP_CORE_TABLES)})",
 )
 check(
@@ -646,9 +648,10 @@ check(
 )
 check(
     # v2.0.0 adaptation: opened_stock joined the export set the
-    # same way, so the count is now 20.
-    "EXPORT_TABLES includes customer_requests (20 tables)",
-    "customer_requests" in EXPORT_TABLES and len(EXPORT_TABLES) == 20,
+    # same way, so the count became 20. v2.7.0 adaptation:
+    # shift_notes joined the same way, so the count is now 21.
+    "EXPORT_TABLES includes customer_requests (21 tables)",
+    "customer_requests" in EXPORT_TABLES and len(EXPORT_TABLES) == 21,
     f"(got {len(EXPORT_TABLES)})",
 )
 

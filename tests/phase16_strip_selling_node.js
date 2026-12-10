@@ -367,10 +367,11 @@ async function main() {
   addBatch(expiredMed.id, 'OLD', 3, 6, '2020-01-01');
   const salesBefore = db.prepare('SELECT COUNT(*) AS c FROM sales').get().c;
   const lotsBefore = db.prepare('SELECT COUNT(*) AS c FROM opened_stock').get().c;
+  // v2.7.0: shortage message is name + available only.
   expectError(
     'strip sale with only expired stock refused',
     await sell({ items: [{ id: expiredMed.id, quantity: 1, unit: 'strip' }], discount: 0 }),
-    'غير كافية'
+    'المتاح من «ExpiredMed»: 0 شريط.'
   );
   const emptyMed = await addMed({
     name: 'EmptyMed', selling_price: 10, min_stock: 0,
@@ -379,7 +380,7 @@ async function main() {
   expectError(
     'strip sale with no stock at all refused',
     await sell({ items: [{ id: emptyMed.id, quantity: 1, unit: 'strip' }], discount: 0 }),
-    'غير كافية'
+    'المتاح من «EmptyMed»: 0 شريط.'
   );
   expectError(
     'strip line for an undefined medicine refused',
@@ -686,21 +687,22 @@ async function main() {
   check('movement card sold strips counted', card.sold_strips_qty > 0, String(card.sold_strips_qty));
 
   // ===== M) التصدير الشامل يشمل الرصيد المفتوح =====
-  eq('backup core tables count is 23', __exports.BACKUP_CORE_TABLES.length, 23);
+  // v2.7.0: shift_notes joined both lists (24 / 21).
+  eq('backup core tables count is 24', __exports.BACKUP_CORE_TABLES.length, 24);
   check('opened_stock is a backup core table', __exports.BACKUP_CORE_TABLES.includes('opened_stock'));
-  eq('export tables count is 20', __exports.EXPORT_TABLES.length, 20);
+  eq('export tables count is 21', __exports.EXPORT_TABLES.length, 21);
   check('opened_stock is exported', __exports.EXPORT_TABLES.includes('opened_stock'));
 
   const exportResult = await call('data:exportAll', 'xlsx');
   check('export succeeds', exportResult.success === true, JSON.stringify(exportResult));
-  eq('export reports 20 tables', exportResult.tables, 20);
+  eq('export reports 21 tables', exportResult.tables, 21);
   const xlsxHead = fs.readFileSync(exportPath).slice(0, 2).toString('latin1');
   check('exported file is a real xlsx (zip) container', xlsxHead === 'PK', xlsxHead);
 
   const csvResult = await call('data:exportAll', 'csv');
   check('csv export succeeds', csvResult.success === true, JSON.stringify(csvResult));
   const csvFiles = fs.readdirSync(csvResult.directory);
-  eq('csv export writes one file per table', csvFiles.length, 20);
+  eq('csv export writes one file per table', csvFiles.length, 21);
   check('csv export includes opened_stock.csv', csvFiles.includes('opened_stock.csv'));
   const openedCsv = fs.readFileSync(path.join(csvResult.directory, 'opened_stock.csv'), 'utf8')
     .replace(/^\uFEFF/, '');

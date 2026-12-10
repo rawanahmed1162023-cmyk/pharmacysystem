@@ -273,7 +273,7 @@ SQL = {
     ),
     "insert_sale": _find_sql(
         SALE_BLOCK,
-        "INSERT INTO sales (total, discount, paid_cash, paid_card, customer_id, deferred_amount)",
+        "INSERT INTO sales (total, discount, paid_cash, paid_card, customer_id, deferred_amount, paid_wallet, paid_instapay)",
     ),
     "insert_sale_item": _find_sql(SALE_BLOCK, "INSERT INTO sale_items"),
     "insert_alloc": _find_sql(SALE_BLOCK, "INSERT INTO sale_item_batches"),
@@ -586,8 +586,9 @@ def complete_sale(conn, payload, role="owner"):
         cur = conn.execute(
             SQL["insert_sale"],
             (
+                # v2.7.0: paid_wallet/paid_instapay appended.
                 net_total, discount, paid_cash, paid_card,
-                customer_id, paid_deferred,
+                customer_id, paid_deferred, 0, 0,
             ),
         )
         sale_id = cur.lastrowid
@@ -789,7 +790,7 @@ def complete_return(conn, data, role="owner"):
         # excess over the debt becomes cash. Only the cash part
         # leaves the drawer; the card part never touches it.
         payment = conn.execute(
-            "SELECT discount, paid_cash, paid_card FROM sales"
+            "SELECT discount, paid_cash, paid_card, paid_wallet, paid_instapay FROM sales"
             " WHERE id = ?",
             (data["saleId"],),
         ).fetchone()

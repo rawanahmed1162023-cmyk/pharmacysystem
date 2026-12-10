@@ -63,7 +63,8 @@ check("card line reads summary.card_total / card_count",
       "summary.card_total" in entries_fn
       and "summary.card_count" in entries_fn)
 check("card line sits right after the sales-total line",
-      entries_fn.index("إجمالي المبيعات (شامل فيزا وآجل")
+      # v2.7.0: label extended with wallet/InstaPay.
+      entries_fn.index("إجمالي المبيعات (شامل فيزا ومحفظة وإنستا باي وآجل")
       < entries_fn.index(CARD_LABEL)
       < entries_fn.index("عدد مرتجعات البيع"))
 check("screen rows are filled from shiftSummaryEntries",

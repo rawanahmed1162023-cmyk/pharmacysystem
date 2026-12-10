@@ -298,6 +298,36 @@ body.print-thermal .invoice-print .invoice-total {
   display: none !important;
 }
 
+/* تأكيد الخروج (الإصدار 2.7.0): نافذة صغيرة فوق كل شيء
+   بزرّين مسمّيين صراحة — الرجوع للسلة أو إكمال الإغلاق —
+   بدل تأكيد المتصفح العام الذي لا يقبل تسمية أزراره. */
+#exitConfirmOverlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.45);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 9999;
+}
+
+#exitConfirmBox {
+  background: #fff;
+  border-radius: 10px;
+  padding: 24px;
+  max-width: 420px;
+  width: calc(100% - 48px);
+  text-align: center;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.35);
+}
+
+#exitConfirmBox .exit-confirm-actions {
+  display: flex;
+  gap: 12px;
+  justify-content: center;
+  margin-top: 18px;
+}
+
 /* تلميحات الحقول (الإصدار 2.6.0): شرح قصير تحت الحقل بمثال */
 .hint {
   color: #666;
@@ -688,7 +718,7 @@ textarea:focus {
 </div>
 <header>
   <h1><img src="icon.png" alt="برشامة" style="width: 42px; height: 42px; border-radius: 10px; vertical-align: -10px; margin-inline-end: 10px;">برشامة Bershama</h1>
-  <p>نظام إدارة الصيدلية والمخزون — الإصدار 2.6.2</p>
+  <p>نظام إدارة الصيدلية والمخزون — الإصدار 2.7.0</p>
   <div id="userBar" class="hidden">
     <span id="currentUserLabel"></span>
     <span id="licenseStatusLabel"></span>
@@ -802,6 +832,7 @@ textarea:focus {
     <div class="grid">
       <div class="card" data-perm="sales:create"><h3>🛒 المبيعات</h3><p>بيع الأدوية والفواتير</p><button onclick="openSales()">فتح القسم</button></div>
       <div class="card"><h3>🔒 تقفيل الوردية</h3><p>ملخص ورديتك وصافي الدرج المتوقع عند التسليم</p><button onclick="openShiftClosing()">فتح القسم</button></div>
+      <div class="card"><h3>🗒️ دفتر الملاحظات</h3><p>نوته تسليم الورديات — اكتب ملاحظة للي بعدك وعلّم على المنجز منها</p><p id="homeNotesBadge" class="home-stock-alerts"></p><button onclick="openShiftNotes()">فتح القسم</button></div>
       <div class="card" data-perm="sales:return"><h3>↩️ المرتجعات</h3><p>متابعة المرتجعات</p><button onclick="openReturns()">فتح القسم</button></div>
       <div class="card" data-perm="customers:view"><h3>📒 العملاء والآجل</h3><p>حسابات العملاء والبيع الآجل وكشوف الحساب</p><button onclick="openCustomers()">فتح القسم</button></div>
       <div class="card" data-perm="requests:view"><h3>📝 طلبات العملاء</h3><p>أدوية طلبها عملاء وهي ناقصة — وتنبيه عند وصولها</p><p id="homeRequestsBadge" class="home-stock-alerts"></p><button onclick="openRequests()">فتح القسم</button></div>
@@ -894,6 +925,12 @@ textarea:focus {
     <label for="salePaidCard">المدفوع فيزا</label>
     <input id="salePaidCard" type="number" min="0" step="0.01">
 
+    <label for="salePaidWallet">المدفوع محفظة إلكترونية</label>
+    <input id="salePaidWallet" type="number" min="0" step="0.01">
+
+    <label for="salePaidInstapay">المدفوع إنستا باي</label>
+    <input id="salePaidInstapay" type="number" min="0" step="0.01">
+
     <label for="salePaidDeferred">المدفوع آجل — على حساب العميل (يتطلب اختيار عميل)</label>
     <input id="salePaidDeferred" type="number" min="0" step="0.01" disabled>
 
@@ -930,6 +967,22 @@ textarea:focus {
       <button type="button" onclick="setSalesHistoryRange('today')">اليوم</button>
       <button type="button" onclick="setSalesHistoryRange('yesterday')">أمس</button>
     </div>
+
+    <label for="salesHistoryFrom">من تاريخ</label>
+    <input id="salesHistoryFrom" type="date" onchange="resetSalesHistoryLimit(); renderSalesHistory();">
+
+    <label for="salesHistoryTo">إلى تاريخ</label>
+    <input id="salesHistoryTo" type="date" onchange="resetSalesHistoryLimit(); renderSalesHistory();">
+
+    <label for="salesHistoryMethod">وسيلة الدفع</label>
+    <select id="salesHistoryMethod" onchange="resetSalesHistoryLimit(); renderSalesHistory();">
+      <option value="all">الكل</option>
+      <option value="cash">كاش</option>
+      <option value="card">فيزا</option>
+      <option value="wallet">محفظة إلكترونية</option>
+      <option value="instapay">إنستا باي</option>
+      <option value="deferred">آجل</option>
+    </select>
 
     <p id="salesHistoryCount"></p>
 
@@ -1673,6 +1726,7 @@ const ALL_SECTION_IDS = [
   'home', 'sales', 'salesHistory', 'inventory', 'suppliers',
   'purchases', 'returns', 'pharmacySettings', 'reports', 'expenses',
   'treasury', 'users', 'audit', 'backup', 'customers', 'requests',
+  'notes',
   'loginScreen', 'setupScreen', 'activationScreen'
 ];
 
@@ -2048,12 +2102,21 @@ function addPurchaseItem() {
 
   renderPurchaseCart();
 
-  // يُمسح رقم التشغيلة والكمية فقط بعد الإضافة (الإصدار
-  // 2.6.0 — و-ك2): الأسعار والصلاحية تبقى لأن الصنف التالي
-  // غالبًا من نفس الفاتورة وبنفس السعر، واختيار دواء آخر
-  // يعيد تعبئة سعريه تلقائيًا من آخر شراء (prefillPurchasePrices).
+  // تصفير كامل بعد كل إضافة (الإصدار 2.7.0 — قرار المالك
+  // 2026-12-10، عكس لزوجة و-ك2 من 2.6.0): التشغيلة
+  // والكمية والسعران والصلاحية تتمسح كلها، فلا ينتقل أي
+  // بيان من سطر لسطر — صلاحية لاصقة كانت ممكن تتسجل
+  // لتشغيلة غلط بصمت وتفسد ترتيب الصرف وتنبيهات الانتهاء.
+  // اللي يتملى بعدها هو سعر الصنف المختار بس ومن بيانات
+  // الصنف نفسه (prefillPurchasePrices): «سعره بس الي
+  // هيتحط انما مش اي بيانات تانيه لانك طبعاً عارف انها
+  // متغيره».
   document.getElementById('batchNumber').value = '';
   document.getElementById('purchaseQuantity').value = '';
+  document.getElementById('purchasePrice').value = '';
+  document.getElementById('purchaseSellingPrice').value = '';
+  document.getElementById('purchaseExpiry').value = '';
+  prefillPurchasePrices();
   document.getElementById('batchNumber').focus();
 }
 
@@ -2726,21 +2789,73 @@ let saleItems = [];
 // سلة بيع محفوظة مؤقتًا عبر قفل الخمول (الإصدار 2.6.0 — ع-7).
 let stashedSaleItems = null;
 
-// حارس السلة قبل الخروج/القفل اليدوي (الإصدار 2.6.0 — ع-7):
-// فاتورة غير متممة تعني تأكيدًا صريحًا قبل مسحها.
-function confirmDiscardOpenCart(actionLabel) {
-  if (saleItems.length === 0) {
-    return true;
-  }
+// تأكيد الخروج (الإصدار 2.7.0 — قرار المالك 2026-12-10):
+// تسجيل الخروج وقفل الشاشة يسألان «متأكد إنك هتغادر؟»
+// بدل التنفيذ الفوري، ولو فيه سلة بيع مفتوحة تقول الرسالة
+// ذلك صراحة وتدي خيارين مسمّيين: «الرجوع للسلة» أو
+// «إكمال الإغلاق». إلغاء التأكيد (أو Escape أو الضغط بره
+// الصندوق) يبقي الجلسة والسلة كما هما حرفيًا. إغلاق
+// النافذة نفسه يؤكده حوار العملية الرئيسية بنفس النص.
+// القفل التلقائي بعد خمول ساعتين لا يمر هنا أصلًا — ده
+// قفل مش خروج.
+function confirmExit() {
+  return new Promise(resolve => {
+    const overlay = document.getElementById('exitConfirmOverlay');
+    const detail = document.getElementById('exitConfirmDetail');
+    const cancelBtn =
+      document.getElementById('exitConfirmCancelBtn');
+    const okBtn = document.getElementById('exitConfirmOkBtn');
 
-  return confirm(
-    'توجد فاتورة بيع لم تُتمم بعد (' + saleItems.length +
-    ' صنف). ' + actionLabel + ' سيمسحها نهائيًا. متابعة؟'
-  );
+    if (!overlay || !detail || !cancelBtn || !okBtn) {
+      // بلا عناصر التأكيد لا خروج صامت بسلة مفتوحة.
+      resolve(saleItems.length === 0);
+      return;
+    }
+
+    const cartOpen = saleItems.length > 0;
+
+    detail.textContent = cartOpen
+      ? 'فيه فاتورة بيع مفتوحة في السلة (' + saleItems.length +
+        ' صنف) لسه ما اتممتش، وإكمال الإغلاق هيمسحها.'
+      : '';
+    cancelBtn.textContent = cartOpen ? 'الرجوع للسلة' : 'رجوع';
+    okBtn.textContent = 'إكمال الإغلاق';
+
+    overlay.classList.remove('hidden');
+    cancelBtn.focus();
+
+    const finish = (confirmed) => {
+      overlay.classList.add('hidden');
+      cancelBtn.removeEventListener('click', onCancel);
+      okBtn.removeEventListener('click', onOk);
+      overlay.removeEventListener('click', onOverlayClick);
+      document.removeEventListener('keydown', onKeydown, true);
+      resolve(confirmed);
+    };
+
+    const onCancel = () => finish(false);
+    const onOk = () => finish(true);
+    const onOverlayClick = (event) => {
+      if (event.target === overlay) {
+        finish(false);
+      }
+    };
+    const onKeydown = (event) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        finish(false);
+      }
+    };
+
+    cancelBtn.addEventListener('click', onCancel);
+    okBtn.addEventListener('click', onOk);
+    overlay.addEventListener('click', onOverlayClick);
+    document.addEventListener('keydown', onKeydown, true);
+  });
 }
 
 async function doLogoutWithCartGuard() {
-  if (!confirmDiscardOpenCart('تسجيل الخروج')) {
+  if (!(await confirmExit())) {
     return;
   }
 
@@ -2748,7 +2863,7 @@ async function doLogoutWithCartGuard() {
 }
 
 async function doLockWithCartGuard() {
-  if (!confirmDiscardOpenCart('قفل الشاشة')) {
+  if (!(await confirmExit())) {
     return;
   }
 
@@ -2844,7 +2959,7 @@ function addSaleItem() {
         medicineTotalUnits(medicine) - inCartUnits;
 
       alert(
-        'الكمية المطلوبة أكبر من المتاح في المخزون. المتاح حاليًا: ' +
+        'المتاح من «' + medicine.name + '»: ' +
         unitsStockLabel(medicine, remainingUnits) + '.'
       );
       return false;
@@ -2878,7 +2993,7 @@ function addSaleItem() {
 
     if (totalQuantity > medicine.quantity) {
       alert(
-        'الكمية المطلوبة أكبر من المتاح في المخزون. المتاح حاليًا: ' +
+        'المتاح من «' + medicine.name + '»: ' +
         (medicine.quantity - (existing ? existing.quantity : 0)) +
         ' علبة.'
       );
@@ -2951,7 +3066,7 @@ function setCartLineQuantity(index, rawValue) {
           medicineTotalUnits(medicine) - othersUnits;
 
         alert(
-          'الكمية المطلوبة أكبر من المتاح في المخزون. المتاح حاليًا: ' +
+          'المتاح من «' + medicine.name + '»: ' +
           unitsStockLabel(medicine, remainingUnits) + '.'
         );
         renderSaleItems();
@@ -2965,7 +3080,7 @@ function setCartLineQuantity(index, rawValue) {
 
       if (others + quantity > medicine.quantity) {
         alert(
-          'الكمية المطلوبة أكبر من المتاح في المخزون. المتاح حاليًا: ' +
+          'المتاح من «' + medicine.name + '»: ' +
           (medicine.quantity - others) + ' علبة.'
         );
         renderSaleItems();
@@ -2979,6 +3094,14 @@ function setCartLineQuantity(index, rawValue) {
 }
 
 function renderSaleItems() {
+  // إبلاغ العملية الرئيسية بحالة السلة (الإصدار 2.7.0):
+  // renderSaleItems نقطة المرور الواحدة لكل تعديلات السلة
+  // (إضافة/حذف/تعديل كمية/تصفير/خروج/استعادة بعد قفل
+  // الخمول) فعدد الأصناف المبلَّغ لتأكيد الخروج لا يقدُم.
+  if (api && api.reportCartState) {
+    api.reportCartState(saleItems.length);
+  }
+
   const rows = document.getElementById('salesRows');
   rows.replaceChildren();
 
@@ -3047,11 +3170,88 @@ function renderSaleItems() {
   updateSaleSummary();
 }
 
-// ===== المرحلة 6ج: خصم الفاتورة وتقسيم الدفع كاش/فيزا =====
+// ===== المرحلة 6ج: خصم الفاتورة وتقسيم الدفع =====
 // paidSplitTouched: هل بدأ المستخدم تقسيم الدفع بنفسه؟ قبل أن
-// يمس الحقلين يبقيان فارغين وغيابهما عند الإتمام يعني «الصافي
+// يمس الحقول تبقى فارغة وغيابها عند الإتمام يعني «الصافي
 // كله كاش» كما كان السلوك دائمًا.
 let paidSplitTouched = false;
+
+// قاعدة الإكمال التلقائي للباقي (الإصدار 2.7.0 — وسيلتا
+// المحفظة وإنستا باي): خانة واحدة بس هي «خانة الباقي»
+// المُكملة تلقائيًا ومميزة بعلامة auto-filled، وهي دائمًا
+// الكاش أو الفيزا — عمرها ما تكون المحفظة أو إنستا باي أو
+// الآجل، فلا مبلغ يقع في وسيلة تسوية غلط بصمت؛ المحفظة
+// وإنستا باي والآجل لا يأخذون مليمًا إلا لو الكاشير كتبه
+// بنفسه. الكتابة في الكاش تجعل الفيزا هي الباقي (السلوك
+// التاريخي)، والكتابة في الفيزا تجعل الكاش هو الباقي،
+// والكتابة في أي خانة تانية تثبّتها والباقي يفضل مكانه
+// ويُعاد حسابه. تغيّر السلة أو الخصم يعيد موازنة خانة
+// الباقي وحدها فلا يمس أي مبلغ كتبه الكاشير.
+let splitRemainderField = 'salePaidCard';
+
+const SPLIT_FIELD_IDS = [
+  'salePaidCash',
+  'salePaidCard',
+  'salePaidWallet',
+  'salePaidInstapay',
+  'salePaidDeferred'
+];
+
+function splitFieldCents(id) {
+  const el = document.getElementById(id);
+  const value = el ? Number(el.value) : NaN;
+  return Number.isFinite(value) && value > 0
+    ? Math.round(value * 100)
+    : 0;
+}
+
+function applySplitRemainder() {
+  if (!paidSplitTouched) {
+    return;
+  }
+
+  const { net } = saleMoneySummary();
+  const netCents = Math.round(net * 100);
+  let othersCents = 0;
+
+  SPLIT_FIELD_IDS.forEach(id => {
+    if (id !== splitRemainderField) {
+      othersCents += splitFieldCents(id);
+    }
+  });
+
+  const remainderEl = document.getElementById(splitRemainderField);
+
+  if (remainderEl) {
+    remainderEl.value =
+      (Math.max(netCents - othersCents, 0) / 100).toFixed(2);
+    remainderEl.classList.add('auto-filled');
+    remainderEl.title = 'النظام أكمل المبلغ ده تلقائيًا ليكمل الصافي';
+  }
+
+  SPLIT_FIELD_IDS.forEach(id => {
+    if (id !== splitRemainderField) {
+      const el = document.getElementById(id);
+      if (el) el.classList.remove('auto-filled');
+    }
+  });
+}
+
+// تصفير تقسيم الدفع كله (الإصدار 2.7.0): الخانات الخمس
+// وعلامات الإكمال وخانة الباقي تعود لافتراضيها — يستخدمه
+// إتمام البيع وإلغاء الفاتورة وتسجيل الخروج.
+function resetPaidSplit() {
+  paidSplitTouched = false;
+  splitRemainderField = 'salePaidCard';
+
+  SPLIT_FIELD_IDS.forEach(id => {
+    const el = document.getElementById(id);
+    if (el) {
+      el.value = '';
+      el.classList.remove('auto-filled');
+    }
+  });
+}
 
 function saleSubtotal() {
   return saleItems.reduce(
@@ -3195,28 +3395,11 @@ function updateSaleSummary() {
     }
   }
 
-  // «الباقي»: مع تقسيم بدأه المستخدم، أي تغير في الصافي يعيد
-  // موازنة حقل الفيزا بحيث يبقى الكاش كما أدخله ويكمل هو الباقي
-  // بعد خصم ما كُتب في الآجل (المرحلة 6هـ).
-  if (paidSplitTouched) {
-    const cashInput = document.getElementById('salePaidCash');
-    const cardInput = document.getElementById('salePaidCard');
-    const deferred = Math.max(
-      Number(document.getElementById('salePaidDeferred').value) || 0,
-      0
-    );
-    const cash = Math.min(
-      Math.max(Number(cashInput.value) || 0, 0),
-      net
-    );
-
-    cardInput.value = Math.max(net - cash - deferred, 0).toFixed(2);
-
-    // علامة «مُكمل تلقائيًا» على حقل الفيزا (الإصدار 2.6.0 —
-    // و-ت12) حتى يميّز الكاشير القيمة التي أكملها النظام.
-    cardInput.classList.add('auto-filled');
-    cardInput.title = 'النظام أكمل المبلغ ده تلقائيًا ليكمل الصافي';
-  }
+  // «الباقي»: مع تقسيم بدأه المستخدم، أي تغير في الصافي
+  // (سلة أو خصم) يعيد موازنة خانة الباقي وحدها — الكاش أو
+  // الفيزا كما هو مضبوط — فلا يمس أي مبلغ كتبه الكاشير
+  // بنفسه في أي وسيلة (الإصدار 2.7.0).
+  applySplitRemainder();
 
   // الباقي للعميل (الإصدار 2.6.0 — ع-8): من حقل «المستلم من
   // العميل» مقابل المستحق كاشًا (الصافي كله إن لم يبدأ
@@ -3258,10 +3441,11 @@ function updateSaleSummary() {
     let warningText = '';
 
     if (paidSplitTouched) {
-      const paidTotal =
-        (Number(document.getElementById('salePaidCash').value) || 0) +
-        (Number(document.getElementById('salePaidCard').value) || 0) +
-        (Number(document.getElementById('salePaidDeferred').value) || 0);
+      const paidTotal = SPLIT_FIELD_IDS.reduce(
+        (sum, id) =>
+          sum + (Number(document.getElementById(id).value) || 0),
+        0
+      );
       const diff = Math.round((paidTotal - net) * 100) / 100;
 
       if (diff > 0.01) {
@@ -3288,65 +3472,26 @@ document.getElementById('saleDiscountValue')
 document.getElementById('saleDiscountType')
   .addEventListener('change', onSaleDiscountTypeChange);
 
-document.getElementById('salePaidCash')
-  .addEventListener('input', function () {
-    paidSplitTouched = true;
+// كتابة أي خانة تقسيم (الإصدار 2.7.0): الكاش والفيزا
+// يبدّلان خانة الباقي بينهما كما كان السلوك التاريخي،
+// والمحفظة وإنستا باي والآجل يثبّتون مبلغهم والباقي
+// يفضل في خانته الحالية (كاش أو فيزا) ويُعاد حسابه —
+// فلا باقي يقع في وسيلة تسوية لم يكتبها الكاشير.
+SPLIT_FIELD_IDS.forEach(id => {
+  document.getElementById(id)
+    .addEventListener('input', function () {
+      paidSplitTouched = true;
 
-    const { net } = saleMoneySummary();
-    const cash = Math.max(Number(this.value) || 0, 0);
-    const deferred = Math.max(
-      Number(document.getElementById('salePaidDeferred').value) || 0,
-      0
-    );
+      if (id === 'salePaidCash') {
+        splitRemainderField = 'salePaidCard';
+      } else if (id === 'salePaidCard') {
+        splitRemainderField = 'salePaidCash';
+      }
 
-    document.getElementById('salePaidCard').value =
-      Math.max(net - cash - deferred, 0).toFixed(2);
-
-    // الفيزا أُكملت تلقائيًا الآن (الإصدار 2.6.0 — و-ت12).
-    document.getElementById('salePaidCard')
-      .classList.add('auto-filled');
-    this.classList.remove('auto-filled');
-  });
-
-document.getElementById('salePaidCard')
-  .addEventListener('input', function () {
-    paidSplitTouched = true;
-
-    const { net } = saleMoneySummary();
-    const card = Math.max(Number(this.value) || 0, 0);
-    const deferred = Math.max(
-      Number(document.getElementById('salePaidDeferred').value) || 0,
-      0
-    );
-
-    document.getElementById('salePaidCash').value =
-      Math.max(net - card - deferred, 0).toFixed(2);
-
-    // الكاش أُكمل تلقائيًا الآن (الإصدار 2.6.0 — و-ت12).
-    document.getElementById('salePaidCash')
-      .classList.add('auto-filled');
-    this.classList.remove('auto-filled');
-  });
-
-// المرحلة 6هـ: كتابة مبلغ آجل تجعل الكاش هو «الباقي» بعد الفيزا
-// والآجل، بنفس منطق الباقي بين الحقلين القائمين.
-document.getElementById('salePaidDeferred')
-  .addEventListener('input', function () {
-    paidSplitTouched = true;
-
-    const { net } = saleMoneySummary();
-    const deferred = Math.max(Number(this.value) || 0, 0);
-    const card = Math.max(
-      Number(document.getElementById('salePaidCard').value) || 0,
-      0
-    );
-
-    document.getElementById('salePaidCash').value =
-      Math.max(net - card - deferred, 0).toFixed(2);
-
-    document.getElementById('salePaidCash')
-      .classList.add('auto-filled');
-  });
+      applySplitRemainder();
+      updateSaleSummary();
+    });
+});
 
 document.getElementById('saleCustomer')
   .addEventListener('change', updateSaleCustomerState);
@@ -3474,6 +3619,21 @@ async function loadHomeBadges() {
         : '';
     } catch (error) {
       requestsEl.textContent = '';
+    }
+  }
+
+  // شارة دفتر الملاحظات (الإصدار 2.7.0): عدد الملاحظات
+  // المفتوحة على كارتها في الرئيسية بنفس نمط شارة الطلبات.
+  const notesEl = document.getElementById('homeNotesBadge');
+
+  if (notesEl) {
+    try {
+      const result = await api.getShiftNotes({});
+      notesEl.textContent = result.open_count > 0
+        ? '🗒️ ملاحظات مفتوحة: ' + result.open_count
+        : '';
+    } catch (error) {
+      notesEl.textContent = '';
     }
   }
 
@@ -3984,7 +4144,7 @@ async function doLogout() {
   // المشتريات، بيانات المرتجع الجاري وآخر عمليتين مكتملتين،
   // أقسام الطباعة المعروضة، واختيارات الملصقات.
   saleItems = [];
-  paidSplitTouched = false;
+  resetPaidSplit();
   renderSaleItems();
 
   const clearValue = (id, value) => {
@@ -3994,9 +4154,6 @@ async function doLogout() {
 
   clearValue('saleDiscountValue', '0');
   clearValue('saleDiscountType', 'amount');
-  clearValue('salePaidCash', '');
-  clearValue('salePaidCard', '');
-  clearValue('salePaidDeferred', '');
   clearValue('saleCustomer', '');
   clearValue('salesQty', '1');
   clearValue('salesSearch', '');
@@ -5570,6 +5727,10 @@ async function completeSale() {
       Number(document.getElementById('salePaidCash').value) || 0;
     const paidCard =
       Number(document.getElementById('salePaidCard').value) || 0;
+    const paidWallet =
+      Number(document.getElementById('salePaidWallet').value) || 0;
+    const paidInstapay =
+      Number(document.getElementById('salePaidInstapay').value) || 0;
     const paidDeferred =
       Number(document.getElementById('salePaidDeferred').value) || 0;
 
@@ -5578,13 +5739,20 @@ async function completeSale() {
       return;
     }
 
-    if (Math.abs(paidCash + paidCard + paidDeferred - net) > 0.01) {
-      alert('مجموع المدفوع كاش وفيزا وآجل يجب أن يساوي الصافي المستحق.');
+    if (
+      Math.abs(
+        paidCash + paidCard + paidWallet + paidInstapay +
+          paidDeferred - net
+      ) > 0.01
+    ) {
+      alert('مجموع المدفوع بكل وسائل الدفع يجب أن يساوي الصافي المستحق.');
       return;
     }
 
     payload.paidCash = Math.round(paidCash * 100) / 100;
     payload.paidCard = Math.round(paidCard * 100) / 100;
+    payload.paidWallet = Math.round(paidWallet * 100) / 100;
+    payload.paidInstapay = Math.round(paidInstapay * 100) / 100;
     payload.paidDeferred = Math.round(paidDeferred * 100) / 100;
   }
 
@@ -5625,12 +5793,9 @@ async function completeSale() {
     // تصفير الخصم وتقسيم الدفع والعميل استعدادًا للفاتورة التالية
     document.getElementById('saleDiscountValue').value = '0';
     document.getElementById('saleDiscountType').value = 'amount';
-    document.getElementById('salePaidCash').value = '';
-    document.getElementById('salePaidCard').value = '';
-    document.getElementById('salePaidDeferred').value = '';
+    resetPaidSplit();
     document.getElementById('saleReceived').value = '';
     document.getElementById('saleCustomer').value = '';
-    paidSplitTouched = false;
     updateSaleCustomerState();
 
     renderSaleItems();
@@ -5653,14 +5818,11 @@ function resetSaleForm() {
 
   document.getElementById('saleDiscountValue').value = '0';
   document.getElementById('saleDiscountType').value = 'amount';
-  document.getElementById('salePaidCash').value = '';
-  document.getElementById('salePaidCard').value = '';
-  document.getElementById('salePaidDeferred').value = '';
+  resetPaidSplit();
   document.getElementById('saleReceived').value = '';
   document.getElementById('saleCustomer').value = '';
   document.getElementById('salesQty').value = '1';
   document.getElementById('salesSearch').value = '';
-  paidSplitTouched = false;
   updateSaleCustomerState();
 
   const unitSelect = document.getElementById('salesUnit');
@@ -5945,9 +6107,12 @@ async function loadCustomers() {
 // كاملة؛ الآن خانة بحث ترشّح المحمَّل محليًا كما في شاشة
 // طلبات العملاء.
 // سطر إجماليات العملاء وأعمار الديون (الإصدار 2.6.0 —
-// و-م2): إجمالي المستحق على الكل مقسمًا حسب عمر أقدم دين
-// (حالي حتى 30 يوم / أكثر من 30 / أكثر من 60) حتى يرى
-// المالك الديون القديمة قبل أن تتراكم.
+// و-م2، ومصحح في 2.7.0 باقتراح المالك): إجمالي المستحق
+// على الكل مقسمًا حسب عمر كل دين على حدة (حالي حتى 30
+// يوم / أكثر من 30 / أكثر من 60) — الخانات محسوبة في
+// العملية الرئيسية بتخصيص FIFO لكل عميل، فالعميل الواحد
+// ممكن يساهم في أكثر من خانة، ومجموع الخانات يساوي
+// إجمالي المستحق بالضبط.
 function updateCustomerTotalsLine() {
   const line = document.getElementById('customerTotalsLine');
 
@@ -5955,7 +6120,6 @@ function updateCustomerTotalsLine() {
     return;
   }
 
-  const now = Date.now();
   let total = 0;
   let current = 0;
   let over30 = 0;
@@ -5969,18 +6133,9 @@ function updateCustomerTotalsLine() {
     }
 
     total += balance;
-
-    const ageDays = customer.oldest_debt_at
-      ? (now - new Date(customer.oldest_debt_at).getTime()) / 86400000
-      : 0;
-
-    if (ageDays > 60) {
-      over60 += balance;
-    } else if (ageDays > 30) {
-      over30 += balance;
-    } else {
-      current += balance;
-    }
+    current += Number(customer.aging_current) || 0;
+    over30 += Number(customer.aging_over30) || 0;
+    over60 += Number(customer.aging_over60) || 0;
   });
 
   line.textContent =
@@ -6034,9 +6189,11 @@ function renderCustomers() {
         Number(customer.total_paid).toFixed(2) + ' جنيه',
         Number(customer.return_credits).toFixed(2) + ' جنيه',
         customerBalanceLabel(customer.balance),
-        // أقدم دين مفتوح (الإصدار 2.6.0 — و-م2)
-        customer.oldest_debt_at
-          ? formatLocalDateTime(customer.oldest_debt_at)
+        // أقدم دين مفتوح فعلًا (الإصدار 2.7.0): تاريخ أقدم
+        // متبقٍّ غير مسدد بعد تخصيص FIFO، لا أقدم فاتورة
+        // آجلة تاريخيًا ولو سُددت.
+        customer.oldest_open_debt_at
+          ? formatLocalDateTime(customer.oldest_open_debt_at)
           : '—'
       ];
 
@@ -6202,6 +6359,45 @@ async function showCustomerStatement(customerId) {
           ' حركة من أصل ' + statement.entries_total +
           ' — الإجماليات والرصيد النهائي محسوبين من كل الحركات.';
       }
+    }
+
+    // الديون المفتوحة واحدًا واحدًا (الإصدار 2.7.0): كل
+    // دين برقم فاتورته وتاريخها والمتبقي منها وعمره،
+    // بتخصيص FIFO من العملية الرئيسية.
+    const openDebtsPanel =
+      document.getElementById('statementOpenDebts');
+    const openDebtRows =
+      document.getElementById('statementOpenDebtRows');
+
+    if (openDebtsPanel && openDebtRows) {
+      const openDebts = statement.open_debts || [];
+
+      openDebtsPanel.classList.toggle(
+        'hidden', openDebts.length === 0
+      );
+      openDebtRows.replaceChildren();
+
+      openDebts.forEach(debt => {
+        const row = document.createElement('tr');
+        const ageLabel = debt.bucket === 'over60'
+          ? debt.age_days + ' يوم — أكثر من 60 يوم'
+          : debt.bucket === 'over30'
+            ? debt.age_days + ' يوم — أكثر من 30 يوم'
+            : debt.age_days + ' يوم';
+
+        [
+          '#' + debt.sale_id,
+          formatLocalDateTime(debt.created_at),
+          Number(debt.amount).toFixed(2) + ' جنيه',
+          ageLabel
+        ].forEach(value => {
+          const cell = document.createElement('td');
+          cell.textContent = value;
+          row.appendChild(cell);
+        });
+
+        openDebtRows.appendChild(row);
+      });
     }
 
     const rows = document.getElementById('statementRows');
@@ -6387,6 +6583,147 @@ function openRequests() {
   showSection('requests');
   loadRequestMedicines();
   loadRequests();
+}
+
+// دفتر ملاحظات الورديات (الإصدار 2.7.0): نوته حرة لتسليم
+// الورديات — الكل يكتب ويقرأ، «تم» تخفي المنجزة وتبقيها
+// محفوظة باسم من أنجزها (المالك يعرض المنجزة أسفل
+// الشاشة)، والحذف متاح في أي وقت لصاحب الملاحظة أو
+// المالك ويُدوَّن في سجل العمليات. الفرض الحقيقي في
+// العملية الرئيسية؛ إخفاء الأزرار هنا تجميل فقط.
+function openShiftNotes() {
+  showSection('notes');
+  loadShiftNotes();
+}
+
+function shiftNoteRow(note, isDone) {
+  const row = document.createElement('div');
+  row.className = 'panel';
+
+  const text = document.createElement('p');
+  text.textContent = note.text;
+  text.style.fontWeight = 'bold';
+  row.appendChild(text);
+
+  const meta = document.createElement('p');
+  meta.className = 'hint';
+  meta.textContent =
+    'كتبها ' + (note.author_name || 'غير معروف') +
+    ' — ' + formatLocalDateTime(note.created_at) +
+    (isDone
+      ? ' — أنجزها ' + (note.done_by_name || 'غير معروف') +
+        ' — ' + formatLocalDateTime(note.done_at)
+      : '');
+  row.appendChild(meta);
+
+  const canManage = currentUserInfo &&
+    (currentUserInfo.role === 'owner' ||
+      Number(note.created_by) === Number(currentUserInfo.id));
+
+  if (!isDone && canManage) {
+    const doneButton = document.createElement('button');
+    doneButton.type = 'button';
+    doneButton.textContent = 'تم';
+    doneButton.addEventListener('click', async () => {
+      try {
+        await api.setShiftNoteDone({ id: note.id });
+        await loadShiftNotes();
+        loadHomeBadges();
+      } catch (error) {
+        alert(friendlyErrorMessage(error));
+      }
+    });
+    row.appendChild(doneButton);
+  }
+
+  if (canManage) {
+    const deleteButton = document.createElement('button');
+    deleteButton.type = 'button';
+    deleteButton.textContent = 'حذف';
+    deleteButton.className = 'delete';
+    deleteButton.addEventListener('click', async () => {
+      if (!confirm(
+        'حذف الملاحظة دي نهائيًا؟ الحذف هيتسجل في سجل العمليات.'
+      )) return;
+
+      try {
+        await api.deleteShiftNote(note.id);
+        await loadShiftNotes();
+        loadHomeBadges();
+      } catch (error) {
+        alert(friendlyErrorMessage(error));
+      }
+    });
+    row.appendChild(deleteButton);
+  }
+
+  return row;
+}
+
+async function loadShiftNotes() {
+  const list = document.getElementById('shiftNotesList');
+  const donePanel = document.getElementById('shiftNotesDonePanel');
+  const doneList = document.getElementById('shiftNotesDoneList');
+
+  if (!list) {
+    return;
+  }
+
+  try {
+    const isOwner = currentUserInfo &&
+      currentUserInfo.role === 'owner';
+    const result = await api.getShiftNotes({
+      includeDone: Boolean(isOwner)
+    });
+    const notes = result.notes || [];
+    const openNotes = notes.filter(note => !note.done_at);
+    const doneNotes = notes.filter(note => note.done_at);
+
+    list.replaceChildren();
+
+    if (openNotes.length === 0) {
+      const empty = document.createElement('p');
+      empty.textContent = 'لا توجد ملاحظات مفتوحة — الدفتر فاضي.';
+      list.appendChild(empty);
+    } else {
+      openNotes.forEach(note => {
+        list.appendChild(shiftNoteRow(note, false));
+      });
+    }
+
+    if (donePanel && doneList) {
+      donePanel.classList.toggle(
+        'hidden', !isOwner || doneNotes.length === 0
+      );
+      doneList.replaceChildren();
+      doneNotes.forEach(note => {
+        doneList.appendChild(shiftNoteRow(note, true));
+      });
+    }
+  } catch (error) {
+    alert('تعذر تحميل دفتر الملاحظات: ' + error.message);
+  }
+}
+
+async function addShiftNoteFromForm() {
+  const message = document.getElementById('shiftNotesMessage');
+  const textEl = document.getElementById('shiftNoteText');
+  const text = textEl.value.trim();
+
+  if (!text) {
+    message.textContent = 'اكتب نص الملاحظة أولًا';
+    return;
+  }
+
+  try {
+    await api.addShiftNote({ text });
+    textEl.value = '';
+    message.textContent = 'تمت إضافة الملاحظة';
+    await loadShiftNotes();
+    loadHomeBadges();
+  } catch (error) {
+    message.textContent = friendlyErrorMessage(error);
+  }
 }
 
 async function loadRequestMedicines() {
@@ -6700,6 +7037,8 @@ function printProfitReport() {
     ['صافي المبيعات (جنيه)', 'reportSales'],
     ['إجمالي خصم الفواتير (جنيه)', 'reportDiscount'],
     ['مدفوعات الفيزا (جنيه)', 'reportCard'],
+    ['مدفوعات المحفظة الإلكترونية (جنيه)', 'reportWallet'],
+    ['مدفوعات إنستا باي (جنيه)', 'reportInstapay'],
     ['تكلفة البضاعة (جنيه)', 'reportCost'],
     ['قيمة المرتجعات (جنيه)', 'reportReturns'],
     ['تكلفة المرتجعات المستردة (جنيه)', 'reportReturnCost'],
@@ -6837,6 +7176,34 @@ function saleLocalDate(sale) {
   return text === '—' ? '' : text.slice(0, 10);
 }
 
+// هل استخدمت الفاتورة وسيلة الدفع دي فعلًا؟ (الإصدار
+// 2.7.0) الفاتورة المقسمة تظهر تحت كل وسيلة مكوّنها أكبر
+// من صفر، وفواتير ما قبل تقسيم الدفع (paid_cash فارغ)
+// كاش كاملة بحكم النظام.
+function saleUsedPaymentMethod(sale, method) {
+  if (method === 'cash') {
+    return sale.paid_cash == null || Number(sale.paid_cash) > 0;
+  }
+
+  if (method === 'card') {
+    return Number(sale.paid_card) > 0;
+  }
+
+  if (method === 'wallet') {
+    return Number(sale.paid_wallet) > 0;
+  }
+
+  if (method === 'instapay') {
+    return Number(sale.paid_instapay) > 0;
+  }
+
+  if (method === 'deferred') {
+    return Number(sale.deferred_amount) > 0;
+  }
+
+  return true;
+}
+
 function filteredSalesHistory() {
   const searchEl = document.getElementById('salesHistorySearch');
   const query = normalizeArabic(
@@ -6847,18 +7214,43 @@ function filteredSalesHistory() {
     new Date(Date.now() - 86400000)
   );
 
+  // فلاتر الفترة ووسيلة الدفع (الإصدار 2.7.0 — قرار
+  // المالك): من–إلى بالتاريخ المحلي للفاتورة، ووسيلة دفع
+  // واحدة من الخمس أو الكل. تعمل مع اختصارات اليوم/أمس
+  // والبحث معًا (تقاطع لا بديل).
+  const fromEl = document.getElementById('salesHistoryFrom');
+  const toEl = document.getElementById('salesHistoryTo');
+  const methodEl = document.getElementById('salesHistoryMethod');
+  const fromDate = fromEl ? fromEl.value : '';
+  const toDate = toEl ? toEl.value : '';
+  const method = methodEl ? methodEl.value : 'all';
+
   return salesHistoryAll.filter(sale => {
+    const saleDate = saleLocalDate(sale);
+
     if (
       salesHistoryRange === 'today' &&
-      saleLocalDate(sale) !== today
+      saleDate !== today
     ) {
       return false;
     }
 
     if (
       salesHistoryRange === 'yesterday' &&
-      saleLocalDate(sale) !== yesterday
+      saleDate !== yesterday
     ) {
+      return false;
+    }
+
+    if (fromDate && saleDate < fromDate) {
+      return false;
+    }
+
+    if (toDate && saleDate > toDate) {
+      return false;
+    }
+
+    if (method !== 'all' && !saleUsedPaymentMethod(sale, method)) {
       return false;
     }
 
@@ -6943,8 +7335,25 @@ function renderSalesHistory() {
       paymentParts.push('فيزا ' + Number(sale.paid_card).toFixed(2));
     }
 
-    if (Number(sale.paid_deferred) > 0) {
-      paymentParts.push('آجل ' + Number(sale.paid_deferred).toFixed(2));
+    if (Number(sale.paid_wallet) > 0) {
+      paymentParts.push(
+        'محفظة ' + Number(sale.paid_wallet).toFixed(2)
+      );
+    }
+
+    if (Number(sale.paid_instapay) > 0) {
+      paymentParts.push(
+        'إنستا باي ' + Number(sale.paid_instapay).toFixed(2)
+      );
+    }
+
+    // deferred_amount هو اسم العمود الراجع من المعالج
+    // (الإصدار 2.7.0): القراءة القديمة paid_deferred لم
+    // تكن موجودة أصلًا فجزء الآجل لم يكن يظهر في السجل.
+    if (Number(sale.deferred_amount) > 0) {
+      paymentParts.push(
+        'آجل ' + Number(sale.deferred_amount).toFixed(2)
+      );
     }
 
     const values = [
@@ -7555,6 +7964,8 @@ async function showPrintableInvoice(saleId, details) {
   // كاشًا كاملًا بقيمة الإجمالي.
   const saleDiscount = Number(sale.discount) || 0;
   const salePaidCard = Number(sale.paid_card) || 0;
+  const salePaidWallet = Number(sale.paid_wallet) || 0;
+  const salePaidInstapay = Number(sale.paid_instapay) || 0;
   const salePaidCash = sale.paid_cash == null
     ? Number(sale.total)
     : Number(sale.paid_cash);
@@ -7577,11 +7988,33 @@ async function showPrintableInvoice(saleId, details) {
     discountRow.style.display = 'none';
   }
 
-  if (salePaidCard > 0) {
+  // سطر المدفوع يظهر عند وجود أي وسيلة غير نقدية
+  // (الإصدار 2.7.0: فيزا أو محفظة أو إنستا باي)، وكل
+  // وسيلة تظهر بمبلغها فقط؛ الفاتورة الكاش كلها تبقى
+  // كما كانت بلا سطر مدفوع.
+  if (salePaidCard > 0 || salePaidWallet > 0 || salePaidInstapay > 0) {
     document.getElementById('printInvoicePaidCash').textContent =
       salePaidCash.toFixed(2);
+
+    const cardPart =
+      document.getElementById('printInvoicePaidCardPart');
+    cardPart.style.display = salePaidCard > 0 ? '' : 'none';
     document.getElementById('printInvoicePaidCard').textContent =
       salePaidCard.toFixed(2);
+
+    const walletPart =
+      document.getElementById('printInvoicePaidWalletPart');
+    walletPart.style.display = salePaidWallet > 0 ? '' : 'none';
+    document.getElementById('printInvoicePaidWallet').textContent =
+      salePaidWallet.toFixed(2);
+
+    const instapayPart =
+      document.getElementById('printInvoicePaidInstapayPart');
+    instapayPart.style.display =
+      salePaidInstapay > 0 ? '' : 'none';
+    document.getElementById('printInvoicePaidInstapay').textContent =
+      salePaidInstapay.toFixed(2);
+
     paidRow.style.display = '';
   } else {
     paidRow.style.display = 'none';
@@ -7710,11 +8143,18 @@ function showPrintableReturn(data) {
   // كل صف بقيمته فقط. وبدون أي تقسيم يبقى الإيصال كما كان.
   const deferredRefund = Number(data.deferredRefund) || 0;
   const cardRefund = Number(data.cardRefund) || 0;
+  const walletRefund = Number(data.walletRefund) || 0;
+  const instapayRefund = Number(data.instapayRefund) || 0;
   const cashRow = document.getElementById('printReturnCashRow');
   const cardRow = document.getElementById('printReturnCardRow');
+  const walletRow = document.getElementById('printReturnWalletRow');
+  const instapayRow =
+    document.getElementById('printReturnInstapayRow');
   const deferredRow =
     document.getElementById('printReturnDeferredRow');
-  const splitShown = deferredRefund > 0 || cardRefund > 0;
+  const splitShown =
+    deferredRefund > 0 || cardRefund > 0 ||
+    walletRefund > 0 || instapayRefund > 0;
 
   if (splitShown) {
     document.getElementById('printReturnCash').textContent =
@@ -7730,6 +8170,22 @@ function showPrintableReturn(data) {
     cardRow.style.display = '';
   } else {
     cardRow.style.display = 'none';
+  }
+
+  if (walletRefund > 0) {
+    document.getElementById('printReturnWallet').textContent =
+      walletRefund.toFixed(2);
+    walletRow.style.display = '';
+  } else {
+    walletRow.style.display = 'none';
+  }
+
+  if (instapayRefund > 0) {
+    document.getElementById('printReturnInstapay').textContent =
+      instapayRefund.toFixed(2);
+    instapayRow.style.display = '';
+  } else {
+    instapayRow.style.display = 'none';
   }
 
   if (deferredRefund > 0) {
@@ -7851,6 +8307,12 @@ async function loadProfitReport() {
 
     document.getElementById('reportCard').textContent =
       Number(report.total_card || 0).toFixed(2);
+
+    document.getElementById('reportWallet').textContent =
+      Number(report.total_wallet || 0).toFixed(2);
+
+    document.getElementById('reportInstapay').textContent =
+      Number(report.total_instapay || 0).toFixed(2);
 
     document.getElementById('reportCost').textContent =
       Number(report.total_cost).toFixed(2);
@@ -8225,7 +8687,7 @@ function shiftSummaryEntries(summary) {
     ['عدد المبيعات', summary.sales_count],
     // التوضيح (دفعة الإصلاحات النهائية): إجمالي المبيعات صافي
     // الفواتير بكل وسائل الدفع، فلا يُقارن بصافي الدرج النقدي.
-    ['إجمالي المبيعات (شامل فيزا وآجل — ليس نقد درج)',
+    ['إجمالي المبيعات (شامل فيزا ومحفظة وإنستا باي وآجل — ليس نقد درج)',
       Number(summary.sales_total).toFixed(2) + ' جنيه'],
     // مدفوع الكارت وحده (الإصدار 2.6.1 — بطلب المالك):
     // الكاشير يراجعه مع تسوية ماكينة الكارت عند التقفيل
@@ -8235,6 +8697,20 @@ function shiftSummaryEntries(summary) {
       Number(summary.card_total || 0).toFixed(2) + ' جنيه' +
         (Number(summary.card_count) > 0
           ? ' (' + summary.card_count + ' فاتورة)'
+          : '')],
+    // المحفظة وإنستا باي بنفس منطق سطر الفيزا (الإصدار
+    // 2.7.0): صورة التقفيل كما أكدها المالك — العدّ والفرق
+    // للكاش، وكل وسيلة غير نقدية تُراجَع بإجماليها وعدد
+    // فواتيرها مع تسويتها، على الشاشة والمطبوع معًا.
+    ['منها مدفوع بالمحفظة الإلكترونية — يُراجَع مع تسويتها',
+      Number(summary.wallet_total || 0).toFixed(2) + ' جنيه' +
+        (Number(summary.wallet_count) > 0
+          ? ' (' + summary.wallet_count + ' فاتورة)'
+          : '')],
+    ['منها مدفوع بإنستا باي — يُراجَع مع تسويته',
+      Number(summary.instapay_total || 0).toFixed(2) + ' جنيه' +
+        (Number(summary.instapay_count) > 0
+          ? ' (' + summary.instapay_count + ' فاتورة)'
           : '')],
     ['عدد مرتجعات البيع', summary.returns_count],
     ['استرداد مرتجعات نقدي',
@@ -8354,8 +8830,15 @@ async function setShiftToday() {
 }
 
 // تقفيل الوردية بالمبلغ المعدود (الإصدار 2.6.0 — ع-1):
-// يُرسل المعدود فقط، والخادم يعيد حساب المتوقع من حركات
-// الدرج بنفسه ويحفظ الفرق في سجل التقفيلات.
+// يُرسل المعدود والفترة، والخادم يعيد حساب المتوقع من
+// حركات الدرج بنفسه ويحفظ الفرق في سجل التقفيلات.
+// الإصدار 2.7.0: الفترة قد تكون ماضية مقفولة (وردية
+// منسية تُقفَّل تاني يوم) فيُرسل «إلى» كما اختاره
+// المستخدم، وصاحب الفترة يتبع اختيار اللوحة للمالك
+// (والخادم يجبر حسابات الوردية على نفسها). التقفيل
+// المتأخر عن نهاية فترته بأكثر من ساعة يطلب تأكيدًا
+// بتنبيه صريح: الفرق معناه صح بس لو الدرج ما اتلمسش من
+// نهاية الفترة.
 let lastShiftClosing = null;
 
 async function closeShiftCounted() {
@@ -8369,12 +8852,47 @@ async function closeShiftCounted() {
     return;
   }
 
+  const fromValue = document.getElementById('shiftFrom').value;
+  const toValue = document.getElementById('shiftTo').value;
+  const toDate = toValue ? new Date(toValue) : null;
+
+  if (
+    toDate &&
+    !Number.isNaN(toDate.getTime()) &&
+    Date.now() - toDate.getTime() > 60 * 60 * 1000
+  ) {
+    const confirmed = confirm(
+      'انت بتقفّل فترة خلصت من بدري (وردية منسية؟).\n' +
+      'الفرق اللي هيتحسب معناه صح بس لو الدرج ما اتلمسش ' +
+      'من وقت ما الفترة دي خلصت — لو حد اشتغل على الدرج ' +
+      'بعدها فالفرق هيبقى خليط ورديتين.\n' +
+      'متأكد إن الدرج ما اتلمسش وعايز تكمل التقفيل؟'
+    );
+
+    if (!confirmed) {
+      return;
+    }
+  }
+
   try {
-    const fromValue = document.getElementById('shiftFrom').value;
-    const closing = await api.closeShift({
+    const payload = {
       counted,
-      from: fromValue ? new Date(fromValue).toISOString() : undefined
-    });
+      from: fromValue ? new Date(fromValue).toISOString() : undefined,
+      to: toValue ? new Date(toValue).toISOString() : undefined
+    };
+
+    const userSelect = document.getElementById('shiftUser');
+
+    if (
+      currentUserInfo &&
+      currentUserInfo.role === 'owner' &&
+      userSelect &&
+      userSelect.value
+    ) {
+      payload.userId = Number(userSelect.value);
+    }
+
+    const closing = await api.closeShift(payload);
 
     lastShiftClosing = closing;
 
@@ -9144,6 +9662,8 @@ async function completeReturn() {
       totalRefund: response.totalRefund,
       cashRefund: response.cashRefund,
       cardRefund: response.cardRefund,
+      walletRefund: response.walletRefund,
+      instapayRefund: response.instapayRefund,
       deferredRefund: response.deferredRefund,
       saleDiscount: response.saleDiscount,
       reason: reason || '',
@@ -9929,8 +10449,7 @@ document.getElementById('countOpened')
   </div>
 
   <div class="invoice-total" id="printInvoicePaidRow" style="display: none; font-size: 15px;">
-    المدفوع كاش: <span id="printInvoicePaidCash">0.00</span> جنيه
-    — المدفوع فيزا: <span id="printInvoicePaidCard">0.00</span> جنيه
+    المدفوع كاش: <span id="printInvoicePaidCash">0.00</span> جنيه<span id="printInvoicePaidCardPart" style="display: none;"> — المدفوع فيزا: <span id="printInvoicePaidCard">0.00</span> جنيه</span><span id="printInvoicePaidWalletPart" style="display: none;"> — المدفوع محفظة إلكترونية: <span id="printInvoicePaidWallet">0.00</span> جنيه</span><span id="printInvoicePaidInstapayPart" style="display: none;"> — المدفوع إنستا باي: <span id="printInvoicePaidInstapay">0.00</span> جنيه</span>
   </div>
 
   <div class="invoice-total" id="printInvoiceDeferredRow" style="display: none; font-size: 15px;">
@@ -10034,6 +10553,12 @@ document.getElementById('countOpened')
   </p>
   <p id="printReturnCardRow" style="display: none;">
     المسترد على الفيزا: <span id="printReturnCard">0.00</span> جنيه
+  </p>
+  <p id="printReturnWalletRow" style="display: none;">
+    المسترد على المحفظة الإلكترونية: <span id="printReturnWallet">0.00</span> جنيه
+  </p>
+  <p id="printReturnInstapayRow" style="display: none;">
+    المسترد على إنستا باي: <span id="printReturnInstapay">0.00</span> جنيه
   </p>
   <p id="printReturnDeferredRow" style="display: none;">
     تخفيض دين آجل على حساب العميل: <span id="printReturnDeferred">0.00</span> جنيه
@@ -10155,6 +10680,8 @@ document.getElementById('countOpened')
     <p class="hint">صافي المبيعات = فلوس البيع اللي دخلت فعليًا بعد ما تشيل الخصومات والمرتجعات.</p>
     <p>إجمالي خصم الفواتير: <strong id="reportDiscount">0.00</strong> جنيه</p>
     <p>مدفوعات الفيزا (معلومة — ليست نقد درج): <strong id="reportCard">0.00</strong> جنيه</p>
+    <p>مدفوعات المحفظة الإلكترونية (معلومة — ليست نقد درج): <strong id="reportWallet">0.00</strong> جنيه</p>
+    <p>مدفوعات إنستا باي (معلومة — ليست نقد درج): <strong id="reportInstapay">0.00</strong> جنيه</p>
     <p>تكلفة البضاعة (بعد المرتجعات): <strong id="reportCost">0.00</strong> جنيه</p>
     <p class="hint">تكلفة البضاعة = تمن شراء الأدوية اللي اتباعت في الفترة دي بسعر شرائها.</p>
     <p>قيمة المرتجعات: <strong id="reportReturns">0.00</strong> جنيه</p>
@@ -10486,6 +11013,22 @@ document.getElementById('countOpened')
     </p>
     <p id="statementTruncationNote" class="hint" style="display: none;"></p>
 
+    <div id="statementOpenDebts" class="hidden">
+      <h3>الديون المفتوحة — كل دين بتاريخه</h3>
+      <p class="hint">الدفعات تسدد الأقدم أولًا، والمتبقي من كل فاتورة بيحتفظ بتاريخها هي.</p>
+      <table>
+        <thead>
+          <tr>
+            <th>رقم الفاتورة</th>
+            <th>تاريخها</th>
+            <th>المتبقي منها</th>
+            <th>عمر الدين</th>
+          </tr>
+        </thead>
+        <tbody id="statementOpenDebtRows"></tbody>
+      </table>
+    </div>
+
     <table>
       <thead>
         <tr>
@@ -10576,6 +11119,34 @@ document.getElementById('countOpened')
         </tr>
       </tbody>
     </table>
+
+    <button onclick="showHome()">رجوع للقائمة الرئيسية</button>
+  </div>
+</section>
+
+<section id="notes" class="hidden">
+  <h2>🗒️ دفتر الملاحظات — نوته تسليم الورديات</h2>
+
+  <div class="panel">
+    <h3>ملاحظة جديدة</h3>
+
+    <label for="shiftNoteText">اكتب ملاحظة للي هيستلم بعدك:</label>
+    <textarea id="shiftNoteText" placeholder="مثال: دواء كذا ناقص — اطلبه من المورد، أو: عميل هيعدي يستلم طلبه بالليل"></textarea>
+
+    <button type="button" onclick="addShiftNoteFromForm()">إضافة الملاحظة</button>
+    <div id="shiftNotesMessage"></div>
+  </div>
+
+  <div class="panel">
+    <h3>الملاحظات المفتوحة</h3>
+    <p class="hint">«تم» تخفي الملاحظة من هنا وتبقيها محفوظة باسم من أنجزها. الإنجاز والحذف لصاحب الملاحظة أو المالك، والحذف بيتسجل في سجل العمليات.</p>
+
+    <div id="shiftNotesList"></div>
+
+    <div id="shiftNotesDonePanel" class="hidden">
+      <h3>الملاحظات المنجزة (للمالك)</h3>
+      <div id="shiftNotesDoneList"></div>
+    </div>
 
     <button onclick="showHome()">رجوع للقائمة الرئيسية</button>
   </div>
@@ -10801,6 +11372,21 @@ document.getElementById('exportCsvFolderBtn')
 document.getElementById('refreshBackupsBtn')
   .addEventListener('click', loadBackups);
 </script>
+
+<!-- تأكيد الخروج (الإصدار 2.7.0): يظهر عند تسجيل الخروج
+     أو قفل الشاشة، وبسلة مفتوحة يعرض الرجوع لها أو إكمال
+     الإغلاق. إغلاق النافذة نفسه يؤكده حوار العملية
+     الرئيسية بنفس النص والأزرار. -->
+<div id="exitConfirmOverlay" class="hidden" role="alertdialog" aria-modal="true" aria-labelledby="exitConfirmMessage">
+  <div id="exitConfirmBox">
+    <h3 id="exitConfirmMessage">متأكد إنك هتغادر؟</h3>
+    <p id="exitConfirmDetail"></p>
+    <div class="exit-confirm-actions">
+      <button type="button" id="exitConfirmCancelBtn">رجوع</button>
+      <button type="button" id="exitConfirmOkBtn">إكمال الإغلاق</button>
+    </div>
+  </div>
+</div>
 
 </body>
 </html>

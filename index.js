@@ -11,6 +11,70 @@ let db;
 let mainWindow = null;
 let dbClosed = false;
 
+// تأكيد الخروج (الإصدار 2.7.0 — قرار المالك 2026-12-10):
+// إغلاق نافذة البرنامج يسأل «متأكد إنك هتغادر؟» بدل
+// الإغلاق الفوري، ولو فيه سلة بيع مفتوحة تقول الرسالة ذلك
+// صراحة وتدي خيارين: الرجوع للسلة أو إكمال الإغلاق. السلة
+// تعيش في الواجهة، فهي تُبلّغ العملية الرئيسية بعدد
+// أصنافها عند كل تغيير فيها (app:cartState من renderSaleItems
+// — نقطة المرور الواحدة لكل تعديلات السلة)، والعدد يُصفَّر
+// عند كل تحميل جديد للصفحة حتى لا يبقى علم قديم يحبس
+// الخروج أو يفوّت سلة مفتوحة. التأكيد يسبق مسار الإغلاق
+// الطبيعي كله فلا يمس نسخة الإغلاق الاحتياطية: الإلغاء
+// يبقي الجلسة والسلة كما هما، والتأكيد يكمل الإغلاق
+// المعتاد بباك أب الإغلاق. الإغلاقات الداخلية (استعادة
+// نسخة احتياطية تعيد التشغيل) تتجاوز التأكيد بعلم صريح،
+// ودخول/خروج وضع التدريب يستخدم app.exit فلا يمر هنا
+// أصلًا. القفل التلقائي بعد خمول ساعتين قفلٌ لا خروج فلا
+// تأكيد فيه.
+let rendererCartCount = 0;
+let exitConfirmed = false;
+let internalQuit = false;
+
+ipcMain.on('app:cartState', (event, count) => {
+  const parsed = Number(count);
+  rendererCartCount =
+    Number.isInteger(parsed) && parsed > 0 ? parsed : 0;
+});
+
+// معالج طلب إغلاق النافذة (الإصدار 2.7.0): يمنع الإغلاق
+// الفوري ويعرض التأكيد؛ «الرجوع للسلة» (الافتراضي الآمن)
+// يبقي كل شيء كما هو، و«إكمال الإغلاق» يعلم التأكيد ثم
+// يعيد الإغلاق فيمر في مساره الطبيعي (باك أب الإغلاق في
+// before-quit كما هو حرفيًا).
+function handleWindowCloseRequest(win, event) {
+  if (exitConfirmed || internalQuit) {
+    return;
+  }
+
+  event.preventDefault();
+
+  const cartOpen = rendererCartCount > 0;
+
+  dialog.showMessageBox(win, {
+    type: 'question',
+    title: 'برشامة Bershama',
+    message: 'متأكد إنك هتغادر؟',
+    detail: cartOpen
+      ? 'فيه فاتورة بيع مفتوحة في السلة (' + rendererCartCount +
+        ' صنف) لسه ما اتممتش، وإكمال الإغلاق هيمسحها.'
+      : undefined,
+    buttons: cartOpen
+      ? ['الرجوع للسلة', 'إكمال الإغلاق']
+      : ['رجوع', 'إكمال الإغلاق'],
+    defaultId: 0,
+    cancelId: 0,
+    noLink: true
+  }).then(({ response }) => {
+    if (response === 1) {
+      exitConfirmed = true;
+      win.close();
+    }
+  }).catch(() => {
+    // فشل عرض التأكيد لا يغلق البرنامج ولا يمس الجلسة.
+  });
+}
+
 // نسخة واحدة فقط من البرنامج (المرحلة 3ب): نسختان على نفس قاعدة
 // البيانات المحلية تعرضان الحركات المتزامنة والنسخ الاحتياطي
 // للخطر. إن لم نحصل على القفل نخرج فورًا قبل إنشاء أي نافذة أو
@@ -88,6 +152,18 @@ function createWindow() {
   });
 
   mainWindow = win;
+
+  // تأكيد الخروج (الإصدار 2.7.0): اعتراض الإغلاق قبل أي
+  // شيء، وتصفير عدد السلة المبلَّغ عند كل تحميل صفحة جديد
+  // (واجهة جديدة = سلة فارغة؛ استعادة سلة قفل الخمول بعد
+  // الدخول تعيد الإبلاغ من renderSaleItems).
+  win.on('close', (event) => {
+    handleWindowCloseRequest(win, event);
+  });
+
+  win.webContents.on('did-finish-load', () => {
+    rendererCartCount = 0;
+  });
 
   win.on('closed', () => {
     if (mainWindow === win) {
@@ -3593,13 +3669,17 @@ ipcMain.handle('sales:complete', (event, payload) => {
 
     // المرحلة 6ج: الحمولة إما مصفوفة أصناف مباشرة (الشكل الأصلي)
     // أو كائن { items, discount, paidCash, paidCard }. الخصم
-    // وتقسيم الدفع اختياريان: غيابهما يعني بلا خصم وكاشًا كاملًا.
+    // وتقسيم الدفع غيابهما يعني بلا خصم وكاشًا كاملًا.
     // المرحلة 6هـ: يقبل الكائن أيضًا customerId وpaidDeferred
     // (جزء آجل على حساب عميل) — انظر قسم العملاء أدناه.
+    // الإصدار 2.7.0: paidWallet وpaidInstapay وسيلتا دفع
+    // إضافيتان (محفظة إلكترونية وإنستا باي) بنفس قواعد الفيزا.
     let items = payload;
     let discountInput;
     let paidCashInput;
     let paidCardInput;
+    let paidWalletInput;
+    let paidInstapayInput;
     let customerIdInput;
     let paidDeferredInput;
 
@@ -3612,6 +3692,8 @@ ipcMain.handle('sales:complete', (event, payload) => {
       discountInput = payload.discount;
       paidCashInput = payload.paidCash;
       paidCardInput = payload.paidCard;
+      paidWalletInput = payload.paidWallet;
+      paidInstapayInput = payload.paidInstapay;
       customerIdInput = payload.customerId;
       paidDeferredInput = payload.paidDeferred;
     }
@@ -3635,6 +3717,8 @@ ipcMain.handle('sales:complete', (event, payload) => {
     const hasPaymentSplit =
       (paidCashInput !== undefined && paidCashInput !== null) ||
       (paidCardInput !== undefined && paidCardInput !== null) ||
+      (paidWalletInput !== undefined && paidWalletInput !== null) ||
+      (paidInstapayInput !== undefined && paidInstapayInput !== null) ||
       (paidDeferredInput !== undefined && paidDeferredInput !== null);
 
     const paymentValueInvalid = (value) =>
@@ -3650,6 +3734,8 @@ ipcMain.handle('sales:complete', (event, payload) => {
       hasPaymentSplit &&
       (paymentValueInvalid(paidCashInput) ||
         paymentValueInvalid(paidCardInput) ||
+        paymentValueInvalid(paidWalletInput) ||
+        paymentValueInvalid(paidInstapayInput) ||
         paymentValueInvalid(paidDeferredInput))
     ) {
       throw new Error('بيانات الدفع غير صحيحة');
@@ -3856,10 +3942,11 @@ ipcMain.handle('sales:complete', (event, payload) => {
               0
           );
 
-          // الرسالة تذكر المتاح والمطلوب (الإصدار 2.6.0 —
-          // و-ك5): «غير كافية» وحدها كانت تجبر الكاشير على
-          // فتح شاشة الأدوية ليعرف كم تبقّى فعلًا.
-          if (available < group.boxQuantity) { throw new Error('الكمية المتاحة من ' + medicine.name + ' غير كافية: المتاح ' + available + ' علبة والمطلوب ' + group.boxQuantity + ' علبة'); }
+          // الرسالة تذكر المتاح فقط (الإصدار 2.7.0 — قرار
+          // المالك 2026-12-10): «شيل رساله توضيح الناقص دي هي
+          // غير مفيده خلي يظهر المتاح وخلاص» — اسم الدواء
+          // والمتاح، بلا مطلوب ولا ناقص.
+          if (available < group.boxQuantity) { throw new Error('المتاح من «' + medicine.name + '»: ' + available + ' علبة.'); }
 
           let remaining = group.boxQuantity;
           let totalCost = 0;
@@ -4010,8 +4097,8 @@ ipcMain.handle('sales:complete', (event, payload) => {
 
         // الكفاية تُفحص بالشرائط على المجموع الكلي (علب مقفلة
         // × شرائطها + رصيد مفتوح) مقابل الطلب الكلي بالشرائط.
-        // الرسالة تذكر المتاح والمطلوب بأصغر وحدة (الإصدار
-        // 2.6.0 — و-ك5).
+        // الرسالة تذكر المتاح فقط بأصغر وحدة (الإصدار 2.7.0 —
+        // قرار المالك: المتاح وخلاص، بلا مطلوب ولا ناقص).
         if (
           sealedAvailable() * unitsPerBox + openedAvailable() <
           demandUnits
@@ -4023,10 +4110,8 @@ ipcMain.handle('sales:complete', (event, payload) => {
             : 'شريط';
 
           throw new Error(
-            'الكمية المتاحة من ' + medicine.name +
-            ' غير كافية: المتاح ' + totalAvailableUnits + ' ' +
-            smallestUnitName + ' والمطلوب ' + demandUnits + ' ' +
-            smallestUnitName
+            'المتاح من «' + medicine.name + '»: ' +
+            totalAvailableUnits + ' ' + smallestUnitName + '.'
           );
         }
 
@@ -4068,8 +4153,8 @@ ipcMain.handle('sales:complete', (event, payload) => {
 
           if (!batch) {
             throw new Error(
-              'الكمية المتاحة من ' + medicine.name +
-              ' غير كافية: لا توجد علب مقفلة متاحة للفتح'
+              'المتاح من «' + medicine.name +
+              '»: لا توجد علب مقفلة متاحة للفتح.'
             );
           }
 
@@ -4202,8 +4287,8 @@ ipcMain.handle('sales:complete', (event, payload) => {
 
             if (!lot) {
               throw new Error(
-                'الكمية المتاحة من ' + medicine.name +
-                ' غير كافية: لا يوجد رصيد مفتوح متاح'
+                'المتاح من «' + medicine.name +
+                '»: لا يوجد رصيد مفتوح متاح.'
               );
             }
 
@@ -4339,6 +4424,8 @@ ipcMain.handle('sales:complete', (event, payload) => {
 
       let paidCash = netTotal;
       let paidCard = 0;
+      let paidWallet = 0;
+      let paidInstapay = 0;
       let paidDeferred = 0;
 
       if (hasPaymentSplit) {
@@ -4348,37 +4435,69 @@ ipcMain.handle('sales:complete', (event, payload) => {
         paidCard = paidCardInput == null
           ? 0
           : Math.round(paidCardInput * 100) / 100;
+        paidWallet = paidWalletInput == null
+          ? 0
+          : Math.round(paidWalletInput * 100) / 100;
+        paidInstapay = paidInstapayInput == null
+          ? 0
+          : Math.round(paidInstapayInput * 100) / 100;
         paidDeferred = paidDeferredInput == null
           ? 0
           : Math.round(paidDeferredInput * 100) / 100;
 
-        if (
-          Math.abs(paidCash + paidCard + paidDeferred - netTotal) > 0.01
-        ) {
+        // المقارنة بالقروش الصحيحة (الإصدار 2.7.0): مقارنة
+        // الفاصلة العائمة كانت ترفض فرق قرش واحد مشروع
+        // (33.33×3) لأن غبار الفاصلة يجعل الفرق أكبر من
+        // 0.01 بشعرة.
+        const splitCents =
+          Math.round(paidCash * 100) +
+          Math.round(paidCard * 100) +
+          Math.round(paidWallet * 100) +
+          Math.round(paidInstapay * 100) +
+          Math.round(paidDeferred * 100);
+
+        if (Math.abs(splitCents - Math.round(netTotal * 100)) > 1) {
           throw new Error(
-            'مجموع المدفوع كاش وفيزا وآجل يجب أن يساوي صافي الفاتورة'
+            'مجموع المدفوع بكل وسائل الدفع يجب أن يساوي صافي الفاتورة'
           );
         }
 
-        // تثبيت المكونات على الصافي (دفعة الإصلاحات النهائية):
-        // السماحية ±0.01 كانت تترك قرشًا وهميًا — مجموع
-        // المكونات المحفوظة يختلف عن الصافي المحفوظ بقرش.
-        // الآن يُعدَّل الكاش بالفرق فيساوي مجموع المكونات
-        // الصافيَ بالضبط، وإن لم يكفِ الكاش وحده للفرق السالب
-        // يُخصم من الفيزا ثم الآجل بنفس الترتيب.
+        // تثبيت المكونات على الصافي (دفعة الإصلاحات النهائية،
+        // وموسّع في 2.7.0 للوسائل الخمس): السماحية ±0.01 كانت
+        // تترك قرشًا وهميًا — مجموع المكونات المحفوظة يختلف عن
+        // الصافي المحفوظ بقرش. الآن يُعدَّل الكاش بالفرق فيساوي
+        // مجموع المكونات الصافيَ بالضبط، وإن لم يكفِ الكاش وحده
+        // للفرق السالب يُخصم من الفيزا ثم المحفظة ثم إنستا باي
+        // ثم الآجل بنفس الترتيب، فلا يخرج أي مكوّن سالبًا أبدًا.
         paidCash = Math.round(
-          (netTotal - paidCard - paidDeferred) * 100
+          (netTotal - paidCard - paidWallet - paidInstapay -
+            paidDeferred) * 100
         ) / 100;
 
         if (paidCash < 0) {
           paidCard = Math.round(
-            (netTotal - paidDeferred) * 100
+            (netTotal - paidWallet - paidInstapay - paidDeferred) *
+              100
           ) / 100;
           paidCash = 0;
 
           if (paidCard < 0) {
-            paidDeferred = netTotal;
+            paidWallet = Math.round(
+              (netTotal - paidInstapay - paidDeferred) * 100
+            ) / 100;
             paidCard = 0;
+
+            if (paidWallet < 0) {
+              paidInstapay = Math.round(
+                (netTotal - paidDeferred) * 100
+              ) / 100;
+              paidWallet = 0;
+
+              if (paidInstapay < 0) {
+                paidDeferred = netTotal;
+                paidInstapay = 0;
+              }
+            }
           }
         }
       }
@@ -4388,9 +4507,10 @@ ipcMain.handle('sales:complete', (event, payload) => {
       }
 
       const result = db.prepare(
-        'INSERT INTO sales (total, discount, paid_cash, paid_card, customer_id, deferred_amount) VALUES (?, ?, ?, ?, ?, ?)'
+        'INSERT INTO sales (total, discount, paid_cash, paid_card, customer_id, deferred_amount, paid_wallet, paid_instapay) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
       ).run(
-        netTotal, discount, paidCash, paidCard, customerId, paidDeferred
+        netTotal, discount, paidCash, paidCard, customerId,
+        paidDeferred, paidWallet, paidInstapay
       );
 
       const saleId = Number(result.lastInsertRowid);
@@ -4514,7 +4634,8 @@ ipcMain.handle('sales:complete', (event, payload) => {
 }
 
       // الخزينة تسجل النقد الفعلي الداخل إلى الدرج فقط (paidCash)؛
-      // مدفوعات الفيزا ليست نقد درج فلا تُسجل كحركة خزينة أبدًا.
+      // مدفوعات الفيزا والمحفظة وإنستا باي ليست نقد درج فلا
+      // تُسجل كحركة خزينة أبدًا (الإصدار 2.7.0).
       if (paidCash > 0) {
         recordCashbox('in', 'sale', saleId, paidCash);
       }
@@ -4540,6 +4661,8 @@ ipcMain.handle('sales:complete', (event, payload) => {
         discount,
         paidCash,
         paidCard,
+        paidWallet,
+        paidInstapay,
         paidDeferred,
         customerId
       };
@@ -5138,32 +5261,32 @@ ipcMain.handle('sales:return', (event, data) => {
     // سجل الفواتير. فلا فحص مبلغ هنا إطلاقًا لأي دور.
 
     // تقسيم الاسترداد على وسائل دفع الفاتورة الأصلية (دفعة
-    // الإصلاحات النهائية): الاسترداد الكلي (totalRefund بمعامل
-    // الخصم وسقفه كما هو) يُقسَّم تناسبيًا على نسب الكاش والفيزا
-    // والآجل في الفاتورة الأصلية — فما دُفع بالفيزا يعود على
-    // الفيزا ولا يخرج من الدرج، وما دُفع كاشًا يخرج نقدًا، ونصيب
-    // الآجل يخفض دين العميل. التقريب تراكمي على مستوى الفاتورة
-    // للفيزا والآجل (كما كان للآجل وحده)، والكاش هو الباقي،
-    // فيساوي مجموع الأجزاء الثلاثة الاستردادَ الكلي بالضبط.
+    // الإصلاحات النهائية، وموسّع في 2.7.0 للمحفظة وإنستا
+    // باي): الاسترداد الكلي (totalRefund بمعامل الخصم وسقفه
+    // كما هو) يُقسَّم تناسبيًا على نسب وسائل الدفع الخمس في
+    // الفاتورة الأصلية — فما دُفع بالفيزا أو المحفظة أو
+    // إنستا باي يعود على وسيلته ولا يخرج من الدرج، وما دُفع
+    // كاشًا يخرج نقدًا، ونصيب الآجل يخفض دين العميل. التقريب
+    // تراكمي على مستوى الفاتورة لكل وسيلة غير نقدية، والكاش
+    // هو الباقي، فيساوي مجموع الأجزاء الخمسة الاستردادَ
+    // الكلي بالضبط.
     // نصيب الآجل لا يُحتسب كله تخفيض دين: إن كان العميل قد سدد
     // دينه كله أو بعضه قبل المرتجع، فالتخفيض محدود بالدين
     // القائم الآن، والفائض فوقه يتحول نقدًا يخرج من الدرج —
     // وإلا صار رصيد العميل سالبًا بقيمة لم يأخذها نقدًا أبدًا.
     const salePayment = db.prepare(
-      'SELECT discount, paid_cash, paid_card FROM sales WHERE id = ?'
+      'SELECT discount, paid_cash, paid_card, paid_wallet, paid_instapay FROM sales WHERE id = ?'
     ).get(data.saleId);
 
     const netTotal = sale.total;
 
-    // paid_cash فارغ (NULL) في فواتير ما قبل تقسيم الدفع
-    // ويعني أن الصافي كله دُفع كاشًا.
-    const effectiveCash =
-      salePayment.paid_cash === null ||
-      salePayment.paid_cash === undefined
-        ? netTotal
-        : salePayment.paid_cash;
+    // فواتير ما قبل تقسيم الدفع paid_cash فيها NULL وباقي
+    // المكونات صفر، فتخرج أنصبة الوسائل غير النقدية كلها
+    // صفرًا ويكون الاسترداد كله نقدًا كما كان دائمًا.
 
     let cardRefund = 0;
+    let walletRefund = 0;
+    let instapayRefund = 0;
     let deferredGross = 0;
     let cashPart = 0;
     // قيمة الآجل بالقروش حين يُستخدم مسار القروش الصحيحة،
@@ -5180,6 +5303,10 @@ ipcMain.handle('sales:return', (event, data) => {
       const totalRefundCents = Math.round(totalRefund * 100);
       const cardCentsTotal =
         Math.round((salePayment.paid_card || 0) * 100);
+      const walletCentsTotal =
+        Math.round((salePayment.paid_wallet || 0) * 100);
+      const instapayCentsTotal =
+        Math.round((salePayment.paid_instapay || 0) * 100);
       const deferredCentsTotal =
         Math.round((sale.deferred_amount || 0) * 100);
 
@@ -5189,6 +5316,18 @@ ipcMain.handle('sales:return', (event, data) => {
         ) -
         shareCumulativeCents(previouslyCents, cardCentsTotal);
 
+      let walletRefundCents =
+        shareCumulativeCents(
+          previouslyCents + totalRefundCents, walletCentsTotal
+        ) -
+        shareCumulativeCents(previouslyCents, walletCentsTotal);
+
+      let instapayRefundCents =
+        shareCumulativeCents(
+          previouslyCents + totalRefundCents, instapayCentsTotal
+        ) -
+        shareCumulativeCents(previouslyCents, instapayCentsTotal);
+
       let deferredGrossCentsCalc =
         shareCumulativeCents(
           previouslyCents + totalRefundCents, deferredCentsTotal
@@ -5196,68 +5335,117 @@ ipcMain.handle('sales:return', (event, data) => {
         shareCumulativeCents(previouslyCents, deferredCentsTotal);
 
       let cashPartCents =
-        totalRefundCents - cardRefundCents - deferredGrossCentsCalc;
+        totalRefundCents - cardRefundCents - walletRefundCents -
+        instapayRefundCents - deferredGrossCentsCalc;
 
       // حماية من كسور قرش سالبة في الحالات الحدّية: الفرق
-      // يُمتص من الفيزا ثم من الآجل حتى لا يخرج أي جزء سالبًا.
+      // يُمتص من الفيزا ثم المحفظة ثم إنستا باي ثم الآجل حتى
+      // لا يخرج أي جزء سالبًا.
       if (cashPartCents < 0) {
         cardRefundCents = Math.max(
           0, cardRefundCents + cashPartCents
         );
         cashPartCents =
-          totalRefundCents - cardRefundCents - deferredGrossCentsCalc;
+          totalRefundCents - cardRefundCents - walletRefundCents -
+          instapayRefundCents - deferredGrossCentsCalc;
 
         if (cashPartCents < 0) {
-          deferredGrossCentsCalc =
-            totalRefundCents - cardRefundCents;
-          cashPartCents = 0;
+          walletRefundCents = Math.max(
+            0, walletRefundCents + cashPartCents
+          );
+          cashPartCents =
+            totalRefundCents - cardRefundCents - walletRefundCents -
+            instapayRefundCents - deferredGrossCentsCalc;
+
+          if (cashPartCents < 0) {
+            instapayRefundCents = Math.max(
+              0, instapayRefundCents + cashPartCents
+            );
+            cashPartCents =
+              totalRefundCents - cardRefundCents -
+              walletRefundCents - instapayRefundCents -
+              deferredGrossCentsCalc;
+
+            if (cashPartCents < 0) {
+              deferredGrossCentsCalc =
+                totalRefundCents - cardRefundCents -
+                walletRefundCents - instapayRefundCents;
+              cashPartCents = 0;
+            }
+          }
         }
       }
 
       cardRefund = cardRefundCents / 100;
+      walletRefund = walletRefundCents / 100;
+      instapayRefund = instapayRefundCents / 100;
       deferredGross = deferredGrossCentsCalc / 100;
       cashPart = cashPartCents / 100;
       deferredGrossCents = deferredGrossCentsCalc;
     } else if (netTotal > 0) {
-      const cashShare = effectiveCash / netTotal;
       const cardShare = (salePayment.paid_card || 0) / netTotal;
+      const walletShare = (salePayment.paid_wallet || 0) / netTotal;
+      const instapayShare =
+        (salePayment.paid_instapay || 0) / netTotal;
       const deferredShare = (sale.deferred_amount || 0) / netTotal;
 
-      const cardBefore =
-        Math.round(previouslyRefunded * cardShare * 100) / 100;
-      const cardAfter = Math.round(
-        (previouslyRefunded + totalRefund) * cardShare * 100
-      ) / 100;
-      cardRefund =
-        Math.round((cardAfter - cardBefore) * 100) / 100;
+      const sharePart = (share) => {
+        const before =
+          Math.round(previouslyRefunded * share * 100) / 100;
+        const after = Math.round(
+          (previouslyRefunded + totalRefund) * share * 100
+        ) / 100;
+        return Math.round((after - before) * 100) / 100;
+      };
 
-      const deferredBefore =
-        Math.round(previouslyRefunded * deferredShare * 100) / 100;
-      const deferredAfter = Math.round(
-        (previouslyRefunded + totalRefund) * deferredShare * 100
-      ) / 100;
-      deferredGross =
-        Math.round((deferredAfter - deferredBefore) * 100) / 100;
+      cardRefund = sharePart(cardShare);
+      walletRefund = sharePart(walletShare);
+      instapayRefund = sharePart(instapayShare);
+      deferredGross = sharePart(deferredShare);
 
       cashPart = Math.round(
-        (totalRefund - cardRefund - deferredGross) * 100
+        (totalRefund - cardRefund - walletRefund -
+          instapayRefund - deferredGross) * 100
       ) / 100;
 
       // حماية من كسور قرش سالبة في الحالات الحدّية: الفرق
-      // يُمتص من الفيزا ثم من الآجل حتى لا يخرج أي جزء سالبًا.
+      // يُمتص من الفيزا ثم المحفظة ثم إنستا باي ثم الآجل حتى
+      // لا يخرج أي جزء سالبًا.
       if (cashPart < 0) {
         cardRefund = Math.max(
           0, Math.round((cardRefund + cashPart) * 100) / 100
         );
         cashPart = Math.round(
-          (totalRefund - cardRefund - deferredGross) * 100
+          (totalRefund - cardRefund - walletRefund -
+            instapayRefund - deferredGross) * 100
         ) / 100;
 
         if (cashPart < 0) {
-          deferredGross = Math.round(
-            (totalRefund - cardRefund) * 100
+          walletRefund = Math.max(
+            0, Math.round((walletRefund + cashPart) * 100) / 100
+          );
+          cashPart = Math.round(
+            (totalRefund - cardRefund - walletRefund -
+              instapayRefund - deferredGross) * 100
           ) / 100;
-          cashPart = 0;
+
+          if (cashPart < 0) {
+            instapayRefund = Math.max(
+              0, Math.round((instapayRefund + cashPart) * 100) / 100
+            );
+            cashPart = Math.round(
+              (totalRefund - cardRefund - walletRefund -
+                instapayRefund - deferredGross) * 100
+            ) / 100;
+
+            if (cashPart < 0) {
+              deferredGross = Math.round(
+                (totalRefund - cardRefund - walletRefund -
+                  instapayRefund) * 100
+              ) / 100;
+              cashPart = 0;
+            }
+          }
         }
       }
     }
@@ -5326,10 +5514,20 @@ ipcMain.handle('sales:return', (event, data) => {
       totalRefund, cashRefund, cardRefund, deferredCredit, returnId
     );
 
+    // مكوّنا المحفظة وإنستا باي يُختمان بتحديث لاحق داخل نفس
+    // المعاملة (الإصدار 2.7.0، بنمط ختم created_by ووحدة
+    // البند) حتى تبقى عبارة التحديث التاريخية كما هي.
+    db.prepare(`
+      UPDATE sale_returns
+      SET wallet_refund = ?, instapay_refund = ?
+      WHERE id = ?
+    `).run(walletRefund, instapayRefund, returnId);
+
     stampCreatedBy('sale_returns', returnId);
 
-    // حركة الخزينة الخارجة هي الجزء النقدي فقط: الفيزا تعود
-    // على البطاقة خارج الدرج، وتخفيض الدين لا نقد فيه أصلًا.
+    // حركة الخزينة الخارجة هي الجزء النقدي فقط: الفيزا
+    // والمحفظة وإنستا باي تعود على وسائلها خارج الدرج،
+    // وتخفيض الدين لا نقد فيه أصلًا.
     if (cashRefund > 0) {
       recordCashbox('out', 'sale_return', returnId, cashRefund);
     }
@@ -5353,6 +5551,8 @@ ipcMain.handle('sales:return', (event, data) => {
       totalRefund,
       cashRefund,
       cardRefund,
+      walletRefund,
+      instapayRefund,
       deferredRefund: deferredCredit,
       saleDiscount: salePayment.discount || 0,
       items: returnedItems
@@ -5399,6 +5599,7 @@ ipcMain.handle('sales:getAll', (event, options) => {
     if (limit === null && !search) {
       return db.prepare(`
         SELECT s.id, s.total, s.discount, s.paid_cash, s.paid_card,
+               s.paid_wallet, s.paid_instapay,
                s.customer_id, s.deferred_amount,
                COALESCE(s.customer_name, c.name) AS customer_name,
                s.created_at
@@ -5425,6 +5626,7 @@ ipcMain.handle('sales:getAll', (event, options) => {
 
     let sql =
       'SELECT s.id, s.total, s.discount, s.paid_cash, s.paid_card, ' +
+      's.paid_wallet, s.paid_instapay, ' +
       's.customer_id, s.deferred_amount, ' +
       'COALESCE(s.customer_name, c.name) AS customer_name, ' +
       's.created_at ' +
@@ -5459,6 +5661,7 @@ ipcMain.handle('sales:getById', (event, saleId) => {
 
   const sale = db.prepare(`
     SELECT s.id, s.total, s.discount, s.paid_cash, s.paid_card,
+           s.paid_wallet, s.paid_instapay,
            s.customer_id, s.deferred_amount,
            COALESCE(s.customer_name, c.name) AS customer_name,
            s.created_at
@@ -6082,11 +6285,14 @@ ipcMain.handle('reports:getProfit', (event, period) => {
 
   // المرحلة 6ج: خصومات الفترة ومدفوعات الفيزا، بنفس فلتر تاريخ
   // المبيعات. paid_card معلومة عرض فقط (ليست نقد درج)، أما الخصم
-  // فيدخل حساب صافي المبيعات أدناه.
+  // فيدخل حساب صافي المبيعات أدناه. الإصدار 2.7.0: المحفظة
+  // وإنستا باي بنفس منطق العرض والتسوية.
   const salesMoney = db.prepare(`
     SELECT
       COALESCE(SUM(s.discount), 0) AS total_discount,
-      COALESCE(SUM(s.paid_card), 0) AS total_card
+      COALESCE(SUM(s.paid_card), 0) AS total_card,
+      COALESCE(SUM(s.paid_wallet), 0) AS total_wallet,
+      COALESCE(SUM(s.paid_instapay), 0) AS total_instapay
     FROM sales s
     WHERE 1 = 1
     ${dateFilter}
@@ -6191,6 +6397,8 @@ ipcMain.handle('reports:getProfit', (event, period) => {
     total_return_cost: totalReturnCost,
     total_discount: salesMoney.total_discount,
     total_card: salesMoney.total_card,
+    total_wallet: salesMoney.total_wallet,
+    total_instapay: salesMoney.total_instapay,
     total_expenses: expenseReport.total_expenses,
     total_inventory_adjustment:
       adjustmentReport.total_inventory_adjustment,
@@ -6819,6 +7027,10 @@ ipcMain.handle('reports:shiftSummary', (event, payload) => {
   // نفس الجدول ونفس النافذة: لا يُحفظ ولا يدخل أي حساب.
   // فواتير ما قبل تقسيم الدفع paid_cash فيها NULL وpaid_card
   // فيها صفر افتراضيًا فتسهم بصفر كما هو متوقع.
+  // الإصدار 2.7.0: المحفظة الإلكترونية وإنستا باي بنفس
+  // المنطق حرفيًا — صورة التقفيل كما أكدها المالك: العدّ
+  // والفرق للكاش، وكل وسيلة غير نقدية تُراجَع بإجمالي
+  // فواتيرها وعددها مع تسويتها.
   const sales = db.prepare(`
     SELECT
       COUNT(*) AS sales_count,
@@ -6826,7 +7038,13 @@ ipcMain.handle('reports:shiftSummary', (event, payload) => {
       COALESCE(SUM(s.discount), 0) AS discounts_total,
       COALESCE(SUM(s.paid_card), 0) AS card_total,
       COALESCE(SUM(CASE WHEN s.paid_card > 0 THEN 1 ELSE 0 END), 0)
-        AS card_count
+        AS card_count,
+      COALESCE(SUM(s.paid_wallet), 0) AS wallet_total,
+      COALESCE(SUM(CASE WHEN s.paid_wallet > 0 THEN 1 ELSE 0 END), 0)
+        AS wallet_count,
+      COALESCE(SUM(s.paid_instapay), 0) AS instapay_total,
+      COALESCE(SUM(CASE WHEN s.paid_instapay > 0 THEN 1 ELSE 0 END), 0)
+        AS instapay_count
     FROM sales s
     WHERE s.created_by = ?
       AND datetime(s.created_at) >= datetime(?)
@@ -6923,6 +7141,10 @@ ipcMain.handle('reports:shiftSummary', (event, payload) => {
     sales_total: Math.round(sales.sales_total * 100) / 100,
     card_total: Math.round(sales.card_total * 100) / 100,
     card_count: sales.card_count,
+    wallet_total: Math.round(sales.wallet_total * 100) / 100,
+    wallet_count: sales.wallet_count,
+    instapay_total: Math.round(sales.instapay_total * 100) / 100,
+    instapay_count: sales.instapay_count,
     discounts_total: Math.round(sales.discounts_total * 100) / 100,
     returns_count: returns.returns_count,
     returns_total: Math.round(returns.returns_total * 100) / 100,
@@ -6949,6 +7171,19 @@ ipcMain.handle('reports:shiftSummary', (event, payload) => {
 // رقم يرسله العميل يُصدَّق)، ويُحفظ سجل دائم (متوقع/معدود/
 // فرق) في جدول shift_closings ويُدوَّن في التدقيق. السجل
 // رقابي كتابي فقط: لا يدخل في أي حساب ولا يغيّر أي رصيد.
+//
+// تقفيل فترة ماضية منسية (الإصدار 2.7.0 — قرار المالك
+// 2026-12-10): التقفيل يقبل فترة مقفولة من–إلى في الماضي
+// فيُحسب المتوقع على نافذتها بالضبط، حتى يقفّل البائع
+// وردية أمس التي نسيها. البائع يقفّل ورديته بنفسه (رفض
+// المالك قصرها على حسابه: «خلي البائع يقدر يعملها عادي
+// تاني يوم لو نسي وكدا كدا المالك يقدر يراجعها»)، والمالك
+// يراجع السجل بعدها. السجل يُحفظ باسم صاحب الفترة (اختيار
+// اللوحة للمالك، وإجبار الذات لحسابات الوردية كما في
+// الملخص)، ومن نفّذ التقفيل فعليًا يظهر في سجل التدقيق.
+// ضابط وحيد رافض: فترة تتداخل مع تقفيل موجود لنفس
+// المستخدم تُرفض — لا سجلين لنفس الفلوس. التقفيل الطبيعي
+// في وقته (بلا نهاية مرسلة) كما كان حرفيًا: حتى الآن.
 ipcMain.handle('reports:closeShift', (event, payload) => {
   const actor = requireLogin();
   assertWritable();
@@ -6967,6 +7202,34 @@ ipcMain.handle('reports:closeShift', (event, payload) => {
     );
   }
 
+  // صاحب الفترة: المالك وحده قد يختار مستخدمًا آخر، وأي
+  // userId يرسله غير المالك يُتجاهل ويُقفَّل لنفسه — نفس
+  // قاعدة ملخص الوردية حرفيًا.
+  let targetId = actor.id;
+
+  if (
+    actor.role === 'owner' &&
+    options.userId !== undefined &&
+    options.userId !== null &&
+    options.userId !== ''
+  ) {
+    targetId = Number(options.userId);
+
+    if (!Number.isInteger(targetId) || targetId < 1) {
+      throw new Error('رقم المستخدم غير صحيح');
+    }
+  }
+
+  const target = db.prepare(`
+    SELECT id, username, display_name, role
+    FROM users
+    WHERE id = ?
+  `).get(targetId);
+
+  if (!target) {
+    throw new Error('المستخدم المطلوب غير موجود');
+  }
+
   const now = new Date();
   let fromDate = null;
 
@@ -6976,7 +7239,7 @@ ipcMain.handle('reports:closeShift', (event, payload) => {
     if (Number.isNaN(fromDate.getTime())) {
       throw new Error('تاريخ بداية الفترة غير صحيح');
     }
-  } else if (actor.startedAt) {
+  } else if (targetId === actor.id && actor.startedAt) {
     fromDate = new Date(actor.startedAt);
 
     if (fromDate.getMilliseconds() > 0) {
@@ -6988,15 +7251,61 @@ ipcMain.handle('reports:closeShift', (event, payload) => {
     );
   }
 
-  const fromIso = fromDate.toISOString();
-
-  // نهاية الفترة تُرفع لسقف الثانية التالية (نفس قاعدة سقف
-  // بداية الجلسة): datetime() في SQLite يقتطع الكسور، فبقاء
-  // «الآن» كما هو كان سيُسقط من المتوقع أي حركة حدثت في نفس
-  // ثانية التقفيل — في سجل دائم لا في عرض عابر.
-  const toIso = new Date(
+  // نهاية الفترة: المرسلة تُحترم إن كانت في الماضي (تقفيل
+  // وردية منسية)، والمستقبلية تُقصّ عند «الآن» بسقف الثانية
+  // التالية — لا تقفيل لزمن لم يأتِ بعد. وبلا نهاية مرسلة
+  // النهاية هي الآن بسقف الثانية كما كان دائمًا: datetime()
+  // في SQLite يقتطع الكسور، فبقاء «الآن» كما هو كان سيُسقط
+  // من المتوقع أي حركة حدثت في نفس ثانية التقفيل — في سجل
+  // دائم لا في عرض عابر.
+  const nowCeil = new Date(
     Math.ceil(now.getTime() / 1000) * 1000
-  ).toISOString();
+  );
+  let toDate = nowCeil;
+
+  if (options.to) {
+    toDate = new Date(options.to);
+
+    if (Number.isNaN(toDate.getTime())) {
+      throw new Error('تاريخ نهاية الفترة غير صحيح');
+    }
+
+    if (toDate.getTime() > nowCeil.getTime()) {
+      toDate = nowCeil;
+    }
+  }
+
+  if (fromDate.getTime() > toDate.getTime()) {
+    throw new Error('بداية الفترة بعد نهايتها');
+  }
+
+  const fromIso = fromDate.toISOString();
+  const toIso = toDate.toISOString();
+
+  // رفض التداخل (الإصدار 2.7.0): فترة تتقاطع مع تقفيل
+  // موجود لنفس صاحب الفترة تعني سجلين لنفس الفلوس وفرقين
+  // لنفس الدرج. الفترات نصف مفتوحة [من، إلى) فتقفيل يبدأ
+  // من حيث انتهى سابقه بالضبط لا يتداخل معه.
+  const overlapping = db.prepare(`
+    SELECT id, period_from, period_to
+    FROM shift_closings
+    WHERE user_id = ?
+      AND datetime(period_from) < datetime(?)
+      AND datetime(period_to) > datetime(?)
+    ORDER BY id ASC
+    LIMIT 1
+  `).get(targetId, toIso, fromIso);
+
+  if (overlapping) {
+    throw new Error(
+      'الفترة دي متداخلة مع تقفيل مسجل قبل كده لنفس ' +
+      'المستخدم (تقفيل رقم ' + overlapping.id + ' من ' +
+      overlapping.period_from + ' إلى ' +
+      overlapping.period_to + ') — نفس الفلوس ما تتقفلش ' +
+      'مرتين. لو قصدك تقفل اللي بعدها، خلّي بداية الفترة ' +
+      'من نهاية التقفيل اللي فات.'
+    );
+  }
 
   const cashboxRows = db.prepare(`
     SELECT
@@ -7007,7 +7316,7 @@ ipcMain.handle('reports:closeShift', (event, payload) => {
       AND datetime(ct.created_at) >= datetime(?)
       AND datetime(ct.created_at) < datetime(?)
     GROUP BY ct.direction
-  `).all(actor.id, fromIso, toIso);
+  `).all(targetId, fromIso, toIso);
 
   let totalIn = 0;
   let totalOut = 0;
@@ -7032,9 +7341,9 @@ ipcMain.handle('reports:closeShift', (event, payload) => {
     )
     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
-    actor.id,
-    actor.username,
-    actor.display_name || actor.username,
+    target.id,
+    target.username,
+    target.display_name || target.username,
     fromIso,
     toIso,
     expectedCents,
@@ -7044,20 +7353,35 @@ ipcMain.handle('reports:closeShift', (event, payload) => {
 
   const closingId = Number(result.lastInsertRowid);
 
+  // التدقيق باسم من نفّذ التقفيل فعليًا (logAudit يختم
+  // الجلسة الحالية)، والتفاصيل تذكر صاحب الفترة وفترتها
+  // حين لا يكون المنفّذ هو صاحبها أو حين يكون التقفيل
+  // متأخرًا عن نهاية فترته، حتى يقرأ المالك السجل بلا
+  // تخمين.
+  const isLateClosing =
+    now.getTime() - toDate.getTime() > 60 * 60 * 1000;
+
   logAudit(
     'shift_close',
     'shift_closings',
     closingId,
-    'تقفيل وردية: المتوقع ' + (expectedCents / 100) +
+    'تقفيل وردية' +
+      (targetId !== actor.id
+        ? ' لحساب ' + (target.display_name || target.username)
+        : '') +
+      (isLateClosing
+        ? ' عن فترة ماضية (' + fromIso + ' إلى ' + toIso + ')'
+        : '') +
+      ': المتوقع ' + (expectedCents / 100) +
       ' جنيه، المعدود ' + (countedCents / 100) +
       ' جنيه، الفرق ' + (varianceCents / 100) + ' جنيه'
   );
 
   return {
     id: closingId,
-    user_id: actor.id,
-    username: actor.username,
-    display_name: actor.display_name || actor.username,
+    user_id: target.id,
+    username: target.username,
+    display_name: target.display_name || target.username,
     from: fromIso,
     to: toIso,
     expected: expectedCents / 100,
@@ -8657,15 +8981,108 @@ ipcMain.handle('treasury:addManual', (event, data) => {
 // وتسجيل الدفعات — التحصيل عمل كاونتر)، وcustomers:manage
 // للمالك فقط (التعديل والحذف).
 
+// أعمار الديون لكل دين على حدة (الإصدار 2.7.0 — اقتراح
+// المالك 2026-12-10: «نخليه يظهر كل دين من امتي لنفس
+// العميل، يبقا كله ميبقاش على أول دين»): كان رصيد العميل
+// كله يُصنَّف بعمر أقدم فاتورة آجلة عنده، فدين جديد فوق
+// دين قديم يظهر كله قديمًا. الآن كل دين غير مسدد يُصنَّف
+// بتاريخ فاتورته هو: تخفيض مرتجع الفاتورة (deferred_credit
+// المخزون) ينقص دين فاتورته نفسها أولًا لأنه أثرها هي،
+// ودفعات العميل تسدد الأقدم أولًا (FIFO) عبر المتبقي،
+// وباقي كل فاتورة يحتفظ بتاريخها الأصلي ويقع في خانته
+// (حالي حتى 30 يوم / أكثر من 30 / أكثر من 60 — نفس حدود
+// التصنيف القديم). الحساب كله بقروش صحيحة، ومجموع
+// المتبقي يساوي رصيد العميل المستحق بالضبط متى كان
+// موجبًا، لأن مكوناته هي مكونات صيغة الرصيد نفسها
+// (آجل الفواتير − الدفعات − تخفيضات المرتجعات) موزعة لا
+// مُعاد حسابها من مصدر آخر.
+function allocateCustomerOpenDebts(
+  debts, paymentsCents, creditsBySaleId, nowMs
+) {
+  let poolCents = Math.max(0, Math.round(paymentsCents || 0));
+
+  const remainders = (debts || []).map(debt => {
+    const deferredCents = Math.max(
+      0, Math.round(Number(debt.deferred_cents) || 0)
+    );
+    const creditCents = Math.max(
+      0,
+      Math.round(Number(creditsBySaleId[debt.sale_id]) || 0)
+    );
+
+    // تخفيض مرتجع الفاتورة لا يتجاوز آجلها في أي بيانات
+    // سليمة (نصيب تراكمي من صافيها)؛ وأي فائض شاذ يدخل
+    // مجمع التسديد حتى يبقى المجموع مطابقًا للرصيد دائمًا.
+    if (creditCents > deferredCents) {
+      poolCents += creditCents - deferredCents;
+    }
+
+    return {
+      sale_id: debt.sale_id,
+      created_at: debt.created_at,
+      remainder_cents: deferredCents -
+        Math.min(creditCents, deferredCents)
+    };
+  });
+
+  // الدفعات تسدد الأقدم أولًا: القائمة مرتبة بتاريخ
+  // الفاتورة تصاعديًا من المستدعي.
+  for (const item of remainders) {
+    if (poolCents <= 0) {
+      break;
+    }
+
+    const settled = Math.min(poolCents, item.remainder_cents);
+    item.remainder_cents -= settled;
+    poolCents -= settled;
+  }
+
+  const bucketsCents = { current: 0, over30: 0, over60: 0 };
+  const openDebts = [];
+  let openTotalCents = 0;
+
+  for (const item of remainders) {
+    if (item.remainder_cents <= 0) {
+      continue;
+    }
+
+    const createdMs = Date.parse(
+      String(item.created_at).replace(' ', 'T') + 'Z'
+    );
+    const ageDaysFloat = Number.isNaN(createdMs)
+      ? 0
+      : (nowMs - createdMs) / 86400000;
+    const bucket = ageDaysFloat > 60
+      ? 'over60'
+      : ageDaysFloat > 30
+        ? 'over30'
+        : 'current';
+
+    bucketsCents[bucket] += item.remainder_cents;
+    openTotalCents += item.remainder_cents;
+    openDebts.push({
+      sale_id: item.sale_id,
+      created_at: item.created_at,
+      amount_cents: item.remainder_cents,
+      age_days: Math.max(0, Math.floor(ageDaysFloat)),
+      bucket
+    });
+  }
+
+  return { openDebts, bucketsCents, openTotalCents };
+}
+
 ipcMain.handle('customers:getAll', () => {
   requirePermission('customers:view');
 
   // الإصدار 2.6.0 (و-م2): العمود الأخير oldest_debt_at هو
-  // تاريخ أقدم فاتورة آجلة للعميل — تعرضه الواجهة «أقدم دين
-  // منذ…» حتى يطارد المالك الديون الأقدم أولًا. (التعليق هنا
-  // لا داخل نص الاستعلام: بطاريات الاختبار تستخرج نص
-  // الاستعلام حرفيًا بعد طيّ المسافات.)
-  return db.prepare(`
+  // تاريخ أقدم فاتورة آجلة للعميل. (التعليق هنا لا داخل نص
+  // الاستعلام: بطاريات الاختبار تستخرج نص الاستعلام حرفيًا
+  // بعد طيّ المسافات.) الإصدار 2.7.0: خانات أعمار الديون
+  // لكل دين على حدة تُرفق بالصفوف بعد الاستعلام نفسه دون
+  // تغييره (allocateCustomerOpenDebts)، والواجهة تعرض أقدم
+  // دين مفتوح فعلًا لا أقدم فاتورة آجلة تاريخيًا.
+  const customers = db.prepare(`
     SELECT
       c.id,
       c.name,
@@ -8719,6 +9136,85 @@ ipcMain.handle('customers:getAll', () => {
 
     ORDER BY c.name ASC
   `).all();
+
+  // خانات أعمار الديون لكل عميل (الإصدار 2.7.0): ثلاث
+  // قراءات مجمعة واحدة لكل العملاء (فواتير آجلة، دفعات،
+  // تخفيضات مرتجعات لكل فاتورة) ثم تخصيص FIFO في الذاكرة
+  // بقروش صحيحة — لا استعلام لكل عميل على حدة.
+  const debtRows = db.prepare(`
+    SELECT customer_id, id AS sale_id, deferred_amount, created_at
+    FROM sales
+    WHERE customer_id IS NOT NULL AND deferred_amount > 0
+    ORDER BY customer_id ASC, created_at ASC, id ASC
+  `).all();
+
+  const paymentRows = db.prepare(`
+    SELECT customer_id, SUM(amount) AS total_paid
+    FROM customer_payments
+    GROUP BY customer_id
+  `).all();
+
+  const creditRows = db.prepare(`
+    SELECT s.customer_id AS customer_id, sr.sale_id AS sale_id,
+           SUM(sr.deferred_credit) AS credit
+    FROM sale_returns sr
+    JOIN sales s ON s.id = sr.sale_id
+    WHERE s.customer_id IS NOT NULL
+    GROUP BY s.customer_id, sr.sale_id
+  `).all();
+
+  const debtsByCustomer = new Map();
+  for (const row of debtRows) {
+    if (!debtsByCustomer.has(row.customer_id)) {
+      debtsByCustomer.set(row.customer_id, []);
+    }
+    debtsByCustomer.get(row.customer_id).push({
+      sale_id: row.sale_id,
+      created_at: row.created_at,
+      deferred_cents: Math.round(row.deferred_amount * 100)
+    });
+  }
+
+  const paymentsByCustomer = new Map(
+    paymentRows.map(row => [
+      row.customer_id,
+      Math.round((row.total_paid || 0) * 100)
+    ])
+  );
+
+  const creditsByCustomer = new Map();
+  for (const row of creditRows) {
+    if (!creditsByCustomer.has(row.customer_id)) {
+      creditsByCustomer.set(row.customer_id, {});
+    }
+    creditsByCustomer.get(row.customer_id)[row.sale_id] =
+      Math.round((row.credit || 0) * 100);
+  }
+
+  const nowMs = Date.now();
+
+  for (const customer of customers) {
+    const allocation = allocateCustomerOpenDebts(
+      debtsByCustomer.get(customer.id) || [],
+      paymentsByCustomer.get(customer.id) || 0,
+      creditsByCustomer.get(customer.id) || {},
+      nowMs
+    );
+
+    customer.aging_current =
+      allocation.bucketsCents.current / 100;
+    customer.aging_over30 =
+      allocation.bucketsCents.over30 / 100;
+    customer.aging_over60 =
+      allocation.bucketsCents.over60 / 100;
+    customer.open_debts_count = allocation.openDebts.length;
+    customer.oldest_open_debt_at =
+      allocation.openDebts.length > 0
+        ? allocation.openDebts[0].created_at
+        : null;
+  }
+
+  return customers;
 });
 
 // توحيد رقم التليفون للمقارنة بين العملاء: أرقام فقط، والصيغ
@@ -9121,12 +9617,48 @@ ipcMain.handle('customers:getStatement', (event, data) => {
     ? entries.slice(entriesTotal - entriesLimit)
     : entries;
 
+  // الديون المفتوحة واحدًا واحدًا (الإصدار 2.7.0): كل دين
+  // غير مسدد برقم فاتورته وتاريخها ومتبقيه وعمره، بتخصيص
+  // FIFO نفسه الذي يبني خانات أعمار شاشة العملاء — فمجموع
+  // المتبقي هنا يساوي رصيد الكشف متى كان موجبًا.
+  const creditsBySaleId = {};
+  for (const saleReturn of returns) {
+    creditsBySaleId[saleReturn.sale_id] =
+      (creditsBySaleId[saleReturn.sale_id] || 0) +
+      Math.round((saleReturn.deferred_credit || 0) * 100);
+  }
+
+  const allocation = allocateCustomerOpenDebts(
+    sales
+      .filter(sale => sale.deferred_amount > 0)
+      .map(sale => ({
+        sale_id: sale.id,
+        created_at: sale.created_at,
+        deferred_cents: Math.round(sale.deferred_amount * 100)
+      })),
+    Math.round(totalPaid * 100),
+    creditsBySaleId,
+    Date.now()
+  );
+
   return {
     customer,
     entries: shownEntries,
     entries_total: entriesTotal,
     entries_truncated: entriesTotal > entriesLimit,
     balance,
+    open_debts: allocation.openDebts.map(debt => ({
+      sale_id: debt.sale_id,
+      created_at: debt.created_at,
+      amount: debt.amount_cents / 100,
+      age_days: debt.age_days,
+      bucket: debt.bucket
+    })),
+    aging: {
+      current: allocation.bucketsCents.current / 100,
+      over30: allocation.bucketsCents.over30 / 100,
+      over60: allocation.bucketsCents.over60 / 100
+    },
     totals: {
       total_deferred: Math.round(totalDeferred * 100) / 100,
       total_paid: Math.round(totalPaid * 100) / 100,
@@ -9663,6 +10195,178 @@ ipcMain.handle('requests:delete', (event, id) => {
   return { success: true };
 });
 
+// ===== دفتر ملاحظات الورديات (الإصدار 2.7.0) =====
+// نوته حرة لتسليم الورديات بقرار المالك 2026-12-10: الكل
+// يكتب ويقرأ، و«تم» تخفي الملاحظة من القائمة المفتوحة
+// وتبقيها محفوظة باسم من أنجزها ووقته (المالك يعرض
+// المنجزة متى شاء)، والحذف متاح في أي وقت. الإنجاز
+// والحذف لصاحب الملاحظة أو المالك كما وافق المالك على
+// الصورة المعروضة، والحذف نفسه يُدوَّن في سجل التدقيق
+// (من حذف ملاحظة من ومتى ونصها) فلا تختفي ملاحظة بلا أثر.
+// لا صلاحيات جديدة: تسجيل الدخول يكفي، والقيود بالداخل.
+ipcMain.handle('notes:list', (event, data) => {
+  const actor = requireLogin();
+
+  const includeDone = Boolean(data && data.includeDone);
+
+  // المنجزة يعرضها المالك فقط (سجل متابعة)؛ القائمة
+  // المفتوحة للكل. طلب غير المالك للمنجزة يُتجاهل بهدوء
+  // ويرى المفتوحة كما هي.
+  const showDone = includeDone && actor.role === 'owner';
+
+  const rows = db.prepare(`
+    SELECT
+      id, text, created_by, author_name, created_at,
+      done_by, done_by_name, done_at
+    FROM shift_notes
+    ${showDone ? '' : 'WHERE done_at IS NULL'}
+    ORDER BY
+      CASE WHEN done_at IS NULL THEN 0 ELSE 1 END,
+      created_at DESC,
+      id DESC
+    LIMIT 500
+  `).all();
+
+  const openCount = db.prepare(`
+    SELECT COUNT(*) AS count
+    FROM shift_notes
+    WHERE done_at IS NULL
+  `).get().count;
+
+  return { notes: rows, open_count: openCount };
+});
+
+ipcMain.handle('notes:add', (event, data) => {
+  const actor = requireLogin();
+  assertWritable();
+
+  const text = data && typeof data.text === 'string'
+    ? data.text.trim()
+    : '';
+
+  if (!text) {
+    throw new Error('اكتب نص الملاحظة أولًا');
+  }
+
+  if (text.length > 1000) {
+    throw new Error('الملاحظة أطول من اللازم (1000 حرف كحد أقصى)');
+  }
+
+  const result = db.prepare(`
+    INSERT INTO shift_notes (text, created_by, author_name)
+    VALUES (?, ?, ?)
+  `).run(
+    text,
+    actor.id,
+    actor.display_name || actor.username
+  );
+
+  const noteId = Number(result.lastInsertRowid);
+
+  logAudit(
+    'shift_note_add',
+    'shift_notes',
+    noteId,
+    'ملاحظة وردية جديدة: ' + text
+  );
+
+  return { success: true, id: noteId };
+});
+
+ipcMain.handle('notes:setDone', (event, data) => {
+  const actor = requireLogin();
+  assertWritable();
+
+  if (!data || !Number.isInteger(data.id) || data.id < 1) {
+    throw new Error('رقم الملاحظة غير صحيح');
+  }
+
+  const note = db.prepare(`
+    SELECT id, text, created_by, author_name, done_at
+    FROM shift_notes WHERE id = ?
+  `).get(data.id);
+
+  if (!note) {
+    throw new Error('الملاحظة غير موجودة');
+  }
+
+  if (note.done_at) {
+    throw new Error('الملاحظة دي منجزة بالفعل');
+  }
+
+  if (
+    actor.role !== 'owner' &&
+    Number(note.created_by) !== Number(actor.id)
+  ) {
+    throw new Error(
+      'إنجاز الملاحظة لصاحبها أو المالك بس'
+    );
+  }
+
+  db.prepare(`
+    UPDATE shift_notes
+    SET done_by = ?, done_by_name = ?,
+        done_at = CURRENT_TIMESTAMP
+    WHERE id = ?
+  `).run(
+    actor.id,
+    actor.display_name || actor.username,
+    data.id
+  );
+
+  logAudit(
+    'shift_note_done',
+    'shift_notes',
+    data.id,
+    'إنجاز ملاحظة وردية لصاحبها ' +
+      (note.author_name || 'غير معروف') + ': ' + note.text
+  );
+
+  return { success: true };
+});
+
+ipcMain.handle('notes:delete', (event, id) => {
+  const actor = requireLogin();
+  assertWritable();
+
+  if (!Number.isInteger(id) || id < 1) {
+    throw new Error('رقم الملاحظة غير صحيح');
+  }
+
+  const note = db.prepare(`
+    SELECT id, text, created_by, author_name, done_at
+    FROM shift_notes WHERE id = ?
+  `).get(id);
+
+  if (!note) {
+    throw new Error('الملاحظة غير موجودة');
+  }
+
+  if (
+    actor.role !== 'owner' &&
+    Number(note.created_by) !== Number(actor.id)
+  ) {
+    throw new Error(
+      'حذف الملاحظة لصاحبها أو المالك بس'
+    );
+  }
+
+  db.prepare('DELETE FROM shift_notes WHERE id = ?').run(id);
+
+  // الحذف مُدوَّن بنص الملاحظة وصاحبها (طلب المالك
+  // 2026-12-10): الحذف متاح في أي وقت، لكن لا شيء يختفي
+  // من غير أثر يقرأه المالك في سجل العمليات.
+  logAudit(
+    'shift_note_delete',
+    'shift_notes',
+    id,
+    'حذف ملاحظة وردية لصاحبها ' +
+      (note.author_name || 'غير معروف') + ': ' + note.text
+  );
+
+  return { success: true };
+});
+
 // ===== المرحلة 3ب: حماية البيانات والنسخ الاحتياطي والاستعادة =====
 // كل النسخ تتم حصريًا عبر better-sqlite3 backup API ‏(db.backup)
 // وهي الطريقة الوحيدة الآمنة مع وضع WAL: تنسخ نسخة متسقة من
@@ -9698,7 +10402,8 @@ const BACKUP_CORE_TABLES = [
   'customers',
   'customer_payments',
   'customer_requests',
-  'opened_stock'
+  'opened_stock',
+  'shift_notes'
 ];
 
 // جداول الاستعادة الإلزامية (دفعة الإصلاحات النهائية): النسخ
@@ -9711,9 +10416,12 @@ const BACKUP_CORE_TABLES = [
 // نسخة ما قبله تُستعاد ثم يُنشأ الجدول عند بدء التشغيل.
 // وجدول الرصيد المفتوح (الإصدار 2.0.0) ليس شرطًا للأسباب
 // نفسها: نسخة ما قبله تُستعاد ثم يُنشأ عند بدء التشغيل.
+// ودفتر ملاحظات الورديات (الإصدار 2.7.0) كذلك: نسخة ما
+// قبله تُستعاد ثم يُنشأ الجدول عند بدء التشغيل.
 const RESTORE_REQUIRED_TABLES = BACKUP_CORE_TABLES.filter(
   (table) => table !== 'customers' && table !== 'customer_payments'
     && table !== 'customer_requests' && table !== 'opened_stock'
+    && table !== 'shift_notes'
 );
 
 // أعمدة حرجة يجب وجودها في ملف الاستعادة: أعمدة لا ينشئها أي
@@ -10300,7 +11008,8 @@ const EXPORT_TABLES = [
   'cashbox_transactions',
   'inventory_counts',
   'customer_requests',
-  'opened_stock'
+  'opened_stock',
+  'shift_notes'
 ];
 
 // نواة تجميع التصدير: لكل جدول أعمدته الفعلية (PRAGMA table_info)
@@ -10872,6 +11581,10 @@ ipcMain.handle('backup:restore', async () => {
       );
     }
 
+    // إغلاق داخلي لإعادة التشغيل بعد الاستعادة (الإصدار
+    // 2.7.0): يتجاوز تأكيد الخروج — المستخدم أكّد الاستعادة
+    // نفسها قبلها.
+    internalQuit = true;
     app.relaunch();
     app.quit();
 
@@ -10936,6 +11649,9 @@ ipcMain.handle('backup:restore', async () => {
 
   prunePreRestoreBackups(dir);
 
+  // إغلاق داخلي لإعادة التشغيل بعد الاستعادة (الإصدار
+  // 2.7.0): يتجاوز تأكيد الخروج كما في مسار التراجع أعلاه.
+  internalQuit = true;
   app.relaunch();
   app.quit();
 

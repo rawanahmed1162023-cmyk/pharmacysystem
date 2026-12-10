@@ -150,6 +150,9 @@ const combined =
   sliceHandler('customers:deletePayment') +
   sliceHandler('suppliers:add') +
   sliceHandler('suppliers:update') +
+  // v2.7.0: getStatement builds open debts via the shared
+  // FIFO allocation helper defined before customers:getAll.
+  sliceBetween('function allocateCustomerOpenDebts', "ipcMain.handle('customers:getAll'") +
   sliceHandler('customers:getStatement') +
   sliceHandler('reports:topMedicines') +
   sliceBetween('function normalizePhoneForCompare', 'function findDuplicateCustomer');

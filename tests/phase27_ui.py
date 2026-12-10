@@ -157,8 +157,12 @@ check("per-box labels in receiving and medicine form (ع-11)",
       and "سعر بيع العلبة بالجنيه" in INDEX_HTML)
 check("purchase save button carries the live item count (ع-12)",
       "حفظ فاتورة الشراء (' + purchaseCart.length" in INDEX_HTML)
-check("receiving keeps prices after add (و-ك2)",
-      "يُمسح رقم التشغيلة والكمية فقط" in INDEX_HTML)
+# v2.7.0 adaptation: owner reversed و-ك2 sticky receiving
+# («محنّكة ملهاش لازمة») — all fields clear after add and
+# only the item's own price refills from its data.
+check("receiving clears all fields after add (v2.7.0)",
+      "تصفير كامل بعد كل إضافة" in INDEX_HTML
+      and "يُمسح رقم التشغيلة والكمية فقط" not in INDEX_HTML)
 check("A4-vs-thermal guidance for purchases (و-ت9)",
       "فواتير الشراء تُطبع بورق A4" in INDEX_HTML)
 check("medicine list panel precedes the add form (و-ت4)",
@@ -209,9 +213,11 @@ check("audit filters exist (و-م7)",
       'id="auditUserFilter"' in INDEX_HTML
       and 'id="auditActionFilter"' in INDEX_HTML
       and 'id="auditFrom"' in INDEX_HTML)
-check("customer totals + oldest debt exist (و-م2)",
+# v2.7.0 adaptation: per-debt aging replaced whole-balance
+# bucketing; the row now shows the oldest OPEN debt.
+check("customer totals + oldest open debt exist (و-م2/v2.7.0)",
       'id="customerTotalsLine"' in INDEX_HTML
-      and "customer.oldest_debt_at" in INDEX_HTML
+      and "customer.oldest_open_debt_at" in INDEX_HTML
       and "أقدم دين من" in INDEX_HTML)
 check("per-row payment button exists (و-ك4)",
       "تسجيل دفعة" in INDEX_HTML)

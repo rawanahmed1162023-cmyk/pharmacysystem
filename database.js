@@ -279,6 +279,20 @@ if (!salesColumns.some(column => column.name === 'paid_card')) {
   db.exec('ALTER TABLE sales ADD COLUMN paid_card REAL NOT NULL DEFAULT 0');
 }
 
+// وسيلتا دفع جديدتان (الإصدار 2.7.0 — قرار المالك 2026-12-10):
+// المحفظة الإلكترونية وإنستا باي، بنمط paid_card حرفيًا —
+// PRAGMA-guarded وNOT NULL DEFAULT 0 فتقرأ الصفوف القديمة
+// صفرًا. وكالفيزا تمامًا: ليستا نقد درج ولا تدخلان حركات
+// الخزينة أبدًا؛ تُراجَعان عند تقفيل الوردية بإجمالي كل وسيلة
+// مع تسويتها، والعدّ والفرق للكاش وحده.
+if (!salesColumns.some(column => column.name === 'paid_wallet')) {
+  db.exec('ALTER TABLE sales ADD COLUMN paid_wallet REAL NOT NULL DEFAULT 0');
+}
+
+if (!salesColumns.some(column => column.name === 'paid_instapay')) {
+  db.exec('ALTER TABLE sales ADD COLUMN paid_instapay REAL NOT NULL DEFAULT 0');
+}
+
 // أعمدة العميل والبيع الآجل على فواتير البيع (المرحلة 6هـ): بنفس
 // نمط فحوص PRAGMA أعلاه، وبإعادة قراءة طازجة من القاعدة لا من
 // لقطة salesColumns القديمة. customer_id يبقى NULL للفواتير
@@ -440,6 +454,27 @@ if (refundSplitAdded) {
   });
 
   backfill();
+}
+
+// مكوّنا استرداد المحفظة وإنستا باي (الإصدار 2.7.0): بنفس
+// منطق التخزين أعلاه — تقسيم الاسترداد على وسائل دفع الفاتورة
+// الأصلية يُحفظ وقت الإرجاع نفسه فتبقى مطبوعة المرتجع وتفاصيله
+// التاريخية صحيحة، ومجموع المكونات الخمسة يساوي total_refund
+// دائمًا. الإضافة في كتلة مستقلة بعد الترحيل الرجعي القديم
+// عمدًا: لا يجوز أن تُشغّل إضافة هذين العمودين ترحيلًا رجعيًا
+// يعيد كتابة تقسيمات مخزونة فعلًا. الصفوف القديمة صفر
+// افتراضيًا وهو الصحيح تاريخيًا (لا مبيعات محفظة/إنستا باي
+// قبل هذا الإصدار).
+const saleReturnWalletColumns = db.prepare(
+  'PRAGMA table_info(sale_returns)'
+).all();
+
+if (!saleReturnWalletColumns.some(column => column.name === 'wallet_refund')) {
+  db.exec('ALTER TABLE sale_returns ADD COLUMN wallet_refund REAL NOT NULL DEFAULT 0');
+}
+
+if (!saleReturnWalletColumns.some(column => column.name === 'instapay_refund')) {
+  db.exec('ALTER TABLE sale_returns ADD COLUMN instapay_refund REAL NOT NULL DEFAULT 0');
 }
 
 db.exec(`
@@ -904,6 +939,31 @@ if (!customerPhoneColumns.some(column => column.name === 'phone_normalized')) {
 
   db.exec('CREATE INDEX IF NOT EXISTS idx_customers_phone_normalized ON customers(phone_normalized)');
 }
+
+// دفتر ملاحظات الورديات (الإصدار 2.7.0 — قرار المالك
+// 2026-12-10): نوته حرة لتسليم الورديات («الدواء الفلاني
+// ناقص»، «اتصل بالمورد») — الكل يكتب، و«تم» تخفي الملاحظة
+// من القائمة المفتوحة وتبقيها محفوظة باسم من أنجزها ووقته،
+// والحذف متاح في أي وقت لصاحبها أو المالك ويُدوَّن في سجل
+// التدقيق. جدول كتابي بحت: لا يدخل في أي حساب مالي أو
+// مخزوني، وإنشاؤه بـ CREATE TABLE IF NOT EXISTS آمن على
+// القواعد القديمة والجديدة فلا يحتاج رفع user_version
+// كسوابقه. يعمل في وضع التدريب بقاعدته المنفصلة كالمعتاد.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS shift_notes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    text TEXT NOT NULL,
+    created_by INTEGER,
+    author_name TEXT,
+    created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+    done_by INTEGER,
+    done_by_name TEXT,
+    done_at TEXT
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_shift_notes_created
+  ON shift_notes(created_at);
+`);
 
 // ترقيم إصدار المخطط: كل ما سبق (إنشاء الجداول وفحوص الأعمدة) هو الإصدار 1
 // ويعمل كما هو على القواعد القديمة. أي تغيير مستقبلي في بنية قاعدة البيانات

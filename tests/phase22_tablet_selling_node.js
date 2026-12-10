@@ -399,10 +399,11 @@ async function main() {
   eq('medBox tablet price 5.00', saleItems(bs1.saleId)[0].unit_price, 5);
   const boxLot = lotsOf(medBox.id)[0];
   eq('medBox lot remaining 3 tablets', boxLot.strips_remaining, 3);
+  // v2.7.0: shortage message is name + available only.
   expectError(
     'box sale refused when opened tablets cannot complete a box (3 < 4)',
     await sell({ items: [{ id: medBox.id, quantity: 1, unit: 'box' }], discount: 0 }),
-    'غير كافية'
+    'المتاح من «BoxFromOpenedMed»: 3 برشامة.'
   );
   const bsRet = await call('sales:return', {
     saleId: bs1.saleId,
@@ -430,7 +431,7 @@ async function main() {
   expectError(
     'tablet sale beyond stock refused',
     await sell({ items: [{ id: medT.id, quantity: 1000, unit: 'tablet' }], discount: 0 }),
-    'غير كافية'
+    'المتاح من «TabMed»'
   );
 
   // مثال المالك: برشامة بسعر الشريط نفسه (شريط = برشامة واحدة)

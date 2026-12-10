@@ -186,8 +186,14 @@ HOPS = [
     # v1.6.0 adaptation: the chain's final hop is the CURRENT
     # shipping database.js (working tree), which adds the
     # customer_requests table additively.
+    # v2.7.0 adaptation: the same working-tree hop also adds
+    # shift_notes (دفتر ملاحظات الورديات) and the wallet /
+    # InstaPay payment + refund columns, all additive.
     ("H12 v1.6.0 customer-requests (working tree)", "WORKTREE",
-     ["customer_requests"], {}, False),
+     ["customer_requests", "shift_notes"],
+     {"sales": ["paid_wallet", "paid_instapay"],
+      "sale_returns": ["wallet_refund", "instapay_refund"]},
+     False),
 ]
 
 # ---------------------------------------------------------------------------

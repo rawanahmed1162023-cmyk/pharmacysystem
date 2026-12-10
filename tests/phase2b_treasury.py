@@ -198,7 +198,8 @@ SQL = {
     # needle and parameters grew again; figures are unchanged.
     "sale_insert": _find_sql(
         _SALE_BLOCK,
-        "INSERT INTO sales (total, discount, paid_cash, paid_card, customer_id, deferred_amount) VALUES (?, ?, ?, ?, ?, ?)",
+        # v2.7.0: paid_wallet/paid_instapay appended to the INSERT.
+        "INSERT INTO sales (total, discount, paid_cash, paid_card, customer_id, deferred_amount, paid_wallet, paid_instapay) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
     ),
     "sale_return_insert": _find_sql(_SALE_RETURN_BLOCK, "INSERT INTO sale_returns (sale_id, reason)"),
     "sale_return_total": _find_sql(_SALE_RETURN_BLOCK, "UPDATE sale_returns", "total_refund"),
@@ -254,7 +255,8 @@ def sale_complete(conn, total):
         # and the cashbox records it in full, as before.
         # Phase 6E parameters appended: (customer_id, deferred_amount)
         # = (None, 0) — no customer, no deferred part.
-        cur = conn.execute(SQL["sale_insert"], (total, 0, total, 0, None, 0))
+        # v2.7.0: paid_wallet/paid_instapay appended (0 here).
+        cur = conn.execute(SQL["sale_insert"], (total, 0, total, 0, None, 0, 0, 0))
         sale_id = cur.lastrowid
         paid_cash = total
         if paid_cash > 0:

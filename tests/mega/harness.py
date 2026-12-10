@@ -321,7 +321,7 @@ SQL = {
     ),
     "sale_insert": _find_sql(
         _S["sales_complete"],
-        "INSERT INTO sales (total, discount, paid_cash, paid_card, customer_id, deferred_amount)",
+        "INSERT INTO sales (total, discount, paid_cash, paid_card, customer_id, deferred_amount, paid_wallet, paid_instapay)",
     ),
     "sale_insert_item": _find_sql(_S["sales_complete"], "INSERT INTO sale_items"),
     "sale_insert_alloc": _find_sql(
@@ -1628,8 +1628,9 @@ class Sim:
             cur = self.conn.execute(
                 SQL["sale_insert"],
                 (
+                    # v2.7.0: paid_wallet/paid_instapay appended.
                     net_total, discount, paid_cash, paid_card,
-                    customer_id, paid_deferred,
+                    customer_id, paid_deferred, 0, 0,
                 ),
             )
             sale_id = cur.lastrowid
@@ -1828,7 +1829,7 @@ class Sim:
             # outstanding debt (from stored credits), the excess
             # becoming cash. Only the cash part leaves the drawer.
             sale_payment = self.conn.execute(
-                "SELECT discount, paid_cash, paid_card FROM sales"
+                "SELECT discount, paid_cash, paid_card, paid_wallet, paid_instapay FROM sales"
                 " WHERE id = ?",
                 (data["saleId"],),
             ).fetchone()

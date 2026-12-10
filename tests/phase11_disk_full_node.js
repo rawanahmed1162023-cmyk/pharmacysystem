@@ -150,6 +150,10 @@ function requirePermission() {
 // read-only gate is covered by the phase25 battery.
 function assertWritable() {}
 function userFacingError(error) { return error; }
+// v2.7.0: backup:restore sets internalQuit so the exit
+// confirmation does not intercept the restore relaunch; the
+// declaration lives at the top of index.js, outside the slices.
+let internalQuit = false;
 
 
 const combined =

@@ -338,6 +338,14 @@ EXPECTED_GUARDS = {
     "customers:delete": ("permission", "customers:manage"),
     "customers:getStatement": ("permission", "customers:view"),
     "customers:recordPayment": ("permission", "customers:view"),
+    # Added in v2.7.0 (shift notes notebook): every logged-in
+    # user writes; done/delete are restricted to the author or
+    # the owner INSIDE the handlers, completed notes are
+    # owner-visible inside notes:list.
+    "notes:list": ("login", None),
+    "notes:add": ("login", None),
+    "notes:setDone": ("login", None),
+    "notes:delete": ("login", None),
     # Added by the five-pass review fixes: deleting a customer
     # payment reverses its cashbox movement, so it is owner-only
     # via customers:manage like customer update/delete.

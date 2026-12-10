@@ -60,8 +60,8 @@ def region(source, start, end):
 
 
 print("== Version ==")
-check("package.json version 2.6.2", PACKAGE_JSON["version"] == "2.6.2")
-check("UI version badge is 2.6.2", "— الإصدار 2.6.2" in INDEX_HTML)
+check("package.json version 2.7.0", PACKAGE_JSON["version"] == "2.7.0")
+check("UI version badge is 2.7.0", "— الإصدار 2.7.0" in INDEX_HTML)
 
 print("== #1 Sales Enter adds the first match ==")
 enter_region = region(
@@ -87,9 +87,13 @@ check("barcode matching stays on the raw query (normalization never touches stor
       "(m.barcode || '').toLowerCase().includes(rawQuery)" in INDEX_HTML)
 
 print("== #3 Exceeds-stock states the available amount ==")
-check("both addSaleItem stock alerts state what is available now",
-      INDEX_HTML.count("المتاح حاليًا") >= 2,
-      INDEX_HTML.count("المتاح حاليًا"))
+# v2.7.0 adaptation: owner ordered the shortage message
+# simplified to medicine name + available only («خلي يظهر
+# المتاح وخلاص») — requested/shortfall text removed.
+check("both addSaleItem stock alerts state name + available only",
+      INDEX_HTML.count("المتاح من «' + medicine.name") >= 2
+      and "الكمية المطلوبة أكبر من المتاح" not in INDEX_HTML,
+      INDEX_HTML.count("المتاح من «' + medicine.name"))
 check("unitsStockLabel helper exists",
       "function unitsStockLabel(medicine, totalUnits)" in INDEX_HTML)
 

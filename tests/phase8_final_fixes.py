@@ -870,7 +870,8 @@ checks.check(
 )
 checks.check(
     "shift summary clarifies the sales total + warns on unattributed",
-    "شامل فيزا وآجل — ليس نقد درج" in INDEX_HTML
+    # v2.7.0: label extended with wallet/InstaPay.
+    "شامل فيزا ومحفظة وإنستا باي وآجل — ليس نقد درج" in INDEX_HTML
     and "unattributed_count" in INDEX_HTML,
 )
 checks.check(
