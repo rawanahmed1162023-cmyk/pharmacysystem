@@ -276,10 +276,10 @@ check("home summary strip exists (و-م1)",
 check("home grid leads with daily work (و-ت1)",
       INDEX_HTML.find("openSales()") >= 0
       and "للبيع: افتح «المبيعات»" in INDEX_HTML)
-check("history card renamed as view-only (و-ت2)",
-      "فواتير سابقة (للعرض والطباعة فقط)" in INDEX_HTML)
+check("history card matched to screen name (2.9.0)",
+      "📋 سجل الفواتير" in INDEX_HTML and "إعادة طباعتها" in INDEX_HTML)
 check("purchases card opens purchases directly (و-ت3)",
-      "فتح المشتريات" in INDEX_HTML)
+      'onclick="openPurchases()">المشتريات</button>' in INDEX_HTML)
 check("setup hints exist (س-ت2)", "هيظهر جنب عملياتك" in INDEX_HTML
       or "placeholder" in INDEX_HTML)
 check("activation finder notice exists (س-ت3)",
@@ -316,7 +316,7 @@ check("statement truncation note exists (س-ب10)",
       'id="statementTruncationNote"' in INDEX_HTML
       and "entries_truncated" in INDEX_HTML)
 check("login hint covers shift accounts too (س-ت6)",
-      "حساب وردية ونسيت كلمة مرورك؟" in INDEX_HTML)
+      "حساب وردية؟ كلّم المالك يعيد تعيينها لك" in INDEX_HTML)
 check("eastern digit live conversion on text inputs (و-ب5)",
       "document.addEventListener('input'" in INDEX_HTML)
 

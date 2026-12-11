@@ -700,6 +700,69 @@ textarea:focus {
 }
 
 /* احترام تفضيل تقليل الحركة في نظام التشغيل */
+
+/* ===== تبسيط الواجهة (الإصدار 2.9.0) — بصري فقط، بلا منطق ===== */
+label { font-size: 14px; }
+input, select, textarea { font-size: 15px; padding: 10px 11px; }
+input[type="number"] { max-width: 240px; }
+input[type="date"] { max-width: 240px; }
+.pay-grid input[type="number"], .filter-grid input, .filter-grid select,
+.form-grid input, .form-grid select { max-width: 100%; }
+button.btn-secondary {
+  background: #fff; color: var(--ph-primary-dark);
+  border: 1px solid var(--ph-primary);
+}
+button.btn-secondary:hover { background: var(--ph-primary-light); }
+button.btn-danger {
+  background: #fff; color: #b00020; border: 1px solid #b00020;
+}
+button.btn-danger:hover { background: #fde8e8; }
+button.btn-quiet {
+  background: transparent; color: var(--ph-primary-dark);
+  border: none; text-decoration: underline; padding: 6px 4px;
+}
+button.btn-quiet:hover { background: var(--ph-primary-light); }
+button.btn-big { font-size: 17px; padding: 13px 26px; }
+button.back-btn { margin: 0 0 10px; }
+.home-group { margin-bottom: 20px; }
+.home-group-title {
+  margin: 16px 0 10px; font-size: 15px; color: #5a6d65;
+  letter-spacing: .2px;
+}
+.card.card-primary {
+  border-top: 6px solid var(--ph-primary);
+  background: var(--ph-primary-light);
+}
+.card.card-primary h3 { font-size: 19px; }
+.card.card-primary button { font-size: 16px; padding: 11px 22px; }
+.pay-grid, .filter-grid, .form-grid {
+  display: grid; grid-template-columns: 1fr 1fr; gap: 4px 18px;
+  align-items: start;
+}
+@media (max-width: 760px) {
+  .pay-grid, .filter-grid, .form-grid { grid-template-columns: 1fr; }
+}
+#saleNetTotal {
+  font-size: 24px; color: var(--ph-primary-dark);
+  background: var(--ph-primary-light); border-radius: 10px;
+  padding: 10px 14px;
+}
+input.readonly-preview {
+  background: #eef3f0; border-style: dashed; color: #40534a;
+  font-weight: 700;
+}
+details.fold {
+  background: #fff; border: 1px solid var(--ph-border);
+  border-radius: 14px; padding: 6px 18px; margin-bottom: 16px;
+}
+details.fold > summary {
+  cursor: pointer; font-weight: 700; font-size: 16px;
+  color: var(--ph-primary-dark); padding: 10px 0;
+}
+details.fold .panel { border: none; box-shadow: none; padding: 0 0 10px; margin: 0; }
+.panel h3:first-child { margin-top: 2px; }
+section h3 { color: var(--ph-primary-dark); }
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -718,7 +781,7 @@ textarea:focus {
 </div>
 <header>
   <h1><img src="icon.png" alt="برشامة" style="width: 42px; height: 42px; border-radius: 10px; vertical-align: -10px; margin-inline-end: 10px;">برشامة Bershama</h1>
-  <p>نظام إدارة الصيدلية والمخزون — الإصدار 2.8.1</p>
+  <p>نظام إدارة الصيدلية والمخزون — الإصدار 2.9.0</p>
   <div id="userBar" class="hidden">
     <span id="currentUserLabel"></span>
     <span id="licenseStatusLabel"></span>
@@ -735,24 +798,20 @@ textarea:focus {
   <section id="activationScreen" class="hidden">
     <h2>🔑 تفعيل برشامة Bershama</h2>
     <div class="panel">
-      <p style="font-weight: bold;">
-        وصلت للشاشة دي بالصدفة؟ دي شاشة تفعيل برنامج إدارة
-        الصيدلية «برشامة» الخاصة بصاحب هذا الجهاز — لو مش
-        جهازك، اقفل البرنامج وبلّغ صاحبه.
-      </p>
       <p>
-        هذا البرنامج مرخّص لجهاز واحد فقط. ابعت «بصمة الجهاز» دي
-        للبائع واستلم منه مفتاح التفعيل الخاص بجهازك، والصقه هنا.
+        خطوتين بس: ابعت «بصمة الجهاز» اللي تحت للبائع،
+        واستلم منه مفتاح التفعيل الخاص بجهازك والصقه هنا.
       </p>
 
       <label for="machineCodeText">بصمة هذا الجهاز</label>
       <input id="machineCodeText" type="text" readonly>
-      <button type="button" id="copyMachineCodeBtn">نسخ البصمة</button>
+      <button type="button" id="copyMachineCodeBtn" class="btn-secondary">نسخ البصمة</button>
 
       <label for="licenseKeyInput">مفتاح التفعيل</label>
       <textarea id="licenseKeyInput" rows="4" placeholder="الصق مفتاح التفعيل هنا"></textarea>
 
-      <button type="button" id="activateLicenseBtn">تفعيل</button>
+      <button type="button" id="activateLicenseBtn" class="btn-big">تفعيل</button>
+      <p class="hint">هذا البرنامج مرخّص لجهاز واحد فقط. وصلت للشاشة دي بالصدفة؟ دي شاشة تفعيل برنامج إدارة الصيدلية «برشامة» الخاصة بصاحب هذا الجهاز — لو مش جهازك، اقفل البرنامج وبلّغ صاحبه.</p>
       <div id="activationMessage"></div>
     </div>
   </section>
@@ -766,20 +825,15 @@ textarea:focus {
       <label for="loginPassword">كلمة المرور</label>
       <input id="loginPassword" type="password">
 
-      <button type="button" id="loginBtn">دخول</button>
+      <button type="button" id="loginBtn" class="btn-big">دخول</button>
       <div id="loginMessage"></div>
       <p id="trainingLoginHint" class="hidden">وضع التدريب — حساب الدخول: demo وكلمة المرور: demo1234 (وحساب وردية: shift وكلمة المرور: shift1234)</p>
-      <p style="color: #555;">
-        مالك النظام ونسيت كلمة المرور؟ استعيدها بسؤال الأمان
-        اللي ضبطته بنفسك من الزر اللي تحت. ولو نسيت إجابة
-        السؤال كمان، تواصل مع البائع وابعث له بصمة جهازك،
-        هيرسلك «كود استعادة» قصير العمر تستخدمه من زر كود
-        الاستعادة.
-        <br>
-        حساب وردية ونسيت كلمة مرورك؟ كلّم المالك — يقدر يعيد
-        تعيينها لك من شاشة إدارة المستخدمين.
+      <p class="hint">
+        نسيت كلمة المرور؟ المالك يقدر يستعيدها بسؤال الأمان
+        أو بكود استعادة من البائع — من الروابط اللي تحت.
+        حساب وردية؟ كلّم المالك يعيد تعيينها لك.
       </p>
-      <button type="button" id="toggleSecurityRecoveryBtn">نسيت كلمة المرور؟ استعادة بسؤال الأمان</button>
+      <button type="button" id="toggleSecurityRecoveryBtn" class="btn-quiet">نسيت كلمة المرور؟ استعادة بسؤال الأمان</button>
       <div id="securityRecoveryPanel" class="hidden">
         <p id="securityQuestionText" style="font-weight: bold;"></p>
         <label for="securityAnswer">إجابة سؤال الأمان</label>
@@ -791,7 +845,7 @@ textarea:focus {
         <button type="button" id="recoverWithSecurityBtn">ضبط كلمة المرور الجديدة</button>
         <div id="securityRecoveryMessage"></div>
       </div>
-      <button type="button" id="toggleRecoveryBtn">استعادة كلمة مرور المالك بكود الاستعادة من البائع</button>
+      <button type="button" id="toggleRecoveryBtn" class="btn-quiet">استعادة كلمة مرور المالك بكود الاستعادة من البائع</button>
       <div id="recoveryPanel" class="hidden">
         <label for="recoveryCode">كود الاستعادة (من البائع)</label>
         <textarea id="recoveryCode" rows="3" placeholder="الصق كود الاستعادة كاملًا هنا"></textarea>
@@ -848,24 +902,42 @@ textarea:focus {
       <span>مشتريات اليوم: <span id="homeTodayPurchases">—</span> جنيه</span>
     </div>
     <p class="hint">للبيع: افتح «المبيعات» — ولتقفيل ورديتك آخر اليوم: افتح «تقفيل الوردية».</p>
-    <div class="grid">
-      <div class="card" data-perm="sales:create"><h3>🛒 المبيعات</h3><p>بيع الأدوية والفواتير</p><button onclick="openSales()">فتح القسم</button></div>
-      <div class="card"><h3>🔒 تقفيل الوردية</h3><p>ملخص ورديتك وصافي الدرج المتوقع عند التسليم</p><button onclick="openShiftClosing()">فتح القسم</button></div>
-      <div class="card"><h3>🗒️ دفتر الملاحظات</h3><p>نوته تسليم الورديات — اكتب ملاحظة للي بعدك وعلّم على المنجز منها</p><p id="homeNotesBadge" class="home-stock-alerts"></p><button onclick="openShiftNotes()">فتح القسم</button></div>
-      <div class="card" data-perm="sales:return"><h3>↩️ المرتجعات</h3><p>متابعة المرتجعات</p><button onclick="openReturns()">فتح القسم</button></div>
-      <div class="card" data-perm="customers:view"><h3>📒 العملاء والآجل</h3><p>حسابات العملاء والبيع الآجل وكشوف الحساب</p><button onclick="openCustomers()">فتح القسم</button></div>
-      <div class="card" data-perm="requests:view"><h3>📝 طلبات العملاء</h3><p>أدوية طلبها عملاء وهي ناقصة — وتنبيه عند وصولها</p><p id="homeRequestsBadge" class="home-stock-alerts"></p><button onclick="openRequests()">فتح القسم</button></div>
-      <div class="card" data-perm="medicines:view"><h3>💊 الأدوية والمخزون</h3><p>إضافة الأدوية ومتابعة الكميات</p><p id="homeStockAlerts" class="home-stock-alerts"></p><button onclick="openInventory()">فتح القسم</button></div>
-      <div class="card" data-perm="suppliers:view"><h3>📦 المشتريات</h3><p>استلام فواتير الشراء وإدخال الكميات للمخزون</p><button onclick="openPurchases()">فتح المشتريات</button> <button onclick="openSuppliers()">الموردون</button></div>
-      <div class="card" data-perm="sales:view"><h3>📋 فواتير سابقة (للعرض والطباعة فقط)</h3><p>عرض الفواتير السابقة وتفاصيلها وإعادة طباعتها</p><button onclick="openSalesHistory()">فتح القسم</button></div>
-      <div class="card" data-perm="reports:view"><h3>📊 التقارير والأرباح</h3><p>تقارير الصيدلية</p><button onclick="openReports()">فتح القسم</button></div>
-      <div class="card" data-perm="expenses:view"><h3>💰 مصروفات الصيدلية</h3><p>تسجيل ومتابعة المصروفات</p><button onclick="openExpenses()">فتح القسم</button></div>
-      <div class="card" data-perm="treasury:view"><h3>🏦 الخزينة</h3><p>رصيد الخزينة وحركات القبض والصرف</p><button onclick="openTreasury()">فتح القسم</button></div>
-      <div class="card" data-perm="users:manage"><h3>👥 المستخدمون والصلاحيات</h3><p>إدارة المستخدمين</p><button onclick="openUsers()">فتح القسم</button></div>
-      <div class="card" data-perm="audit:view"><h3>📜 سجل العمليات</h3><p>من فعل ماذا ومتى</p><button onclick="openAudit()">فتح القسم</button></div>
-      <div class="card" data-perm="backup:manage"><h3>💾 النسخ الاحتياطي</h3><p>حماية البيانات والنسخ الاحتياطي والاستعادة</p><p id="homeBackupBadge" class="home-stock-alerts"></p><button onclick="openBackup()">فتح القسم</button></div>
-      <div class="card" data-perm="settings:manage"><h3>⚙️ إعدادات الصيدلية</h3><p>بيانات الصيدلية والطباعة والتنبيهات</p><button onclick="openSettings()">فتح القسم</button></div>
-      <div class="card"><h3>🎓 وضع التدريب</h3><p>مساحة تدريب منفصلة تمامًا عن بيانات صيدليتك الحقيقية: درّب الموظفين الجدد وجرّب أي عملية براحتك — أي غلطة هنا مش بتأثر على شغلك الحقيقي إطلاقًا</p><button onclick="enterTrainingMode()">الدخول إلى وضع التدريب</button></div>
+    <div class="home-group">
+      <h3 class="home-group-title">شغل اليوم</h3>
+      <div class="grid">
+      <div class="card card-primary" data-perm="sales:create"><h3>🛒 المبيعات</h3><p>بيع الأدوية والفواتير</p><button onclick="openSales()">فتح القسم</button></div>
+      <div class="card card-primary"><h3>🔒 تقفيل الوردية</h3><p>ملخص ورديتك وصافي الدرج المتوقع عند التسليم</p><button onclick="openShiftClosing()">فتح القسم</button></div>
+      <div class="card" data-perm="sales:return"><h3>↩️ مرتجعات المبيعات</h3><p>إرجاع أصناف من فواتير البيع</p><button class="btn-secondary" onclick="openReturns()">فتح القسم</button></div>
+      <div class="card" data-perm="customers:view"><h3>📒 العملاء والآجل</h3><p>حسابات العملاء والبيع الآجل وكشوف الحساب</p><button class="btn-secondary" onclick="openCustomers()">فتح القسم</button></div>
+      <div class="card"><h3>🗒️ دفتر الملاحظات</h3><p>نوته تسليم الورديات — اكتب ملاحظة للي بعدك وعلّم على المنجز منها</p><p id="homeNotesBadge" class="home-stock-alerts"></p><button class="btn-secondary" onclick="openShiftNotes()">فتح القسم</button></div>
+      <div class="card" data-perm="requests:view"><h3>📝 طلبات العملاء</h3><p>أدوية طلبها عملاء وهي ناقصة — وتنبيه عند وصولها</p><p id="homeRequestsBadge" class="home-stock-alerts"></p><button class="btn-secondary" onclick="openRequests()">فتح القسم</button></div>
+      </div>
+    </div>
+    <div class="home-group">
+      <h3 class="home-group-title">المخزون والمشتريات</h3>
+      <div class="grid">
+      <div class="card" data-perm="medicines:view"><h3>💊 الأدوية والمخزون</h3><p>إضافة الأدوية ومتابعة الكميات والجرد</p><p id="homeStockAlerts" class="home-stock-alerts"></p><button class="btn-secondary" onclick="openInventory()">فتح القسم</button></div>
+      <div class="card" data-perm="suppliers:view"><h3>📦 المشتريات والموردون</h3><p>استلام فواتير الشراء وإدخال الكميات للمخزون</p><button class="btn-secondary" onclick="openPurchases()">المشتريات</button> <button class="btn-secondary" onclick="openSuppliers()">الموردون</button></div>
+      <div class="card" data-perm="sales:view"><h3>📋 سجل الفواتير</h3><p>عرض الفواتير السابقة وتفاصيلها وإعادة طباعتها</p><button class="btn-secondary" onclick="openSalesHistory()">فتح القسم</button></div>
+      </div>
+    </div>
+    <div class="home-group">
+      <h3 class="home-group-title">الفلوس والمراجعة</h3>
+      <div class="grid">
+      <div class="card" data-perm="reports:view"><h3>📊 التقارير والأرباح</h3><p>أرباح الصيدلية والأكثر مبيعًا وحركة الأصناف</p><button class="btn-secondary" onclick="openReports()">فتح القسم</button></div>
+      <div class="card" data-perm="expenses:view"><h3>💰 مصروفات الصيدلية</h3><p>تسجيل ومتابعة المصروفات</p><button class="btn-secondary" onclick="openExpenses()">فتح القسم</button></div>
+      <div class="card" data-perm="treasury:view"><h3>🏦 الخزينة</h3><p>رصيد الخزينة وحركات القبض والصرف</p><button class="btn-secondary" onclick="openTreasury()">فتح القسم</button></div>
+      <div class="card" data-perm="audit:view"><h3>📜 سجل العمليات</h3><p>من فعل ماذا ومتى</p><button class="btn-secondary" onclick="openAudit()">فتح القسم</button></div>
+      </div>
+    </div>
+    <div class="home-group">
+      <h3 class="home-group-title">إدارة النظام</h3>
+      <div class="grid">
+      <div class="card" data-perm="users:manage"><h3>👥 المستخدمون والصلاحيات</h3><p>حسابات الورديات وصلاحيات كل حساب</p><button class="btn-secondary" onclick="openUsers()">فتح القسم</button></div>
+      <div class="card" data-perm="backup:manage"><h3>💾 النسخ الاحتياطي</h3><p>حماية البيانات والنسخ الاحتياطي والاستعادة</p><p id="homeBackupBadge" class="home-stock-alerts"></p><button class="btn-secondary" onclick="openBackup()">فتح القسم</button></div>
+      <div class="card" data-perm="settings:manage"><h3>⚙️ إعدادات الصيدلية</h3><p>بيانات الصيدلية والطباعة والتنبيهات</p><button class="btn-secondary" onclick="openSettings()">فتح القسم</button></div>
+      <div class="card"><h3>🎓 وضع التدريب</h3><p>مساحة تدريب منفصلة عن بياناتك الحقيقية — درّب الموظفين وجرّب براحتك</p><button class="btn-secondary" onclick="enterTrainingMode()">الدخول إلى وضع التدريب</button></div>
+      </div>
     </div>
   </section>
 
@@ -888,15 +960,20 @@ textarea:focus {
       <button type="button" onclick="openInventory()">فتح قسم الأدوية والمخزون</button>
     </p>
 
+    <div class="form-grid">
+    <div>
     <label for="salesQty">الكمية المطلوبة</label>
     <input id="salesQty" type="number" min="1" step="1" value="1">
-
+    </div>
+    <div>
     <label for="salesUnit">وحدة البيع</label>
     <select id="salesUnit">
       <option value="box">علبة</option>
       <option value="strip">شريط</option>
       <option value="tablet">برشامة</option>
     </select>
+    </div>
+    </div>
     <p class="hint">الوحدة ترجع لـ«علبة» تلقائيًا بعد كل إضافة — Alt+U للتبديل بين الوحدات</p>
 
     <button type="button" onclick="addSaleItem()">إضافة للفاتورة</button>
@@ -920,12 +997,19 @@ textarea:focus {
 
     <h3 id="salesTotal">الإجمالي: 0.00 جنيه</h3>
 
+    <div class="form-grid">
+    <div>
     <label for="saleDiscountValue">خصم على الفاتورة</label>
     <input id="saleDiscountValue" type="number" min="0" step="0.01" value="0">
+    </div>
+    <div>
+    <label for="saleDiscountType">نوع الخصم</label>
     <select id="saleDiscountType" aria-label="نوع الخصم">
       <option value="amount">مبلغ (جنيه)</option>
       <option value="percent">نسبة (%)</option>
     </select>
+    </div>
+    </div>
     <p id="saleDiscountHint" class="hint"></p>
 
     <h3 id="saleNetTotal">الصافي المستحق: 0.00 جنيه</h3>
@@ -938,35 +1022,50 @@ textarea:focus {
     </select>
     <p id="saleCustomerLoadError" class="hidden" style="color: #b00020; font-weight: bold;">تعذّر تحميل قائمة العملاء — البيع الآجل متوقف مؤقتًا والبيع النقدي يعمل عادي. <button type="button" onclick="loadSaleCustomers()">إعادة المحاولة</button></p>
 
+    <h3>الدفع</h3>
+    <div class="pay-grid">
+    <div>
     <label for="salePaidCash">المدفوع كاش (اترك الحقول فارغة = الصافي كله كاش)</label>
     <input id="salePaidCash" type="number" min="0" step="0.01">
+    </div>
 
+    <div>
     <label for="salePaidCard">المدفوع فيزا</label>
     <input id="salePaidCard" type="number" min="0" step="0.01">
+    </div>
 
+    <div>
     <label for="salePaidWallet">المدفوع محفظة إلكترونية</label>
     <input id="salePaidWallet" type="number" min="0" step="0.01">
+    </div>
 
+    <div>
     <label for="salePaidInstapay">المدفوع إنستا باي</label>
     <input id="salePaidInstapay" type="number" min="0" step="0.01">
+    </div>
 
+    <div>
     <label for="salePaidDeferred">المدفوع آجل — على حساب العميل (يتطلب اختيار عميل)</label>
     <input id="salePaidDeferred" type="number" min="0" step="0.01" disabled>
+    </div>
 
+    <div>
     <label for="saleReceived">المستلم من العميل (لحساب الباقي)</label>
     <input id="saleReceived" type="number" min="0" step="0.01">
+    </div>
+    </div>
     <p id="saleChangeDue" style="font-weight: bold;"></p>
 
-    <button type="button" id="completeSaleBtn" onclick="completeSale()">إتمام البيع (F9)</button>
-    <button type="button" id="cancelSaleBtn" onclick="cancelCurrentSale()">إلغاء الفاتورة</button>
+    <button type="button" id="completeSaleBtn" class="btn-big" onclick="completeSale()">إتمام البيع (F9)</button>
+    <button type="button" id="cancelSaleBtn" class="btn-secondary" onclick="cancelCurrentSale()">إلغاء الفاتورة</button>
     <button type="button" id="startNewSaleBtn" class="hidden" onclick="startNewSale()">بدء فاتورة جديدة</button>
-    <button type="button" id="printLastSaleBtn" class="hidden" onclick="printLastSale()">🖨 طباعة الفاتورة</button>
+    <button type="button" id="printLastSaleBtn" class="hidden btn-secondary" onclick="printLastSale()">🖨 طباعة الفاتورة</button>
     <p id="lastSaleInfo" class="hidden" style="color: #137333; font-weight: bold;"></p>
 
     <h3>آخر الفواتير (لإعادة الطباعة)</h3>
     <div id="recentSalesList"></div>
 
-    <button type="button" onclick="showHome()">رجوع للقائمة الرئيسية</button>
+    <button class="btn-secondary" type="button" onclick="showHome()">رجوع للقائمة الرئيسية</button>
   </div>
  </section>
 
@@ -982,17 +1081,23 @@ textarea:focus {
     <input id="salesHistorySearch" type="text" placeholder="اكتب رقم الفاتورة أو اسم العميل أو المبلغ" oninput="resetSalesHistoryLimit(); renderSalesHistory();">
 
     <div>
-      <button type="button" onclick="setSalesHistoryRange('all')">كل الفواتير</button>
-      <button type="button" onclick="setSalesHistoryRange('today')">اليوم</button>
-      <button type="button" onclick="setSalesHistoryRange('yesterday')">أمس</button>
+      <button type="button" class="btn-secondary" onclick="setSalesHistoryRange('all')">كل الفواتير</button>
+      <button type="button" class="btn-secondary" onclick="setSalesHistoryRange('today')">اليوم</button>
+      <button type="button" class="btn-secondary" onclick="setSalesHistoryRange('yesterday')">أمس</button>
     </div>
 
+    <div class="filter-grid">
+    <div>
     <label for="salesHistoryFrom">من تاريخ</label>
     <input id="salesHistoryFrom" type="date" onchange="resetSalesHistoryLimit(); renderSalesHistory();">
 
+    </div>
+    <div>
     <label for="salesHistoryTo">إلى تاريخ</label>
     <input id="salesHistoryTo" type="date" onchange="resetSalesHistoryLimit(); renderSalesHistory();">
 
+    </div>
+    <div>
     <label for="salesHistoryMethod">وسيلة الدفع</label>
     <select id="salesHistoryMethod" onchange="resetSalesHistoryLimit(); renderSalesHistory();">
       <option value="all">الكل</option>
@@ -1002,6 +1107,8 @@ textarea:focus {
       <option value="instapay">إنستا باي</option>
       <option value="deferred">آجل</option>
     </select>
+    </div>
+    </div>
 
     <p id="salesHistoryCount"></p>
 
@@ -1021,14 +1128,14 @@ textarea:focus {
 
     <button type="button" id="salesHistoryMoreBtn" class="hidden" onclick="showMoreSalesHistory()">عرض المزيد</button>
 
-    <button type="button" onclick="showHome()">
+    <button class="btn-secondary" type="button" onclick="showHome()">
       رجوع للقائمة الرئيسية
     </button>
   </div>
  </section>
 
 <section id="inventory" class="hidden">
-    <button class="back" onclick="showHome()">→ القائمة الرئيسية</button>
+    <button class="back-btn btn-secondary" onclick="showHome()">→ القائمة الرئيسية</button>
     <h2>💊 الأدوية والمخزون</h2>
 
     <div class="panel">
@@ -1081,21 +1188,22 @@ textarea:focus {
     <input id="medStripsPerBox" type="number" min="2" step="1" placeholder="اتركه فارغًا = يُباع بالعلبة فقط">
 
     <label for="medStripPricePreview">سعر الشريط (محسوب ومقرّب لأقرب نصف جنيه)</label>
-    <input id="medStripPricePreview" readonly placeholder="يُحسب تلقائيًا: سعر العلبة ÷ عدد الشرائط، مقرّبًا لأعلى لأقرب نصف جنيه">
+    <input id="medStripPricePreview" class="readonly-preview" readonly placeholder="يُحسب تلقائيًا: سعر العلبة ÷ عدد الشرائط، مقرّبًا لأعلى لأقرب نصف جنيه">
 
     <label for="medTabletsPerBox">إجمالي عدد البرشامات في العلبة — لبيع الدواء بالبرشامة</label>
     <input id="medTabletsPerBox" type="number" min="1" step="1" placeholder="اختياري — اتركه فارغًا = لا بيع بالبرشامة — يتطلب عدد الشرائط، ويقسمه بالتساوي">
 
     <label for="medTabletPricePreview">سعر البرشامة (محسوب ومقرّب لأقرب نصف جنيه)</label>
-    <input id="medTabletPricePreview" readonly placeholder="يُحسب تلقائيًا: سعر الشريط ÷ برشامات الشريط، مقرّبًا لأعلى لأقرب نصف جنيه">
+    <input id="medTabletPricePreview" class="readonly-preview" readonly placeholder="يُحسب تلقائيًا: سعر الشريط ÷ برشامات الشريط، مقرّبًا لأعلى لأقرب نصف جنيه">
 
     <button type="submit" id="medicineSubmitBtn">حفظ الدواء</button>
-    <button type="button" id="medicineCancelEditBtn" class="hidden" onclick="cancelMedicineEdit()">إلغاء التعديل</button>
+    <button type="button" id="medicineCancelEditBtn" class="hidden btn-secondary" onclick="cancelMedicineEdit()">إلغاء التعديل</button>
   </form>
  </div>
 
+ <details class="fold" data-perm="medicines:add">
+  <summary>📥 استيراد الأدوية من ملف CSV أو Excel</summary>
  <div class="panel" id="medicineImportPanel">
-  <h3>استيراد الأدوية من ملف CSV أو Excel</h3>
   <p>
     اختر ملف CSV أو Excel ‏(.xlsx) بترويسات: الاسم، الباركود، سعر
     البيع، سعر الشراء، الحد الأدنى (وإن لم يُدخل يُستخدم حد النواقص الافتراضي من الإعدادات). الأدوية ذات
@@ -1107,7 +1215,7 @@ textarea:focus {
   <label for="importCsvFile">ملف CSV أو Excel</label>
   <input id="importCsvFile" type="file" accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet">
 
-  <button type="button" id="showCsvTemplateBtn">أول مرة؟ ابدأ بعرض قالب CSV</button>
+  <button type="button" id="showCsvTemplateBtn" class="btn-secondary">أول مرة؟ ابدأ بعرض قالب CSV</button>
   <button type="button" id="importCsvBtn">استيراد الملف المختار</button>
 
   <div id="csvTemplateBox" class="hidden">
@@ -1117,9 +1225,11 @@ textarea:focus {
 
   <div id="importResult"></div>
  </div>
+ </details>
 
+ <details class="fold">
+  <summary>🏷️ ملصقات الأسعار والباركود</summary>
  <div class="panel" id="medicineLabelsPanel">
-  <h3>🏷️ ملصقات الأسعار والباركود</h3>
   <p>
     اختر الأدوية واطبع ملصقات أرفف جاهزة: اسم الدواء وسعر البيع
     وباركود Code39 يُقرأ بأي قارئ باركود. الأدوية بلا باركود مسجل
@@ -1145,6 +1255,7 @@ textarea:focus {
 
   <div id="labelsMessage"></div>
  </div>
+ </details>
 
 
     <div class="panel" id="inventoryCountPanel">
@@ -1175,7 +1286,7 @@ textarea:focus {
         <p id="batchEditSummary" style="font-weight: bold;"></p>
 
         <button type="button" onclick="saveBatchEdit()">حفظ تعديل التشغيلة</button>
-        <button type="button" onclick="cancelBatchEdit()">إلغاء التعديل</button>
+        <button class="btn-secondary" type="button" onclick="cancelBatchEdit()">إلغاء التعديل</button>
       </div>
 
       <label for="countQuantity">العدد الفعلي في المخزون <span id="countUnitLabel">(علب)</span></label>
@@ -1223,10 +1334,12 @@ textarea:focus {
 </section>
 
 <section id="suppliers" class="hidden">
-  <h2>إدارة الموردين</h2>
-  <button onclick="openPurchases()">إدارة المشتريات</button>
+  <button type="button" class="back-btn btn-secondary" onclick="showHome()">→ القائمة الرئيسية</button>
+  <h2>📦 الموردون</h2>
+  <button type="button" class="btn-secondary" onclick="openPurchases()">المشتريات</button>
 
-  <div class="form-group" id="supplierAddPanel">
+  <div class="panel" id="supplierAddPanel">
+    <h3>إضافة مورد جديد</h3>
     <label>اسم المورد</label>
     <input type="text" id="supplierName" placeholder="اسم المورد">
 
@@ -1242,7 +1355,7 @@ textarea:focus {
     <button onclick="addSupplier()">إضافة المورد</button>
   </div>
 
-  <div class="form-group hidden" id="supplierEditPanel">
+  <div class="panel hidden" id="supplierEditPanel">
     <h3>تعديل مورد</h3>
 
     <label>اسم المورد</label>
@@ -1255,11 +1368,12 @@ textarea:focus {
     <input type="text" id="supplierEditNotes" placeholder="ملاحظات">
 
     <button type="button" onclick="saveSupplierEdit()">حفظ التعديل</button>
-    <button type="button" onclick="cancelSupplierEdit()">إلغاء</button>
+    <button class="btn-secondary" type="button" onclick="cancelSupplierEdit()">إلغاء</button>
   </div>
 
+  <div class="panel">
   <h3>قائمة الموردين</h3>
-
+  <div class="table-wrap">
   <table>
     <thead>
       <tr>
@@ -1272,13 +1386,17 @@ textarea:focus {
     </thead>
     <tbody id="supplierRows"></tbody>
   </table>
-  <button type="button" onclick="showHome()">رجوع للقائمة الرئيسية</button>
+  </div>
+  </div>
+  <button class="btn-secondary" type="button" onclick="showHome()">رجوع للقائمة الرئيسية</button>
 
 </section>
 
 <section id="purchases" class="hidden">
-  <h2>إدارة المشتريات</h2>
+  <button type="button" class="back-btn btn-secondary" onclick="showHome()">→ القائمة الرئيسية</button>
+  <h2>📦 المشتريات</h2>
 
+  <div class="panel">
   <h3>تسجيل فاتورة شراء جديدة</h3>
 
   <label>المورد</label>
@@ -1318,9 +1436,9 @@ textarea:focus {
   <button type="button" id="completePurchaseBtn" onclick="completePurchase()">حفظ فاتورة الشراء</button>
 
   <div id="purchaseRequestAlerts" class="panel hidden"></div>
+  </div>
 
-  <hr>
-
+  <div class="panel">
 <h3>سجل فواتير الشراء السابقة</h3>
 
 <p class="hint">طباعة فاتورة شراء: افتح «عرض التفاصيل» لأي فاتورة ثم زر الطباعة — فواتير الشراء تُطبع بورق A4 العادي، أما إيصالات البيع والمرتجعات فتُطبع على الطابعة الحرارية الصغيرة.</p>
@@ -1343,11 +1461,11 @@ textarea:focus {
   <tbody id="purchaseHistoryRows"></tbody>
 </table>
   <div id="purchaseDetails" class="panel hidden"></div>
+  </div>
 
-  <div id="purchaseReturnPanel">
-  <hr>
-
-  <h3>مرتجعات المشتريات (إرجاع للمورد)</h3>
+  <details class="fold" data-perm="purchases:return">
+  <summary>↩️ مرتجعات المشتريات (إرجاع للمورد)</summary>
+  <div class="panel" id="purchaseReturnPanel">
 
   <label>رقم فاتورة الشراء</label>
   <input
@@ -1380,13 +1498,16 @@ textarea:focus {
 
   <div id="purchaseReturnMessage"></div>
   </div>
-  <button type="button" onclick="showHome()">رجوع للقائمة الرئيسية</button>
+  </details>
+  <button class="btn-secondary" type="button" onclick="showHome()">رجوع للقائمة الرئيسية</button>
 
 </section>
 
 <section id="returns" class="hidden">
-  <h2>إدارة مرتجعات المبيعات</h2>
+  <button type="button" class="back-btn btn-secondary" onclick="showHome()">→ القائمة الرئيسية</button>
+  <h2>↩️ مرتجعات المبيعات</h2>
 
+  <div class="panel">
   <h3>البحث عن فاتورة البيع</h3>
 
   <label>رقم الفاتورة</label>
@@ -1414,7 +1535,7 @@ textarea:focus {
     placeholder="اكتب سبب إرجاع الأصناف"
   ></textarea>
 
-  <button type="button" onclick="fillAllReturnQuantities()">
+  <button type="button" class="btn-secondary" onclick="fillAllReturnQuantities()">
     تعبئة الكل بالمتاح للإرجاع
   </button>
 
@@ -1425,7 +1546,8 @@ textarea:focus {
   <button type="button" id="printLastReturnBtn" class="hidden" onclick="printLastReturn()">🖨 طباعة المرتجع</button>
 
   <div id="returnMessage"></div>
-  <button type="button" onclick="showHome()">رجوع للقائمة الرئيسية</button>
+  </div>
+  <button class="btn-secondary" type="button" onclick="showHome()">رجوع للقائمة الرئيسية</button>
 
 </section>
 
@@ -7150,7 +7272,7 @@ async function loadExpenses() {
         <td>${escapeHTML(expense.category)}</td>
         <td>${Number(expense.amount).toFixed(2)} جنيه</td>
         <td>${escapeHTML(formatLocalDateTime(expense.created_at))}</td>
-        <td>${hasPerm('expenses:manage') ? '<button onclick="editExpense(' + Number(expense.id) + ')"> تعديل</button><button onclick="deleteExpense(' + Number(expense.id) + ')"> حذف</button>' : ''}</td>
+        <td>${hasPerm('expenses:manage') ? '<button onclick="editExpense(' + Number(expense.id) + ')"> تعديل</button><button class="btn-danger" onclick="deleteExpense(' + Number(expense.id) + ')"> حذف</button>' : ''}</td>
       </tr>
     `).join('');
 
@@ -10531,6 +10653,7 @@ document.getElementById('countOpened')
   <h2>⚙️ إعدادات الصيدلية</h2>
 
   <div class="panel">
+    <h3>بيانات الصيدلية والفاتورة</h3>
     <label>اسم الصيدلية</label>
     <input id="settingPharmacyName" type="text" placeholder="اسم الصيدلية">
 
@@ -10539,11 +10662,11 @@ document.getElementById('countOpened')
 
     <label>رقم التليفون</label>
     <input id="settingPharmacyPhone" type="text" placeholder="رقم التليفون">
-    <p class="notice">يُطبع في ترويسة فاتورة البيع كما هو مكتوب هنا — وهو غير رقم الواتساب التالي.</p>
+    <p class="hint">يُطبع في ترويسة فاتورة البيع كما هو مكتوب هنا — وهو غير رقم الواتساب التالي.</p>
 
     <label>رقم واتساب الصيدلية (لطلبات العملاء)</label>
     <input id="settingWhatsAppNumber" type="text" placeholder="مثال: 01012345678">
-    <p class="notice">يظهر رمز QR بهذا الرقم أسفل كل فاتورة بيع: العميل يمسحه فيفتح واتساب على رقم الصيدلية برسالة طلب جاهزة. اتركه فارغًا لإخفاء الرمز من الفاتورة.</p>
+    <p class="hint">يظهر رمز QR بهذا الرقم أسفل كل فاتورة بيع: العميل يمسحه فيفتح واتساب على رقم الصيدلية برسالة طلب جاهزة. اتركه فارغًا لإخفاء الرمز من الفاتورة.</p>
 
     <label>نص الشعار (يظهر تحت اسم الصيدلية في الفواتير)</label>
     <input id="settingLogoText" type="text" placeholder="مثال: صيدلية الشفاء — خدمة 24 ساعة">
@@ -10551,13 +10674,15 @@ document.getElementById('countOpened')
     <label>تذييل الإيصال (يظهر أسفل الفواتير المطبوعة)</label>
     <input id="settingReceiptFooter" type="text" placeholder="مثال: شكرًا لثقتكم">
 
+    <h3>الطباعة</h3>
     <label>طابعة فواتير البيع (الإيصال الحراري)</label>
     <select id="settingReceiptPrinter">
       <option value="">— لم يتم الاختيار (تُستخدم نافذة الطباعة) —</option>
     </select>
-    <button type="button" onclick="refreshPrinterList()">تحديث قائمة الطابعات</button>
+    <button type="button" class="btn-secondary" onclick="refreshPrinterList()">تحديث قائمة الطابعات</button>
     <p id="printerMissingNote" class="notice hidden" style="color: #b00020;"></p>
 
+    <h3>حدود وتنبيهات</h3>
     <label>الحد الأدنى الافتراضي للمخزون (للأصناف الجديدة)</label>
     <input id="settingLowStockDefault" type="number" min="0" step="1" placeholder="10">
 
@@ -10587,14 +10712,14 @@ document.getElementById('countOpened')
     <button type="button" onclick="savePharmacySettings()">
       حفظ الإعدادات
     </button>
-    <button type="button" onclick="showHome()">رجوع للقائمة الرئيسية</button>
+    <button class="btn-secondary" type="button" onclick="showHome()">رجوع للقائمة الرئيسية</button>
     <div id="settingsMessage"></div>
   </div>
 
   <div class="panel" id="securityQuestionPanel">
     <h3>🛡️ سؤال أمان استعادة كلمة مرور المالك</h3>
     <p id="securityQuestionStatus">جارٍ التحميل…</p>
-    <p class="notice">لو نسيت كلمة مرورك، هتجاوب على السؤال ده من شاشة الدخول وتضبط كلمة جديدة بنفسك. اختر سؤالًا إجابته تعرفها أنت وحدك ومش معروفة لموظفينك. تغيير السؤال أو الإجابة يتطلب كلمة مرورك الحالية.</p>
+    <p class="hint">لو نسيت كلمة مرورك، هتجاوب على السؤال ده من شاشة الدخول وتضبط كلمة جديدة بنفسك. اختر سؤالًا إجابته تعرفها أنت وحدك ومش معروفة لموظفينك. تغيير السؤال أو الإجابة يتطلب كلمة مرورك الحالية.</p>
 
     <label for="settingSecurityQuestion">سؤال الأمان</label>
     <input id="settingSecurityQuestion" type="text" placeholder="مثال: اسم أول صيدلية اشتغلت فيها؟">
@@ -10895,7 +11020,7 @@ document.getElementById('countOpened')
     <p class="hint">صافي الربح = إجمالي الربح ناقص المصروفات، ومتظبط بتسويات الجرد — ده الرقم اللي يكبر أو يصغّر مكسب الصيدلية فعليًا.</p>
 
     <button type="button" onclick="printProfitReport()">🖨 طباعة تقرير الأرباح</button>
-    <button onclick="showHome()">رجوع للقائمة الرئيسية</button>
+    <button class="btn-secondary" onclick="showHome()">رجوع للقائمة الرئيسية</button>
   </div>
 
   <div class="panel" id="topMedicinesPanel">
@@ -10997,7 +11122,7 @@ document.getElementById('countOpened')
     <button type="button" onclick="loadShiftSummary()">عرض الملخص</button>
     <button type="button" onclick="setShiftToday()">وردية اليوم</button>
     <button type="button" onclick="printShiftSummary()">🖨 طباعة الملخص</button>
-    <button type="button" onclick="showHome()">رجوع للقائمة الرئيسية</button>
+    <button class="btn-secondary" type="button" onclick="showHome()">رجوع للقائمة الرئيسية</button>
 
     <p id="shiftLongWarning" class="hidden" style="color: #b45309; font-weight: bold;"></p>
 
@@ -11067,7 +11192,7 @@ document.getElementById('countOpened')
     <textarea id="expenseNotes" placeholder="ملاحظات"></textarea>
 
     <button onclick="addExpense()">حفظ المصروف</button>
-    <button onclick="showHome()">رجوع للقائمة الرئيسية</button>
+    <button class="btn-secondary" onclick="showHome()">رجوع للقائمة الرئيسية</button>
   </div>
 
   <div class="panel">
@@ -11101,7 +11226,7 @@ document.getElementById('countOpened')
     <p>عدد الحركات: <strong id="treasuryCount">0</strong></p>
 
     <button onclick="loadTreasury()">تحديث الخزينة</button>
-    <button onclick="showHome()">رجوع للقائمة الرئيسية</button>
+    <button class="btn-secondary" onclick="showHome()">رجوع للقائمة الرئيسية</button>
   </div>
 
   <div class="panel" id="treasuryManualPanel">
@@ -11196,7 +11321,7 @@ document.getElementById('countOpened')
 
     <p id="customerTotalsLine" style="font-weight: bold;"></p>
 
-    <button onclick="showHome()">رجوع للقائمة الرئيسية</button>
+    <button class="btn-secondary" onclick="showHome()">رجوع للقائمة الرئيسية</button>
   </div>
 
   <div class="panel hidden" id="customerStatementPanel">
@@ -11324,7 +11449,7 @@ document.getElementById('countOpened')
       </tbody>
     </table>
 
-    <button onclick="showHome()">رجوع للقائمة الرئيسية</button>
+    <button class="btn-secondary" onclick="showHome()">رجوع للقائمة الرئيسية</button>
   </div>
 </section>
 
@@ -11352,7 +11477,7 @@ document.getElementById('countOpened')
       <div id="shiftNotesDoneList"></div>
     </div>
 
-    <button onclick="showHome()">رجوع للقائمة الرئيسية</button>
+    <button class="btn-secondary" onclick="showHome()">رجوع للقائمة الرئيسية</button>
   </div>
 </section>
 
@@ -11389,7 +11514,7 @@ document.getElementById('countOpened')
     <input id="resetPasswordInput" type="password">
 
     <button type="button" onclick="saveUserPasswordReset()">حفظ كلمة المرور الجديدة</button>
-    <button type="button" onclick="closeResetPasswordPanel()">إلغاء</button>
+    <button class="btn-secondary" type="button" onclick="closeResetPasswordPanel()">إلغاء</button>
     <div id="resetPasswordMessage"></div>
   </div>
 
@@ -11400,7 +11525,7 @@ document.getElementById('countOpened')
     <div id="userPermissionsList"></div>
 
     <button type="button" onclick="saveUserPermissions()">حفظ الصلاحيات</button>
-    <button type="button" onclick="closeUserPermissionsPanel()">إلغاء</button>
+    <button class="btn-secondary" type="button" onclick="closeUserPermissionsPanel()">إلغاء</button>
     <div id="userPermissionsMessage"></div>
   </div>
 
@@ -11421,7 +11546,7 @@ document.getElementById('countOpened')
       <tbody id="usersRows"></tbody>
     </table>
 
-    <button onclick="showHome()">رجوع للقائمة الرئيسية</button>
+    <button class="btn-secondary" onclick="showHome()">رجوع للقائمة الرئيسية</button>
   </div>
 </section>
 
@@ -11461,7 +11586,7 @@ document.getElementById('countOpened')
       <tbody id="auditRows"></tbody>
     </table>
 
-    <button onclick="showHome()">رجوع للقائمة الرئيسية</button>
+    <button class="btn-secondary" onclick="showHome()">رجوع للقائمة الرئيسية</button>
   </div>
 </section>
 
@@ -11526,7 +11651,7 @@ document.getElementById('countOpened')
       <tbody id="backupRows"></tbody>
     </table>
 
-    <button onclick="showHome()">رجوع للقائمة الرئيسية</button>
+    <button class="btn-secondary" onclick="showHome()">رجوع للقائمة الرئيسية</button>
   </div>
 </section>
 
@@ -11555,7 +11680,7 @@ document.getElementById('countOpened')
   <textarea id="editExpenseNotes"></textarea>
 
   <button onclick="saveExpenseEdit()">حفظ التعديل</button>
-  <button onclick="closeExpenseEdit()">إلغاء</button>
+  <button class="btn-secondary" onclick="closeExpenseEdit()">إلغاء</button>
 </div>
 
 <script>

@@ -71,10 +71,10 @@ check("renderer derives the tablet price", "function derivedTabletPrice" in INDE
 check("sales unit selector offers tablets", '<option value="tablet">برشامة</option>' in INDEX_HTML)
 check("stock label decomposes three levels", "' برشامة'" in INDEX_HTML and "medicineTotalUnits" in INDEX_HTML)
 check("invoice print labels tablet lines", "item.medicine_name + ' (برشامة)'" in INDEX_HTML)
-check("UI version badge is 2.8.1", "— الإصدار 2.8.1" in INDEX_HTML)
+check("UI version badge is 2.9.0", "— الإصدار 2.9.0" in INDEX_HTML)
 
 print("== D) Docs and version ==")
-check("package.json version 2.8.1", PACKAGE_JSON["version"] == "2.8.1")
+check("package.json version 2.9.0", PACKAGE_JSON["version"] == "2.9.0")
 check("user guide documents tablet selling", "البيع بالبرشامة" in USER_GUIDE)
 check("user guide documents the derived tablet price", "سعر البرشامة محسوب دائمًا" in USER_GUIDE)
 

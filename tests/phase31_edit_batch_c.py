@@ -38,12 +38,12 @@ def check(name, condition, detail=""):
         print("FAIL:", name, detail)
 
 
-print("== Version 2.8.1 ==")
-check("package.json version 2.8.1", PACKAGE_JSON["version"] == "2.8.1")
-check("package-lock version 2.8.1", PACKAGE_LOCK["version"] == "2.8.1")
-check("package-lock root package version 2.8.1",
-      PACKAGE_LOCK["packages"][""]["version"] == "2.8.1")
-check("UI version badge is 2.8.1", "— الإصدار 2.8.1" in INDEX_HTML)
+print("== Version 2.9.0 ==")
+check("package.json version 2.9.0", PACKAGE_JSON["version"] == "2.9.0")
+check("package-lock version 2.9.0", PACKAGE_LOCK["version"] == "2.9.0")
+check("package-lock root package version 2.9.0",
+      PACKAGE_LOCK["packages"][""]["version"] == "2.9.0")
+check("UI version badge is 2.9.0", "— الإصدار 2.9.0" in INDEX_HTML)
 
 print("== Item 1: expiry stock-value panel removed ==")
 check("handler reports:getExpiryLosses is gone",

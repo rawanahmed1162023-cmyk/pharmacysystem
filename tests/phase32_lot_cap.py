@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-المرحلة 32 (الإصدار 2.8.1): بند المالك المعتمد 2026-12-11
+المرحلة 32 (الإصدار 2.9.0، توقعات النسخة محدثة لـ2.9.0): بند المالك المعتمد 2026-12-11
 «سقف استعادة العلبة المفتوحة على العدد والقيمة معًا» —
 فحوص ساكنة (النسخة، صياغة التسوية بالعدد ووحدته والقيمة
 بالجنيه، وغياب أي ظهور للتسوية في الرئيسية/الواجهة بقرار
@@ -38,12 +38,12 @@ def check(name, condition, detail=""):
         print("FAIL:", name, detail)
 
 
-print("== Version 2.8.1 ==")
-check("package.json version 2.8.1", PACKAGE_JSON["version"] == "2.8.1")
-check("package-lock version 2.8.1", PACKAGE_LOCK["version"] == "2.8.1")
-check("package-lock root package version 2.8.1",
-      PACKAGE_LOCK["packages"][""]["version"] == "2.8.1")
-check("UI version badge is 2.8.1", "— الإصدار 2.8.1" in INDEX_HTML)
+print("== Version 2.9.0 ==")
+check("package.json version 2.9.0", PACKAGE_JSON["version"] == "2.9.0")
+check("package-lock version 2.9.0", PACKAGE_LOCK["version"] == "2.9.0")
+check("package-lock root package version 2.9.0",
+      PACKAGE_LOCK["packages"][""]["version"] == "2.9.0")
+check("UI version badge is 2.8.1", "— الإصدار 2.9.0" in INDEX_HTML)
 
 print("== Item: opened-lot restore cap, quantity + value ==")
 check("restore caps quantity at the lot total",
