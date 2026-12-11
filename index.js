@@ -330,6 +330,156 @@ const LOGIN_LOCK_MS = 5 * 60 * 1000;
 const DUMMY_PASSWORD_HASH =
   'scrypt:' + '00'.repeat(16) + ':' + '00'.repeat(64);
 
+// ===== سؤال أمان استعادة كلمة مرور المالك (الإصدار 2.8.0) =====
+// قرار المالك 2026-12-11: الاستعادة اليومية بسؤال أمان يضبطه
+// المالك بنفسه عند إعداد الحساب أو من الإعدادات، وكود البائع
+// الموقّع (auth:recoverOwnerPassword أدناه) يبقى الحل الأخير لو
+// نسي الإجابة أيضًا أو قُفلت المحاولات نهائيًا. الإجابة تُطبَّع
+// تطبيعًا خفيفًا (مسافات زائدة وحالة أحرف لاتينية فقط) وتُخزَّن
+// هاش scrypt ككلمة المرور تمامًا — لا تُحفظ ولا تُسجَّل مكشوفة
+// أبدًا، ولا يُسجَّل نص السؤال نفسه في التدقيق. حد المحاولات
+// متصاعد بصياغة المالك حرفيًا: كل 5 إجابات خاطئة تقفل محاولة
+// الاستعادة بالسؤال 15 دقيقة ثم 30 دقيقة ثم ساعة، وبعد 5
+// أخرى تُقفل نهائيًا ولا يفتحها إلا كود البائع. القفل على
+// محاولة الاستعادة وحدها لا الحساب كله: الدخول بكلمة المرور
+// يفضل شغالًا، ونجاحه — أو إجابة صحيحة — يصفّر العدّاد
+// والدرجات. حالة القفل محفوظة على صف المالك في قاعدة البيانات
+// فتصمد عبر إعادة التشغيل، وأرضية ساعة (أكبر وقت رُصد عند
+// محاولة أو دخول) تجعل تأخير ساعة الجهاز يطيل القفل لا يقصّره؛
+// وتقديمها لا يخلق محاولات جديدة أبدًا لأن مجموع الإجابات
+// الخاطئة المسموح به قبل القفل النهائي ثابت (20) مهما تحركت
+// الساعة — العبث بالساعة يقدّم موعد المحاولات التالية فقط ولا
+// يضاعفها. الاستعادة لا تفعّل ترخيصًا ولا تتجاوزه: بوابتها
+// بوابة الدخول نفسها (ترخيص صالح أو منتهٍ بوضع القراءة)،
+// والدخول بعدها يمر ببوابة الترخيص كالمعتاد.
+const SECURITY_RECOVERY_FAILURES_PER_TIER = 5;
+const SECURITY_RECOVERY_LOCK_TIERS_MS = [
+  15 * 60 * 1000,
+  30 * 60 * 1000,
+  60 * 60 * 1000
+];
+const SECURITY_RECOVERY_MAX_FAILURES =
+  SECURITY_RECOVERY_FAILURES_PER_TIER *
+  (SECURITY_RECOVERY_LOCK_TIERS_MS.length + 1);
+
+function normalizeSecurityAnswer(answer) {
+  return String(answer || '')
+    .trim()
+    .replace(/\s+/g, ' ')
+    .toLowerCase();
+}
+
+// التحقق من حقلي السؤال والإجابة عند الضبط: إما الاثنان معًا
+// أو لا شيء (عند إعداد الحساب فقط؛ في الإعدادات مطلوبان).
+function validateSecurityQuestionFields(data, required) {
+  const question = data &&
+    typeof data.securityQuestion === 'string'
+    ? data.securityQuestion.trim()
+    : '';
+  const answer = data &&
+    typeof data.securityAnswer === 'string'
+    ? normalizeSecurityAnswer(data.securityAnswer)
+    : '';
+
+  if (!question && !answer) {
+    if (required) {
+      throw new Error('سؤال الأمان وإجابته مطلوبان');
+    }
+    return null;
+  }
+
+  if (!question || !answer) {
+    throw new Error(
+      'اكتب سؤال الأمان وإجابته معًا، أو اتركهما فارغين معًا'
+    );
+  }
+
+  if (question.length < 3 || question.length > 200) {
+    throw new Error('سؤال الأمان يجب أن يكون بين 3 و200 حرف');
+  }
+
+  if (answer.length < 3 || answer.length > 200) {
+    throw new Error(
+      'إجابة سؤال الأمان يجب أن تكون بين 3 و200 حرف؛ ' +
+      'اختر إجابة تعرفها أنت وحدك'
+    );
+  }
+
+  return { question, answer };
+}
+
+function getOwnerUserRow() {
+  return db.prepare(`
+    SELECT *
+    FROM users
+    WHERE role = 'owner'
+    ORDER BY id ASC
+    LIMIT 1
+  `).get();
+}
+
+// الوقت الفعّال لحساب القفل: الأكبر بين ساعة الجهاز وأرضية
+// الساعة المحفوظة، فتأخير ساعة الجهاز لا يقصّر قفلًا قائمًا.
+function securityRecoveryNow(owner) {
+  const floor = Number(owner.security_recovery_clock_floor) || 0;
+  return Math.max(Date.now(), floor);
+}
+
+function touchSecurityRecoveryClock(owner, now) {
+  const floor = Number(owner.security_recovery_clock_floor) || 0;
+
+  if (now > floor) {
+    db.prepare(
+      'UPDATE users SET security_recovery_clock_floor = ? ' +
+      'WHERE id = ?'
+    ).run(now, owner.id);
+  }
+}
+
+// تصفير عدّاد المحاولات والدرجات والقفل النهائي (أرضية الساعة
+// تبقى): عند إجابة صحيحة أو دخول ناجح بكلمة المرور أو ضبط
+// سؤال جديد أو استعادة بكود البائع.
+function resetSecurityRecoveryState(userId) {
+  db.prepare(`
+    UPDATE users
+    SET security_recovery_failures = 0,
+        security_recovery_locked_until = 0,
+        security_recovery_permanent_lock = 0
+    WHERE id = ?
+  `).run(userId);
+}
+
+function securityRecoveryLockState(owner, now) {
+  const permanent =
+    Number(owner.security_recovery_permanent_lock) === 1;
+  const lockedUntil =
+    Number(owner.security_recovery_locked_until) || 0;
+
+  return {
+    permanent,
+    lockedUntil,
+    locked: permanent || lockedUntil > now,
+    remainingMs: permanent
+      ? null
+      : Math.max(0, lockedUntil - now)
+  };
+}
+
+// بوابة ترخيص قنوات الاستعادة بالسؤال: نفس بوابة الدخول
+// حرفيًا، فلا تتحول الاستعادة لممر حول التفعيل.
+function requireLicenseForRecovery() {
+  const status = computeLicenseStatus();
+
+  if (!status.licensed && status.reason !== 'expired') {
+    throw new Error(
+      'البرنامج غير مفعّل: فعّل البرنامج أولًا بمفتاح التفعيل ' +
+      'المرتبط بهذا الجهاز'
+    );
+  }
+
+  return status;
+}
+
 function readLoginLock(username) {
   try {
     const row = db.prepare(
@@ -1145,13 +1295,24 @@ ipcMain.handle('auth:setupOwner', (event, data) => {
 
   const fields = validateUserFields(data);
 
+  // سؤال أمان الاستعادة (الإصدار 2.8.0): يُضبط هنا عند إعداد
+  // الحساب إن كتبه المالك، أو لاحقًا من الإعدادات؛ تركه فارغًا
+  // هنا لا يمنع الإعداد، والاستعادة بالسؤال تبقى غير متاحة
+  // حتى يضبطه، وكود البائع هو الحل حتى ذلك الحين.
+  const security = validateSecurityQuestionFields(data, false);
+
   const result = db.prepare(`
-    INSERT INTO users (username, display_name, password_hash, role)
-    VALUES (?, ?, ?, 'owner')
+    INSERT INTO users (
+      username, display_name, password_hash, role,
+      security_question, security_answer_hash
+    )
+    VALUES (?, ?, ?, 'owner', ?, ?)
   `).run(
     fields.username,
     fields.displayName,
-    hashPassword(fields.password)
+    hashPassword(fields.password),
+    security ? security.question : null,
+    security ? hashPassword(security.answer) : null
   );
 
   const owner = {
@@ -1168,7 +1329,8 @@ ipcMain.handle('auth:setupOwner', (event, data) => {
     'setup_owner',
     'users',
     owner.id,
-    'إعداد حساب المالك لأول مرة',
+    'إعداد حساب المالك لأول مرة' +
+      (security ? ' مع ضبط سؤال أمان الاستعادة' : ''),
     owner
   );
 
@@ -1272,6 +1434,13 @@ ipcMain.handle('auth:login', (event, data) => {
   }
 
   writeLoginLock(username, null);
+
+  // دخول ناجح بكلمة المرور يصفّر عدّاد محاولات استعادة سؤال
+  // الأمان ودرجات قفله (الإصدار 2.8.0) ويحدّث أرضية الساعة.
+  if (user.role === 'owner') {
+    resetSecurityRecoveryState(user.id);
+    touchSecurityRecoveryClock(user, securityRecoveryNow(user));
+  }
 
   if (user.is_active !== 1) {
     throw new Error('هذا الحساب معطّل، راجع مالك النظام');
@@ -1883,6 +2052,12 @@ ipcMain.handle('auth:recoverOwnerPassword', (event, data) => {
       'UPDATE users SET password_hash = ? WHERE id = ?'
     ).run(hashPassword(newPassword), owner.id);
 
+    // كود البائع هو الحل الأخير بعد القفل النهائي لمحاولات
+    // سؤال الأمان (الإصدار 2.8.0): نجاحه يصفّر العدّاد
+    // والدرجات والقفل النهائي معًا حتى تعود الاستعادة
+    // بالسؤال متاحة من جديد.
+    resetSecurityRecoveryState(owner.id);
+
     usedCodes.push(codeHash);
 
     db.prepare(`
@@ -1903,6 +2078,277 @@ ipcMain.handle('auth:recoverOwnerPassword', (event, data) => {
   recover();
 
   return { success: true };
+});
+
+// سؤال أمان الاستعادة كما يظهر في شاشة الدخول (الإصدار
+// 2.8.0): قناة قبل الدخول كباقي قنوات الاستعادة، محروسة
+// ببوابة الترخيص نفسها وبحد المحاولات المتصاعد في قناة
+// التنفيذ أدناه. تُرجع السؤال وحالة القفل فقط — لا الإجابة
+// ولا هاشها يغادران العملية الرئيسية أبدًا.
+ipcMain.handle('auth:getSecurityQuestion', () => {
+  requireLicenseForRecovery();
+
+  const owner = getOwnerUserRow();
+
+  if (
+    !owner ||
+    !owner.security_question ||
+    !owner.security_answer_hash
+  ) {
+    return { available: false };
+  }
+
+  const now = securityRecoveryNow(owner);
+  touchSecurityRecoveryClock(owner, now);
+  const lock = securityRecoveryLockState(owner, now);
+
+  return {
+    available: true,
+    question: owner.security_question,
+    locked: lock.locked,
+    permanent: lock.permanent,
+    remainingMinutes: lock.permanent
+      ? null
+      : Math.ceil(lock.remainingMs / 60000)
+  };
+});
+
+// تنفيذ الاستعادة بسؤال الأمان (الإصدار 2.8.0): إجابة صحيحة
+// تضبط كلمة مرور جديدة وتصفّر العدّاد؛ وكل محاولة — ناجحة أو
+// خاطئة أو أثناء قفل — تُدوَّن في سجل العمليات باسم المالك
+// (الإجابة نفسها لا تُدوَّن أبدًا). المحاولة أثناء قفل قائم لا
+// تُحتسب إجابة خاطئة جديدة، وكلمة مرور جديدة غير صالحة
+// الصيغة تُرفض قبل فحص الإجابة فلا تحرق محاولة.
+ipcMain.handle('auth:recoverWithSecurityAnswer', (event, data) => {
+  requireLicenseForRecovery();
+
+  const answer = data && typeof data.answer === 'string'
+    ? normalizeSecurityAnswer(data.answer)
+    : '';
+  const newPassword = data &&
+    typeof data.newPassword === 'string'
+    ? data.newPassword
+    : '';
+
+  if (!answer) {
+    throw new Error('اكتب إجابة سؤال الأمان');
+  }
+
+  if (newPassword.length < 8 || newPassword.length > 200) {
+    throw new Error(
+      'كلمة المرور الجديدة يجب أن تكون بين 8 و200 حرف'
+    );
+  }
+
+  const owner = getOwnerUserRow();
+
+  if (
+    !owner ||
+    !owner.security_question ||
+    !owner.security_answer_hash
+  ) {
+    throw new Error(
+      'سؤال أمان الاستعادة غير مضبوط في هذا الجهاز بعد؛ ' +
+      'استخدم كود الاستعادة من البائع، وبعد الدخول اضبط ' +
+      'سؤال الأمان من الإعدادات'
+    );
+  }
+
+  const actor = { id: owner.id, username: owner.username };
+  const now = securityRecoveryNow(owner);
+  touchSecurityRecoveryClock(owner, now);
+  const lock = securityRecoveryLockState(owner, now);
+
+  if (lock.locked) {
+    logAudit(
+      'owner_password_recovery_question_failed',
+      'users',
+      owner.id,
+      lock.permanent
+        ? 'محاولة استعادة بسؤال الأمان بعد قفلها نهائيًا؛ ' +
+          'الحل الوحيد كود الاستعادة من البائع'
+        : 'محاولة استعادة بسؤال الأمان أثناء قفل مؤقت ' +
+          '(متبقٍ نحو ' +
+          Math.ceil(lock.remainingMs / 60000) + ' دقيقة)',
+      actor
+    );
+
+    throw new Error(
+      lock.permanent
+        ? 'استعادة كلمة المرور بسؤال الأمان مقفولة نهائيًا ' +
+          'بعد محاولات خاطئة كثيرة؛ الحل الوحيد كود ' +
+          'الاستعادة من البائع'
+        : 'محاولات استعادة خاطئة كثيرة؛ الاستعادة بسؤال ' +
+          'الأمان مقفولة مؤقتًا، انتظر نحو ' +
+          Math.ceil(lock.remainingMs / 60000) +
+          ' دقيقة ثم حاول من جديد'
+    );
+  }
+
+  if (!verifyPassword(answer, owner.security_answer_hash)) {
+    const failures =
+      (Number(owner.security_recovery_failures) || 0) + 1;
+    const permanent =
+      failures >= SECURITY_RECOVERY_MAX_FAILURES;
+    const tierIndex =
+      Math.floor(failures / SECURITY_RECOVERY_FAILURES_PER_TIER) - 1;
+    const locksNow =
+      failures % SECURITY_RECOVERY_FAILURES_PER_TIER === 0;
+    const lockedUntil = permanent
+      ? 0
+      : locksNow
+        ? now + SECURITY_RECOVERY_LOCK_TIERS_MS[tierIndex]
+        : Number(owner.security_recovery_locked_until) || 0;
+
+    db.prepare(`
+      UPDATE users
+      SET security_recovery_failures = ?,
+          security_recovery_locked_until = ?,
+          security_recovery_permanent_lock = ?
+      WHERE id = ?
+    `).run(
+      failures,
+      lockedUntil,
+      permanent ? 1 : 0,
+      owner.id
+    );
+
+    logAudit(
+      'owner_password_recovery_question_failed',
+      'users',
+      owner.id,
+      'إجابة سؤال أمان خاطئة في استعادة كلمة مرور المالك ' +
+        '(محاولة خاطئة رقم ' + failures + ')' +
+        (permanent
+          ? ' — قُفلت الاستعادة بالسؤال نهائيًا ولا حل إلا ' +
+            'كود الاستعادة من البائع'
+          : locksNow
+            ? ' — قُفلت الاستعادة بالسؤال مؤقتًا ' +
+              Math.round(
+                SECURITY_RECOVERY_LOCK_TIERS_MS[tierIndex] / 60000
+              ) + ' دقيقة'
+            : ''),
+      actor
+    );
+
+    throw new Error(
+      permanent
+        ? 'إجابة سؤال الأمان غير صحيحة، وقُفلت الاستعادة ' +
+          'بالسؤال نهائيًا بعد محاولات خاطئة كثيرة؛ الحل ' +
+          'الوحيد كود الاستعادة من البائع'
+        : locksNow
+          ? 'إجابة سؤال الأمان غير صحيحة، وقُفلت الاستعادة ' +
+            'بالسؤال مؤقتًا ' +
+            Math.round(
+              SECURITY_RECOVERY_LOCK_TIERS_MS[tierIndex] / 60000
+            ) + ' دقيقة'
+          : 'إجابة سؤال الأمان غير صحيحة'
+    );
+  }
+
+  const recover = db.transaction(() => {
+    db.prepare(
+      'UPDATE users SET password_hash = ? WHERE id = ?'
+    ).run(hashPassword(newPassword), owner.id);
+
+    resetSecurityRecoveryState(owner.id);
+
+    logAudit(
+      'owner_password_recovery_question',
+      'users',
+      owner.id,
+      'استعادة كلمة مرور المالك بسؤال الأمان',
+      actor
+    );
+  });
+
+  recover();
+
+  return { success: true };
+});
+
+// حالة سؤال الأمان لشاشة الإعدادات (الإصدار 2.8.0): للمالك
+// المسجل وحده، حتى يعرف هل ضبطه أم لا ويرى سؤاله الحالي.
+// الإجابة وهاشها لا يخرجان من العملية الرئيسية.
+ipcMain.handle('auth:getSecurityQuestionStatus', () => {
+  const user = requireLogin();
+
+  if (user.role !== 'owner') {
+    throw new Error(
+      'سؤال أمان الاستعادة خاص بحساب المالك وحده'
+    );
+  }
+
+  const owner = getOwnerUserRow();
+  const isSet = Boolean(
+    owner &&
+    owner.security_question &&
+    owner.security_answer_hash
+  );
+
+  return {
+    isSet,
+    question: isSet ? owner.security_question : null
+  };
+});
+
+// ضبط سؤال الأمان أو تغييره من الإعدادات (الإصدار 2.8.0):
+// للمالك المسجل وحده وبكلمة مروره الحالية، فلا يبدّل موظف
+// سؤال مالكه أثناء جلسة مفتوحة. الضبط يصفّر عدّاد المحاولات
+// والدرجات، ويُدوَّن في سجل العمليات دون نص السؤال أو
+// الإجابة.
+ipcMain.handle('auth:setSecurityQuestion', (event, data) => {
+  const user = requireLogin();
+  assertWritable();
+
+  if (user.role !== 'owner') {
+    throw new Error(
+      'سؤال أمان الاستعادة خاص بحساب المالك وحده'
+    );
+  }
+
+  const currentPassword = data &&
+    typeof data.currentPassword === 'string'
+    ? data.currentPassword
+    : '';
+
+  const row = db.prepare(
+    'SELECT * FROM users WHERE id = ?'
+  ).get(user.id);
+
+  if (!row || !verifyPassword(currentPassword, row.password_hash)) {
+    throw new Error('كلمة المرور الحالية غير صحيحة');
+  }
+
+  const security = validateSecurityQuestionFields(data, true);
+
+  const setQuestion = db.transaction(() => {
+    db.prepare(`
+      UPDATE users
+      SET security_question = ?,
+          security_answer_hash = ?
+      WHERE id = ?
+    `).run(
+      security.question,
+      hashPassword(security.answer),
+      user.id
+    );
+
+    resetSecurityRecoveryState(user.id);
+
+    logAudit(
+      'security_question_set',
+      'users',
+      user.id,
+      row.security_question
+        ? 'تغيير سؤال أمان استعادة كلمة مرور المالك'
+        : 'ضبط سؤال أمان استعادة كلمة مرور المالك'
+    );
+  });
+
+  setQuestion();
+
+  return { success: true, isSet: true, question: security.question };
 });
 
 ipcMain.handle('auth:changePassword', (event, data) => {
@@ -1932,6 +2378,12 @@ ipcMain.handle('auth:changePassword', (event, data) => {
   db.prepare(
     'UPDATE users SET password_hash = ? WHERE id = ?'
   ).run(hashPassword(data.newPassword), user.id);
+
+  // إثبات معرفة كلمة المرور الحالية يصفّر عدّاد محاولات
+  // استعادة سؤال الأمان كالدخول الناجح (الإصدار 2.8.0).
+  if (user.role === 'owner') {
+    resetSecurityRecoveryState(user.id);
+  }
 
   logAudit(
     'change_password',
@@ -4912,17 +5364,26 @@ ipcMain.handle('sales:return', (event, data) => {
       WHERE id = ?
     `);
 
-    // استعادة دفعة الفرط بسقف (الإصدار 2.6.0 — مراجعة
-    // «أربع عيون» و-ب2): حتى هذا الإصدار كانت الاستعادة تضيف
-    // للمتبقي بلا قصر على إجمالي الدفعة وتخصم من التكلفة
-    // الخارجة بلا حد أدنى؛ جرد يرفع رصيد دفعة ثم مرتجع قديم
-    // لها كان قد يجعل المتبقي أكبر من إجمالي الدفعة وتكلفتها
-    // سالبة فتتلوث تكلفة ما يخرج منها لاحقًا. الآن تُقصر
-    // الاستعادة على strips_total وتُصفَّر التكلفة عند الصفر
-    // كحد أدنى، وأي فائض يُسوّى صراحة داخل نفس المعاملة
-    // ويُدوَّن في تفاصيل تدقيق المرتجع (lotSettlementNotes).
+    // استعادة دفعة الفرط بسقف على العدد والقيمة معًا
+    // (الإصدار 2.6.0 — مراجعة «أربع عيون» و-ب2، واكتملت
+    // صياغة التسوية في 2.8.1 بقرار المالك): حتى 2.6.0 كانت
+    // الاستعادة تضيف للمتبقي بلا قصر على إجمالي الدفعة
+    // وتخصم من التكلفة الخارجة بلا حد أدنى؛ جرد يرفع رصيد
+    // دفعة ثم مرتجع قديم لها (نفس الشرائط دخلت الحساب من
+    // بابين: الجرد والمرتجع) كان قد يجعل المتبقي أكبر من
+    // إجمالي الدفعة وتكلفتها سالبة فتتلوث قيمة المخزون
+    // وتكلفة ما يخرج منها لاحقًا. الآن تُقصر الاستعادة
+    // عددًا على strips_total (شرائط أو برشامات بوحدة الدفعة)
+    // وقيمةً بتصفير التكلفة الخارجة عند الصفر كحد أدنى،
+    // فالزيادة لا تُضاف مخزونًا وهميًا، وأي فائض يُسوّى
+    // صراحة داخل نفس المعاملة ويُدوَّن بالعدد ووحدته
+    // والقيمة بالجنيه في تفاصيل تدقيق المرتجع فقط
+    // (lotSettlementNotes) — بلا أي ظهور في الرئيسية بقرار
+    // المالك. المرتجع الشرعي لا يضرب السقف أبدًا لأن كل
+    // شريط يعود للدفعة التي خرج منها.
     const getOpenedLotState = db.prepare(`
-      SELECT strips_total, strips_remaining, cost_out_cents
+      SELECT strips_total, strips_remaining, cost_out_cents,
+        tablets_per_strip
       FROM opened_stock
       WHERE id = ?
     `);
@@ -4958,11 +5419,22 @@ ipcMain.handle('sales:return', (event, data) => {
         newRemaining !== wantedRemaining ||
         newCostOut !== wantedCostOut
       ) {
+        // التسوية بالعدد ووحدته والقيمة بالجنيه (الإصدار
+        // 2.8.1): حتى هذا الإصدار كانت تُدوَّن كمية بلا وحدة
+        // (شريط أم برشامة؟) وتكلفة بالقروش، فلا يقرأها المالك
+        // بوضوح عند فتح سجل العمليات.
+        const excessQuantity = wantedRemaining - newRemaining;
+        const excessValueCents =
+          wantedCostOut < 0 ? -wantedCostOut : 0;
+        const lotUnitName = lot.tablets_per_strip
+          ? 'برشامة'
+          : 'شريط';
+
         lotSettlementNotes.push(
           'تسوية فائض استعادة دفعة فرط رقم ' + openedId +
-          ': كمية زائدة ' + (wantedRemaining - newRemaining) +
-          ' وتكلفة زائدة ' +
-          (wantedCostOut < 0 ? -wantedCostOut : 0) + ' قرش'
+          ': كمية زائدة ' + excessQuantity + ' ' + lotUnitName +
+          ' لم تُضف للمخزون، وقيمة زائدة ' +
+          (excessValueCents / 100).toFixed(2) + ' جنيه'
         );
       }
 
@@ -7489,69 +7961,11 @@ ipcMain.handle('reports:getShiftClosings', (event, options) => {
   `).all(actor.id, limit);
 });
 
-// قيمة المخزون المنتهي والقريب من الانتهاء بسعر الشراء
-// (الإصدار 2.6.0 — مراجعة «أربع عيون» و-م8): المالك كان
-// يعرف «عدد» الأصناف المنتهية فقط ولا يعرف كم جنيهًا تجمّد
-// فيها. تشغيلات مقفلة بقيمتها الشرائية، ودفعات فرط بقيمة
-// ما تبقى من تكلفة علبتها (box_cost_cents − cost_out_cents).
-ipcMain.handle('reports:getExpiryLosses', () => {
-  requirePermission('reports:view');
-
-  const settings = readAllSettings();
-  const alertDaysRaw = Number(settings.expiry_alert_days);
-  const alertDays = Number.isInteger(alertDaysRaw) &&
-    alertDaysRaw >= 0
-    ? alertDaysRaw
-    : 30;
-
-  const batchRow = db.prepare(`
-    SELECT
-      COALESCE(SUM(CASE
-        WHEN date(expiry_date) < date('now', 'localtime')
-        THEN quantity * purchase_price ELSE 0 END), 0)
-        AS expired_value,
-      COALESCE(SUM(CASE
-        WHEN date(expiry_date) >= date('now', 'localtime')
-         AND date(expiry_date) <=
-             date('now', 'localtime', '+' || ? || ' days')
-        THEN quantity * purchase_price ELSE 0 END), 0)
-        AS near_value
-    FROM batches
-    WHERE quantity > 0
-  `).get(alertDays);
-
-  const openedRow = db.prepare(`
-    SELECT
-      COALESCE(SUM(CASE
-        WHEN date(expiry_date) < date('now', 'localtime')
-        THEN box_cost_cents - cost_out_cents ELSE 0 END), 0)
-        AS expired_cents,
-      COALESCE(SUM(CASE
-        WHEN date(expiry_date) >= date('now', 'localtime')
-         AND date(expiry_date) <=
-             date('now', 'localtime', '+' || ? || ' days')
-        THEN box_cost_cents - cost_out_cents ELSE 0 END), 0)
-        AS near_cents
-    FROM opened_stock
-    WHERE strips_remaining > 0
-  `).get(alertDays);
-
-  const expiredValue = Math.round(
-    (Number(batchRow.expired_value) +
-      Number(openedRow.expired_cents) / 100) * 100
-  ) / 100;
-  const nearValue = Math.round(
-    (Number(batchRow.near_value) +
-      Number(openedRow.near_cents) / 100) * 100
-  ) / 100;
-
-  return {
-    expired_value: expiredValue,
-    near_expiry_value: nearValue,
-    total_at_risk: Math.round((expiredValue + nearValue) * 100) / 100,
-    alert_days: alertDays
-  };
-});
+// لوحة قيمة المخزون المنتهي والقريب من الانتهاء بسعر الشراء
+// (و-م8 في 2.6.0) أُزيلت من التقارير في الإصدار 2.8.0 بقرار
+// المالك («الغي النقطه دي ملهاش لازمه»): الرقم المالي معلومة
+// بلا قرار وراءها، وتنبيهات قرب الانتهاء في الرئيسية وشاشة
+// الأدوية — وهي ما يحرّك التصرف — باقية كما هي تمامًا.
 
 // أرقام اليوم في الرئيسية (الإصدار 2.6.0 — مراجعة «أربع
 // عيون» و-م1 وو-م3): الشاشة الرئيسية لم تكن تحمل أي رقم

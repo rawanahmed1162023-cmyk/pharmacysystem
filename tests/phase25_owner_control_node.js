@@ -162,7 +162,7 @@ const combined =
   sliceHandler('reports:closeShift') +
   sliceHandler('reports:getShiftClosings') +
   sliceHandler('reports:getHomeSummary') +
-  sliceHandler('reports:getExpiryLosses') +
+  // v2.8.0: reports:getExpiryLosses removed with the panel.
   sliceHandler('expenses:add') +
   // audit:getLog sits right before the settings region, which
   // is extracted separately above; bound the slice at it.
@@ -499,15 +499,12 @@ async function main() {
     Number(home.today_purchases) > 0,
     JSON.stringify(home));
 
-  // ===== و-م8: خسائر الصلاحية =====
-  const expiredMed = await call('medicines:add', {
-    name: 'ExpiredMed', selling_price: 10, min_stock: 0
-  });
-  addBatch(expiredMed.id, 'OLD', 4, 7, '2020-01-01');
-  const losses = await call('reports:getExpiryLosses');
-  check('expiry losses value the expired stock at purchase cost',
-    losses && Number(losses.expired_value) >= 28,
-    JSON.stringify(losses));
+  // ===== و-م8: خسائر الصلاحية — أُزيلت اللوحة في 2.8.0 =====
+  // v2.8.0 owner decision: the expiry stock-value panel and its
+  // handler are gone; expired stock still cannot be sold and
+  // near-expiry alerts remain (checked in phase31).
+  check('expiry losses handler removed (v2.8.0)',
+    !handlers['reports:getExpiryLosses']);
 
   // ===== س-م8: دخول التدريب للمالك فقط =====
   asUser(shift);

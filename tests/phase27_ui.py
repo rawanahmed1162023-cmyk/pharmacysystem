@@ -193,9 +193,12 @@ check("report print section exists (س-م7)",
       'id="reportPrint"' in INDEX_HTML
       and "function printProfitReport" in INDEX_HTML
       and "function printTopMedicines" in INDEX_HTML)
-check("expiry losses panel exists (و-م8)",
-      'id="expiryLossesText"' in INDEX_HTML
-      and "function loadExpiryLosses" in INDEX_HTML)
+# v2.8.0: expiry stock-value panel removed by owner decision
+# («الغي النقطه دي ملهاش لازمه»); near-expiry alerts stay.
+check("expiry losses panel removed (v2.8.0)",
+      'id="expiryLossesText"' not in INDEX_HTML
+      and "function loadExpiryLosses" not in INDEX_HTML
+      and 'id="homeStockAlerts"' in INDEX_HTML)
 check("accounting glosses exist (و-ت5)",
       "صافي المبيعات = فلوس البيع" in INDEX_HTML
       and "صافي الربح = إجمالي الربح" in INDEX_HTML)

@@ -66,7 +66,8 @@ check("return handler no longer refuses by amount (v2.6.2)",
 print("== C) Handler wiring ==")
 for channel in (
     "reports:closeShift", "reports:getShiftClosings",
-    "reports:getExpiryLosses", "reports:getHomeSummary",
+    # v2.8.0: reports:getExpiryLosses removed with the panel.
+    "reports:getHomeSummary",
     "sales:getById", "users:setPermissions",
     "auth:recoverOwnerPassword", "backup:getStatus",
 ):

@@ -940,6 +940,41 @@ if (!userOverrideColumns.some(column => column.name === 'permissions_override'))
   db.exec('ALTER TABLE users ADD COLUMN permissions_override TEXT');
 }
 
+// سؤال أمان استعادة كلمة مرور المالك (الإصدار 2.8.0 — قرار
+// المالك 2026-12-11): الاستعادة اليومية بسؤال يضبطه المالك
+// بنفسه، وكود البائع الموقّع يبقى الحل الأخير لو نسي الإجابة
+// أيضًا. الأعمدة على صف المستخدم نفسه: نص السؤال، وهاش
+// الإجابة المطبّعة (scrypt ككلمة المرور — الإجابة المكشوفة لا
+// تُحفظ أبدًا)، وعدّاد الإجابات الخاطئة المتتالية ودرجة القفل
+// المتصاعد ونهايته بالمللي ثانية وقفل نهائي لا يفتحه إلا كود
+// البائع، وأرضية ساعة (أكبر وقت رُصد) حتى لا يعبث تقديم ساعة
+// الجهاز أو تأخيرها بعدّاد القفل. كلها إضافية PRAGMA-guarded
+// كسوابقها؛ الصفوف القديمة بلا سؤال (NULL) فالاستعادة بالسؤال
+// غير متاحة حتى يضبطه المالك من الإعدادات.
+if (!userOverrideColumns.some(column => column.name === 'security_question')) {
+  db.exec('ALTER TABLE users ADD COLUMN security_question TEXT');
+}
+
+if (!userOverrideColumns.some(column => column.name === 'security_answer_hash')) {
+  db.exec('ALTER TABLE users ADD COLUMN security_answer_hash TEXT');
+}
+
+if (!userOverrideColumns.some(column => column.name === 'security_recovery_failures')) {
+  db.exec('ALTER TABLE users ADD COLUMN security_recovery_failures INTEGER NOT NULL DEFAULT 0');
+}
+
+if (!userOverrideColumns.some(column => column.name === 'security_recovery_locked_until')) {
+  db.exec('ALTER TABLE users ADD COLUMN security_recovery_locked_until INTEGER NOT NULL DEFAULT 0');
+}
+
+if (!userOverrideColumns.some(column => column.name === 'security_recovery_permanent_lock')) {
+  db.exec('ALTER TABLE users ADD COLUMN security_recovery_permanent_lock INTEGER NOT NULL DEFAULT 0');
+}
+
+if (!userOverrideColumns.some(column => column.name === 'security_recovery_clock_floor')) {
+  db.exec('ALTER TABLE users ADD COLUMN security_recovery_clock_floor INTEGER NOT NULL DEFAULT 0');
+}
+
 // رقم هاتف مطبّع للعملاء (الإصدار 2.6.0 — مراجعة «أربع عيون»
 // س-ب12): نسخة مفهرسة من الهاتف بعد التطبيع المصري نفسه الذي
 // تستخدمه مقارنات منع التكرار في index.js، تُكتب عند كل إضافة/

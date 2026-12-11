@@ -73,8 +73,8 @@ checks.check(
     '"qrcode.js"' in PACKAGE_JSON,
 )
 checks.check(
-    "package version is 2.7.1",
-    '"version": "2.7.1"' in PACKAGE_JSON,
+    "package version is 2.8.1",
+    '"version": "2.8.1"' in PACKAGE_JSON,
 )
 
 # ---------------------------------------------------------------------------

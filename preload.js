@@ -74,9 +74,6 @@ contextBridge.exposeInMainWorld('pharmacyAPI', {
   getShiftClosings: (options) =>
     ipcRenderer.invoke('reports:getShiftClosings', options),
 
-  getExpiryLosses: () =>
-    ipcRenderer.invoke('reports:getExpiryLosses'),
-
   getHomeSummary: () =>
     ipcRenderer.invoke('reports:getHomeSummary'),
 
@@ -220,6 +217,18 @@ contextBridge.exposeInMainWorld('pharmacyAPI', {
 
  recoverOwnerPassword: (data) =>
   ipcRenderer.invoke('auth:recoverOwnerPassword', data),
+
+ getSecurityQuestion: () =>
+  ipcRenderer.invoke('auth:getSecurityQuestion'),
+
+ recoverWithSecurityAnswer: (data) =>
+  ipcRenderer.invoke('auth:recoverWithSecurityAnswer', data),
+
+ getSecurityQuestionStatus: () =>
+  ipcRenderer.invoke('auth:getSecurityQuestionStatus'),
+
+ setSecurityQuestion: (data) =>
+  ipcRenderer.invoke('auth:setSecurityQuestion', data),
 
  listUsers: () =>
   ipcRenderer.invoke('users:list'),

@@ -297,7 +297,9 @@ EXPECTED_GUARDS = {
     # itself (shift accounts hold no reports:view); non-owners
     # are restricted to their own closings inside the handler.
     "reports:getShiftClosings": ("login", None),
-    "reports:getExpiryLosses": ("permission", "reports:view"),
+    # v2.8.0: reports:getExpiryLosses removed with the expiry
+    # stock-value panel (owner decision 2026-12-11); near-expiry
+    # alerts on Home/medicines are untouched.
     "reports:getHomeSummary": ("login", None),
     "sales:getById": ("permission", "sales:view"),
     # v2.6.0 (س-م4): reprint auditing shares sales:view.
@@ -309,6 +311,14 @@ EXPECTED_GUARDS = {
     "users:setPermissions": ("permission", "users:manage"),
     "backup:getStatus": ("permission", "backup:manage"),
     "auth:recoverOwnerPassword": (None, None),
+    # v2.8.0: security-question recovery — question fetch and
+    # answer execution are pre-login channels guarded by the
+    # license gate + escalating attempt lock inside; status and
+    # set/change need a live (owner) session.
+    "auth:getSecurityQuestion": (None, None),
+    "auth:recoverWithSecurityAnswer": (None, None),
+    "auth:getSecurityQuestionStatus": ("login", None),
+    "auth:setSecurityQuestion": ("login", None),
     "suppliers:getAll": ("permission", "suppliers:view"),
     "suppliers:add": ("permission", "suppliers:add"),
     # Added in the final-fixes batch (supplier edit): same
@@ -524,8 +534,9 @@ class Session:
             raise HandlerError("بيانات المستخدم غير صحيحة")
         cur = self.conn.execute(
             SQL["owner_insert"],
+            # v2.8.0: security question/answer bindings (NULL).
             (username.strip(), display_name.strip(),
-             py_hash_password(password)),
+             py_hash_password(password), None, None),
         )
         owner = {
             "id": cur.lastrowid, "username": username.strip(),
@@ -726,6 +737,13 @@ check(
         "is_active", "created_at",
         # v2.6.0 (و-م4): per-user permission override JSON.
         "permissions_override",
+        # v2.8.0: owner security-question recovery (question,
+        # answer hash, escalating-lock state, clock floor).
+        "security_question", "security_answer_hash",
+        "security_recovery_failures",
+        "security_recovery_locked_until",
+        "security_recovery_permanent_lock",
+        "security_recovery_clock_floor",
     ],
     f"(got {users_cols})",
 )

@@ -894,7 +894,10 @@ class Sim:
         username, display_name, password = self._validate_user_fields(data)
         cur = self.conn.execute(
             SQL["insert_owner"],
-            (username, display_name, hash_password(password)),
+            # v2.8.0: security question/answer bindings (NULL =
+            # set later from Settings, as in production).
+            (username, display_name, hash_password(password),
+             None, None),
         )
         owner = {
             "id": cur.lastrowid,

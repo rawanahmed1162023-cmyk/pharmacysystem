@@ -158,7 +158,7 @@ const combined =
   sliceHandler('reports:closeShift') +
   sliceHandler('reports:getShiftClosings') +
   sliceHandler('reports:getHomeSummary') +
-  sliceHandler('reports:getExpiryLosses') +
+  // v2.8.0: reports:getExpiryLosses removed with the panel.
   sliceHandler('expenses:add') +
   // audit:getLog sits right before the settings region, which
   // is extracted separately above; bound the slice at it.

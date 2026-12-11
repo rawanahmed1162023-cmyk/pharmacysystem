@@ -718,7 +718,7 @@ textarea:focus {
 </div>
 <header>
   <h1><img src="icon.png" alt="برشامة" style="width: 42px; height: 42px; border-radius: 10px; vertical-align: -10px; margin-inline-end: 10px;">برشامة Bershama</h1>
-  <p>نظام إدارة الصيدلية والمخزون — الإصدار 2.7.1</p>
+  <p>نظام إدارة الصيدلية والمخزون — الإصدار 2.8.1</p>
   <div id="userBar" class="hidden">
     <span id="currentUserLabel"></span>
     <span id="licenseStatusLabel"></span>
@@ -770,15 +770,28 @@ textarea:focus {
       <div id="loginMessage"></div>
       <p id="trainingLoginHint" class="hidden">وضع التدريب — حساب الدخول: demo وكلمة المرور: demo1234 (وحساب وردية: shift وكلمة المرور: shift1234)</p>
       <p style="color: #555;">
-        مالك النظام ونسيت كلمة المرور؟ كلمة مرور المالك لا
-        تُستعاد من هنا مباشرة — تواصل مع البائع وابعث له بصمة
-        جهازك، هيرسلك «كود استعادة» قصير العمر تستخدمه من
-        الزر اللي تحت.
+        مالك النظام ونسيت كلمة المرور؟ استعيدها بسؤال الأمان
+        اللي ضبطته بنفسك من الزر اللي تحت. ولو نسيت إجابة
+        السؤال كمان، تواصل مع البائع وابعث له بصمة جهازك،
+        هيرسلك «كود استعادة» قصير العمر تستخدمه من زر كود
+        الاستعادة.
         <br>
         حساب وردية ونسيت كلمة مرورك؟ كلّم المالك — يقدر يعيد
         تعيينها لك من شاشة إدارة المستخدمين.
       </p>
-      <button type="button" id="toggleRecoveryBtn">استعادة كلمة مرور المالك بكود الاستعادة</button>
+      <button type="button" id="toggleSecurityRecoveryBtn">نسيت كلمة المرور؟ استعادة بسؤال الأمان</button>
+      <div id="securityRecoveryPanel" class="hidden">
+        <p id="securityQuestionText" style="font-weight: bold;"></p>
+        <label for="securityAnswer">إجابة سؤال الأمان</label>
+        <input id="securityAnswer" type="text" autocomplete="off">
+
+        <label for="securityNewPassword">كلمة المرور الجديدة (8 أحرف على الأقل)</label>
+        <input id="securityNewPassword" type="password">
+
+        <button type="button" id="recoverWithSecurityBtn">ضبط كلمة المرور الجديدة</button>
+        <div id="securityRecoveryMessage"></div>
+      </div>
+      <button type="button" id="toggleRecoveryBtn">استعادة كلمة مرور المالك بكود الاستعادة من البائع</button>
       <div id="recoveryPanel" class="hidden">
         <label for="recoveryCode">كود الاستعادة (من البائع)</label>
         <textarea id="recoveryCode" rows="3" placeholder="الصق كود الاستعادة كاملًا هنا"></textarea>
@@ -806,6 +819,12 @@ textarea:focus {
       <label for="setupPassword">كلمة المرور (8 أحرف على الأقل)</label>
       <input id="setupPassword" type="password" placeholder="8 أحرف على الأقل">
       <p class="hint">اختار كلمة مرور قوية واحفظها في مكان آمن — هتحتاجها كل مرة تفتح البرنامج.</p>
+
+      <label for="setupSecurityQuestion">سؤال أمان لاستعادة كلمة المرور لو نسيتها</label>
+      <input id="setupSecurityQuestion" type="text" placeholder="مثال: اسم أول صيدلية اشتغلت فيها؟">
+      <label for="setupSecurityAnswer">إجابة سؤال الأمان</label>
+      <input id="setupSecurityAnswer" type="text" autocomplete="off" placeholder="إجابة تعرفها أنت وحدك">
+      <p class="hint">لو نسيت كلمة المرور في يوم، هتجاوب على السؤال ده من شاشة الدخول وتضبط كلمة جديدة بنفسك. اختر سؤالًا إجابته عندك أنت بس ومش معروفة لموظفينك. تقدر تسيبهما فارغين دلوقتي وتضبطهما بعدين من الإعدادات.</p>
 
       <button type="button" id="setupOwnerBtn">إنشاء حساب المالك</button>
       <div id="setupMessage"></div>
@@ -1818,6 +1837,62 @@ function renderPurchaseRequestAlerts(alerts) {
 function openSettings() {
   showSection('pharmacySettings');
   loadAppSettings();
+  loadSecurityQuestionStatus();
+}
+
+// حالة سؤال أمان الاستعادة في الإعدادات (الإصدار 2.8.0):
+// المالك يعرف هل ضبطه أم لا ويرى سؤاله الحالي؛ الإجابة لا
+// تظهر أبدًا. اللوحة للمالك وحده — حساب الوردية لا يصل
+// للإعدادات أصلًا، والمعالج يرفض غير المالك على أي حال.
+async function loadSecurityQuestionStatus() {
+  const statusEl =
+    document.getElementById('securityQuestionStatus');
+
+  if (!statusEl) {
+    return;
+  }
+
+  try {
+    const status = await api.getSecurityQuestionStatus();
+
+    statusEl.textContent = status.isSet
+      ? '✅ سؤال الأمان مضبوط: «' + status.question + '» — ' +
+        'تقدر تغيّره من الخانات اللي تحت بكلمة مرورك الحالية.'
+      : '⚠ سؤال الأمان لسه مش مضبوط — اضبطه دلوقتي عشان ' +
+        'لو نسيت كلمة مرورك تستعيدها بنفسك من شاشة الدخول ' +
+        'من غير ما ترجع للبائع.';
+  } catch (error) {
+    statusEl.textContent = '';
+  }
+}
+
+async function saveSecurityQuestion() {
+  const message =
+    document.getElementById('securityQuestionMessage');
+  message.textContent = '';
+
+  try {
+    await api.setSecurityQuestion({
+      securityQuestion:
+        document.getElementById('settingSecurityQuestion').value,
+      securityAnswer:
+        document.getElementById('settingSecurityAnswer').value,
+      currentPassword: document.getElementById(
+        'settingSecurityCurrentPassword'
+      ).value
+    });
+
+    document.getElementById('settingSecurityAnswer').value = '';
+    document.getElementById(
+      'settingSecurityCurrentPassword'
+    ).value = '';
+    message.textContent =
+      'تم حفظ سؤال الأمان — لو نسيت كلمة مرورك هتجاوب ' +
+      'عليه من شاشة الدخول وتضبط كلمة جديدة.';
+    await loadSecurityQuestionStatus();
+  } catch (error) {
+    message.textContent = friendlyErrorMessage(error);
+  }
 }
 
 let purchaseMedicinesCache = [];
@@ -4112,7 +4187,11 @@ async function doSetupOwner() {
       username: document.getElementById('setupUsername').value.trim(),
       displayName:
         document.getElementById('setupDisplayName').value.trim(),
-      password: document.getElementById('setupPassword').value
+      password: document.getElementById('setupPassword').value,
+      securityQuestion:
+        document.getElementById('setupSecurityQuestion').value,
+      securityAnswer:
+        document.getElementById('setupSecurityAnswer').value
     });
 
     message.textContent = '';
@@ -4337,8 +4416,84 @@ async function onIdleTimeout() {
 document.getElementById('loginBtn')
   .addEventListener('click', doLogin);
 
+// استعادة كلمة مرور المالك بسؤال الأمان (الإصدار 2.8.0):
+// إظهار اللوحة يجلب السؤال وحالة القفل من العملية الرئيسية؛
+// الإجابة الخاطئة تستهلك محاولة من حد متصاعد (5 ثم قفل 15
+// دقيقة، 5 ثم 30، 5 ثم ساعة، 5 ثم قفل نهائي لا يفتحه إلا
+// كود البائع أدناه).
+document.getElementById('toggleSecurityRecoveryBtn')
+  .addEventListener('click', async () => {
+    const panel =
+      document.getElementById('securityRecoveryPanel');
+    const willShow = panel.classList.contains('hidden');
+    panel.classList.toggle('hidden');
+
+    if (!willShow) {
+      return;
+    }
+
+    const questionText =
+      document.getElementById('securityQuestionText');
+    const message =
+      document.getElementById('securityRecoveryMessage');
+    message.textContent = '';
+
+    try {
+      const info = await api.getSecurityQuestion();
+
+      if (!info.available) {
+        questionText.textContent =
+          'سؤال أمان الاستعادة لسه مش مضبوط في الجهاز ده — ' +
+          'استخدم كود الاستعادة من البائع من الزر اللي تحت، ' +
+          'وبعد الدخول اضبط سؤال الأمان من الإعدادات.';
+        return;
+      }
+
+      questionText.textContent = info.question;
+
+      if (info.permanent) {
+        message.textContent =
+          'الاستعادة بسؤال الأمان مقفولة نهائيًا بعد ' +
+          'محاولات خاطئة كثيرة — الحل الوحيد كود الاستعادة ' +
+          'من البائع من الزر اللي تحت.';
+      } else if (info.locked) {
+        message.textContent =
+          'محاولات خاطئة كثيرة — الاستعادة بسؤال الأمان ' +
+          'مقفولة مؤقتًا، انتظر نحو ' + info.remainingMinutes +
+          ' دقيقة ثم حاول من جديد.';
+      }
+    } catch (error) {
+      questionText.textContent = '';
+      message.textContent = friendlyErrorMessage(error);
+    }
+  });
+document.getElementById('recoverWithSecurityBtn')
+  .addEventListener('click', doRecoverWithSecurityAnswer);
+
+async function doRecoverWithSecurityAnswer() {
+  const message =
+    document.getElementById('securityRecoveryMessage');
+  message.textContent = '';
+
+  try {
+    await api.recoverWithSecurityAnswer({
+      answer: document.getElementById('securityAnswer').value,
+      newPassword:
+        document.getElementById('securityNewPassword').value
+    });
+
+    message.textContent =
+      'تم ضبط كلمة مرور المالك الجديدة — سجّل الدخول بها الآن.';
+    document.getElementById('securityAnswer').value = '';
+    document.getElementById('securityNewPassword').value = '';
+  } catch (error) {
+    message.textContent = friendlyErrorMessage(error);
+  }
+}
+
 // استعادة كلمة مرور المالك (الإصدار 2.6.0 — و-م12): إظهار
-// نموذج الاستعادة وتنفيذه بكود البائع الموقّع.
+// نموذج الاستعادة وتنفيذه بكود البائع الموقّع — الحل الأخير
+// لو نُسيت إجابة سؤال الأمان أيضًا أو قُفلت محاولاته نهائيًا.
 document.getElementById('toggleRecoveryBtn')
   .addEventListener('click', () => {
     document.getElementById('recoveryPanel')
@@ -4699,6 +4854,11 @@ const AUDIT_ACTION_LABELS = {
   customer_payment_delete: 'حذف تحصيل عميل',
   user_permissions_update: 'تعديل صلاحيات مستخدم',
   owner_password_recovery: 'استعادة كلمة مرور المالك',
+  owner_password_recovery_question:
+    'استعادة كلمة مرور المالك بسؤال الأمان',
+  owner_password_recovery_question_failed:
+    'محاولة استعادة خاطئة بسؤال الأمان',
+  security_question_set: 'ضبط سؤال أمان الاستعادة',
   backup_create: 'إنشاء نسخة احتياطية',
   backup_restore: 'استعادة نسخة احتياطية',
   stock_adjust: 'تسوية جرد',
@@ -7003,35 +7163,10 @@ async function openReports() {
   showSection('reports');
 
   await loadProfitReport();
-  await loadExpiryLosses();
   await fillMovementMedicines();
   await prepareShiftPanel();
   await refreshShiftStatusLine();
   await loadShiftClosings();
-}
-
-// خسائر الصلاحية (الإصدار 2.6.0 — و-م8): قيمة المنتهي
-// والقريب من الانتهاء بسعر الشراء في سطرين واضحين للمالك.
-async function loadExpiryLosses() {
-  const text = document.getElementById('expiryLossesText');
-
-  if (!text) {
-    return;
-  }
-
-  try {
-    const losses = await api.getExpiryLosses();
-
-    text.textContent =
-      'منتهي الصلاحية الآن: ' + losses.expired_batches +
-      ' تشغيلة بقيمة شراء ' +
-      Number(losses.expired_value).toFixed(2) + ' جنيه — ' +
-      'قريب من الانتهاء (خلال ' + losses.alert_days + ' يوم): ' +
-      losses.near_batches + ' تشغيلة بقيمة شراء ' +
-      Number(losses.near_value).toFixed(2) + ' جنيه.';
-  } catch (error) {
-    text.textContent = 'تعذّر تحميل خسائر الصلاحية.';
-  }
 }
 
 // طباعة تقرير الأرباح (الإصدار 2.6.0 — س-م7): تُنسخ القيم
@@ -10455,6 +10590,24 @@ document.getElementById('countOpened')
     <button type="button" onclick="showHome()">رجوع للقائمة الرئيسية</button>
     <div id="settingsMessage"></div>
   </div>
+
+  <div class="panel" id="securityQuestionPanel">
+    <h3>🛡️ سؤال أمان استعادة كلمة مرور المالك</h3>
+    <p id="securityQuestionStatus">جارٍ التحميل…</p>
+    <p class="notice">لو نسيت كلمة مرورك، هتجاوب على السؤال ده من شاشة الدخول وتضبط كلمة جديدة بنفسك. اختر سؤالًا إجابته تعرفها أنت وحدك ومش معروفة لموظفينك. تغيير السؤال أو الإجابة يتطلب كلمة مرورك الحالية.</p>
+
+    <label for="settingSecurityQuestion">سؤال الأمان</label>
+    <input id="settingSecurityQuestion" type="text" placeholder="مثال: اسم أول صيدلية اشتغلت فيها؟">
+
+    <label for="settingSecurityAnswer">إجابة سؤال الأمان</label>
+    <input id="settingSecurityAnswer" type="text" autocomplete="off" placeholder="إجابة تعرفها أنت وحدك">
+
+    <label for="settingSecurityCurrentPassword">كلمة المرور الحالية (للتأكيد)</label>
+    <input id="settingSecurityCurrentPassword" type="password">
+
+    <button type="button" onclick="saveSecurityQuestion()">حفظ سؤال الأمان</button>
+    <div id="securityQuestionMessage"></div>
+  </div>
 </section>
 
 <!-- شاشة طباعة فاتورة البيع -->
@@ -10885,11 +11038,6 @@ document.getElementById('countOpened')
     </div>
   </div>
 
-  <div class="panel" id="expiryLossesPanel">
-    <h3>💸 خسائر الصلاحية</h3>
-    <p id="expiryLossesText">جارٍ التحميل…</p>
-    <button type="button" onclick="loadExpiryLosses()">تحديث خسائر الصلاحية</button>
-  </div>
 </section>
 
 <section id="expenses" class="hidden">
