@@ -97,8 +97,8 @@ checks.check(
     and (ROOT / "icon.png").stat().st_size > 20000,
 )
 checks.check(
-    "package version is 2.9.0",
-    PACKAGE["version"] == "2.9.0",
+    "package version is 2.10.0",
+    PACKAGE["version"] == "2.10.0",
 )
 
 sys.exit(checks.finish())
