@@ -60,8 +60,8 @@ def region(source, start, end):
 
 
 print("== Version ==")
-check("package.json version 2.10.1", PACKAGE_JSON["version"] == "2.10.1")
-check("UI version badge is 2.10.1", "— الإصدار 2.10.1" in INDEX_HTML)
+check("package.json version 2.12.0", PACKAGE_JSON["version"] == "2.12.0")
+check("UI version badge is 2.12.0", "— الإصدار 2.12.0" in INDEX_HTML)
 
 print("== #1 Sales Enter adds the first match ==")
 enter_region = region(
@@ -110,7 +110,7 @@ check("invalid WhatsApp refuses the save with the specific Arabic message",
       and "فلن يظهر رمز QR" in save_region
       and "لم تُحفظ الإعدادات" in save_region)
 check("phone field carries the not-the-WhatsApp-number note",
-      "وهو غير رقم الواتساب التالي" in INDEX_HTML)
+      "غير رقم الواتساب اللي تحته" in INDEX_HTML)
 check("home setup notice element exists with a dismiss action",
       'id="homeSetupNotice"' in INDEX_HTML
       and "dismissSetupNotice()" in INDEX_HTML)
@@ -202,10 +202,10 @@ check("the dead backup-reminder checkbox is hidden, not deleted",
 check("the WAL jargon sentence is gone from the backup panel",
       "لا حاجة لأي إجراء" not in INDEX_HTML)
 check("plain cadence wording replaced it",
-      "نسخة إضافية كل 12 ساعة أثناء التشغيل" in INDEX_HTML
-      and "يحتفظ بآخر 14 نسخة" in INDEX_HTML)
+      "كل 12 ساعة" in INDEX_HTML
+      and "آخر 14 نسخة" in INDEX_HTML)
 check("flash-drive hint sits under the manual backup button",
-      "اختر الفلاشة (USB) في نافذة الحفظ" in INDEX_HTML)
+      "احفظ النسخة اليدوية على فلاشة" in INDEX_HTML)
 
 print("== #9 Sale success is an inline line, not a broken alert ==")
 check("inline last-sale line exists next to the print button",

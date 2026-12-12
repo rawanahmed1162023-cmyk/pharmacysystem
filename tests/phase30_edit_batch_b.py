@@ -36,12 +36,12 @@ def check(name, condition, detail=""):
         print("FAIL:", name, detail)
 
 
-print("== Version 2.10.1 ==")
-check("package.json version 2.10.1", PACKAGE_JSON["version"] == "2.10.1")
-check("package-lock version 2.10.1", PACKAGE_LOCK["version"] == "2.10.1")
-check("package-lock root package version 2.10.1",
-      PACKAGE_LOCK["packages"][""]["version"] == "2.10.1")
-check("UI version badge is 2.10.1", "— الإصدار 2.10.1" in INDEX_HTML)
+print("== Version 2.12.0 ==")
+check("package.json version 2.12.0", PACKAGE_JSON["version"] == "2.12.0")
+check("package-lock version 2.12.0", PACKAGE_LOCK["version"] == "2.12.0")
+check("package-lock root package version 2.12.0",
+      PACKAGE_LOCK["packages"][""]["version"] == "2.12.0")
+check("UI version badge is 2.12.0", "— الإصدار 2.12.0" in INDEX_HTML)
 
 print("== Item 1: purchase-price audit ==")
 check("purchase-price audit action logged in purchase handler",

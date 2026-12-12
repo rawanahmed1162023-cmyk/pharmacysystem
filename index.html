@@ -763,6 +763,190 @@ details.fold .panel { border: none; box-shadow: none; padding: 0 0 10px; margin:
 .panel h3:first-child { margin-top: 2px; }
 section h3 { color: var(--ph-primary-dark); }
 
+
+/* ===== تظبيط داخل الأقسام (الإصدار 2.11.0) — عرض وإدخال فقط =====
+   شكل الأقسام الخارجي كما هو؛ التحسين جوه كل قسم: أرقام
+   ثابتة العرض تقرأ بسرعة، عناوين جداول ثابتة أثناء التمرير
+   داخل الجدول، حالات فارغة واضحة، وتمييز الأرقام المهمة. */
+body, input, select, textarea, table { font-variant-numeric: tabular-nums; }
+button { min-height: 40px; }
+input, select { min-height: 42px; }
+button:focus-visible, a:focus-visible, summary:focus-visible {
+  outline: 3px solid rgba(14, 122, 95, 0.45); outline-offset: 2px;
+}
+.table-wrap { max-height: 560px; overflow: auto; }
+.table-wrap thead th { position: sticky; top: 0; z-index: 2; }
+td { vertical-align: middle; line-height: 1.45; }
+.hint { line-height: 1.6; }
+.empty-state {
+  color: #5a6d65; background: #f6faf8; border: 1px dashed var(--ph-border);
+  border-radius: 10px; padding: 12px 14px; text-align: center; line-height: 1.7;
+}
+.summary-line {
+  font-weight: 700; color: var(--ph-primary-dark);
+  background: var(--ph-primary-light); border-radius: 10px;
+  padding: 10px 14px; line-height: 1.7;
+}
+.key-number { font-size: 1.15em; font-weight: 800; color: var(--ph-primary-dark); }
+.status-legend {
+  display: flex; flex-wrap: wrap; gap: 8px 16px; margin: 8px 0 2px;
+  color: #40534a; font-size: 13px; font-weight: 600;
+}
+.legend-chip {
+  display: inline-block; width: 14px; height: 14px; border-radius: 4px;
+  border: 1px solid rgba(0,0,0,.18); vertical-align: -2px; margin-inline-end: 5px;
+}
+.legend-expired { background: #ffe0e0; }
+.legend-expiring { background: #ffebcc; }
+.legend-low { background: #fff4bf; }
+.legend-normal { background: #e0f5e5; }
+.req-mark { color: #b00020; font-weight: 800; }
+@media print {
+  .table-wrap { max-height: none; overflow: visible; }
+  .table-wrap thead th { position: static; }
+}
+
+/* ===== ترتيب الخانات نفسها (الإصدار 2.12.0) — ترتيب فقط =====
+   الخانات المرتبطة جنب بعض في شبكة مريحة بمسافات تنفس،
+   بدل أعمدة طويلة لازقة ورا بعض. شكل الأقسام كما هو. */
+.field-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+  gap: 4px 20px;
+  align-items: start;
+  margin-bottom: 8px;
+}
+.field-grid .field { min-width: 0; }
+.field-grid .field-wide { grid-column: 1 / -1; }
+.field-grid label { margin-top: 10px; }
+.field-grid input, .field-grid select, .field-grid textarea { max-width: 100%; }
+.field-grid .hint { margin: 6px 0 2px; }
+.pay-grid, .filter-grid, .form-grid { gap: 6px 20px; }
+label { margin: 12px 0 5px; }
+.panel { padding: 18px 20px; }
+.panel h3 { margin: 16px 0 8px; }
+.panel h3:first-child { margin-top: 2px; }
+.btn-row {
+  display: flex; flex-wrap: wrap; gap: 8px;
+  align-items: center; margin-top: 14px;
+}
+.btn-row button { margin: 0; }
+.summary-line { margin: 10px 0; }
+.hint { margin: 6px 0 10px; }
+.table-wrap { margin: 12px 0; }
+@media (max-width: 760px) {
+  .field-grid { grid-template-columns: 1fr; }
+}
+
+/* ===== ذوق بصري هادئ (الإصدار 2.12.0) — إيقاع وتوازن وهرمية =====
+   نفس هوية برشامة الخضراء، بمسافات متنفسة وألوان أهدى ولمسات
+   صغيرة مدروسة. بلا زخرفة وبلا شرح. */
+:root {
+  --ph-border: #dce7e1;
+  --ph-muted: #63766c;
+  --ph-shadow: 0 1px 2px rgba(11, 83, 64, 0.05),
+               0 8px 24px -18px rgba(11, 83, 64, 0.35);
+}
+body { line-height: 1.55; }
+::selection { background: rgba(14, 122, 95, 0.22); }
+main { padding: 22px 18px 48px; }
+section h2 {
+  font-size: 21px; margin: 6px 0 18px; padding-bottom: 10px;
+  border-bottom: 2px solid var(--ph-border);
+  box-shadow: inset 0 -2px 0 -1px var(--ph-primary);
+}
+.panel {
+  border-radius: 16px; padding: 20px 22px; margin-bottom: 18px;
+  box-shadow: var(--ph-shadow);
+}
+.panel h3:not(#salesTotal):not(#saleNetTotal) {
+  font-size: 16px; margin: 18px 0 10px;
+  display: flex; align-items: center; gap: 8px;
+}
+.panel h3:not(#salesTotal):not(#saleNetTotal)::before {
+  content: ""; width: 4px; height: 18px; border-radius: 2px;
+  background: var(--ph-primary); flex: none;
+}
+.panel h3:first-child { margin-top: 2px; }
+.home-group { margin-bottom: 26px; }
+.home-group-title {
+  display: flex; align-items: center; gap: 12px;
+  margin: 20px 0 12px; font-size: 14px; font-weight: 700;
+  color: var(--ph-muted);
+}
+.home-group-title::after {
+  content: ""; flex: 1; height: 1px; background: var(--ph-border);
+}
+.card {
+  border-radius: 14px; padding: 18px; box-shadow: var(--ph-shadow);
+}
+.card.card-primary {
+  background: linear-gradient(160deg, #eef7f2, #e2f0e9);
+}
+label {
+  font-size: 13.5px; color: #3d5247; margin: 14px 0 6px;
+}
+label:has(> input[type="checkbox"]) {
+  display: flex; align-items: center; gap: 8px; cursor: pointer;
+}
+input, select, textarea {
+  background: #fff; border-color: #c9d9d0; border-radius: 10px;
+  padding: 10px 12px;
+}
+input:hover, select:hover, textarea:hover { border-color: #a9c4b6; }
+input:focus, select:focus, textarea:focus {
+  box-shadow: 0 0 0 3px rgba(14, 122, 95, 0.16);
+}
+.field-grid { gap: 6px 22px; margin-bottom: 10px; }
+.field-grid label { margin-top: 12px; }
+.pay-grid, .filter-grid, .form-grid { gap: 6px 22px; }
+.hint { color: var(--ph-muted); font-size: 13px; }
+button {
+  border-radius: 10px; padding: 10px 20px;
+  box-shadow: 0 1px 2px rgba(11, 83, 64, 0.18);
+}
+button.btn-secondary, button.btn-danger, button.btn-quiet {
+  box-shadow: none;
+}
+button.btn-big { border-radius: 12px; padding: 14px 30px; }
+.btn-row { gap: 10px; margin-top: 16px; }
+.table-wrap { border-radius: 12px; margin: 14px 0; }
+th {
+  background: #eef5f1; padding: 11px 10px; font-size: 13px;
+  border-bottom: 2px solid #cfe0d6;
+}
+td { padding: 9px 10px; }
+.summary-line {
+  background: linear-gradient(160deg, #eef7f2, #e6f2ec);
+  border-inline-start: 4px solid var(--ph-primary);
+  border-radius: 12px; padding: 12px 16px; margin: 12px 0;
+}
+.notice { border-radius: 12px; padding: 12px 16px; }
+.empty-state { border-radius: 12px; padding: 16px; }
+details.fold {
+  border-radius: 16px; padding: 8px 22px; margin-bottom: 18px;
+  box-shadow: var(--ph-shadow);
+}
+#saleNetTotal {
+  font-size: 25px; border-radius: 14px; padding: 14px 18px;
+  background: linear-gradient(160deg, #eef7f2, #e0efe7);
+  border-inline-start: 4px solid var(--ph-primary);
+}
+.stat-grid {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+  gap: 4px 22px; align-items: start; margin: 8px 0;
+}
+.stat-grid p { margin: 8px 0; }
+.stat-grid .summary-line { grid-column: 1 / -1; }
+hr { margin: 20px 0; }
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-thumb {
+  background: #b9cec2; border-radius: 5px;
+  border: 2px solid var(--ph-bg);
+}
+::-webkit-scrollbar-thumb:hover { background: #93b3a2; }
+::-webkit-scrollbar-track { background: transparent; }
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -781,7 +965,7 @@ section h3 { color: var(--ph-primary-dark); }
 </div>
 <header>
   <h1><img src="icon.png" alt="برشامة" style="width: 42px; height: 42px; border-radius: 10px; vertical-align: -10px; margin-inline-end: 10px;">برشامة Bershama</h1>
-  <p>نظام إدارة الصيدلية والمخزون — الإصدار 2.10.1</p>
+  <p>نظام إدارة الصيدلية والمخزون — الإصدار 2.12.0</p>
   <div id="userBar" class="hidden">
     <span id="currentUserLabel"></span>
     <span id="licenseStatusLabel"></span>
@@ -798,20 +982,17 @@ section h3 { color: var(--ph-primary-dark); }
   <section id="activationScreen" class="hidden">
     <h2>🔑 تفعيل برشامة Bershama</h2>
     <div class="panel">
-      <p>
-        خطوتين بس: ابعت «بصمة الجهاز» اللي تحت للبائع،
-        واستلم منه مفتاح التفعيل الخاص بجهازك والصقه هنا.
-      </p>
+      <p>ابعت بصمة الجهاز للبائع، والصق مفتاح التفعيل اللي يبعتهولك هنا.</p>
 
       <label for="machineCodeText">بصمة هذا الجهاز</label>
-      <input id="machineCodeText" type="text" readonly>
+      <input id="machineCodeText" type="text" readonly dir="ltr" title="انسخ البصمة وابعتها للبائع">
       <button type="button" id="copyMachineCodeBtn" class="btn-secondary">نسخ البصمة</button>
 
       <label for="licenseKeyInput">مفتاح التفعيل</label>
-      <textarea id="licenseKeyInput" rows="4" placeholder="الصق مفتاح التفعيل هنا"></textarea>
+      <textarea id="licenseKeyInput" rows="4" placeholder="الصق مفتاح التفعيل هنا" dir="ltr" autocomplete="off"></textarea>
 
       <button type="button" id="activateLicenseBtn" class="btn-big">تفعيل</button>
-      <p class="hint">هذا البرنامج مرخّص لجهاز واحد فقط. وصلت للشاشة دي بالصدفة؟ دي شاشة تفعيل برنامج إدارة الصيدلية «برشامة» الخاصة بصاحب هذا الجهاز — لو مش جهازك، اقفل البرنامج وبلّغ صاحبه.</p>
+      <p class="hint">البرنامج مرخّص لجهاز واحد فقط.</p>
       <div id="activationMessage"></div>
     </div>
   </section>
@@ -820,27 +1001,22 @@ section h3 { color: var(--ph-primary-dark); }
     <h2>🔐 تسجيل الدخول</h2>
     <div class="panel">
       <label for="loginUsername">اسم المستخدم</label>
-      <input id="loginUsername" type="text">
+      <input id="loginUsername" type="text" autocomplete="username" dir="ltr" placeholder="مثال: owner">
 
       <label for="loginPassword">كلمة المرور</label>
-      <input id="loginPassword" type="password">
+      <input id="loginPassword" type="password" autocomplete="current-password" placeholder="كلمة المرور">
 
       <button type="button" id="loginBtn" class="btn-big">دخول</button>
       <div id="loginMessage"></div>
       <p id="trainingLoginHint" class="hidden">وضع التدريب — حساب الدخول: demo وكلمة المرور: demo1234 (وحساب وردية: shift وكلمة المرور: shift1234)</p>
-      <p class="hint">
-        نسيت كلمة المرور؟ المالك يقدر يستعيدها بسؤال الأمان
-        أو بكود استعادة من البائع — من الروابط اللي تحت.
-        حساب وردية؟ كلّم المالك يعيد تعيينها لك.
-      </p>
       <button type="button" id="toggleSecurityRecoveryBtn" class="btn-quiet">نسيت كلمة المرور؟ استعادة بسؤال الأمان</button>
       <div id="securityRecoveryPanel" class="hidden">
         <p id="securityQuestionText" style="font-weight: bold;"></p>
         <label for="securityAnswer">إجابة سؤال الأمان</label>
-        <input id="securityAnswer" type="text" autocomplete="off">
+        <input id="securityAnswer" type="text" autocomplete="off" placeholder="اكتب إجابتك زي ما ضبطتها">
 
         <label for="securityNewPassword">كلمة المرور الجديدة (8 أحرف على الأقل)</label>
-        <input id="securityNewPassword" type="password">
+        <input id="securityNewPassword" type="password" autocomplete="new-password" placeholder="8 أحرف على الأقل">
 
         <button type="button" id="recoverWithSecurityBtn">ضبط كلمة المرور الجديدة</button>
         <div id="securityRecoveryMessage"></div>
@@ -848,10 +1024,10 @@ section h3 { color: var(--ph-primary-dark); }
       <button type="button" id="toggleRecoveryBtn" class="btn-quiet">استعادة كلمة مرور المالك بكود الاستعادة من البائع</button>
       <div id="recoveryPanel" class="hidden">
         <label for="recoveryCode">كود الاستعادة (من البائع)</label>
-        <textarea id="recoveryCode" rows="3" placeholder="الصق كود الاستعادة كاملًا هنا"></textarea>
+        <textarea id="recoveryCode" rows="3" placeholder="الصق كود الاستعادة كاملًا هنا" dir="ltr" autocomplete="off"></textarea>
 
         <label for="recoveryNewPassword">كلمة المرور الجديدة (8 أحرف على الأقل)</label>
-        <input id="recoveryNewPassword" type="password">
+        <input id="recoveryNewPassword" type="password" autocomplete="new-password" placeholder="8 أحرف على الأقل">
 
         <button type="button" id="recoverOwnerPasswordBtn">ضبط كلمة المرور الجديدة</button>
         <div id="recoveryMessage"></div>
@@ -863,22 +1039,19 @@ section h3 { color: var(--ph-primary-dark); }
     <h2>👤 إعداد حساب المالك (أول تشغيل)</h2>
     <div class="panel">
       <label for="setupUsername">اسم المستخدم</label>
-      <input id="setupUsername" type="text" placeholder="مثال: owner">
-      <p class="hint">اسم الدخول اللي هتكتبه كل مرة — حروف إنجليزية وأرقام، من غير مسافات (مثال: owner أو ahmed2024).</p>
+      <input id="setupUsername" type="text" placeholder="مثال: owner" autocomplete="username" dir="ltr">
 
       <label for="setupDisplayName">الاسم المعروض</label>
       <input id="setupDisplayName" type="text" placeholder="مثال: أحمد — مالك الصيدلية">
-      <p class="hint">الاسم اللي هيظهر جنب عملياتك في الشاشات والتقارير (مثال: اسمك الشخصي).</p>
 
       <label for="setupPassword">كلمة المرور (8 أحرف على الأقل)</label>
-      <input id="setupPassword" type="password" placeholder="8 أحرف على الأقل">
-      <p class="hint">اختار كلمة مرور قوية واحفظها في مكان آمن — هتحتاجها كل مرة تفتح البرنامج.</p>
+      <input id="setupPassword" type="password" placeholder="8 أحرف على الأقل" autocomplete="new-password">
 
       <label for="setupSecurityQuestion">سؤال أمان لاستعادة كلمة المرور لو نسيتها</label>
       <input id="setupSecurityQuestion" type="text" placeholder="مثال: اسم أول صيدلية اشتغلت فيها؟">
       <label for="setupSecurityAnswer">إجابة سؤال الأمان</label>
       <input id="setupSecurityAnswer" type="text" autocomplete="off" placeholder="إجابة تعرفها أنت وحدك">
-      <p class="hint">لو نسيت كلمة المرور في يوم، هتجاوب على السؤال ده من شاشة الدخول وتضبط كلمة جديدة بنفسك. اختر سؤالًا إجابته عندك أنت بس ومش معروفة لموظفينك. تقدر تسيبهما فارغين دلوقتي وتضبطهما بعدين من الإعدادات.</p>
+      <p class="hint">لو نسيت كلمة المرور هتجاوب على السؤال ده من شاشة الدخول. تقدر تسيبه فارغ دلوقتي وتضبطه بعدين من الإعدادات.</p>
 
       <button type="button" id="setupOwnerBtn">إنشاء حساب المالك</button>
       <div id="setupMessage"></div>
@@ -896,12 +1069,11 @@ section h3 { color: var(--ph-primary-dark); }
       <p id="homeLicenseNoticeText" style="margin: 0;"></p>
     </div>
     <div id="homeSummaryStrip" class="panel hidden" style="display: flex; gap: 24px; flex-wrap: wrap; font-weight: bold;">
-      <span>مبيعات اليوم: <span id="homeTodaySales">—</span> جنيه</span>
-      <span>رصيد الدرج: <span id="homeDrawerBalance">—</span> جنيه</span>
-      <span>المستحق على العملاء: <span id="homeReceivables">—</span> جنيه</span>
-      <span>مشتريات اليوم: <span id="homeTodayPurchases">—</span> جنيه</span>
+      <span>مبيعات اليوم: <span id="homeTodaySales" class="key-number">—</span> جنيه</span>
+      <span>رصيد الدرج: <span id="homeDrawerBalance" class="key-number">—</span> جنيه</span>
+      <span>المستحق على العملاء: <span id="homeReceivables" class="key-number">—</span> جنيه</span>
+      <span>مشتريات اليوم: <span id="homeTodayPurchases" class="key-number">—</span> جنيه</span>
     </div>
-    <p class="hint">للبيع: افتح «المبيعات» — ولتقفيل ورديتك آخر اليوم: افتح «تقفيل الوردية».</p>
     <div class="home-group">
       <h3 class="home-group-title">شغل اليوم</h3>
       <div class="grid">
@@ -946,7 +1118,7 @@ section h3 { color: var(--ph-primary-dark); }
 
   <div class="panel">
     <label for="salesSearch">ابحث عن الدواء بالاسم أو الباركود</label>
-    <input id="salesSearch" placeholder="اكتب اسم الدواء أو الباركود">
+    <input id="salesSearch" placeholder="اكتب اسم الدواء أو الباركود" autocomplete="off">
     <p class="hint">اختصارات: F2 للرجوع للبحث — F9 لإتمام البيع — السهم لأسفل للتنقل في النتائج</p>
 
     <label for="salesMedicine">اختار الدواء</label>
@@ -963,7 +1135,7 @@ section h3 { color: var(--ph-primary-dark); }
     <div class="form-grid">
     <div>
     <label for="salesQty">الكمية المطلوبة</label>
-    <input id="salesQty" type="number" min="1" step="1" value="1">
+    <input id="salesQty" type="number" min="1" step="1" value="1" inputmode="numeric">
     </div>
     <div>
     <label for="salesUnit">وحدة البيع</label>
@@ -979,8 +1151,6 @@ section h3 { color: var(--ph-primary-dark); }
     <button type="button" onclick="addSaleItem()">إضافة للفاتورة</button>
 
     <h3>تفاصيل الفاتورة</h3>
-
-    <p id="salesEmptyGuide">خطوات البيع: ١) ابحث عن الدواء بالاسم أو الباركود ٢) اختره وحدّد الكمية والوحدة ٣) اضغط «إضافة للفاتورة» — وكرر لكل صنف، ثم «إتمام البيع (F9)».</p>
 
     <table>
       <thead>
@@ -1000,7 +1170,7 @@ section h3 { color: var(--ph-primary-dark); }
     <div class="form-grid">
     <div>
     <label for="saleDiscountValue">خصم على الفاتورة</label>
-    <input id="saleDiscountValue" type="number" min="0" step="0.01" value="0">
+    <input id="saleDiscountValue" type="number" min="0" step="0.01" value="0" inputmode="decimal" placeholder="0">
     </div>
     <div>
     <label for="saleDiscountType">نوع الخصم</label>
@@ -1016,7 +1186,7 @@ section h3 { color: var(--ph-primary-dark); }
 
     <p id="saleSplitWarning" class="hidden" style="color: #b00020; font-weight: bold;"></p>
 
-    <label for="saleCustomer">العميل (اختره للبيع الآجل أو لربط الفاتورة بحسابه)</label>
+    <label for="saleCustomer">العميل</label>
     <select id="saleCustomer">
       <option value="">عميل نقدي (بدون حساب)</option>
     </select>
@@ -1025,41 +1195,44 @@ section h3 { color: var(--ph-primary-dark); }
     <h3>الدفع</h3>
     <div class="pay-grid">
     <div>
-    <label for="salePaidCash">المدفوع كاش (اترك الحقول فارغة = الصافي كله كاش)</label>
-    <input id="salePaidCash" type="number" min="0" step="0.01">
+    <label for="salePaidCash">المدفوع كاش</label>
+    <input id="salePaidCash" type="number" min="0" step="0.01" inputmode="decimal" placeholder="0.00">
     </div>
 
     <div>
     <label for="salePaidCard">المدفوع فيزا</label>
-    <input id="salePaidCard" type="number" min="0" step="0.01">
+    <input id="salePaidCard" type="number" min="0" step="0.01" inputmode="decimal" placeholder="0.00">
     </div>
 
     <div>
     <label for="salePaidWallet">المدفوع محفظة إلكترونية</label>
-    <input id="salePaidWallet" type="number" min="0" step="0.01">
+    <input id="salePaidWallet" type="number" min="0" step="0.01" inputmode="decimal" placeholder="0.00">
     </div>
 
     <div>
     <label for="salePaidInstapay">المدفوع إنستا باي</label>
-    <input id="salePaidInstapay" type="number" min="0" step="0.01">
+    <input id="salePaidInstapay" type="number" min="0" step="0.01" inputmode="decimal" placeholder="0.00">
     </div>
 
     <div>
-    <label for="salePaidDeferred">المدفوع آجل — على حساب العميل (يتطلب اختيار عميل)</label>
-    <input id="salePaidDeferred" type="number" min="0" step="0.01" disabled>
+    <label for="salePaidDeferred">المدفوع آجل</label>
+    <input id="salePaidDeferred" type="number" min="0" step="0.01" disabled inputmode="decimal" placeholder="0.00">
     </div>
 
     <div>
-    <label for="saleReceived">المستلم من العميل (لحساب الباقي)</label>
-    <input id="saleReceived" type="number" min="0" step="0.01">
+    <label for="saleReceived">المستلم من العميل</label>
+    <input id="saleReceived" type="number" min="0" step="0.01" inputmode="decimal" placeholder="مثال: 200">
     </div>
     </div>
-    <p id="saleChangeDue" style="font-weight: bold;"></p>
+    <p class="hint">كاش كامل؟ سيب خانات الدفع فاضية. دفع مقسم؟ اكتب كل جزء في خانته.</p>
+    <p id="saleChangeDue" class="summary-line"></p>
 
-    <button type="button" id="completeSaleBtn" class="btn-big" onclick="completeSale()">إتمام البيع (F9)</button>
-    <button type="button" id="cancelSaleBtn" class="btn-secondary" onclick="cancelCurrentSale()">إلغاء الفاتورة</button>
-    <button type="button" id="startNewSaleBtn" class="hidden" onclick="startNewSale()">بدء فاتورة جديدة</button>
-    <button type="button" id="printLastSaleBtn" class="hidden btn-secondary" onclick="printLastSale()">🖨 طباعة الفاتورة</button>
+    <div class="btn-row">
+<button type="button" id="completeSaleBtn" class="btn-big" onclick="completeSale()">إتمام البيع (F9)</button>
+<button type="button" id="cancelSaleBtn" class="btn-secondary" onclick="cancelCurrentSale()">إلغاء الفاتورة</button>
+<button type="button" id="startNewSaleBtn" class="hidden" onclick="startNewSale()">بدء فاتورة جديدة</button>
+<button type="button" id="printLastSaleBtn" class="hidden btn-secondary" onclick="printLastSale()">🖨 طباعة الفاتورة</button>
+</div>
     <p id="lastSaleInfo" class="hidden" style="color: #137333; font-weight: bold;"></p>
 
     <h3>آخر الفواتير (لإعادة الطباعة)</h3>
@@ -1078,12 +1251,14 @@ section h3 { color: var(--ph-primary-dark); }
     </button>
 
     <label for="salesHistorySearch">بحث برقم الفاتورة أو اسم العميل أو المبلغ</label>
-    <input id="salesHistorySearch" type="text" placeholder="اكتب رقم الفاتورة أو اسم العميل أو المبلغ" oninput="resetSalesHistoryLimit(); renderSalesHistory();">
+    <input id="salesHistorySearch" type="text" placeholder="اكتب رقم الفاتورة أو اسم العميل أو المبلغ" oninput="resetSalesHistoryLimit(); renderSalesHistory();" autocomplete="off">
 
     <div>
-      <button type="button" class="btn-secondary" onclick="setSalesHistoryRange('all')">كل الفواتير</button>
-      <button type="button" class="btn-secondary" onclick="setSalesHistoryRange('today')">اليوم</button>
-      <button type="button" class="btn-secondary" onclick="setSalesHistoryRange('yesterday')">أمس</button>
+      <div class="btn-row">
+<button type="button" class="btn-secondary" onclick="setSalesHistoryRange('all')">كل الفواتير</button>
+<button type="button" class="btn-secondary" onclick="setSalesHistoryRange('today')">اليوم</button>
+<button type="button" class="btn-secondary" onclick="setSalesHistoryRange('yesterday')">أمس</button>
+</div>
     </div>
 
     <div class="filter-grid">
@@ -1110,7 +1285,7 @@ section h3 { color: var(--ph-primary-dark); }
     </div>
     </div>
 
-    <p id="salesHistoryCount"></p>
+    <p id="salesHistoryCount" class="summary-line"></p>
 
     <table>
       <thead>
@@ -1126,11 +1301,12 @@ section h3 { color: var(--ph-primary-dark); }
       <tbody id="salesHistoryRows"></tbody>
     </table>
 
-    <button type="button" id="salesHistoryMoreBtn" class="hidden" onclick="showMoreSalesHistory()">عرض المزيد</button>
-
-    <button class="btn-secondary" type="button" onclick="showHome()">
+    <div class="btn-row">
+<button type="button" id="salesHistoryMoreBtn" class="hidden" onclick="showMoreSalesHistory()">عرض المزيد</button>
+<button class="btn-secondary" type="button" onclick="showHome()">
       رجوع للقائمة الرئيسية
     </button>
+</div>
   </div>
  </section>
 
@@ -1140,23 +1316,24 @@ section h3 { color: var(--ph-primary-dark); }
 
     <div class="panel">
       <h3>قائمة الأدوية</h3>
-      <input id="search" placeholder="ابحث باسم الدواء أو الباركود..." aria-label="بحث عن دواء">
+      <input id="search" placeholder="ابحث باسم الدواء أو الباركود..." aria-label="بحث عن دواء" autocomplete="off">
       <label>
         <input id="showArchivedMedicines" type="checkbox">
         إظهار الأدوية المؤرشفة
       </label>
-      <p id="count">عدد الأصناف: 0</p>
+      <p id="count" class="summary-line">عدد الأصناف: 0</p>
+      <p class="status-legend" aria-label="معنى ألوان حالة الدواء"><span><span class="legend-chip legend-normal"></span>متوفر</span><span><span class="legend-chip legend-low"></span>قرب يخلص</span><span><span class="legend-chip legend-expiring"></span>قرب تنتهي صلاحيته</span><span><span class="legend-chip legend-expired"></span>منتهي الصلاحية</span></p>
       <div class="table-wrap">
         <table>
   <thead>
     <tr>
       <th>الدواء</th>
       <th>الباركود</th>
-      <th>الكمية</th>
+      <th>الكمية المتاحة</th>
       <th>كمية منتهية</th>
-      <th>الحد الأدنى</th>
-      <th>سعر الشراء</th>
-      <th>سعر البيع</th>
+      <th>الحد الأدنى (علب)</th>
+      <th>سعر شراء العلبة</th>
+      <th>سعر بيع العلبة</th>
       <th>تاريخ الصلاحية</th>
       <th>الحالة</th>
       <th>إجراء</th>
@@ -1165,58 +1342,66 @@ section h3 { color: var(--ph-primary-dark); }
   <tbody id="medicineRows"></tbody>
  </table>
       </div>
-      <p class="notice">تنبيهات قرب انتهاء الصلاحية والنواقص تظهر في الصفحة الرئيسية، والبحث في المبيعات يعمل بالاسم أو الباركود.</p>
     </div>
 
 
  <div class="panel" id="medicineAddPanel">
   <h3 id="medicineFormTitle">إضافة دواء جديد</h3>
   <form id="medicineForm">
-    <label for="medName">اسم الدواء</label>
-    <input id="medName" required placeholder="مثال: Panadol">
+    <div class="field-grid">
+<div class="field">
+<label for="medName">اسم الدواء <span class="req-mark">*</span></label>
+    <input id="medName" required placeholder="مثال: Panadol" autocomplete="off">
+</div>
+<div class="field">
+<label for="medCode">الباركود (الرقم المطبوع على العلبة)</label>
+    <input id="medCode" placeholder="اكتب الباركود" autocomplete="off" dir="ltr">
+</div>
+<div class="field">
+<label for="medSell">سعر بيع العلبة بالجنيه <span class="req-mark">*</span></label>
+    <input id="medSell" type="number" min="0" step="0.01" required placeholder="مثال: 15" inputmode="decimal">
+</div>
+<div class="field">
+<label for="medMinStock">الحد الأدنى للمخزون (بالعلب)</label>
+    <input id="medMinStock" type="number" min="0" step="1" value="10" required inputmode="numeric">
+</div>
+<div class="field">
+<label for="medStripsPerBox">عدد الشرائط في العلبة (لبيع الدواء بالشريط)</label>
+    <input id="medStripsPerBox" type="number" min="2" step="1" placeholder="اتركه فارغًا = يُباع بالعلبة فقط" inputmode="numeric">
+</div>
+<div class="field">
+<label for="medStripPricePreview">سعر الشريط (محسوب ومقرّب لأقرب نصف جنيه)</label>
+    <input id="medStripPricePreview" class="readonly-preview" readonly placeholder="يُحسب تلقائيًا">
+</div>
+<div class="field">
+<label for="medTabletsPerBox">إجمالي عدد البرشامات في العلبة — لبيع الدواء بالبرشامة</label>
+    <input id="medTabletsPerBox" type="number" min="1" step="1" placeholder="اتركه فارغًا = لا بيع بالبرشامة" inputmode="numeric">
+</div>
+<div class="field">
+<label for="medTabletPricePreview">سعر البرشامة (محسوب ومقرّب لأقرب نصف جنيه)</label>
+    <input id="medTabletPricePreview" class="readonly-preview" readonly placeholder="يُحسب تلقائيًا">
+</div>
+</div>
 
-    <label for="medCode">الباركود</label>
-    <input id="medCode" placeholder="اكتب الباركود">
-
-    <label for="medSell">سعر بيع العلبة بالجنيه</label>
-    <input id="medSell" type="number" min="0" step="0.01" required placeholder="مثال: 15">
-
-    <label for="medMinStock">الحد الأدنى للمخزون</label>
-    <input id="medMinStock" type="number" min="0" step="1" value="10" required>
-
-    <label for="medStripsPerBox">عدد الشرائط في العلبة (لبيع الدواء بالشريط)</label>
-    <input id="medStripsPerBox" type="number" min="2" step="1" placeholder="اتركه فارغًا = يُباع بالعلبة فقط">
-
-    <label for="medStripPricePreview">سعر الشريط (محسوب ومقرّب لأقرب نصف جنيه)</label>
-    <input id="medStripPricePreview" class="readonly-preview" readonly placeholder="يُحسب تلقائيًا: سعر العلبة ÷ عدد الشرائط، مقرّبًا لأعلى لأقرب نصف جنيه">
-
-    <label for="medTabletsPerBox">إجمالي عدد البرشامات في العلبة — لبيع الدواء بالبرشامة</label>
-    <input id="medTabletsPerBox" type="number" min="1" step="1" placeholder="اختياري — اتركه فارغًا = لا بيع بالبرشامة — يتطلب عدد الشرائط، ويقسمه بالتساوي">
-
-    <label for="medTabletPricePreview">سعر البرشامة (محسوب ومقرّب لأقرب نصف جنيه)</label>
-    <input id="medTabletPricePreview" class="readonly-preview" readonly placeholder="يُحسب تلقائيًا: سعر الشريط ÷ برشامات الشريط، مقرّبًا لأعلى لأقرب نصف جنيه">
-
-    <button type="submit" id="medicineSubmitBtn">حفظ الدواء</button>
-    <button type="button" id="medicineCancelEditBtn" class="hidden btn-secondary" onclick="cancelMedicineEdit()">إلغاء التعديل</button>
+    <div class="btn-row">
+<button type="submit" id="medicineSubmitBtn">حفظ الدواء</button>
+<button type="button" id="medicineCancelEditBtn" class="hidden btn-secondary" onclick="cancelMedicineEdit()">إلغاء التعديل</button>
+</div>
   </form>
  </div>
 
  <details class="fold" data-perm="medicines:add">
   <summary>📥 استيراد الأدوية من ملف CSV أو Excel</summary>
  <div class="panel" id="medicineImportPanel">
-  <p>
-    اختر ملف CSV أو Excel ‏(.xlsx) بترويسات: الاسم، الباركود، سعر
-    البيع، سعر الشراء، الحد الأدنى (وإن لم يُدخل يُستخدم حد النواقص الافتراضي من الإعدادات). الأدوية ذات
-    الباركود المسجل مسبقًا أو المكرر داخل الملف تُتخطى، والكميات
-    لا تُستورد — تدخل بالمشتريات كالمعتاد. ملفات Excel تُحلَّل في
-    البرنامج نفسه وتمر على نفس قواعد التحقق والتخطي.
-  </p>
+  <p>ملف CSV أو Excel بترويسات: الاسم، الباركود، سعر البيع، سعر الشراء، الحد الأدنى. الكميات لا تُستورد — تدخل بالمشتريات.</p>
 
   <label for="importCsvFile">ملف CSV أو Excel</label>
   <input id="importCsvFile" type="file" accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet">
 
-  <button type="button" id="showCsvTemplateBtn" class="btn-secondary">أول مرة؟ ابدأ بعرض قالب CSV</button>
-  <button type="button" id="importCsvBtn">استيراد الملف المختار</button>
+  <div class="btn-row">
+<button type="button" id="showCsvTemplateBtn" class="btn-secondary">أول مرة؟ ابدأ بعرض قالب CSV</button>
+<button type="button" id="importCsvBtn">استيراد الملف المختار</button>
+</div>
 
   <div id="csvTemplateBox" class="hidden">
     <label for="csvTemplateText">قالب CSV — انسخه واحفظه بامتداد .csv ثم عبّئه</label>
@@ -1230,24 +1415,26 @@ section h3 { color: var(--ph-primary-dark); }
  <details class="fold">
   <summary>🏷️ ملصقات الأسعار والباركود</summary>
  <div class="panel" id="medicineLabelsPanel">
-  <p>
-    اختر الأدوية واطبع ملصقات أرفف جاهزة: اسم الدواء وسعر البيع
-    وباركود Code39 يُقرأ بأي قارئ باركود. الأدوية بلا باركود مسجل
-    لا يمكن طباعة ملصق لها — سجّل باركودها أولًا.
-  </p>
+  <p>ملصق رف لكل دواء: الاسم وسعر البيع والباركود. الدواء بلا باركود مسجل لا يُطبع له ملصق.</p>
 
-  <label for="labelSearch">بحث فوري بالاسم أو الباركود</label>
-  <input id="labelSearch" placeholder="ابحث لتصفية القائمة...">
-
-  <label for="labelCopies">عدد النسخ لكل ملصق</label>
-  <input id="labelCopies" type="number" min="1" max="100" step="1" value="1">
-
-  <label for="labelSize">حجم الملصق</label>
+  <div class="field-grid">
+<div class="field field-wide">
+<label for="labelSearch">بحث فوري بالاسم أو الباركود</label>
+  <input id="labelSearch" placeholder="ابحث لتصفية القائمة..." autocomplete="off">
+</div>
+<div class="field">
+<label for="labelCopies">عدد النسخ لكل ملصق</label>
+  <input id="labelCopies" type="number" min="1" max="100" step="1" value="1" inputmode="numeric">
+</div>
+<div class="field">
+<label for="labelSize">حجم الملصق</label>
   <select id="labelSize">
     <option value="large">كبير (ملصقان في الصف)</option>
     <option value="medium" selected>متوسط (3 في الصف)</option>
     <option value="small">صغير (4 في الصف)</option>
   </select>
+</div>
+</div>
 
   <div id="labelsMedicineList" class="labels-med-list"></div>
 
@@ -1260,40 +1447,56 @@ section h3 { color: var(--ph-primary-dark); }
 
     <div class="panel" id="inventoryCountPanel">
       <h3>🧮 الجرد وتسوية المخزون</h3>
-      <p class="hint">خطوات الجرد: ١) اختر الدواء ٢) اختر التشغيلة (أو الدفعة المفتوحة من تحت) ٣) اكتب العدد الفعلي اللي عدّيته بايدك على الرف ٤) لو فيه فرق اكتب سببه ٥) اضغط زرار التسجيل المناسب.</p>
 
-      <label for="countMedicine">الدواء (اختره أولًا لتصفية تشغيلاته)</label>
+      <div class="field-grid">
+<div class="field">
+<label for="countMedicine">الدواء</label>
       <select id="countMedicine" onchange="filterCountPanel()">
         <option value="">كل الأدوية</option>
       </select>
-
-      <label for="countBatch">التشغيلة</label>
+</div>
+<div class="field">
+<label for="countBatch">التشغيلة</label>
       <select id="countBatch">
         <option value="">اختر التشغيلة</option>
       </select>
+</div>
+</div>
 
       <button type="button" id="editBatchBtn">
         ✏️ تعديل رقم/صلاحية التشغيلة المختارة
       </button>
 
       <div id="batchEditForm" class="hidden">
-        <label for="batchEditNumber">رقم التشغيلة الجديد</label>
-        <input id="batchEditNumber" type="text">
-
-        <label for="batchEditExpiry">تاريخ الصلاحية الجديد</label>
+        <div class="field-grid">
+<div class="field">
+<label for="batchEditNumber">رقم التشغيلة الجديد</label>
+        <input id="batchEditNumber" type="text" autocomplete="off" dir="ltr" placeholder="مثال: B2026-114">
+</div>
+<div class="field">
+<label for="batchEditExpiry">تاريخ الصلاحية الجديد</label>
         <input id="batchEditExpiry" type="date">
+</div>
+</div>
 
         <p id="batchEditSummary" style="font-weight: bold;"></p>
 
-        <button type="button" onclick="saveBatchEdit()">حفظ تعديل التشغيلة</button>
-        <button class="btn-secondary" type="button" onclick="cancelBatchEdit()">إلغاء التعديل</button>
+        <div class="btn-row">
+<button type="button" onclick="saveBatchEdit()">حفظ تعديل التشغيلة</button>
+<button class="btn-secondary" type="button" onclick="cancelBatchEdit()">إلغاء التعديل</button>
+</div>
       </div>
 
-      <label for="countQuantity">العدد الفعلي في المخزون <span id="countUnitLabel">(علب)</span></label>
-      <input id="countQuantity" type="number" min="0" step="1">
-
-      <label for="countReason">سبب التسوية (مطلوب عند وجود فرق)</label>
+      <div class="field-grid">
+<div class="field">
+<label for="countQuantity">العدد الفعلي في المخزون <span id="countUnitLabel">(علب)</span></label>
+      <input id="countQuantity" type="number" min="0" step="1" inputmode="numeric" placeholder="مثال: 24">
+</div>
+<div class="field">
+<label for="countReason">سبب التسوية (مطلوب عند وجود فرق)</label>
       <input id="countReason" placeholder="مثال: جرد دوري / كسر / فقد">
+</div>
+</div>
 
       <button type="button" id="applyCountBtn">
         تسجيل جرد التشغيلة (بالعلب)
@@ -1340,17 +1543,24 @@ section h3 { color: var(--ph-primary-dark); }
 
   <div class="panel" id="supplierAddPanel">
     <h3>إضافة مورد جديد</h3>
-    <label>اسم المورد</label>
-    <input type="text" id="supplierName" placeholder="اسم المورد">
-
-    <label>رقم الهاتف</label>
-    <input type="text" id="supplierPhone" placeholder="رقم الهاتف">
-
-    <label>العنوان</label>
+    <div class="field-grid">
+<div class="field">
+<label>اسم المورد <span class="req-mark">*</span></label>
+    <input type="text" id="supplierName" placeholder="اسم المورد" autocomplete="off">
+</div>
+<div class="field">
+<label>رقم الهاتف</label>
+    <input type="text" id="supplierPhone" placeholder="رقم الهاتف" inputmode="tel" dir="ltr">
+</div>
+<div class="field">
+<label>العنوان</label>
     <input type="text" id="supplierAddress" placeholder="العنوان">
-
-    <label>ملاحظات</label>
+</div>
+<div class="field">
+<label>ملاحظات</label>
     <input type="text" id="supplierNotes" placeholder="ملاحظات">
+</div>
+</div>
 
     <button onclick="addSupplier()">إضافة المورد</button>
   </div>
@@ -1358,21 +1568,30 @@ section h3 { color: var(--ph-primary-dark); }
   <div class="panel hidden" id="supplierEditPanel">
     <h3>تعديل مورد</h3>
 
-    <label>اسم المورد</label>
-    <input type="text" id="supplierEditNameInput" placeholder="اسم المورد">
-
-    <label>رقم الهاتف</label>
-    <input type="text" id="supplierEditPhone" placeholder="رقم الهاتف">
-
-    <label>ملاحظات</label>
+    <div class="field-grid">
+<div class="field">
+<label>اسم المورد</label>
+    <input type="text" id="supplierEditNameInput" placeholder="اسم المورد" autocomplete="off">
+</div>
+<div class="field">
+<label>رقم الهاتف</label>
+    <input type="text" id="supplierEditPhone" placeholder="رقم الهاتف" inputmode="tel" dir="ltr">
+</div>
+<div class="field">
+<label>ملاحظات</label>
     <input type="text" id="supplierEditNotes" placeholder="ملاحظات">
+</div>
+</div>
 
-    <button type="button" onclick="saveSupplierEdit()">حفظ التعديل</button>
-    <button class="btn-secondary" type="button" onclick="cancelSupplierEdit()">إلغاء</button>
+    <div class="btn-row">
+<button type="button" onclick="saveSupplierEdit()">حفظ التعديل</button>
+<button class="btn-secondary" type="button" onclick="cancelSupplierEdit()">إلغاء</button>
+</div>
   </div>
 
   <div class="panel">
   <h3>قائمة الموردين</h3>
+  <p id="suppliersCount" class="summary-line"></p>
   <div class="table-wrap">
   <table>
     <thead>
@@ -1399,39 +1618,53 @@ section h3 { color: var(--ph-primary-dark); }
   <div class="panel">
   <h3>تسجيل فاتورة شراء جديدة</h3>
 
-  <label>المورد</label>
+  <div class="field-grid">
+<div class="field">
+<label>المورد <span class="req-mark">*</span></label>
   <select id="purchaseSupplier"></select>
-
-  <label>رقم فاتورة المورد</label>
-  <input type="text" id="purchaseInvoiceNumber" maxlength="50">
+</div>
+<div class="field">
+<label>رقم فاتورة المورد</label>
+  <input type="text" id="purchaseInvoiceNumber" maxlength="50" autocomplete="off" dir="ltr" placeholder="مثال: INV-2026-118">
+</div>
+</div>
 
   <h3>إضافة صنف للفاتورة</h3>
 
-  <label>الدواء</label>
-  <input id="purchaseMedicineSearch" type="text" placeholder="ابحث بالاسم أو الباركود لتصفية القائمة" oninput="renderPurchaseMedicineOptions()">
+  <div class="field-grid">
+<div class="field field-wide">
+<label>الدواء <span class="req-mark">*</span></label>
+  <input id="purchaseMedicineSearch" type="text" placeholder="ابحث بالاسم أو الباركود لتصفية القائمة" oninput="renderPurchaseMedicineOptions()" autocomplete="off">
   <select id="purchaseMedicine"></select>
-
-  <label>رقم التشغيلة (رقم الدفعة المطبوع على علبة الدواء)</label>
-  <input type="text" id="batchNumber">
-
-  <label>الكمية (علب)</label>
-  <input type="number" id="purchaseQuantity">
-
-  <label>سعر شراء العلبة</label>
-  <input type="number" id="purchasePrice" step="0.01">
-
-  <label>سعر بيع العلبة</label>
-  <input type="number" id="purchaseSellingPrice" step="0.01">
-
-  <label>تاريخ الصلاحية</label>
+</div>
+<div class="field">
+<label>رقم التشغيلة</label>
+  <input type="text" id="batchNumber" autocomplete="off" dir="ltr" placeholder="مثال: B2026-114">
+</div>
+<div class="field">
+<label>الكمية (علب)</label>
+  <input type="number" id="purchaseQuantity" inputmode="numeric" placeholder="مثال: 50">
+</div>
+<div class="field">
+<label>سعر شراء العلبة</label>
+  <input type="number" id="purchasePrice" step="0.01" inputmode="decimal" placeholder="0.00">
+</div>
+<div class="field">
+<label>سعر بيع العلبة</label>
+  <input type="number" id="purchaseSellingPrice" step="0.01" inputmode="decimal" placeholder="0.00">
+</div>
+<div class="field">
+<label>تاريخ الصلاحية</label>
   <input type="date" id="purchaseExpiry">
+</div>
+</div>
 
   <button onclick="addPurchaseItem()">إضافة الصنف للفاتورة</button>
 
   <div id="purchaseItems"></div>
 
   <h3>ملاحظات الفاتورة</h3>
-  <textarea id="purchaseNotes"></textarea>
+  <textarea id="purchaseNotes" placeholder="مثال: دفعة على الحساب — الباقي أول الشهر"></textarea>
 
   <button type="button" id="completePurchaseBtn" onclick="completePurchase()">حفظ فاتورة الشراء</button>
 
@@ -1440,8 +1673,7 @@ section h3 { color: var(--ph-primary-dark); }
 
   <div class="panel">
 <h3>سجل فواتير الشراء السابقة</h3>
-
-<p class="hint">طباعة فاتورة شراء: افتح «عرض التفاصيل» لأي فاتورة ثم زر الطباعة — فواتير الشراء تُطبع بورق A4 العادي، أما إيصالات البيع والمرتجعات فتُطبع على الطابعة الحرارية الصغيرة.</p>
+<p id="purchaseHistoryCount" class="summary-line"></p>
 
 <button onclick="loadPurchaseHistory()">
   تحديث سجل الفواتير
@@ -1473,7 +1705,7 @@ section h3 { color: var(--ph-primary-dark); }
     id="purchaseReturnPurchaseId"
     min="1"
     placeholder="أدخل رقم فاتورة الشراء"
-  >
+   inputmode="numeric">
 
   <button type="button" id="searchPurchaseReturnBtn">
     البحث عن الفاتورة
@@ -1516,7 +1748,7 @@ section h3 { color: var(--ph-primary-dark); }
     id="returnSaleId"
     min="1"
     placeholder="أدخل رقم فاتورة البيع"
-  >
+   inputmode="numeric">
 
   <button onclick="searchReturnSale()">
     البحث عن الفاتورة
@@ -1535,15 +1767,15 @@ section h3 { color: var(--ph-primary-dark); }
     placeholder="اكتب سبب إرجاع الأصناف"
   ></textarea>
 
-  <button type="button" class="btn-secondary" onclick="fillAllReturnQuantities()">
+  <div class="btn-row">
+<button type="button" class="btn-secondary" onclick="fillAllReturnQuantities()">
     تعبئة الكل بالمتاح للإرجاع
   </button>
-
-  <button type="button" id="completeReturnBtn" onclick="completeReturn()">
+<button type="button" id="completeReturnBtn" onclick="completeReturn()">
     تأكيد المرتجع وإعادة الكمية للمخزون
   </button>
-
-  <button type="button" id="printLastReturnBtn" class="hidden" onclick="printLastReturn()">🖨 طباعة المرتجع</button>
+<button type="button" id="printLastReturnBtn" class="hidden" onclick="printLastReturn()">🖨 طباعة المرتجع</button>
+</div>
 
   <div id="returnMessage"></div>
   </div>
@@ -2128,6 +2360,27 @@ async function loadPurchaseHistory() {
 
     rows.replaceChildren();
 
+    const purchaseHistoryCount =
+      document.getElementById('purchaseHistoryCount');
+    if (purchaseHistoryCount) {
+      const purchasesTotal = purchases.reduce(
+        (sum, purchase) => sum + (Number(purchase.total) || 0), 0
+      );
+      purchaseHistoryCount.textContent = purchases.length === 0
+        ? 'لا توجد فواتير شراء محفوظة بعد — أول فاتورة تستلمها هتظهر هنا.'
+        : 'عدد فواتير الشراء المعروضة: ' + purchases.length +
+          ' — إجماليها: ' + purchasesTotal.toFixed(2) + ' جنيه';
+    }
+    if (purchases.length === 0) {
+      const row = document.createElement('tr');
+      const cell = document.createElement('td');
+      cell.colSpan = 6;
+      cell.textContent =
+        'لا توجد فواتير شراء بعد — سجّل أول فاتورة من النموذج اللي فوق.';
+      row.appendChild(cell);
+      rows.appendChild(row);
+    }
+
     purchases.forEach(purchase => {
       const row = document.createElement('tr');
 
@@ -2459,6 +2712,13 @@ async function loadSuppliers() {
     // المورد وبياناته كنصوص خام من إدخال المستخدم؛ الآن DOM +
     // textContent فلا يتنفذ أي كود مضمّن في البيانات.
     rows.replaceChildren();
+
+    const suppliersCount = document.getElementById('suppliersCount');
+    if (suppliersCount) {
+      suppliersCount.textContent = suppliers.length === 0
+        ? 'لا يوجد موردون بعد — أضف أول مورد من النموذج اللي فوق عشان تستلم منه فواتير شراء.'
+        : 'عدد الموردين: ' + suppliers.length + ' مورد';
+    }
 
     suppliers.forEach(supplier => {
       const row = document.createElement('tr');
@@ -4695,6 +4955,18 @@ async function loadUsers() {
   try {
     const users = await api.listUsers();
 
+    const usersSummary = document.getElementById('usersSummary');
+    if (usersSummary) {
+      const activeCount = users.filter(user => user.is_active).length;
+      const shiftCount = users.filter(
+        user => user.role !== 'owner'
+      ).length;
+      usersSummary.textContent =
+        'عدد الحسابات: ' + users.length +
+        ' — النشطة: ' + activeCount +
+        ' — حسابات الوردية: ' + shiftCount;
+    }
+
     users.forEach(user => {
       const row = document.createElement('tr');
 
@@ -5058,6 +5330,25 @@ async function loadAudit() {
 
     const entries = await api.getAuditLog(filters);
 
+    const auditSummary = document.getElementById('auditSummary');
+    if (auditSummary) {
+      auditSummary.textContent = entries.length === 0
+        ? 'لا توجد عمليات مطابقة للفلاتر دي — وسّع الفترة أو امسح فلترًا.'
+        : 'المعروض الآن: ' + entries.length + ' عملية' +
+          (entries.length >= 200
+            ? ' — ده حد العرض، ضيّق الفترة أو المستخدم أو نوع العملية عشان تشوف الأقدم.'
+            : '');
+    }
+    if (entries.length === 0) {
+      const row = document.createElement('tr');
+      const cell = document.createElement('td');
+      cell.colSpan = 6;
+      cell.textContent =
+        'لا توجد عمليات مطابقة — جرّب فترة أوسع أو كل المستخدمين وكل العمليات.';
+      row.appendChild(cell);
+      rows.appendChild(row);
+    }
+
     entries.forEach(entry => {
       const row = document.createElement('tr');
 
@@ -5101,11 +5392,18 @@ async function loadBackups() {
   try {
     const files = await api.listAutoBackups();
 
+    const backupsSummary = document.getElementById('backupsSummary');
+    if (backupsSummary) {
+      backupsSummary.textContent = files.length === 0
+        ? 'مجلد النسخ فاضي لسه — النسخ التلقائية هتظهر هنا، واعمل نسخة يدوية على فلاشة للأمان بره الجهاز.'
+        : 'عدد النسخ المحفوظة في المجلد: ' + files.length + ' نسخة';
+    }
+
     if (files.length === 0) {
       const row = document.createElement('tr');
       const cell = document.createElement('td');
       cell.colSpan = 4;
-      cell.textContent = 'لا توجد نسخ محفوظة في مجلد النسخ بعد';
+      cell.textContent = 'لا توجد نسخ محفوظة في مجلد النسخ بعد — اعمل نسخة يدوية على فلاشة من الزر اللي فوق.';
       row.appendChild(cell);
       rows.appendChild(row);
       return;
@@ -6173,7 +6471,7 @@ async function loadRecentSales() {
     const sales = await api.getSales({ limit: 5 });
 
     if (!sales || sales.length === 0) {
-      container.textContent = 'لا توجد فواتير بعد.';
+      container.textContent = 'لا توجد فواتير بعد — أول بيعة هتظهر هنا لإعادة طباعتها.';
       return;
     }
 
@@ -6265,7 +6563,7 @@ async function loadTreasury() {
       const row = document.createElement('tr');
       const cell = document.createElement('td');
       cell.colSpan = 7;
-      cell.textContent = 'لا توجد حركات خزينة مسجلة حتى الآن';
+      cell.textContent = 'لا توجد حركات خزينة مسجلة حتى الآن — أول حركة قبض أو صرف هتظهر هنا.';
       row.appendChild(cell);
       rows.appendChild(row);
       return;
@@ -6453,7 +6751,7 @@ function renderCustomers() {
     const cell = document.createElement('td');
     cell.colSpan = 8;
     cell.textContent = customersCache.length === 0
-      ? 'لا يوجد عملاء مسجلون حتى الآن'
+      ? 'لا يوجد عملاء مسجلون حتى الآن — أضف أول عميل من النموذج اللي فوق.'
       : 'لا يوجد عملاء مطابقون للبحث — جرّب اسمًا أو رقمًا آخر';
     row.appendChild(cell);
     rows.appendChild(row);
@@ -6699,7 +6997,7 @@ async function showCustomerStatement(customerId) {
       const row = document.createElement('tr');
       const cell = document.createElement('td');
       cell.colSpan = 6;
-      cell.textContent = 'لا توجد حركات على حساب هذا العميل حتى الآن';
+      cell.textContent = 'لا توجد حركات على حساب هذا العميل حتى الآن — أول بيعة آجل أو دفعة هتظهر هنا.';
       row.appendChild(cell);
       rows.appendChild(row);
       return;
@@ -6987,9 +7285,17 @@ async function loadShiftNotes() {
 
     list.replaceChildren();
 
+    const shiftNotesSummary =
+      document.getElementById('shiftNotesSummary');
+    if (shiftNotesSummary) {
+      shiftNotesSummary.textContent = openNotes.length === 0
+        ? 'لا توجد ملاحظات مفتوحة — مفيش حاجة مستنية اللي هيستلم.'
+        : 'ملاحظات مفتوحة مستنية التنفيذ: ' + openNotes.length;
+    }
+
     if (openNotes.length === 0) {
       const empty = document.createElement('p');
-      empty.textContent = 'لا توجد ملاحظات مفتوحة — الدفتر فاضي.';
+      empty.textContent = 'لا توجد ملاحظات مفتوحة — الدفتر فاضي. اكتب ملاحظة للي هيستلم بعدك من النموذج اللي فوق.';
       list.appendChild(empty);
     } else {
       openNotes.forEach(note => {
@@ -7074,11 +7380,25 @@ async function loadRequests() {
       search: document.getElementById('requestSearch').value.trim()
     });
 
+    const requestsSummary = document.getElementById('requestsSummary');
+    if (requestsSummary) {
+      const availableNow = requests.filter(request =>
+        request.status === 'pending' &&
+        Number(request.available_quantity) > 0
+      ).length;
+      requestsSummary.textContent = requests.length === 0
+        ? 'لا توجد طلبات مطابقة للعرض الحالي.'
+        : 'المعروض الآن: ' + requests.length + ' طلب' +
+          (availableNow > 0
+            ? ' — منها ' + availableNow + ' متوفر الآن، كلّم أصحابها.'
+            : '');
+    }
+
     if (requests.length === 0) {
       const row = document.createElement('tr');
       const cell = document.createElement('td');
       cell.colSpan = 8;
-      cell.textContent = 'لا توجد طلبات مطابقة حتى الآن';
+      cell.textContent = 'لا توجد طلبات مطابقة حتى الآن — غيّر الحالة أو البحث، أو سجّل طلبًا جديدًا من فوق.';
       row.appendChild(cell);
       rows.appendChild(row);
       return;
@@ -7261,8 +7581,30 @@ async function loadExpenses() {
     expenses.forEach(e => { window.expensesById[e.id] = e; });
     const list = document.getElementById('expensesList');
 
+    const expensesSummary = document.getElementById('expensesSummary');
+    if (expensesSummary) {
+      const expensesTotal = expenses.reduce(
+        (sum, expense) => sum + (Number(expense.amount) || 0), 0
+      );
+      const now = new Date();
+      const monthTotal = expenses.reduce((sum, expense) => {
+        const when = new Date(
+          String(expense.created_at || '').replace(' ', 'T')
+        );
+        return when.getFullYear() === now.getFullYear() &&
+          when.getMonth() === now.getMonth()
+          ? sum + (Number(expense.amount) || 0)
+          : sum;
+      }, 0);
+      expensesSummary.textContent = expenses.length === 0
+        ? 'لا توجد مصروفات بعد — أول مصروف تحفظه هيظهر هنا بإجماليه.'
+        : 'عدد المصروفات المسجلة: ' + expenses.length +
+          ' — إجماليها: ' + expensesTotal.toFixed(2) + ' جنيه' +
+          ' — مصروفات الشهر الحالي: ' + monthTotal.toFixed(2) + ' جنيه';
+    }
+
     if (expenses.length === 0) {
-      list.innerHTML = '<tr><td colspan="4">لا توجد مصروفات مسجلة</td></tr>';
+      list.innerHTML = '<tr><td colspan="4">لا توجد مصروفات مسجلة — أول مصروف تحفظه هيظهر هنا.</td></tr>';
       return;
     }
 
@@ -7593,7 +7935,7 @@ function renderSalesHistory() {
     const cell = document.createElement('td');
     cell.colSpan = 6;
     cell.textContent = salesHistoryAll.length === 0
-      ? 'لا توجد فواتير محفوظة حتى الآن'
+      ? 'لا توجد فواتير محفوظة حتى الآن — أول بيعة هتظهر هنا.'
       : 'لا توجد فواتير مطابقة للبحث — جرّب رقمًا أو اسمًا آخر';
     row.appendChild(cell);
     rows.appendChild(row);
@@ -8645,7 +8987,7 @@ async function loadTopMedicines() {
       const row = document.createElement('tr');
       const cell = document.createElement('td');
       cell.colSpan = 8;
-      cell.textContent = 'لا توجد مبيعات في هذه الفترة';
+      cell.textContent = 'لا توجد مبيعات في هذه الفترة — جرّب فترة أوسع.';
       row.appendChild(cell);
       rows.appendChild(row);
       return;
@@ -9243,11 +9585,25 @@ async function loadShiftClosings() {
     register.classList.remove('hidden');
     rows.replaceChildren();
 
+    const shiftClosingsSummary =
+      document.getElementById('shiftClosingsSummary');
+    if (shiftClosingsSummary) {
+      const withVariance = closings.filter(
+        closing => Number(closing.variance_cents) !== 0
+      ).length;
+      shiftClosingsSummary.textContent = closings.length === 0
+        ? 'لا توجد تقفيلات مسجلة بعد — أول تقفيل بالمبلغ المعدود هيظهر هنا.'
+        : 'المعروض: ' + closings.length + ' تقفيل' +
+          (withVariance > 0
+            ? ' — منها ' + withVariance + ' فيها فرق زيادة أو عجز يستاهل مراجعة.'
+            : ' — وكلها من غير فرق.');
+    }
+
     if (closings.length === 0) {
       const row = document.createElement('tr');
       const cell = document.createElement('td');
       cell.colSpan = 7;
-      cell.textContent = 'لا توجد تقفيلات مسجلة بعد.';
+      cell.textContent = 'لا توجد تقفيلات مسجلة بعد — أول تقفيل بالمبلغ المعدود هيظهر هنا بفرقه.';
       row.appendChild(cell);
       rows.appendChild(row);
       return;
@@ -9572,7 +9928,7 @@ function renderLabelsMedicineList() {
 
   if (list.children.length === 0) {
     const empty = document.createElement('p');
-    empty.textContent = 'لا توجد أدوية مطابقة للبحث.';
+    empty.textContent = 'لا توجد أدوية مطابقة للبحث — راجع الاسم أو الباركود، أو امسح البحث لعرض الكل.';
     list.appendChild(empty);
   }
 }
@@ -10310,7 +10666,7 @@ async function loadInventoryCountPanel() {
       const row = document.createElement('tr');
       const cell = document.createElement('td');
       cell.colSpan = 7;
-      cell.textContent = 'لا توجد عمليات جرد مسجلة حتى الآن';
+      cell.textContent = 'لا توجد عمليات جرد مسجلة حتى الآن — أول تسوية جرد هتظهر هنا بسببها وفرقها.';
       row.appendChild(cell);
       rows.appendChild(row);
       return;
@@ -10654,25 +11010,34 @@ document.getElementById('countOpened')
 
   <div class="panel">
     <h3>بيانات الصيدلية والفاتورة</h3>
-    <label>اسم الصيدلية</label>
-    <input id="settingPharmacyName" type="text" placeholder="اسم الصيدلية">
-
-    <label>العنوان</label>
+    <div class="field-grid">
+<div class="field">
+<label>اسم الصيدلية</label>
+    <input id="settingPharmacyName" type="text" placeholder="اسم الصيدلية" autocomplete="off">
+</div>
+<div class="field">
+<label>العنوان</label>
     <input id="settingPharmacyAddress" type="text" placeholder="عنوان الصيدلية">
-
-    <label>رقم التليفون</label>
-    <input id="settingPharmacyPhone" type="text" placeholder="رقم التليفون">
-    <p class="hint">يُطبع في ترويسة فاتورة البيع كما هو مكتوب هنا — وهو غير رقم الواتساب التالي.</p>
-
-    <label>رقم واتساب الصيدلية (لطلبات العملاء)</label>
-    <input id="settingWhatsAppNumber" type="text" placeholder="مثال: 01012345678">
-    <p class="hint">يظهر رمز QR بهذا الرقم أسفل كل فاتورة بيع: العميل يمسحه فيفتح واتساب على رقم الصيدلية برسالة طلب جاهزة. اتركه فارغًا لإخفاء الرمز من الفاتورة.</p>
-
-    <label>نص الشعار (يظهر تحت اسم الصيدلية في الفواتير)</label>
+</div>
+<div class="field">
+<label>رقم التليفون</label>
+    <input id="settingPharmacyPhone" type="text" placeholder="رقم التليفون" inputmode="tel" dir="ltr">
+    <p class="hint">يُطبع على الفاتورة — غير رقم الواتساب اللي تحته.</p>
+</div>
+<div class="field">
+<label>رقم واتساب الصيدلية (لطلبات العملاء)</label>
+    <input id="settingWhatsAppNumber" type="text" placeholder="مثال: 01012345678" inputmode="tel" dir="ltr">
+    <p class="hint">رمز QR على الفاتورة يفتح واتساب على الرقم ده. اتركه فارغًا لإخفاء الرمز.</p>
+</div>
+<div class="field">
+<label>نص الشعار (يظهر تحت اسم الصيدلية في الفواتير)</label>
     <input id="settingLogoText" type="text" placeholder="مثال: صيدلية الشفاء — خدمة 24 ساعة">
-
-    <label>تذييل الإيصال (يظهر أسفل الفواتير المطبوعة)</label>
+</div>
+<div class="field">
+<label>تذييل الإيصال (يظهر أسفل الفواتير المطبوعة)</label>
     <input id="settingReceiptFooter" type="text" placeholder="مثال: شكرًا لثقتكم">
+</div>
+</div>
 
     <h3>الطباعة</h3>
     <label>طابعة فواتير البيع (الإيصال الحراري)</label>
@@ -10683,14 +11048,20 @@ document.getElementById('countOpened')
     <p id="printerMissingNote" class="notice hidden" style="color: #b00020;"></p>
 
     <h3>حدود وتنبيهات</h3>
-    <label>الحد الأدنى الافتراضي للمخزون (للأصناف الجديدة)</label>
-    <input id="settingLowStockDefault" type="number" min="0" step="1" placeholder="10">
-
-    <label>أيام تنبيه قرب انتهاء الصلاحية</label>
-    <input id="settingExpiryAlertDays" type="number" min="0" step="1" placeholder="30">
-
-    <label>أقصى خصم لحسابات الوردية (٪ من إجمالي الفاتورة — حساب المالك بلا حد)</label>
-    <input id="settingShiftDiscountCap" type="number" min="0" max="100" step="1" placeholder="20">
+    <div class="field-grid">
+<div class="field">
+<label>الحد الأدنى الافتراضي للمخزون (للأصناف الجديدة)</label>
+    <input id="settingLowStockDefault" type="number" min="0" step="1" placeholder="10" inputmode="numeric">
+</div>
+<div class="field">
+<label>أيام تنبيه قرب انتهاء الصلاحية</label>
+    <input id="settingExpiryAlertDays" type="number" min="0" step="1" placeholder="30" inputmode="numeric">
+</div>
+<div class="field">
+<label>أقصى خصم لحسابات الوردية (٪)</label>
+    <input id="settingShiftDiscountCap" type="number" min="0" max="100" step="1" placeholder="20" inputmode="numeric">
+</div>
+</div>
 
     <!-- خانة «حد مرتجع الوردية» أُزيلت من النموذج في الإصدار
          2.6.2 بقرار المالك: مرتجعات الوردية بلا حد مبلغ (البائع
@@ -10709,26 +11080,34 @@ document.getElementById('countOpened')
       تفعيل تذكير النسخ الاحتياطي (احتياطي للمستقبل — يُحفظ فقط حاليًا)
     </label>
 
-    <button type="button" onclick="savePharmacySettings()">
+    <div class="btn-row">
+<button type="button" onclick="savePharmacySettings()">
       حفظ الإعدادات
     </button>
-    <button class="btn-secondary" type="button" onclick="showHome()">رجوع للقائمة الرئيسية</button>
+<button class="btn-secondary" type="button" onclick="showHome()">رجوع للقائمة الرئيسية</button>
+</div>
     <div id="settingsMessage"></div>
   </div>
 
   <div class="panel" id="securityQuestionPanel">
     <h3>🛡️ سؤال أمان استعادة كلمة مرور المالك</h3>
     <p id="securityQuestionStatus">جارٍ التحميل…</p>
-    <p class="hint">لو نسيت كلمة مرورك، هتجاوب على السؤال ده من شاشة الدخول وتضبط كلمة جديدة بنفسك. اختر سؤالًا إجابته تعرفها أنت وحدك ومش معروفة لموظفينك. تغيير السؤال أو الإجابة يتطلب كلمة مرورك الحالية.</p>
+    <p class="hint">تغيير السؤال أو الإجابة يتطلب كلمة مرورك الحالية.</p>
 
-    <label for="settingSecurityQuestion">سؤال الأمان</label>
+    <div class="field-grid">
+<div class="field">
+<label for="settingSecurityQuestion">سؤال الأمان</label>
     <input id="settingSecurityQuestion" type="text" placeholder="مثال: اسم أول صيدلية اشتغلت فيها؟">
-
-    <label for="settingSecurityAnswer">إجابة سؤال الأمان</label>
+</div>
+<div class="field">
+<label for="settingSecurityAnswer">إجابة سؤال الأمان</label>
     <input id="settingSecurityAnswer" type="text" autocomplete="off" placeholder="إجابة تعرفها أنت وحدك">
-
-    <label for="settingSecurityCurrentPassword">كلمة المرور الحالية (للتأكيد)</label>
-    <input id="settingSecurityCurrentPassword" type="password">
+</div>
+<div class="field">
+<label for="settingSecurityCurrentPassword">كلمة المرور الحالية (للتأكيد)</label>
+    <input id="settingSecurityCurrentPassword" type="password" autocomplete="current-password" placeholder="كلمة مرورك الحالية">
+</div>
+</div>
 
     <button type="button" onclick="saveSecurityQuestion()">حفظ سؤال الأمان</button>
     <div id="securityQuestionMessage"></div>
@@ -10994,39 +11373,47 @@ document.getElementById('countOpened')
     
     <button onclick="loadProfitReport()">تحديث التقرير</button>
 
-    <label for="reportFrom">أو فترة مخصصة — من تاريخ:</label>
+    <div class="field-grid">
+<div class="field">
+<label for="reportFrom">أو فترة مخصصة — من تاريخ:</label>
     <input id="reportFrom" type="date">
-
-    <label for="reportTo">إلى تاريخ:</label>
+</div>
+<div class="field">
+<label for="reportTo">إلى تاريخ:</label>
     <input id="reportTo" type="date">
-    <p class="hint">لو اخترت تاريخين هنا يتجاهل النظام قائمة «الفترة الزمنية» ويحسب بين التاريخين دول بالظبط.</p>
+</div>
+</div>
 
-    <p>عدد الفواتير: <strong id="reportInvoices">0</strong></p>
-    <p>صافي المبيعات (بعد الخصم والمرتجعات): <strong id="reportSales">0.00</strong> جنيه</p>
-    <p class="hint">صافي المبيعات = فلوس البيع اللي دخلت فعليًا بعد ما تشيل الخصومات والمرتجعات.</p>
+    <div class="stat-grid">
+<p>عدد الفواتير: <strong id="reportInvoices">0</strong></p>
+    <p class="summary-line">صافي المبيعات (بعد الخصم والمرتجعات): <strong id="reportSales" class="key-number">0.00</strong> جنيه</p>
     <p>إجمالي خصم الفواتير: <strong id="reportDiscount">0.00</strong> جنيه</p>
     <p>مدفوعات الفيزا (معلومة — ليست نقد درج): <strong id="reportCard">0.00</strong> جنيه</p>
     <p>مدفوعات المحفظة الإلكترونية (معلومة — ليست نقد درج): <strong id="reportWallet">0.00</strong> جنيه</p>
     <p>مدفوعات إنستا باي (معلومة — ليست نقد درج): <strong id="reportInstapay">0.00</strong> جنيه</p>
     <p>تكلفة البضاعة (بعد المرتجعات): <strong id="reportCost">0.00</strong> جنيه</p>
-    <p class="hint">تكلفة البضاعة = تمن شراء الأدوية اللي اتباعت في الفترة دي بسعر شرائها.</p>
     <p>قيمة المرتجعات: <strong id="reportReturns">0.00</strong> جنيه</p>
     <p>تكلفة المرتجعات المستردة: <strong id="reportReturnCost">0.00</strong> جنيه</p>
-    <p> مبيعات بتكلفة غير مسجلة: <strong id="reportUncostedSales">0.00</strong> جنيه</p>
-    <p>إجمالي الربح: <strong id="reportProfit">0.00</strong> جنيه</p>
+    <p>مبيعات بتكلفة غير مسجلة: <strong id="reportUncostedSales">0.00</strong> جنيه</p>
+    <p class="hint">أصناف اتباعت من غير سعر شراء معروف — ربحها مش دقيق. راجع أسعار شرائها من المشتريات.</p>
+    <p>إجمالي الربح (صافي المبيعات ناقص تكلفة البضاعة): <strong id="reportProfit">0.00</strong> جنيه</p>
     <p>إجمالي المصروفات: <strong id="reportExpenses">0.00</strong> جنيه</p>
     <p>قيمة تسويات الجرد (فائض + / عجز −): <strong id="reportInventoryAdjustment">0.00</strong> جنيه</p>
-    <p>صافي الربح: <strong id="reportNetProfit">0.00</strong> جنيه</p>
-    <p class="hint">صافي الربح = إجمالي الربح ناقص المصروفات، ومتظبط بتسويات الجرد — ده الرقم اللي يكبر أو يصغّر مكسب الصيدلية فعليًا.</p>
+    <p class="summary-line">صافي الربح: <strong id="reportNetProfit" class="key-number">0.00</strong> جنيه</p>
 
+    <div class="btn-row">
+</div>
     <button type="button" onclick="printProfitReport()">🖨 طباعة تقرير الأرباح</button>
-    <button class="btn-secondary" onclick="showHome()">رجوع للقائمة الرئيسية</button>
+<button class="btn-secondary" onclick="showHome()">رجوع للقائمة الرئيسية</button>
+</div>
   </div>
 
   <div class="panel" id="topMedicinesPanel">
     <h3>🏆 الأكثر مبيعًا</h3>
 
-    <label for="topMedicinesPeriod">الفترة الزمنية:</label>
+    <div class="field-grid">
+<div class="field">
+<label for="topMedicinesPeriod">الفترة الزمنية:</label>
     <select id="topMedicinesPeriod">
       <option value="all">كل الفترات</option>
       <option value="today">اليوم</option>
@@ -11034,22 +11421,29 @@ document.getElementById('countOpened')
       <option value="month">الشهر الحالي</option>
       <option value="year">السنة الحالية</option>
     </select>
-
-    <label for="topMedicinesSort">الترتيب حسب:</label>
+</div>
+<div class="field">
+<label for="topMedicinesSort">الترتيب حسب:</label>
     <select id="topMedicinesSort">
       <option value="quantity">الكمية المباعة</option>
       <option value="profit">الربح</option>
       <option value="revenue">الإيراد</option>
     </select>
-
-    <label for="topMedicinesFrom">أو مدى مخصص — من:</label>
+</div>
+<div class="field">
+<label for="topMedicinesFrom">أو مدى مخصص — من:</label>
     <input type="date" id="topMedicinesFrom">
-    <label for="topMedicinesTo">إلى:</label>
+</div>
+<div class="field">
+<label for="topMedicinesTo">إلى:</label>
     <input type="date" id="topMedicinesTo">
-    <p class="hint">لو كتبت تاريخ بداية ونهاية، التقرير يتعمل على المدى ده بدل الفترة الجاهزة.</p>
+</div>
+</div>
 
-    <button type="button" onclick="loadTopMedicines()">عرض التقرير</button>
-    <button type="button" onclick="printTopMedicines()">🖨 طباعة التقرير</button>
+    <div class="btn-row">
+<button type="button" onclick="loadTopMedicines()">عرض التقرير</button>
+<button type="button" onclick="printTopMedicines()">🖨 طباعة التقرير</button>
+</div>
 
     <table>
       <thead>
@@ -11075,12 +11469,15 @@ document.getElementById('countOpened')
   <div class="panel" id="movementPanel">
     <h3>🧾 كارت حركة صنف</h3>
 
-    <label for="movementMedicine">الدواء:</label>
+    <div class="field-grid">
+<div class="field">
+<label for="movementMedicine">الدواء:</label>
     <select id="movementMedicine">
       <option value="">اختر الدواء</option>
     </select>
-
-    <label for="movementPeriod">الفترة الزمنية:</label>
+</div>
+<div class="field">
+<label for="movementPeriod">الفترة الزمنية:</label>
     <select id="movementPeriod">
       <option value="all">كل الفترات</option>
       <option value="today">اليوم</option>
@@ -11088,9 +11485,13 @@ document.getElementById('countOpened')
       <option value="month">الشهر الحالي</option>
       <option value="year">السنة الحالية</option>
     </select>
+</div>
+</div>
 
-    <button type="button" onclick="loadMedicineMovement()">عرض الكارت</button>
-    <button type="button" onclick="printMovementCard()">🖨 طباعة الكارت</button>
+    <div class="btn-row">
+<button type="button" onclick="loadMedicineMovement()">عرض الكارت</button>
+<button type="button" onclick="printMovementCard()">🖨 طباعة الكارت</button>
+</div>
 
     <table>
       <tbody id="movementRows">
@@ -11103,26 +11504,31 @@ document.getElementById('countOpened')
 
   <div class="panel" id="shiftPanel">
     <h3>🔒 تقفيل الوردية</h3>
-    <p>ملخص نشاط مستخدم في فترة لتسليم الدرج: مبيعاته ومرتجعاته وتحصيلاته وحركات خزينته وصافي الدرج المتوقع منه.</p>
-    <p class="hint">حساب الوردية يرى ملخصه منذ تسجيل دخوله فقط؛ المالك يقدر يختار أي مستخدم وأي فترة من الأعلى ويراجع سجل التقفيلات بالمبالغ المعدودة.</p>
 
-    <p id="shiftStatusLine" style="font-weight: bold;"></p>
+    <p id="shiftStatusLine" class="summary-line"></p>
 
     <div id="shiftUserRow" class="hidden">
       <label for="shiftUser">المستخدم:</label>
       <select id="shiftUser"></select>
     </div>
 
-    <label for="shiftFrom">من:</label>
+    <div class="field-grid">
+<div class="field">
+<label for="shiftFrom">من:</label>
     <input id="shiftFrom" type="datetime-local">
-
-    <label for="shiftTo">إلى:</label>
+</div>
+<div class="field">
+<label for="shiftTo">إلى:</label>
     <input id="shiftTo" type="datetime-local">
+</div>
+</div>
 
-    <button type="button" onclick="loadShiftSummary()">عرض الملخص</button>
-    <button type="button" onclick="setShiftToday()">وردية اليوم</button>
-    <button type="button" onclick="printShiftSummary()">🖨 طباعة الملخص</button>
-    <button class="btn-secondary" type="button" onclick="showHome()">رجوع للقائمة الرئيسية</button>
+    <div class="btn-row">
+<button type="button" onclick="loadShiftSummary()">عرض الملخص</button>
+<button type="button" onclick="setShiftToday()">وردية اليوم</button>
+<button type="button" onclick="printShiftSummary()">🖨 طباعة الملخص</button>
+<button class="btn-secondary" type="button" onclick="showHome()">رجوع للقائمة الرئيسية</button>
+</div>
 
     <p id="shiftLongWarning" class="hidden" style="color: #b45309; font-weight: bold;"></p>
 
@@ -11135,10 +11541,10 @@ document.getElementById('countOpened')
     </table>
 
     <h3>تقفيل الوردية بالمبلغ المعدود</h3>
-    <p>عُدّ النقد الموجود في الدرج فعليًا واكتب المبلغ هنا: النظام يقارنه بصافي الدرج المتوقع ويحفظ الفرق (زيادة أو عجز) باسمك وتوقيته في سجل التقفيلات.</p>
+    <p>عُدّ نقد الدرج واكتب المبلغ — الفرق عن المتوقع بيتحفظ باسمك في سجل التقفيلات.</p>
 
     <label for="shiftCountedAmount">المبلغ المعدود في الدرج (جنيه):</label>
-    <input id="shiftCountedAmount" type="number" min="0" step="0.01">
+    <input id="shiftCountedAmount" type="number" min="0" step="0.01" inputmode="decimal" placeholder="مثال: 1250.50">
 
     <button type="button" onclick="closeShiftCounted()">تقفيل الوردية بالمبلغ المعدود</button>
 
@@ -11146,6 +11552,7 @@ document.getElementById('countOpened')
 
     <div id="shiftClosingsRegister" class="hidden">
       <h3>سجل تقفيلات الورديات (للمالك)</h3>
+      <p id="shiftClosingsSummary" class="summary-line"></p>
       <table>
         <thead>
           <tr>
@@ -11169,34 +11576,45 @@ document.getElementById('countOpened')
   <h2>💰 مصروفات الصيدلية</h2>
 
   <div class="panel" id="expenseAddPanel">
-    <label>اسم المصروف:</label>
-    <input id="expenseTitle" type="text" placeholder="مثال: فاتورة الكهرباء">
-
-    <label>المبلغ بالجنيه:</label>
-    <input id="expenseAmount" type="number" min="0.01" step="0.01">
-
-    <label>التصنيف:</label>
+    <div class="field-grid">
+<div class="field">
+<label>اسم المصروف: <span class="req-mark">*</span></label>
+    <input id="expenseTitle" type="text" placeholder="مثال: فاتورة الكهرباء" autocomplete="off">
+</div>
+<div class="field">
+<label>المبلغ بالجنيه: <span class="req-mark">*</span></label>
+    <input id="expenseAmount" type="number" min="0.01" step="0.01" inputmode="decimal" placeholder="0.00">
+</div>
+<div class="field">
+<label>التصنيف:</label>
     <select id="expenseCategory">
+      <option value="أخرى" selected>أخرى</option>
       <option value="إيجار">إيجار</option>
       <option value="كهرباء">كهرباء</option>
       <option value="مياه">مياه</option>
       <option value="مرتبات">مرتبات</option>
       <option value="صيانة">صيانة</option>
-      <option value="أخرى">أخرى</option>
-    </select>
-
-    <label>تاريخ المصروف:</label>
+          </select>
+</div>
+<div class="field">
+<label>تاريخ المصروف:</label>
     <input id="expenseDate" type="date">
-
-    <label>ملاحظات:</label>
+</div>
+<div class="field field-wide">
+<label>ملاحظات:</label>
     <textarea id="expenseNotes" placeholder="ملاحظات"></textarea>
+</div>
+</div>
 
-    <button onclick="addExpense()">حفظ المصروف</button>
-    <button class="btn-secondary" onclick="showHome()">رجوع للقائمة الرئيسية</button>
+    <div class="btn-row">
+<button onclick="addExpense()">حفظ المصروف</button>
+<button class="btn-secondary" onclick="showHome()">رجوع للقائمة الرئيسية</button>
+</div>
   </div>
 
   <div class="panel">
   <h3>سجل المصروفات</h3>
+    <p id="expensesSummary" class="summary-line"></p>
 
   <table>
     <thead>
@@ -11220,38 +11638,48 @@ document.getElementById('countOpened')
   <h2>🏦 الخزينة</h2>
 
   <div class="panel">
-    <p>الرصيد الحالي: <strong id="treasuryBalance">0.00</strong> جنيه</p>
+    <p class="summary-line">الرصيد الحالي: <strong id="treasuryBalance" class="key-number">0.00</strong> جنيه</p>
+    <div class="stat-grid">
     <p>داخل اليوم: <strong id="treasuryTodayIn">0.00</strong> جنيه</p>
     <p>خارج اليوم: <strong id="treasuryTodayOut">0.00</strong> جنيه</p>
     <p>عدد الحركات: <strong id="treasuryCount">0</strong></p>
+    </div>
 
-    <button onclick="loadTreasury()">تحديث الخزينة</button>
-    <button class="btn-secondary" onclick="showHome()">رجوع للقائمة الرئيسية</button>
+    <div class="btn-row">
+<button onclick="loadTreasury()">تحديث الخزينة</button>
+<button class="btn-secondary" onclick="showHome()">رجوع للقائمة الرئيسية</button>
+</div>
   </div>
 
   <div class="panel" id="treasuryManualPanel">
     <h3>تسجيل حركة يدوية</h3>
 
-    <label>الاتجاه:</label>
+    <div class="field-grid">
+<div class="field">
+<label>الاتجاه:</label>
     <select id="treasuryDirection">
       <option value="in">داخل (قبض)</option>
       <option value="out">خارج (صرف)</option>
     </select>
-
-    <label>المبلغ بالجنيه:</label>
-    <input id="treasuryAmount" type="number" min="0.01" step="0.01">
-
-    <label>البيان (مطلوب):</label>
+</div>
+<div class="field">
+<label>المبلغ بالجنيه:</label>
+    <input id="treasuryAmount" type="number" min="0.01" step="0.01" inputmode="decimal" placeholder="0.00">
+</div>
+<div class="field">
+<label>البيان (مطلوب):</label>
     <input id="treasuryNotes" type="text" placeholder="مثال: رأس مال افتتاحي">
+</div>
+</div>
 
-    <p id="treasuryManualSummary" style="font-weight: bold;"></p>
+    <p id="treasuryManualSummary" class="summary-line"></p>
 
     <button type="button" id="treasuryAddBtn">حفظ الحركة</button>
   </div>
 
   <div class="panel">
     <h3>سجل حركات الخزينة</h3>
-    <p>يعرض الجدول آخر 200 حركة فقط؛ الإجماليات أعلاه محسوبة من كل الحركات.</p>
+    <p>آخر 200 حركة — الإجماليات من كل الحركات.</p>
 
     <table>
       <thead>
@@ -11280,14 +11708,20 @@ document.getElementById('countOpened')
   <div class="panel" id="customerAddPanel">
     <h3>إضافة عميل جديد</h3>
 
-    <label>اسم العميل:</label>
-    <input id="customerName" type="text" placeholder="مثال: الحاج محمود">
-
-    <label>رقم التليفون:</label>
-    <input id="customerPhone" type="text">
-
-    <label>ملاحظات:</label>
+    <div class="field-grid">
+<div class="field">
+<label>اسم العميل: <span class="req-mark">*</span></label>
+    <input id="customerName" type="text" placeholder="مثال: الحاج محمود" autocomplete="off">
+</div>
+<div class="field">
+<label>رقم التليفون:</label>
+    <input id="customerPhone" type="text" inputmode="tel" dir="ltr" placeholder="مثال: 01012345678">
+</div>
+<div class="field field-wide">
+<label>ملاحظات:</label>
     <textarea id="customerNotes" placeholder="مثال: جار الصيدلية — يدفع أول الشهر"></textarea>
+</div>
+</div>
 
     <button type="button" onclick="addCustomerFromForm()">حفظ العميل</button>
     <div id="customersMessage"></div>
@@ -11297,7 +11731,7 @@ document.getElementById('countOpened')
     <h3>قائمة العملاء وأرصدتهم</h3>
 
     <label>بحث بالاسم أو رقم التليفون:</label>
-    <input id="customerSearch" type="text" placeholder="اكتب اسم العميل أو رقم تليفونه" oninput="renderCustomers()">
+    <input id="customerSearch" type="text" placeholder="اكتب اسم العميل أو رقم تليفونه" oninput="renderCustomers()" autocomplete="off">
 
     <table>
       <thead>
@@ -11319,7 +11753,7 @@ document.getElementById('countOpened')
       </tbody>
     </table>
 
-    <p id="customerTotalsLine" style="font-weight: bold;"></p>
+    <p id="customerTotalsLine" class="summary-line"></p>
 
     <button class="btn-secondary" onclick="showHome()">رجوع للقائمة الرئيسية</button>
   </div>
@@ -11330,13 +11764,13 @@ document.getElementById('countOpened')
       إجمالي الآجل: <strong id="statementTotalDeferred">0.00</strong> جنيه —
       المدفوع: <strong id="statementTotalPaid">0.00</strong> جنيه —
       أرصدة مرتجعات (تخصم من المستحق): <strong id="statementReturnCredits">0.00</strong> جنيه —
-      المستحق الآن: <strong id="statementBalance">0.00</strong> جنيه
+      المستحق الآن: <strong id="statementBalance" class="key-number">0.00</strong> جنيه
     </p>
     <p id="statementTruncationNote" class="hint" style="display: none;"></p>
 
     <div id="statementOpenDebts" class="hidden">
       <h3>الديون المفتوحة — كل دين بتاريخه</h3>
-      <p class="hint">الدفعات تسدد الأقدم أولًا، والمتبقي من كل فاتورة بيحتفظ بتاريخها هي.</p>
+      <p class="hint">الدفعات تسدد الأقدم أولًا.</p>
       <table>
         <thead>
           <tr>
@@ -11366,19 +11800,25 @@ document.getElementById('countOpened')
 
     <h3>تسجيل دفعة من العميل</h3>
 
-    <label>المبلغ بالجنيه:</label>
-    <input id="customerPaymentAmount" type="number" min="0.01" step="0.01">
-
-    <label>وسيلة الدفع:</label>
+    <div class="field-grid">
+<div class="field">
+<label>المبلغ بالجنيه:</label>
+    <input id="customerPaymentAmount" type="number" min="0.01" step="0.01" inputmode="decimal" placeholder="0.00">
+</div>
+<div class="field">
+<label>وسيلة الدفع:</label>
     <select id="customerPaymentMethod">
       <option value="cash" selected>كاش</option>
       <option value="card">فيزا/كارت</option>
       <option value="wallet">محفظة إلكترونية</option>
       <option value="instapay">إنستا باي</option>
     </select>
-
-    <label>ملاحظات:</label>
+</div>
+<div class="field">
+<label>ملاحظات:</label>
     <input id="customerPaymentNotes" type="text" placeholder="مثال: دفعة من الحساب">
+</div>
+</div>
 
     <button type="button" id="recordPaymentBtn" onclick="recordCustomerPaymentFromForm()">حفظ الدفعة</button>
     <div id="customerPaymentMessage"></div>
@@ -11391,25 +11831,34 @@ document.getElementById('countOpened')
   <div class="panel">
     <h3>تسجيل طلب جديد</h3>
 
-    <label>اسم العميل:</label>
-    <input id="requestCustomerName" type="text" placeholder="مثال: أم أحمد">
-
-    <label>رقم التليفون:</label>
-    <input id="requestPhone" type="text" placeholder="عشان نكلمه لما الدواء يوصل">
-
-    <label>الدواء من الكتالوج (اتركه فارغًا لو مش موجود أصلًا):</label>
+    <div class="field-grid">
+<div class="field">
+<label>اسم العميل: <span class="req-mark">*</span></label>
+    <input id="requestCustomerName" type="text" placeholder="مثال: أم أحمد" autocomplete="off">
+</div>
+<div class="field">
+<label>رقم التليفون:</label>
+    <input id="requestPhone" type="text" placeholder="عشان نكلمه لما الدواء يوصل" inputmode="tel" dir="ltr">
+</div>
+<div class="field">
+<label>الدواء من الكتالوج:</label>
     <select id="requestMedicine">
       <option value="">— اكتب اسمه تحت لو مش في الكتالوج —</option>
     </select>
-
-    <label>أو اسم الدواء يدويًا:</label>
-    <input id="requestMedicineName" type="text" placeholder="يُستخدم بس لو مخترتش من الكتالوج">
-
-    <label>الكمية المطلوبة:</label>
-    <input id="requestQuantity" type="number" min="1" step="1" value="1">
-
-    <label>ملاحظات:</label>
+</div>
+<div class="field">
+<label>أو اسم الدواء يدويًا:</label>
+    <input id="requestMedicineName" type="text" placeholder="يُستخدم بس لو مخترتش من الكتالوج" autocomplete="off">
+</div>
+<div class="field">
+<label>الكمية المطلوبة:</label>
+    <input id="requestQuantity" type="number" min="1" step="1" value="1" inputmode="numeric">
+</div>
+<div class="field field-wide">
+<label>ملاحظات:</label>
     <textarea id="requestNotes" placeholder="مثال: بيعدي بعد الشغل — كلمه قبل 9 بالليل"></textarea>
+</div>
+</div>
 
     <button type="button" onclick="addRequestFromForm()">حفظ الطلب</button>
     <div id="requestsMessage"></div>
@@ -11417,17 +11866,23 @@ document.getElementById('countOpened')
 
   <div class="panel">
     <h3>سجل الطلبات</h3>
+    <p id="requestsSummary" class="summary-line"></p>
 
-    <label>الحالة:</label>
+    <div class="field-grid">
+<div class="field">
+<label>الحالة:</label>
     <select id="requestStatusFilter" onchange="loadRequests()">
       <option value="pending">لسه مستنية (معلّقة)</option>
       <option value="all">الكل</option>
       <option value="fulfilled">اللي اتسلّمت للعميل</option>
       <option value="cancelled">الملغاة</option>
     </select>
-
-    <label>بحث بالعميل أو الصنف أو التليفون:</label>
-    <input id="requestSearch" type="text" oninput="loadRequests()">
+</div>
+<div class="field field-wide">
+<label>بحث بالعميل أو الصنف أو التليفون:</label>
+    <input id="requestSearch" type="text" oninput="loadRequests()" autocomplete="off" placeholder="اكتب اسم العميل أو الدواء أو رقم التليفون">
+</div>
+</div>
 
     <table>
       <thead>
@@ -11468,7 +11923,8 @@ document.getElementById('countOpened')
 
   <div class="panel">
     <h3>الملاحظات المفتوحة</h3>
-    <p class="hint">«تم» تخفي الملاحظة من هنا وتبقيها محفوظة باسم من أنجزها. الإنجاز والحذف لصاحب الملاحظة أو المالك، والحذف بيتسجل في سجل العمليات.</p>
+    <p id="shiftNotesSummary" class="summary-line"></p>
+    <p class="hint">الحذف بيتسجل في سجل العمليات.</p>
 
     <div id="shiftNotesList"></div>
 
@@ -11487,21 +11943,28 @@ document.getElementById('countOpened')
   <div class="panel">
     <h3>إنشاء حساب وردية جديد</h3>
 
-    <label>اسم المستخدم:</label>
-    <input id="newUsername" type="text">
-
-    <label>الاسم المعروض:</label>
-    <input id="newUserDisplayName" type="text">
-
-    <label>كلمة المرور (8 أحرف على الأقل):</label>
-    <input id="newUserPassword" type="password">
-
-    <label>نوع الحساب:</label>
+    <div class="field-grid">
+<div class="field">
+<label>اسم المستخدم: <span class="req-mark">*</span></label>
+    <input id="newUsername" type="text" autocomplete="off" dir="ltr" placeholder="مثال: morning1">
+</div>
+<div class="field">
+<label>الاسم المعروض:</label>
+    <input id="newUserDisplayName" type="text" autocomplete="off" placeholder="مثال: أحمد — وردية صباحية">
+</div>
+<div class="field">
+<label>كلمة المرور (8 أحرف على الأقل):</label>
+    <input id="newUserPassword" type="password" autocomplete="new-password" placeholder="8 أحرف على الأقل">
+</div>
+<div class="field">
+<label>نوع الحساب:</label>
     <select id="newUserRole">
       <option value="morning">وردية صباحية (صلاحيات بيع فقط)</option>
       <option value="evening">وردية مسائية (صلاحيات بيع فقط)</option>
     </select>
-    <p class="hint">حسابات الوردية للبيع والتشغيل اليومي فقط — الإعدادات والمستخدمون والنسخ الاحتياطي والتقارير العامة للمالك وحده، وتقدر تظبط صلاحيات أي حساب وردية من زرار «الصلاحيات» جنب اسمه.</p>
+    <p class="hint">صلاحيات أي حساب تتظبط من زرار «الصلاحيات» جنب اسمه.</p>
+</div>
+</div>
 
     <button type="button" id="createUserBtn">إنشاء المستخدم</button>
     <div id="usersMessage"></div>
@@ -11511,26 +11974,31 @@ document.getElementById('countOpened')
     <h3>إعادة تعيين كلمة مرور: <span id="resetPasswordUserLabel"></span></h3>
 
     <label>كلمة المرور الجديدة (8 أحرف على الأقل):</label>
-    <input id="resetPasswordInput" type="password">
+    <input id="resetPasswordInput" type="password" autocomplete="new-password" placeholder="8 أحرف على الأقل">
 
-    <button type="button" onclick="saveUserPasswordReset()">حفظ كلمة المرور الجديدة</button>
-    <button class="btn-secondary" type="button" onclick="closeResetPasswordPanel()">إلغاء</button>
+    <div class="btn-row">
+<button type="button" onclick="saveUserPasswordReset()">حفظ كلمة المرور الجديدة</button>
+<button class="btn-secondary" type="button" onclick="closeResetPasswordPanel()">إلغاء</button>
+</div>
     <div id="resetPasswordMessage"></div>
   </div>
 
   <div class="panel hidden" id="userPermissionsPanel">
     <h3>صلاحيات: <span id="userPermissionsUserLabel"></span></h3>
-    <p class="hint">المعلّم = مسموح للحساب ده. الأساس هو صلاحيات دوره، وأي تغيير هنا بيخص الحساب ده لوحده وبيتسجل في سجل العمليات.</p>
+    <p class="hint">المعلّم = مسموح. أي تغيير هنا بيخص الحساب ده وبيتسجل في سجل العمليات.</p>
 
     <div id="userPermissionsList"></div>
 
-    <button type="button" onclick="saveUserPermissions()">حفظ الصلاحيات</button>
-    <button class="btn-secondary" type="button" onclick="closeUserPermissionsPanel()">إلغاء</button>
+    <div class="btn-row">
+<button type="button" onclick="saveUserPermissions()">حفظ الصلاحيات</button>
+<button class="btn-secondary" type="button" onclick="closeUserPermissionsPanel()">إلغاء</button>
+</div>
     <div id="userPermissionsMessage"></div>
   </div>
 
   <div class="panel">
     <h3>المستخدمون الحاليون</h3>
+    <p id="usersSummary" class="summary-line"></p>
 
     <table>
       <thead>
@@ -11554,23 +12022,31 @@ document.getElementById('countOpened')
   <h2>📜 سجل العمليات</h2>
 
   <div class="panel">
-    <label for="auditUserFilter">المستخدم:</label>
+    <div class="field-grid">
+<div class="field">
+<label for="auditUserFilter">المستخدم:</label>
     <select id="auditUserFilter">
       <option value="">كل المستخدمين</option>
     </select>
-
-    <label for="auditActionFilter">نوع العملية:</label>
+</div>
+<div class="field">
+<label for="auditActionFilter">نوع العملية:</label>
     <select id="auditActionFilter">
       <option value="">كل العمليات</option>
     </select>
-
-    <label for="auditFrom">من تاريخ:</label>
+</div>
+<div class="field">
+<label for="auditFrom">من تاريخ:</label>
     <input id="auditFrom" type="date">
-
-    <label for="auditTo">إلى تاريخ:</label>
+</div>
+<div class="field">
+<label for="auditTo">إلى تاريخ:</label>
     <input id="auditTo" type="date">
+</div>
+</div>
 
     <button type="button" id="refreshAuditBtn">تحديث السجل</button>
+    <p id="auditSummary" class="summary-line"></p>
 
     <table>
       <thead>
@@ -11594,25 +12070,14 @@ document.getElementById('countOpened')
   <h2>💾 النسخ الاحتياطي وحماية البيانات</h2>
 
   <div class="panel">
-    <p id="backupStatusLine" style="font-weight: bold;"></p>
+    <p id="backupStatusLine" class="summary-line"></p>
 
-    <p>
-      النسخة الاحتياطية نسخة كاملة من بيانات الصيدلية تُحفظ
-      بعد التحقق من سلامتها: يأخذ البرنامج نسخة تلقائيًا عند
-      بدء التشغيل، ونسخة إضافية كل 12 ساعة أثناء التشغيل،
-      وتُحدَّث نسخة اليوم عند الإغلاق، ويحتفظ بآخر 14 نسخة
-      تلقائية في مجلد النسخ على هذا الجهاز.
-    </p>
+    <p>نسخة تلقائية عند بدء التشغيل وكل 12 ساعة وعند الإغلاق — آخر 14 نسخة محفوظة على الجهاز.</p>
 
     <button type="button" id="manualBackupBtn">إنشاء نسخة احتياطية يدوية الآن</button>
-    <p class="notice">عشان تبقى عندك نسخة بره الجهاز نفسه (لو حصل له حاجة): اختر الفلاشة (USB) في نافذة الحفظ عند إنشاء النسخة اليدوية، واحتفظ بالفلاشة في مكان آمن.</p>
+    <p class="notice">احفظ النسخة اليدوية على فلاشة بره الجهاز، وخليها في مكان آمن.</p>
 
-    <p>
-      ⚠️ <strong>تحذير:</strong> الاستعادة من ملف تستبدل البيانات
-      الحالية بالكامل ببيانات النسخة المختارة. قبل أي استبدال
-      يأخذ البرنامج نسخة أمان من البيانات الحالية تلقائيًا، ثم
-      يعيد تشغيل البرنامج.
-    </p>
+    <p>⚠️ <strong>تحذير:</strong> الاستعادة تستبدل البيانات الحالية بالكامل. البرنامج بياخد نسخة أمان الأول وبيعيد التشغيل.</p>
 
     <button type="button" id="restoreBackupBtn">استعادة من ملف نسخة احتياطية</button>
     <div id="backupMessage"></div>
@@ -11620,22 +12085,18 @@ document.getElementById('countOpened')
 
   <div class="panel">
     <h3>📤 تصدير شامل للبيانات (للمالك)</h3>
-    <p>
-      تصدير كل جداول النظام التشغيلية (الأدوية والتشغيلات والموردون
-      والمشتريات والمبيعات ومرتجعاتها والعملاء ومدفوعاتهم
-      والمصروفات وحركات الخزينة والجرد) بصيغتين: ملف Excel واحد
-      متعدد الأوراق (ورقة لكل جدول)، أو مجلد ملفات CSV (ملف لكل
-      جدول) يُنشأ داخل المجلد الذي تختاره. ورقة الأدوية في ملف
-      Excel تصلح لإعادة استيراد الأدوية من قسم الأدوية والمخزون.
-    </p>
+    <p>كل جداول النظام في ملف Excel واحد أو مجلد ملفات CSV.</p>
 
-    <button type="button" id="exportXlsxBtn">تصدير شامل كملف Excel ‏(.xlsx)</button>
-    <button type="button" id="exportCsvFolderBtn">تصدير شامل كملفات CSV</button>
+    <div class="btn-row">
+<button type="button" id="exportXlsxBtn">تصدير شامل كملف Excel ‏(.xlsx)</button>
+<button type="button" id="exportCsvFolderBtn">تصدير شامل كملفات CSV</button>
+</div>
     <div id="exportMessage"></div>
   </div>
 
   <div class="panel">
     <h3>النسخ المحفوظة في مجلد النسخ (backups)</h3>
+    <p id="backupsSummary" class="summary-line"></p>
 
     <button type="button" id="refreshBackupsBtn">تحديث القائمة</button>
 
@@ -11660,13 +12121,17 @@ document.getElementById('countOpened')
 
   <input type="hidden" id="editExpenseId">
 
-  <label>اسم المصروف:</label>
+  <div class="field-grid">
+<div class="field">
+<label>اسم المصروف:</label>
   <input id="editExpenseTitle" type="text">
-
-  <label>المبلغ:</label>
-  <input id="editExpenseAmount" type="number" min="0.01" step="0.01">
-
-  <label>التصنيف:</label>
+</div>
+<div class="field">
+<label>المبلغ:</label>
+  <input id="editExpenseAmount" type="number" min="0.01" step="0.01" inputmode="decimal" placeholder="0.00">
+</div>
+<div class="field">
+<label>التصنيف:</label>
   <select id="editExpenseCategory">
     <option value="إيجار">إيجار</option>
     <option value="كهرباء">كهرباء</option>
@@ -11675,12 +12140,17 @@ document.getElementById('countOpened')
     <option value="صيانة">صيانة</option>
     <option value="أخرى">أخرى</option>
   </select>
+</div>
+<div class="field field-wide">
+<label>ملاحظات:</label>
+  <textarea id="editExpenseNotes" placeholder="ملاحظات عن المصروف"></textarea>
+</div>
+</div>
 
-  <label>ملاحظات:</label>
-  <textarea id="editExpenseNotes"></textarea>
-
-  <button onclick="saveExpenseEdit()">حفظ التعديل</button>
-  <button class="btn-secondary" onclick="closeExpenseEdit()">إلغاء</button>
+  <div class="btn-row">
+<button onclick="saveExpenseEdit()">حفظ التعديل</button>
+<button class="btn-secondary" onclick="closeExpenseEdit()">إلغاء</button>
+</div>
 </div>
 
 <script>
