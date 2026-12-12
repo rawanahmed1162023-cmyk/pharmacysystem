@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""المرحلة 40 (الإصدار 2.14.5): خط موحد أصغر قليلًا + بيع في
+"""المرحلة 40 (الإصدار 2.14.6): خط موحد أصغر قليلًا + بيع في
 شاشة واحدة — بطلب المالك صوتيًا (2026-12-12): مقياس خط واحد
 بنسب ثابتة في كل الشاشات، وشاشة البيع كاملة بلا تمرير صفحة
 عند 1366×768 والسلة تمرر داخل جدولها فقط.
@@ -24,10 +24,10 @@ def check(name, cond, detail=""):
         print("FAIL:", name, detail)
 
 print("== Version 2.14.4 ==")
-check("package.json version", PKG["version"] == "2.14.5")
-check("package-lock version", LOCK["version"] == "2.14.5")
-check("package-lock root version", LOCK["packages"][""]["version"] == "2.14.5")
-check("UI badge", "— الإصدار 2.14.5" in H)
+check("package.json version", PKG["version"] == "2.14.6")
+check("package-lock version", LOCK["version"] == "2.14.6")
+check("package-lock root version", LOCK["packages"][""]["version"] == "2.14.6")
+check("UI badge", "— الإصدار 2.14.6" in H)
 
 block = H[H.index("خط موحد أصغر قليلًا"):H.index("@media (prefers-reduced-motion")]
 print("== Unified type scale ==")

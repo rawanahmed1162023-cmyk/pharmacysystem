@@ -71,7 +71,7 @@ def check(name, condition, detail=""):
 
 
 print("== Static anchors ==")
-check("package version is 2.14.4", PKG["version"] == "2.14.5",
+check("package version is 2.14.4", PKG["version"] == "2.14.6",
       PKG["version"])
 check("handler slice anchors exist",
       "const insertCashbox" in INDEX_JS
