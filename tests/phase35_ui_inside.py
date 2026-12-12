@@ -31,11 +31,11 @@ def check(name, cond, detail=""):
         print("FAIL:", name, detail)
 
 print("== Version 2.13.0 ==")
-check("package.json version", PKG["version"] == "2.14.0")
-check("package-lock version", LOCK["version"] == "2.14.0")
+check("package.json version", PKG["version"] == "2.14.5")
+check("package-lock version", LOCK["version"] == "2.14.5")
 check("package-lock root version",
-      LOCK["packages"][""]["version"] == "2.14.0")
-check("UI badge", "— الإصدار 2.14.0" in H)
+      LOCK["packages"][""]["version"] == "2.14.5")
+check("UI badge", "— الإصدار 2.14.5" in H)
 
 print("== Outer sections shape kept (2.9.0, no tabs/new sections) ==")
 for g in ["شغل اليوم", "المخزون والمشتريات", "الفلوس والمراجعة",

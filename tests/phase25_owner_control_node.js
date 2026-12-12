@@ -158,6 +158,8 @@ const combined =
   sliceHandler('sales:getReturnDetails') +
   sliceHandler('sales:getById') +
   sliceHandler('purchases:complete') +
+  sliceBetween('function shiftChainContext',
+    "ipcMain.handle('reports:shiftSummary'") +
   sliceHandler('reports:shiftSummary') +
   sliceHandler('reports:closeShift') +
   sliceHandler('reports:getShiftClosings') +
@@ -377,21 +379,21 @@ async function main() {
   const closing = await call('reports:closeShift', { counted: 0 });
   check('closeShift records a closing', closing && Number.isInteger(closing.id),
     JSON.stringify(closing));
-  // مبيعات الوردية النقدية: 80 (بعد خصم 20) + 70 (بعد خصم 30) = 150
-  // ناقص استرداد 800 كاش (600 + 200 — مرتجعا الوردية الكبيران
-  // منذ 2.6.2 من فاتورة المالك، لكن حركتا الخزينة بمنفّذ
-  // الوردية فتدخلان ملخصه): 150 - 800 = -650. مرتجع المالك
-  // الموازي حركته بمنفّذ المالك فلا يدخل هنا.
-  eq('expected drawer recomputed server-side', closing.expected, -650);
-  eq('variance = counted - expected', closing.variance, 650);
+  // المتوقع تكاملي (2.14.4): الدرج واحد بكل المنفذين منذ
+  // بداية اليوم (لا سابق): مبيعات الوردية 150 + فاتورة
+  // المالك الكبيرة 1000 + فاتورته الموازية 1000 − مرتجعات
+  // الوردية 800 − مرتجع المالك 600 + حركات سابقة بالبطارية
+  // 50 = 800.
+  eq('expected drawer recomputed server-side', closing.expected, 800);
+  eq('variance = counted - expected', closing.variance, -800);
 
   const closingRow = db.prepare(
     'SELECT * FROM shift_closings WHERE id = ?'
   ).get(closing.id);
   check('closing row persisted with cents',
-    closingRow && closingRow.expected_cents === -65000 &&
+    closingRow && closingRow.expected_cents === 80000 &&
     closingRow.counted_cents === 0 &&
-    closingRow.variance_cents === 65000 &&
+    closingRow.variance_cents === -80000 &&
     closingRow.username === 'shift1',
     JSON.stringify(closingRow));
 

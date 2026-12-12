@@ -1018,6 +1018,40 @@ db.exec(`
   ON shift_closings(user_id);
 `);
 
+// رصيد أول الفترة التكاملي (2.14.4): معدود التقفيل السابق
+// الذي بُني عليه متوقع هذا التقفيل، حتى يقرأ المالك السجل
+// بلا إعادة حساب. التقفيلات القديمة تبقى بصفر كما سُجلت.
+const shiftClosingColumns = db.prepare(
+  'PRAGMA table_info(shift_closings)'
+).all();
+
+if (!shiftClosingColumns.some(
+  column => column.name === 'opening_cents'
+)) {
+  db.exec(
+    'ALTER TABLE shift_closings ' +
+    'ADD COLUMN opening_cents INTEGER NOT NULL DEFAULT 0'
+  );
+}
+
+// تسوية/تصفية المالك (2.14.4): المالك يستلم نقد الدرج آخر
+// اليوم أو الصبح عن امبارح، فتقطع التسوية سلسلة التراكم
+// وتبدأ الوردية التالية من صفر في كل الوسائل. سجل مستقل حتى
+// لو كان المبلغ صفرًا (درج فارغ ووسائل غير نقدية فقط).
+db.exec(`
+  CREATE TABLE IF NOT EXISTS owner_settlements (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    amount_cents INTEGER NOT NULL,
+    expected_cents INTEGER NOT NULL,
+    created_by INTEGER,
+    username TEXT,
+    created_at TEXT NOT NULL
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_owner_settlements_created
+  ON owner_settlements(created_at);
+`);
+
 // تجاوزات صلاحيات فردية (الإصدار 2.6.0 — مراجعة «أربع عيون»
 // و-م4): JSON على صف المستخدم نفسه بصيغة
 // {"add":[...],"remove":[...]} تُطبَّق فوق قالب دور المستخدم

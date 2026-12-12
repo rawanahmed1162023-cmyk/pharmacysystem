@@ -307,6 +307,9 @@ EXPECTED_GUARDS = {
     # itself (shift accounts hold no reports:view); non-owners
     # are restricted to their own closings inside the handler.
     "reports:getShiftClosings": ("login", None),
+    # v2.14.4: owner settlement is login-gated at the channel
+    # and owner-only inside the handler itself.
+    "reports:ownerSettlement": ("login", None),
     # v2.8.0: reports:getExpiryLosses removed with the expiry
     # stock-value panel (owner decision 2026-12-11); near-expiry
     # alerts on Home/medicines are untouched.

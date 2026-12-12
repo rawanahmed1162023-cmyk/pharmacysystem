@@ -499,17 +499,19 @@ async function main() {
 
   // فترة ملاصقة تبدأ من نهاية السابقة بالضبط: مسموحة
   const adjacent = await call('reports:closeShift', {
-    counted: 253.34,
+    counted: 693.34,
     from: todayStart.toISOString(),
     to: new Date(Date.now() + 3600e3).toISOString()
   });
   check('adjacent period closing is allowed',
     Number.isInteger(adjacent.id), JSON.stringify(adjacent));
-  // متوقع اليوم: كاش مبيعات اليوم (20 + 33.34 + 40) +
-  // حركة اليوم المدخلة (200) − مرتجعَي اليوم النقديين
-  // (20 + 20) = 253.34
-  eq('adjacent expected counts today cash only',
-    adjacent.expected, 253.34);
+  // متوقع اليوم تكاملي (2.14.4): معدود تقفيل أمس (440) +
+  // صافي كاش اليوم (20 + 33.34 + 40 + 200 − 20 − 20 =
+  // 253.34) = 693.34 — الفكة الباقية لا تصنع فرقًا وهميًا.
+  eq('adjacent opening is yesterday counted',
+    adjacent.opening, 440);
+  eq('adjacent expected is cumulative drawer total',
+    adjacent.expected, 693.34);
   eq('adjacent variance is zero', adjacent.variance, 0);
 
   // حساب وردية يرسل userId غيره: يُجبر على نفسه
@@ -523,7 +525,10 @@ async function main() {
   check('shift closing is self-forced',
     Number.isInteger(forced.id) && forced.user_id === shift2.id,
     JSON.stringify(forced));
-  eq('shift2 past expected is zero', forced.expected, 0);
+  // الدرج واحد: متوقع نفس النافذة هو صافي حركاتها كلها
+  // (450) أيًا كان صاحب التقفيل.
+  eq('shift2 past expected is drawer window net',
+    forced.expected, 450);
 
   // المالك يقفّل فترة ماضية لحساب وردية: السجل باسم صاحب
   // الفترة والتدقيق باسم المالك المنفّذ

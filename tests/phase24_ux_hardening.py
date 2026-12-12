@@ -60,8 +60,8 @@ def region(source, start, end):
 
 
 print("== Version ==")
-check("package.json version 2.12.1", PACKAGE_JSON["version"] == "2.14.0")
-check("UI version badge is 2.12.1", "— الإصدار 2.14.0" in INDEX_HTML)
+check("package.json version 2.12.1", PACKAGE_JSON["version"] == "2.14.5")
+check("UI version badge is 2.12.1", "— الإصدار 2.14.5" in INDEX_HTML)
 
 print("== #1 Sales Enter adds the first match ==")
 enter_region = region(
@@ -268,24 +268,20 @@ check("the note names the consequence and the fix",
       "الويندوز دلوقتي — راجع توصيلها أو اختار طابعة تانية" in INDEX_HTML
       and "من القايمة واحفظ، وإلا هتتطبع الفواتير من نافذة الطباعة" in INDEX_HTML)
 
-print("== #15 Expense date input honored end to end ==")
-check("expense form has a date input",
-      '<input id="expenseDate" type="date">' in INDEX_HTML)
-check("expense date defaults to today when opening the panel",
-      "dateInput.value = localDateString()" in INDEX_HTML)
-check("renderer sends the chosen date with the expense",
-      "date\n    });" in INDEX_HTML or "date" in region(
-          INDEX_HTML, "async function addExpense()", "function renderExpenses()"))
-check("server stamps a chosen past date at local noon (UTC text)",
-      "expenseCreatedAt" in INDEX_JS
-      and "new Date(year, month - 1, day, 12, 0, 0)" in INDEX_JS)
-check("server refuses future expense dates with a clear message",
-      "تاريخ المصروف لا يمكن أن يكون في المستقبل" in INDEX_JS)
-check("server refuses malformed expense dates with a clear message",
-      "تاريخ المصروف غير صحيح" in INDEX_JS)
-check("the cashbox movement inherits the expense timestamp",
-      "createdAtText" in INDEX_JS
-      and "UPDATE cashbox_transactions SET created_at = ?" in INDEX_JS)
+print("== #15 Expense stamped now + writer, no date choice (2.14.4) ==")
+check("expense form has no date input",
+      'id="expenseDate"' not in INDEX_HTML)
+check("renderer sends no date with the expense",
+      "expenseDate" not in INDEX_HTML)
+check("server ignores any sent date (no date parsing left)",
+      "expenseCreatedAt" not in INDEX_JS
+      and "تاريخ المصروف لا يمكن" not in INDEX_JS)
+check("expense list shows time and writer columns",
+      "<th>الوقت</th>" in INDEX_HTML
+      and "<th>كتبه</th>" in INDEX_HTML
+      and "created_by_name" in INDEX_HTML)
+check("getAll joins writer name",
+      "u.username AS created_by_name" in INDEX_JS)
 
 print("== #16 Lock screen button ==")
 check("lock button exists in the user bar",

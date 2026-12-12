@@ -940,8 +940,9 @@ checks.check(
     "المسترد نقدًا" in USER_GUIDE,
 )
 checks.check(
-    "guide: label printing aborts entirely on an invalid barcode",
-    "تتوقف طباعة الملصقات بالكامل" in USER_GUIDE,
+    "guide: labels are pharmacy name + price, no barcode needed",
+    "اسم الصيدلية وسعر البيع بس" in USER_GUIDE
+    and "الدواء بلا باركود يطبع ملصقه عادي" in USER_GUIDE,
 )
 
 # ---------------------------------------------------------------------------

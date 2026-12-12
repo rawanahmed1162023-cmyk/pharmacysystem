@@ -6720,84 +6720,10 @@ ipcMain.handle('expenses:add', (event, expense) => {
     throw new Error('المبلغ أكبر من الحد المعقول (مليار)');
   }
 
-  // تاريخ المصروف المختار (الإصدار 2.5.0): حقل اختياري في
-  // الحمولة بصيغة YYYY-MM-DD (تاريخ محلي). غيابه أو فراغه =
-  // سلوك ما قبل الإصدار حرفيًا (ختم الآن). تاريخ اليوم =
-  // الآن أيضًا. تاريخ سابق = يُختم المصروف وحركة خزينته
-  // بمنتصف نهار ذلك اليوم المحلي (بصيغة UTC المخزونة) حتى
-  // يقعا في يومهما الصحيح في التقارير والورديات بدل يوم
-  // الإدخال — بلا أي تغيير في المخطط: created_at يقبل قيمة
-  // صريحة كما في زرع بيانات التدريب. المستقبل مرفوض لأنه
-  // يزيّف أيامًا لم تأتِ بعد.
-  let expenseCreatedAt = null;
-
-  if (
-    expense.date !== undefined &&
-    expense.date !== null &&
-    expense.date !== ''
-  ) {
-    const dateText = String(expense.date);
-    const dateMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateText);
-
-    if (!dateMatch) {
-      throw new Error(
-        'تاريخ المصروف غير صحيح — اختر التاريخ من خانة التاريخ'
-      );
-    }
-
-    const year = Number(dateMatch[1]);
-    const month = Number(dateMatch[2]);
-    const day = Number(dateMatch[3]);
-    const chosen = new Date(year, month - 1, day);
-
-    if (
-      chosen.getFullYear() !== year ||
-      chosen.getMonth() !== month - 1 ||
-      chosen.getDate() !== day
-    ) {
-      throw new Error(
-        'تاريخ المصروف غير صحيح — اختر التاريخ من خانة التاريخ'
-      );
-    }
-
-    const pad2 = (n) => String(n).padStart(2, '0');
-    const nowDate = new Date();
-    const todayLocal =
-      nowDate.getFullYear() + '-' +
-      pad2(nowDate.getMonth() + 1) + '-' +
-      pad2(nowDate.getDate());
-
-    if (dateText > todayLocal) {
-      throw new Error(
-        'تاريخ المصروف لا يمكن أن يكون في المستقبل — اختر اليوم أو يومًا قبله'
-      );
-    }
-
-    if (dateText !== todayLocal) {
-      expenseCreatedAt = new Date(year, month - 1, day, 12, 0, 0)
-        .toISOString()
-        .slice(0, 19)
-        .replace('T', ' ');
-    }
-  }
-
-  // مصروف مؤرخ داخل فترة مقفلة (2.13.1): كان يغيّر متوقع
-  // وردية مقفلة بأثر رجعي فيتناقض رقمان رسميان لنفس الدرج.
-  if (expenseCreatedAt) {
-    const closed = db.prepare(`
-      SELECT id FROM shift_closings
-      WHERE user_id = ?
-        AND datetime(period_from) <= datetime(?)
-        AND datetime(period_to) > datetime(?)
-      LIMIT 1
-    `).get(expenseActor.id, expenseCreatedAt, expenseCreatedAt);
-    if (closed) {
-      throw new Error(
-        'الفترة دي مقفلة بتقفيل وردية مسجل — سجّل المصروف ' +
-        'بتاريخ اليوم واذكر تاريخه الفعلي في الملاحظات'
-      );
-    }
-  }
+  // قرار المالك (2.14.3): المصروف يتسجل بوقت كتابته ومين
+  // كتبه، بلا خانة اختيار تاريخ — أي تاريخ مرسل في الحمولة
+  // يُتجاهل، ومن أراد تذكير نفسه بشيء كتبه في الملاحظات.
+  // كده يستحيل مصروف مؤرخ يدخل فترة مقفلة بأثر رجعي.
 
   const addExpense = db.transaction(() => {
     const result = db.prepare(`
@@ -6809,20 +6735,7 @@ ipcMain.handle('expenses:add', (event, expense) => {
 
     stampCreatedBy('expenses', expenseId);
 
-    // ختم التاريخ المختار بعد الإدراج (الإصدار 2.5.0) بنفس
-    // نمط ختم المنفذ أعلاه: يبقى الإدراج نفسه واحدًا كما كان
-    // دائمًا، ويُضبط created_at على ظهر اليوم المختار فقط
-    // عند تمرير تاريخ سابق.
-    if (expenseCreatedAt) {
-      db.prepare(
-        'UPDATE expenses SET created_at = ? WHERE id = ?'
-      ).run(expenseCreatedAt, expenseId);
-    }
-
-    recordCashbox(
-      'out', 'expense', expenseId, amount, title,
-      undefined, expenseCreatedAt
-    );
+    recordCashbox('out', 'expense', expenseId, amount, title);
 
     logAudit(
       'expense_add',
@@ -6850,16 +6763,18 @@ ipcMain.handle('expenses:getAll', (event, options) => {
 
   if (limit === null) {
     return db.prepare(`
-      SELECT *
-      FROM expenses
-      ORDER BY datetime(created_at) DESC, id DESC
+      SELECT e.*, u.username AS created_by_name
+      FROM expenses e
+      LEFT JOIN users u ON u.id = e.created_by
+      ORDER BY datetime(e.created_at) DESC, e.id DESC
     `).all();
   }
 
   return db.prepare(`
-    SELECT *
-    FROM expenses
-    ORDER BY datetime(created_at) DESC, id DESC
+    SELECT e.*, u.username AS created_by_name
+    FROM expenses e
+    LEFT JOIN users u ON u.id = e.created_by
+    ORDER BY datetime(e.created_at) DESC, e.id DESC
     LIMIT ?
   `).all(limit);
 });
@@ -7927,6 +7842,149 @@ ipcMain.handle('reports:medicineMovement', (event, payload) => {
   };
 });
 
+// تقفيل تكاملي (2.14.4 — فكرة المالك 2026-12-12): الورديات
+// تكمل بعضها طول اليوم في كل وسائل الدفع، فلا خانة فكة ولا
+// ملاحظات. الدرج واحد مشترك: متوقع التقفيل = المعدود في آخر
+// تقفيل سابق انتهت فترته عند بداية الفترة الحالية أو قبلها
+// (أي مستخدم) + صافي كل حركات الدرج من نهاية فترة ذلك
+// التقفيل حتى نهاية الفترة الحالية، بكل المنفذين — فبيع كاش
+// وسداد كاش يدخلان، ومرتجع كاش ومصروف (ومنها سحب المالك
+// مسجلًا مصروفًا) ومشتريات وحركة يدوية تخرج، والفكة الباقية
+// من الوردية السابقة لا تصنع فرقًا وهميًا. أول تقفيل بلا
+// سابق يبدأ من صفر عند بداية فترته. تقفيل متأخر لفترة قديمة
+// يأخذ سابقه قبل بدايتها ولا يعيد كتابة أي تقفيل محفوظ بعده؛
+// والتقفيل التالي يتصل بأحدث فترة منتهية قبل بدايته. «اليوم»
+// للإجمالي التراكمي: اليوم المحلي الذي تقع فيه نهاية الفترة،
+// من منتصف ليله حتى نهايتها، لكل المستخدمين، وكل وسيلة صافية
+// (بيع + سداد آجل − مرتجع)، والكاش صافي حركات الدرج نفسها.
+function shiftChainContext(fromIso, toIso) {
+  const previous = db.prepare(`
+    SELECT id, period_to, counted_cents
+    FROM shift_closings
+    WHERE datetime(period_to) <= datetime(?)
+    ORDER BY datetime(period_to) DESC, id DESC
+    LIMIT 1
+  `).get(fromIso);
+
+  // تسوية المالك تقطع السلسلة (2.14.4): آخر تسوية قبل نهاية
+  // الفترة ولم يبتلعها تقفيل لاحق لها تجعل البداية صفرًا من
+  // لحظتها في الدرج وإجمالي اليوم معًا، فتستلم الوردية
+  // التالية كله صفرًا. تسوية الصبح عن امبارح تقطع من لحظتها
+  // بنفس القاعدة.
+  const settlement = db.prepare(`
+    SELECT id, created_at
+    FROM owner_settlements
+    WHERE datetime(created_at) < datetime(?)
+    ORDER BY datetime(created_at) DESC, id DESC
+    LIMIT 1
+  `).get(toIso);
+
+  const settlementCuts = settlement && (
+    !previous ||
+    new Date(settlement.created_at).getTime() >=
+      new Date(previous.period_to).getTime()
+  );
+
+  const openingCents = settlementCuts
+    ? 0
+    : previous ? previous.counted_cents : 0;
+  const chainFromIso = settlementCuts
+    ? settlement.created_at
+    : previous ? previous.period_to : fromIso;
+
+  const chain = db.prepare(`
+    SELECT COALESCE(SUM(CASE
+      WHEN direction = 'in' THEN amount ELSE -amount END), 0) AS net
+    FROM cashbox_transactions
+    WHERE source <> 'owner_settlement'
+      AND datetime(created_at) >= datetime(?)
+      AND datetime(created_at) < datetime(?)
+  `).get(chainFromIso, toIso);
+
+  const chainNetCents = Math.round(chain.net * 100);
+
+  // يوم نهاية الفترة محليًا؛ نهاية عند منتصف الليل بالضبط
+  // تنتمي لليوم الذي انتهى توًا لا لليوم الجديد الفارغ.
+  const toDate = new Date(toIso);
+  const dayRef = new Date(Math.max(
+    new Date(fromIso).getTime(), toDate.getTime() - 1
+  ));
+  const dayStart = new Date(
+    dayRef.getFullYear(), dayRef.getMonth(), dayRef.getDate()
+  );
+  const dayFromIso = settlementCuts &&
+    new Date(settlement.created_at).getTime() > dayStart.getTime()
+    ? settlement.created_at
+    : dayStart.toISOString();
+
+  const daySales = db.prepare(`
+    SELECT
+      COALESCE(SUM(paid_card), 0) AS card_total,
+      COALESCE(SUM(paid_wallet), 0) AS wallet_total,
+      COALESCE(SUM(paid_instapay), 0) AS instapay_total
+    FROM sales
+    WHERE datetime(created_at) >= datetime(?)
+      AND datetime(created_at) < datetime(?)
+  `).get(dayFromIso, toIso);
+
+  const dayPayments = db.prepare(`
+    SELECT
+      COALESCE(SUM(CASE WHEN payment_method = 'card'
+        THEN amount ELSE 0 END), 0) AS card_total,
+      COALESCE(SUM(CASE WHEN payment_method = 'wallet'
+        THEN amount ELSE 0 END), 0) AS wallet_total,
+      COALESCE(SUM(CASE WHEN payment_method = 'instapay'
+        THEN amount ELSE 0 END), 0) AS instapay_total
+    FROM customer_payments
+    WHERE datetime(created_at) >= datetime(?)
+      AND datetime(created_at) < datetime(?)
+  `).get(dayFromIso, toIso);
+
+  const dayReturns = db.prepare(`
+    SELECT
+      COALESCE(SUM(card_refund), 0) AS card_total,
+      COALESCE(SUM(wallet_refund), 0) AS wallet_total,
+      COALESCE(SUM(instapay_refund), 0) AS instapay_total
+    FROM sale_returns
+    WHERE datetime(created_at) >= datetime(?)
+      AND datetime(created_at) < datetime(?)
+  `).get(dayFromIso, toIso);
+
+  const dayCash = db.prepare(`
+    SELECT COALESCE(SUM(CASE
+      WHEN direction = 'in' THEN amount ELSE -amount END), 0) AS net
+    FROM cashbox_transactions
+    WHERE source <> 'owner_settlement'
+      AND datetime(created_at) >= datetime(?)
+      AND datetime(created_at) < datetime(?)
+  `).get(dayFromIso, toIso);
+
+  const cents = (value) => Math.round(value * 100);
+
+  return {
+    previous_closing_id: previous ? previous.id : null,
+    settlement_id: settlementCuts ? settlement.id : null,
+    opening_cents: openingCents,
+    chain_from: chainFromIso,
+    chain_net_cents: chainNetCents,
+    expected_cents: openingCents + chainNetCents,
+    day_from: dayFromIso,
+    day_cash_cents: cents(dayCash.net),
+    day_card_cents: cents(
+      daySales.card_total + dayPayments.card_total -
+        dayReturns.card_total
+    ),
+    day_wallet_cents: cents(
+      daySales.wallet_total + dayPayments.wallet_total -
+        dayReturns.wallet_total
+    ),
+    day_instapay_cents: cents(
+      daySales.instapay_total + dayPayments.instapay_total -
+        dayReturns.instapay_total
+    )
+  };
+}
+
 // المرحلة 6و: تقفيل الوردية — ملخص نشاط مستخدم واحد في فترة
 // (افتراضيًا جلسته الحالية) لتسليم الدرج بورقة لا بالكلام.
 // الحراسة: تسجيل الدخول فقط، فكل مستخدم يرى نفسه؛ والمالك
@@ -8166,6 +8224,11 @@ ipcMain.handle('reports:shiftSummary', (event, payload) => {
     row.total = Math.round(row.total * 100) / 100;
   });
 
+  // التكامل (2.14.4): رصيد أول الفترة من معدود التقفيل
+  // السابق ومتوقع الدرج الكلي وإجمالي اليوم التراكمي لكل
+  // وسيلة — بجانب أرقام فترة المستخدم نفسه أعلاه كما هي.
+  const chain = shiftChainContext(fromIso, toIso);
+
   return {
     user_id: target.id,
     username: target.username,
@@ -8232,6 +8295,16 @@ ipcMain.handle('reports:shiftSummary', (event, payload) => {
     total_out: Math.round(totalOut * 100) / 100,
     expected_drawer_net:
       Math.round((totalIn - totalOut) * 100) / 100,
+    opening_counted: chain.opening_cents / 100,
+    previous_closing_id: chain.previous_closing_id,
+    settlement_id: chain.settlement_id,
+    chain_net: chain.chain_net_cents / 100,
+    expected_drawer_total: chain.expected_cents / 100,
+    day_from: chain.day_from,
+    day_cash_total: chain.day_cash_cents / 100,
+    day_card_total: chain.day_card_cents / 100,
+    day_wallet_total: chain.day_wallet_cents / 100,
+    day_instapay_total: chain.day_instapay_cents / 100,
     audit_count: audit.audit_count,
     unattributed_count: unattributed.movement_count
   };
@@ -8383,29 +8456,13 @@ ipcMain.handle('reports:closeShift', (event, payload) => {
     );
   }
 
-  const cashboxRows = db.prepare(`
-    SELECT
-      ct.direction AS direction,
-      COALESCE(SUM(ct.amount), 0) AS total
-    FROM cashbox_transactions ct
-    WHERE ct.created_by = ?
-      AND datetime(ct.created_at) >= datetime(?)
-      AND datetime(ct.created_at) < datetime(?)
-    GROUP BY ct.direction
-  `).all(targetId, fromIso, toIso);
-
-  let totalIn = 0;
-  let totalOut = 0;
-
-  cashboxRows.forEach(row => {
-    if (row.direction === 'in') {
-      totalIn += row.total;
-    } else {
-      totalOut += row.total;
-    }
-  });
-
-  const expectedCents = Math.round((totalIn - totalOut) * 100);
+  // المتوقع تكاملي (2.14.4): معدود آخر تقفيل سابق متصل +
+  // صافي كل حركات الدرج منذ نهاية فترته — لا صافي فترة
+  // صاحب التقفيل وحده، فالفكة الباقية وسحب المالك المسجل
+  // مصروفًا بيد غير الكاشير يدخلان الحساب كما وقعا فعلًا.
+  const chain = shiftChainContext(fromIso, toIso);
+  const openingCents = chain.opening_cents;
+  const expectedCents = chain.expected_cents;
   const countedCents = Math.round(counted * 100);
   const varianceCents = countedCents - expectedCents;
 
@@ -8413,15 +8470,17 @@ ipcMain.handle('reports:closeShift', (event, payload) => {
     INSERT INTO shift_closings (
       user_id, username, display_name,
       period_from, period_to,
+      opening_cents,
       expected_cents, counted_cents, variance_cents
     )
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     target.id,
     target.username,
     target.display_name || target.username,
     fromIso,
     toIso,
+    openingCents,
     expectedCents,
     countedCents,
     varianceCents
@@ -8448,7 +8507,8 @@ ipcMain.handle('reports:closeShift', (event, payload) => {
       (isLateClosing
         ? ' عن فترة ماضية (' + fromIso + ' إلى ' + toIso + ')'
         : '') +
-      ': المتوقع ' + (expectedCents / 100) +
+      ': أول الفترة ' + (openingCents / 100) +
+      ' جنيه، المتوقع ' + (expectedCents / 100) +
       ' جنيه، المعدود ' + (countedCents / 100) +
       ' جنيه، الفرق ' + (varianceCents / 100) + ' جنيه'
   );
@@ -8460,9 +8520,15 @@ ipcMain.handle('reports:closeShift', (event, payload) => {
     display_name: target.display_name || target.username,
     from: fromIso,
     to: toIso,
+    opening: openingCents / 100,
+    previous_closing_id: chain.previous_closing_id,
     expected: expectedCents / 100,
     counted: countedCents / 100,
-    variance: varianceCents / 100
+    variance: varianceCents / 100,
+    day_cash_total: chain.day_cash_cents / 100,
+    day_card_total: chain.day_card_cents / 100,
+    day_wallet_total: chain.day_wallet_cents / 100,
+    day_instapay_total: chain.day_instapay_cents / 100
   };
   });
 
@@ -8488,7 +8554,7 @@ ipcMain.handle('reports:getShiftClosings', (event, options) => {
     return db.prepare(`
       SELECT
         id, user_id, username, display_name,
-        period_from, period_to,
+        period_from, period_to, opening_cents,
         expected_cents, counted_cents, variance_cents,
         created_at
       FROM shift_closings
@@ -8508,6 +8574,88 @@ ipcMain.handle('reports:getShiftClosings', (event, options) => {
     ORDER BY id DESC
     LIMIT ?
   `).all(actor.id, limit);
+});
+
+// تسوية/تصفية المالك (2.14.4 — تصميم المالك): المالك ييجي
+// آخر اليوم أو الصبح يسوّي بتاع امبارح، يستلم نقد الدرج
+// فتبدأ الوردية التالية كله صفرًا. الخادم يحسب متوقع الدرج
+// لحظتها بنفس سلسلة التقفيل، ويسجل الاستلام حركة خزينة
+// خارجة بمصدر owner_settlement (إن كان المبلغ موجبًا) وسجل
+// تسوية دائمًا بكاتبه ووقته حتى لو صفرًا، وسجل عمليات. قطع
+// التراكم في shiftChainContext من لحظة التسوية.
+ipcMain.handle('reports:ownerSettlement', () => {
+  const actor = requireLogin();
+  assertWritable();
+
+  if (actor.role !== 'owner') {
+    throw new Error('تسوية المالك للمالك فقط');
+  }
+
+  const now = new Date();
+  const nowCeil = new Date(
+    Math.ceil(now.getTime() / 1000) * 1000
+  );
+  const settledAtIso = nowCeil.toISOString();
+
+  const doSettle = db.transaction(() => {
+    const chain = shiftChainContext(settledAtIso, settledAtIso);
+    const expectedCents = chain.expected_cents;
+    const amountCents = Math.max(expectedCents, 0);
+
+    const result = db.prepare(`
+      INSERT INTO owner_settlements (
+        amount_cents, expected_cents,
+        created_by, username, created_at
+      )
+      VALUES (?, ?, ?, ?, ?)
+    `).run(
+      amountCents,
+      expectedCents,
+      actor.id,
+      actor.username,
+      settledAtIso
+    );
+
+    const settlementId = Number(result.lastInsertRowid);
+
+    if (amountCents > 0) {
+      recordCashbox(
+        'out',
+        'owner_settlement',
+        settlementId,
+        amountCents / 100,
+        'تسوية المالك واستلام الدرج'
+      );
+      // حركة الخزينة بنفس لحظة التسوية حتى لا تنزلق لثانية
+      // أخرى فتدخل سلسلة ما بعد القطع.
+      db.prepare(`
+        UPDATE cashbox_transactions
+        SET created_at = ?
+        WHERE source = 'owner_settlement' AND reference_id = ?
+      `).run(
+        settledAtIso.slice(0, 19).replace('T', ' '),
+        settlementId
+      );
+    }
+
+    logAudit(
+      'owner_settlement',
+      'owner_settlements',
+      settlementId,
+      'تسوية المالك واستلام الدرج: ' + (amountCents / 100) +
+        ' جنيه (متوقع الدرج ' + (expectedCents / 100) +
+        ' جنيه) — الوردية التالية تبدأ من صفر'
+    );
+
+    return {
+      id: settlementId,
+      amount: amountCents / 100,
+      expected: expectedCents / 100,
+      created_at: settledAtIso
+    };
+  });
+
+  return doSettle();
 });
 
 // لوحة قيمة المخزون المنتهي والقريب من الانتهاء بسعر الشراء

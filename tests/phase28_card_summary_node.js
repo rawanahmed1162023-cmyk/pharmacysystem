@@ -154,6 +154,8 @@ const combined =
   sliceHandler('sales:getReturnDetails') +
   sliceHandler('sales:getById') +
   sliceHandler('purchases:complete') +
+  sliceBetween('function shiftChainContext',
+    "ipcMain.handle('reports:shiftSummary'") +
   sliceHandler('reports:shiftSummary') +
   sliceHandler('reports:closeShift') +
   sliceHandler('reports:getShiftClosings') +

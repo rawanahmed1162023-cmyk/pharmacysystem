@@ -83,6 +83,9 @@ contextBridge.exposeInMainWorld('pharmacyAPI', {
   getShiftClosings: (options) =>
     ipcRenderer.invoke('reports:getShiftClosings', options),
 
+  ownerSettlement: () =>
+    ipcRenderer.invoke('reports:ownerSettlement'),
+
   getHomeSummary: () =>
     ipcRenderer.invoke('reports:getHomeSummary'),
 

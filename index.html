@@ -103,12 +103,11 @@ body.print-thermal .invoice-print .invoice-total {
   font-size: 14px;
 }
 
-/* ===== ملصقات الأسعار والباركود (المرحلة 6ز) =====
-   قسم طباعة مستقل بلا ترويسة متجر (ملصقات أرفف): شبكة ملصقات،
-   كل ملصق فيه اسم الدواء وسعر البيع وباركود Code39 مرسوم
-   بعناصر div (أعمدة سوداء وفواصل بيضاء بعرضين: رفيع/عريض)
-   وتحته الرقم مقروءًا للعين. حجم الملصق يغيّر عدد الأعمدة
-   وأحجام الخطوط والأعمدة عبر كلاس على حاوية الشبكة. */
+/* ===== ملصقات الأسعار (2.14.2) =====
+   قسم طباعة مستقل: شبكة ملصقات رف، كل ملصق فيه اسم
+   الصيدلية وسعر البيع فقط (أمر المالك 2026-12-12). حجم
+   الملصق يغيّر عدد الأعمدة وأحجام الخطوط عبر كلاس على
+   حاوية الشبكة. */
 .labels-print {
   direction: rtl;
   font-family: Arial, sans-serif;
@@ -134,7 +133,7 @@ body.print-thermal .invoice-print .invoice-total {
   break-inside: avoid;
 }
 
-.price-label .label-med-name {
+.price-label .label-pharmacy-name {
   font-weight: bold;
   white-space: nowrap;
   overflow: hidden;
@@ -143,41 +142,7 @@ body.print-thermal .invoice-print .invoice-total {
 
 .price-label .label-price {
   font-weight: bold;
-  margin: 2px 0 4px;
-}
-
-.price-label .label-barcode-number {
-  font-family: "Courier New", monospace;
-  letter-spacing: 1px;
-  margin-top: 2px;
-}
-
-/* أعمدة الباركود: الاتجاه LTR دائمًا حتى في الصفحة العربية.
-   حاشية بيضاء صريحة حول الأعمدة (منطقة هدوء Quiet Zone) حتى
-   يستطيع القارئ تمييز بداية الباركود ونهايته، والأعمدة بعرض
-   ثابت لا ينكمش (flex: 0 0 auto) مهما ضاق الملصق حتى لا
-   تتشوه نسب الرفيع/العريض التي يعتمد عليها فك التشفير. */
-.barcode-bars {
-  direction: ltr;
-  display: flex;
-  align-items: stretch;
-  justify-content: center;
-  margin: 0 auto;
-  padding: 6px 12px;
-  background: #fff;
-}
-
-.barcode-bars .bar {
-  flex: 0 0 auto;
-  background: #000;
-  /* بدونها قد لا تطبع المتصفحات/الطابعات خلفيات الأعمدة */
-  -webkit-print-color-adjust: exact;
-  print-color-adjust: exact;
-}
-
-.barcode-bars .space {
-  flex: 0 0 auto;
-  background: transparent;
+  margin: 2px 0;
 }
 
 /* كبير: عمودان */
@@ -185,36 +150,58 @@ body.print-thermal .invoice-print .invoice-total {
   grid-template-columns: repeat(2, 1fr);
 }
 
-.labels-size-large .label-med-name { font-size: 18px; }
+.labels-size-large .label-pharmacy-name { font-size: 18px; }
 .labels-size-large .label-price { font-size: 20px; }
-.labels-size-large .label-barcode-number { font-size: 13px; }
-.labels-size-large .barcode-bars { height: 56px; }
-.labels-size-large .barcode-bars .narrow { width: 3px; }
-.labels-size-large .barcode-bars .wide { width: 8px; }
 
 /* متوسط: 3 أعمدة */
 .labels-size-medium {
   grid-template-columns: repeat(3, 1fr);
 }
 
-.labels-size-medium .label-med-name { font-size: 15px; }
+.labels-size-medium .label-pharmacy-name { font-size: 15px; }
 .labels-size-medium .label-price { font-size: 16px; }
-.labels-size-medium .label-barcode-number { font-size: 11px; }
-.labels-size-medium .barcode-bars { height: 44px; }
-.labels-size-medium .barcode-bars .narrow { width: 2px; }
-.labels-size-medium .barcode-bars .wide { width: 6px; }
 
 /* صغير: 4 أعمدة */
 .labels-size-small {
   grid-template-columns: repeat(4, 1fr);
 }
 
-.labels-size-small .label-med-name { font-size: 12px; }
+.labels-size-small .label-pharmacy-name { font-size: 12px; }
 .labels-size-small .label-price { font-size: 13px; }
-.labels-size-small .label-barcode-number { font-size: 9px; }
-.labels-size-small .barcode-bars { height: 32px; }
-.labels-size-small .barcode-bars .narrow { width: 2px; }
-.labels-size-small .barcode-bars .wide { width: 5px; }
+
+/* طابعة ملصقات صغيرة (رول حراري، 2.14.2): كل ملصق صفحة
+   بمقاسه بالمللي (--label-w/--label-h من اختيار المقاس)
+   ومقاس الصفحة نفسه يضبطه @page ديناميكي عند المعاينة،
+   فيطلع الملصق يتلزق على طول من المكنة. */
+.labels-print.labels-roll {
+  padding: 0;
+  max-width: none;
+  margin: 0;
+}
+
+.labels-grid.labels-roll {
+  display: block;
+}
+
+.labels-roll .price-label {
+  width: var(--label-w);
+  height: var(--label-h);
+  box-sizing: border-box;
+  border: none;
+  border-radius: 0;
+  padding: 2mm;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  page-break-after: always;
+  break-after: page;
+}
+
+.labels-roll-40 .label-pharmacy-name { font-size: 12px; }
+.labels-roll-40 .label-price { font-size: 17px; }
+.labels-roll-50 .label-pharmacy-name { font-size: 13px; }
+.labels-roll-50 .label-price { font-size: 19px; }
 
 /* قائمة اختيار الأدوية في لوحة الملصقات */
 .labels-med-list {
@@ -271,6 +258,12 @@ body.print-thermal .invoice-print .invoice-total {
     max-width: none;
     margin: 0;
     padding: 10px;
+  }
+
+  /* رول الملصقات: بلا حاشية ولا عرض كامل، الصفحة بمقاس الملصق */
+  #labelsPrint.labels-roll {
+    width: auto;
+    padding: 0;
   }
 
   /* طباعة حرارية 80mm: عرض ثابت وخط أصغر وحواف أضيق */
@@ -984,6 +977,86 @@ hr { margin: 20px 0; }
   .sale-add-row button { width: 100%; }
 }
 
+
+/* ===== خط موحد أصغر قليلًا + بيع في شاشة واحدة (الإصدار 2.14.1) =====
+   بطلب المالك: مقياس خط واحد بنسب ثابتة في كل الشاشات (لا صفحة
+   صغير وصفحة كبير)، أصغر قليلًا من قبل، وشاشة البيع كاملة بلا
+   تمرير صفحة عند 1366×768 — السلة الطويلة تمرر داخل جدولها فقط.
+   الطباعة والملصقات خارج المقياس كما هي. */
+:root {
+  --fs-xs: 12px;
+  --fs-sm: 13px;
+  --fs-base: 14px;
+  --fs-md: 15px;
+  --fs-lg: 17px;
+  --fs-xl: 19px;
+  --fs-2xl: 21px;
+}
+body { font-size: var(--fs-base); line-height: 1.5; }
+header { padding: 8px 20px 6px; }
+header h1 { font-size: 20px; line-height: 1.35; margin: 0; }
+header h1 img {
+  width: 32px !important; height: 32px !important;
+  vertical-align: -7px !important;
+}
+header p { font-size: var(--fs-xs); line-height: 1.4; }
+#userBar { margin-top: 5px; }
+#userBar button { min-height: 30px; padding: 3px 12px; font-size: var(--fs-sm); }
+main { padding: 12px 16px 36px; }
+section h2 { font-size: var(--fs-xl); margin: 2px 0 10px; padding-bottom: 7px; }
+.panel { padding: 16px 18px; margin-bottom: 14px; }
+.panel h3:not(#salesTotal):not(#saleNetTotal) {
+  font-size: var(--fs-md); margin: 14px 0 8px;
+}
+label { font-size: var(--fs-sm); margin: 10px 0 4px; }
+input, select, textarea {
+  font-size: var(--fs-base); padding: 8px 10px; min-height: 38px;
+}
+button { font-size: var(--fs-base); padding: 8px 16px; min-height: 36px; }
+button.btn-big { font-size: 16px; padding: 10px 26px; min-height: 44px; }
+.card { padding: 14px; }
+.card h3 { font-size: var(--fs-md); }
+.card.card-primary h3 { font-size: var(--fs-lg); }
+.card p { font-size: var(--fs-sm); }
+.card button { font-size: var(--fs-md); padding: 9px 20px; }
+.home-group { margin-bottom: 18px; }
+.home-group-title { font-size: var(--fs-sm); margin: 14px 0 9px; }
+details.fold { padding: 4px 18px; margin-bottom: 14px; }
+details.fold > summary { font-size: var(--fs-md); padding: 8px 0; }
+th { font-size: var(--fs-sm); padding: 8px 9px; }
+td { font-size: var(--fs-base); padding: 7px 9px; line-height: 1.4; }
+.hint { font-size: var(--fs-xs); margin: 5px 0 8px; line-height: 1.55; }
+.hint:empty, .summary-line:empty { display: none; }
+.summary-line {
+  font-size: var(--fs-base); padding: 9px 14px; margin: 9px 0; line-height: 1.6;
+}
+.notice { padding: 10px 14px; }
+.empty-state { padding: 12px 14px; line-height: 1.6; }
+.status-legend { font-size: var(--fs-sm); }
+.field-grid label { margin-top: 10px; }
+.btn-row { margin-top: 12px; }
+.table-wrap { margin: 10px 0; }
+hr { margin: 14px 0; }
+.first-run-steps .step-state { font-size: var(--fs-lg); }
+.first-run-steps li { padding: 8px 10px; }
+
+/* شاشة البيع: كلها في شاشة واحدة، والسلة تمرر داخل جدولها */
+.sale-panel { padding: 14px 16px; }
+.sale-layout { gap: 18px; }
+.sale-pay { top: 8px; padding: 2px 14px 12px; }
+.sale-pay label { margin-top: 6px; }
+.sale-pay .pay-grid { gap: 2px 16px; }
+.sale-pay h3:not(#saleNetTotal) { margin: 10px 0 4px; }
+#saleNetTotal { font-size: var(--fs-2xl); padding: 10px 14px; margin: 8px 0; }
+#salesTotal { font-size: var(--fs-lg); margin: 10px 0 2px; }
+.sale-cart-wrap {
+  max-height: min(460px, calc(100vh - 445px));
+  min-height: 140px;
+}
+.sale-cart-wrap td { font-size: var(--fs-base); padding: 7px 9px; }
+.sale-action-bar { padding: 10px; bottom: 8px; }
+.sale-action-bar .sale-mirror small { font-size: var(--fs-sm); }
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -1002,7 +1075,7 @@ hr { margin: 20px 0; }
 </div>
 <header>
   <h1><img src="icon.png" alt="برشامة" style="width: 42px; height: 42px; border-radius: 10px; vertical-align: -10px; margin-inline-end: 10px;">برشامة Bershama</h1>
-  <p>نظام إدارة الصيدلية والمخزون — الإصدار 2.14.0</p>
+  <p>نظام إدارة الصيدلية والمخزون — الإصدار 2.14.5</p>
   <div id="userBar" class="hidden">
     <span id="currentUserLabel"></span>
     <span id="licenseStatusLabel"></span>
@@ -1139,7 +1212,7 @@ hr { margin: 20px 0; }
       <h3 class="home-group-title">شغل اليوم</h3>
       <div class="grid">
       <div class="card card-primary" data-perm="sales:create"><h3>🛒 المبيعات</h3><p>بيع الأدوية والفواتير</p><button onclick="openSales()">فتح القسم</button></div>
-      <div class="card card-primary"><h3>🔒 تقفيل الوردية</h3><p>ملخص ورديتك وصافي الدرج المتوقع عند التسليم</p><button onclick="openShiftClosing()">فتح القسم</button></div>
+      <div class="card card-primary"><h3>🔒 تقفيل الوردية</h3><p>ملخص ورديتك ومتوقع الدرج عند التسليم</p><button onclick="openShiftClosing()">فتح القسم</button></div>
       <div class="card" data-perm="sales:return"><h3>↩️ مرتجعات المبيعات</h3><p>إرجاع أصناف من فواتير البيع</p><button onclick="openReturns()">فتح القسم</button></div>
       <div class="card" data-perm="customers:view"><h3>📒 العملاء والآجل</h3><p>حسابات العملاء والبيع الآجل وكشوف الحساب</p><button onclick="openCustomers()">فتح القسم</button></div>
       <div class="card"><h3>🗒️ دفتر الملاحظات</h3><p>نوته تسليم الورديات — اكتب ملاحظة للي بعدك وعلّم على المنجز منها</p><p id="homeNotesBadge" class="home-stock-alerts"></p><button onclick="openShiftNotes()">فتح القسم</button></div>
@@ -1506,9 +1579,9 @@ hr { margin: 20px 0; }
  </details>
 
  <details class="fold">
-  <summary>🏷️ ملصقات الأسعار والباركود</summary>
+  <summary>🏷️ ملصقات الأسعار</summary>
  <div class="panel" id="medicineLabelsPanel">
-  <p>ملصق رف لكل دواء: الاسم وسعر البيع والباركود. الدواء بلا باركود مسجل لا يُطبع له ملصق.</p>
+  <p>ملصق رف: اسم الصيدلية وسعر البيع.</p>
 
   <div class="field-grid">
 <div class="field field-wide">
@@ -1525,6 +1598,14 @@ hr { margin: 20px 0; }
     <option value="large">كبير (ملصقان في الصف)</option>
     <option value="medium" selected>متوسط (3 في الصف)</option>
     <option value="small">صغير (4 في الصف)</option>
+  </select>
+</div>
+<div class="field">
+<label for="labelPaper">الطباعة على</label>
+  <select id="labelPaper">
+    <option value="a4" selected>ورق A4</option>
+    <option value="roll40">طابعة ملصقات 40×30 مم</option>
+    <option value="roll50">طابعة ملصقات 50×30 مم</option>
   </select>
 </div>
 </div>
@@ -7209,13 +7290,6 @@ async function openSalesHistory() {
 function openExpenses() {
   showSection('expenses');
 
-  // تاريخ المصروف الافتراضي هو اليوم (الإصدار 2.5.0)
-  const dateInput = document.getElementById('expenseDate');
-
-  if (dateInput && !dateInput.value) {
-    dateInput.value = localDateString();
-  }
-
   loadExpenses();
 }
 
@@ -8309,7 +8383,7 @@ async function loadExpenses() {
     }
 
     if (expenses.length === 0) {
-      list.innerHTML = '<tr><td colspan="4">لا توجد مصروفات مسجلة — أول مصروف تحفظه هيظهر هنا.</td></tr>';
+      list.innerHTML = '<tr><td colspan="6">لا توجد مصروفات مسجلة — أول مصروف تحفظه هيظهر هنا.</td></tr>';
       return;
     }
 
@@ -8319,6 +8393,7 @@ async function loadExpenses() {
         <td>${escapeHTML(expense.category)}</td>
         <td>${Number(expense.amount).toFixed(2)} جنيه</td>
         <td>${escapeHTML(formatLocalDateTime(expense.created_at))}</td>
+        <td>${escapeHTML(expense.created_by_name || '—')}</td>
         <td>${hasPerm('expenses:manage') ? '<button onclick="editExpense(' + Number(expense.id) + ')"> تعديل</button><button class="btn-danger" onclick="deleteExpense(' + Number(expense.id) + ')"> حذف</button>' : ''}</td>
       </tr>
     `).join('');
@@ -9080,6 +9155,12 @@ function showPrintSection(id) {
 function hidePrintSection(id) {
   const el = document.getElementById(id);
   if (el) el.style.display = 'none';
+
+  // مقاس صفحة رول الملصقات لا يسرّي لطباعة تانية بعد الإغلاق.
+  if (id === 'labelsPrint') {
+    const pageStyle = document.getElementById('labelsPageStyle');
+    if (pageStyle) pageStyle.textContent = '';
+  }
   document.body.classList.remove('print-thermal');
 
   // بعد إغلاق معاينة فاتورة البيع يرجع التركيز لبحث المبيعات
@@ -9587,7 +9668,6 @@ async function addExpense() {
   const amount = Number(document.getElementById('expenseAmount').value);
   const category = document.getElementById('expenseCategory').value;
   const notes = document.getElementById('expenseNotes').value.trim();
-  const date = document.getElementById('expenseDate').value;
 
   if (!title || !Number.isFinite(amount) || amount <= 0) {
     alert('اكتب اسم المصروف ومبلغ صحيح');
@@ -9600,8 +9680,7 @@ async function addExpense() {
       title,
       amount,
       category,
-      notes,
-      date
+      notes
     });
 
     await loadExpenses();
@@ -9611,7 +9690,6 @@ async function addExpense() {
     document.getElementById('expenseTitle').value = '';
     document.getElementById('expenseAmount').value = '';
     document.getElementById('expenseNotes').value = '';
-    document.getElementById('expenseDate').value = localDateString();
 
   } catch (error) {
     alert('تعذر حفظ المصروف: ' + error.message);
@@ -9924,6 +10002,7 @@ const SHIFT_CASHBOX_LABELS = {
   'in:expense_adjustment': 'داخل — تسوية مصروف',
   'out:sale_return': 'خارج — استرداد مرتجعات بيع',
   'out:expense': 'خارج — مصروفات',
+  'out:owner_settlement': 'خارج — تسوية المالك',
   'out:purchase': 'خارج — مشتريات',
   'out:manual': 'خارج — حركة يدوية',
   'out:expense_adjustment': 'خارج — تسوية مصروف'
@@ -10024,6 +10103,15 @@ async function prepareShiftPanel() {
   } else if (userRow) {
     userRow.classList.add('hidden');
   }
+
+  const settlementBtn =
+    document.getElementById('ownerSettlementBtn');
+  if (settlementBtn) {
+    settlementBtn.classList.toggle(
+      'hidden',
+      !(currentUserInfo && currentUserInfo.role === 'owner')
+    );
+  }
 }
 
 async function openShiftClosing() {
@@ -10118,8 +10206,27 @@ function shiftSummaryEntries(summary) {
       Number(summary.total_in).toFixed(2) + ' جنيه'],
     ['إجمالي خارج الدرج',
       Number(summary.total_out).toFixed(2) + ' جنيه'],
-    ['صافي الدرج المتوقع',
+    ['صافي كاش الفترة',
       Number(summary.expected_drawer_net).toFixed(2) + ' جنيه'],
+    // التكامل (2.14.4): الورديات تكمل بعضها — أول الفترة
+    // معدود التقفيل السابق، والمتوقع هو ما يجب أن يجده
+    // الكاشير في الدرج فعلًا، وإجمالي اليوم تراكمي كل
+    // الورديات لكل وسيلة.
+    ['رصيد أول الفترة (معدود التقفيل السابق)',
+      Number(summary.opening_counted || 0).toFixed(2) + ' جنيه'],
+    ['متوقع الدرج عند التقفيل',
+      Number(
+        summary.expected_drawer_total ??
+          summary.expected_drawer_net
+      ).toFixed(2) + ' جنيه'],
+    ['إجمالي اليوم — كاش',
+      Number(summary.day_cash_total || 0).toFixed(2) + ' جنيه'],
+    ['إجمالي اليوم — فيزا/كارت',
+      Number(summary.day_card_total || 0).toFixed(2) + ' جنيه'],
+    ['إجمالي اليوم — محفظة إلكترونية',
+      Number(summary.day_wallet_total || 0).toFixed(2) + ' جنيه'],
+    ['إجمالي اليوم — إنستا باي',
+      Number(summary.day_instapay_total || 0).toFixed(2) + ' جنيه'],
     ['عدد العمليات المسجلة', summary.audit_count]
   );
 
@@ -10129,8 +10236,8 @@ function shiftSummaryEntries(summary) {
     entries.push([
       '⚠ حركات خزينة بلا منفّذ مسجل',
       summary.unattributed_count +
-        ' حركة في الفترة (سُجلت قبل ختم المنفّذ) — لا تظهر في ' +
-        'ملخص أي مستخدم'
+        ' حركة في الفترة (سُجلت قبل ختم المنفّذ) — تدخل متوقع ' +
+        'الدرج ولا تُنسب لمستخدم'
     ]);
   }
 
@@ -10297,6 +10404,42 @@ async function closeShiftCounted() {
     await loadShiftClosings();
   } catch (error) {
     resultEl.textContent = 'تعذّر تقفيل الوردية: ' + error.message;
+    resultEl.style.color = '#b00020';
+  }
+}
+
+// تسوية المالك (2.14.4): يستلم نقد الدرج آخر اليوم أو
+// الصبح عن امبارح، فتبدأ الوردية التالية كله صفرًا.
+async function ownerSettlement() {
+  const resultEl = document.getElementById('shiftCloseResult');
+  const expected = lastShiftSummary
+    ? Number(
+        lastShiftSummary.expected_drawer_total ??
+          lastShiftSummary.expected_drawer_net
+      )
+    : null;
+
+  const confirmed = confirm(
+    'تسوية المالك واستلام الدرج' +
+    (expected !== null && Number.isFinite(expected)
+      ? ' بمبلغ ' + expected.toFixed(2) + ' جنيه؟'
+      : '؟') +
+    '\nالوردية التالية هتبدأ من صفر في كل الوسائل.'
+  );
+
+  if (!confirmed) return;
+
+  try {
+    const settlement = await api.ownerSettlement();
+    resultEl.textContent =
+      'تمت تسوية المالك: استلمت ' +
+      Number(settlement.amount).toFixed(2) +
+      ' جنيه — الوردية التالية تبدأ من صفر.';
+    resultEl.style.color = '#137333';
+    await loadShiftSummary();
+    await loadShiftClosings();
+  } catch (error) {
+    resultEl.textContent = 'تعذّرت التسوية: ' + error.message;
     resultEl.style.color = '#b00020';
   }
 }
@@ -10488,119 +10631,19 @@ async function printShiftSummary() {
   }
 
   document.getElementById('printShiftDrawerNet').textContent =
-    Number(summary.expected_drawer_net).toFixed(2);
+    Number(
+      summary.expected_drawer_total ??
+        summary.expected_drawer_net
+    ).toFixed(2);
 
   showPrintSection('shiftPrint');
 }
 
 // ---------------------------------------------------------------------------
-// ملصقات الأسعار والباركود (المرحلة 6ز): مولّد Code39 بجافاسكربت
-// خالصة بلا أي مكتبة خارجية. كل حرف في Code39 يتكون من 9 عناصر
-// متناوبة (عمود/فراغ تبدأ بعمود) منها 3 عريضة بالضبط، والنمط
-// أدناه هو جدول Code39 القياسي الكامل: القيمة سلسلة من 9 أحرف
-// (n = رفيع، w = عريض) بترتيب العناصر من الأول للأخير.
-// الباركود الكامل يُحاط بحرف البداية/النهاية (*) تلقائيًا، وبين
-// كل حرفين فاصل فراغ رفيع واحد كما في المواصفة.
+// ملصقات الأسعار (2.14.2 — أمر المالك 2026-12-12): الملصق
+// يطبع اسم الصيدلية وسعر البيع فقط، بلا باركود وبلا اسم
+// دواء — العلبة اللي الملصق لازق عليها مكتوب عليها اسمها.
 // ---------------------------------------------------------------------------
-const CODE39_PATTERNS = {
-  '0': 'nnnwwnwnn', '1': 'wnnwnnnnw', '2': 'nnwwnnnnw',
-  '3': 'wnwwnnnnn', '4': 'nnnwwnnnw', '5': 'wnnwwnnnn',
-  '6': 'nnwwwnnnn', '7': 'nnnwnnwnw', '8': 'wnnwnnwnn',
-  '9': 'nnwwnnwnn',
-  'A': 'wnnnnwnnw', 'B': 'nnwnnwnnw', 'C': 'wnwnnwnnn',
-  'D': 'nnnnwwnnw', 'E': 'wnnnwwnnn', 'F': 'nnwnwwnnn',
-  'G': 'nnnnnwwnw', 'H': 'wnnnnwwnn', 'I': 'nnwnnwwnn',
-  'J': 'nnnnwwwnn', 'K': 'wnnnnnnww', 'L': 'nnwnnnnww',
-  'M': 'wnwnnnnwn', 'N': 'nnnnwnnww', 'O': 'wnnnwnnwn',
-  'P': 'nnwnwnnwn', 'Q': 'nnnnnnwww', 'R': 'wnnnnnwwn',
-  'S': 'nnwnnnwwn', 'T': 'nnnnwnwwn',
-  'U': 'wwnnnnnnw', 'V': 'nwwnnnnnw', 'W': 'wwwnnnnnn',
-  'X': 'nwnnwnnnw', 'Y': 'wwnnwnnnn', 'Z': 'nwwnwnnnn',
-  '-': 'nwnnnnwnw', '.': 'wwnnnnwnn', ' ': 'nwwnnnwnn',
-  '$': 'nwnwnwnnn', '/': 'nwnwnnnwn', '+': 'nwnnnwnwn',
-  '%': 'nnnwnwnwn', '*': 'nwnnwnwnn'
-};
-
-// يحوّل نص الباركود للصيغة المدعومة (حروف كبيرة) أو يعيد null
-// إن كان فارغًا أو فيه رمز لا يدعمه Code39 — حتى لا يُرسم أبدًا
-// باركود فاسد بصمت.
-function code39Normalize(text) {
-  const value = String(text == null ? '' : text).trim().toUpperCase();
-
-  if (!value) return null;
-
-  for (const ch of value) {
-    if (ch === '*' || !CODE39_PATTERNS[ch]) return null;
-  }
-
-  return value;
-}
-
-// رسالة خطأ عربية واضحة لباركود لا يصلح للطباعة، أو null إن صلح.
-function code39Error(text) {
-  const raw = String(text == null ? '' : text).trim();
-
-  if (!raw) return 'الباركود فارغ';
-
-  const value = raw.toUpperCase();
-
-  for (const ch of value) {
-    if (ch === '*' || !CODE39_PATTERNS[ch]) {
-      return 'الباركود يحتوي رمزًا لا يدعمه Code39: ' + ch;
-    }
-  }
-
-  return null;
-}
-
-// التسلسل الكامل لعناصر الباركود (شاملًا * البداية والنهاية
-// والفواصل بين الحروف): كل عنصر 'B' عمود أو 'S' فراغ، يليه
-// 'N' رفيع أو 'W' عريض. يعيد null للباركود غير الصالح.
-// دالة نقية بلا DOM حتى يمكن اختبارها حسابيًا خارج الصفحة.
-function code39ElementSequence(text) {
-  const value = code39Normalize(text);
-
-  if (value === null) return null;
-
-  const full = '*' + value + '*';
-  const sequence = [];
-
-  for (let c = 0; c < full.length; c++) {
-    const pattern = CODE39_PATTERNS[full[c]];
-
-    for (let i = 0; i < pattern.length; i++) {
-      sequence.push(
-        (i % 2 === 0 ? 'B' : 'S') + (pattern[i] === 'w' ? 'W' : 'N')
-      );
-    }
-
-    if (c < full.length - 1) sequence.push('SN');
-  }
-
-  return sequence;
-}
-
-// يبني عنصر DOM للباركود (أعمدة div) من التسلسل، أو null إن
-// كان الباركود غير صالح — المستدعي يعرض الخطأ بدل الرسم.
-function buildBarcodeElement(text) {
-  const sequence = code39ElementSequence(text);
-
-  if (sequence === null) return null;
-
-  const container = document.createElement('div');
-  container.className = 'barcode-bars';
-
-  sequence.forEach(token => {
-    const el = document.createElement('div');
-    el.className =
-      (token[0] === 'B' ? 'bar ' : 'space ') +
-      (token[1] === 'W' ? 'wide' : 'narrow');
-    container.appendChild(el);
-  });
-
-  return container;
-}
-
 // حالة لوحة الملصقات: قائمة الأدوية واختيارات المستخدم تبقى
 // محفوظة أثناء البحث/التصفية حتى لا يضيع ما اختاره.
 let labelsMedicines = [];
@@ -10672,10 +10715,17 @@ function renderLabelsMedicineList() {
   }
 }
 
+// مقاسات رول طابعات الملصقات الصغيرة الشائعة بالمللي.
+const LABEL_ROLL_SIZES = {
+  roll40: { w: 40, h: 30 },
+  roll50: { w: 50, h: 30 },
+};
+
 // يبني شبكة الملصقات في قسم الطباعة ويعرضها: لكل دواء مختار
-// عدد النسخ المطلوب، وكل ملصق فيه الاسم والسعر والباركود
-// ورقمه. أي دواء مختار باركوده فارغ أو غير مدعوم يوقف الطباعة
-// كلها برسالة واضحة بدل إخراج ملصق فاسد.
+// عدد النسخ المطلوب، وكل ملصق فيه اسم الصيدلية من الإعدادات
+// وسعر البيع فقط. لا شرط باركود: الدواء بلا باركود يطبع
+// ملصقه عادي. لو اسم الصيدلية فاضي في الإعدادات يطبع السعر
+// بس، بلا اسم مخترع وبلا كسر للطباعة.
 function printSelectedLabels() {
   const message = document.getElementById('labelsMessage');
   message.textContent = '';
@@ -10689,17 +10739,6 @@ function printSelectedLabels() {
     return;
   }
 
-  for (const medicine of selected) {
-    const error = code39Error(medicine.barcode);
-
-    if (error) {
-      message.textContent =
-        'لا يمكن طباعة ملصق «' + medicine.name + '»: ' + error +
-        '. سجّل باركودًا صالحًا للدواء أو ألغِ اختياره.';
-      return;
-    }
-  }
-
   let copies = parseInt(
     document.getElementById('labelCopies').value, 10
   );
@@ -10707,9 +10746,43 @@ function printSelectedLabels() {
   if (!Number.isFinite(copies) || copies < 1) copies = 1;
   if (copies > 100) copies = 100;
 
+  const pharmacyName = String(
+    (appSettings && appSettings.pharmacy_name) || ''
+  ).trim();
+
   const size = document.getElementById('labelSize').value;
   const grid = document.getElementById('labelsGrid');
-  grid.className = 'labels-grid labels-size-' + size;
+  const section = document.getElementById('labelsPrint');
+
+  // وجهة الطباعة: ورق A4 شبكة كما هي، أو طابعة ملصقات صغيرة
+  // برول حراري — كل ملصق صفحة بمقاسه (40×30 أو 50×30 مم)
+  // عبر @page ديناميكي يختاره المستخدم من حوار الطباعة على
+  // مكنة الملصقات. يُمسح عند إغلاق المعاينة حتى لا يسرّي
+  // مقاسه لطباعة تانية.
+  const paper = document.getElementById('labelPaper').value;
+  const roll = LABEL_ROLL_SIZES[paper] || null;
+  let pageStyle = document.getElementById('labelsPageStyle');
+
+  if (!pageStyle) {
+    pageStyle = document.createElement('style');
+    pageStyle.id = 'labelsPageStyle';
+    document.head.appendChild(pageStyle);
+  }
+
+  if (roll) {
+    pageStyle.textContent =
+      '@page { size: ' + roll.w + 'mm ' + roll.h + 'mm; margin: 0; }';
+    section.className = 'labels-print labels-roll';
+    grid.className =
+      'labels-grid labels-roll labels-roll-' + roll.w;
+    grid.style.setProperty('--label-w', roll.w + 'mm');
+    grid.style.setProperty('--label-h', roll.h + 'mm');
+  } else {
+    pageStyle.textContent = '';
+    section.className = 'labels-print';
+    grid.className = 'labels-grid labels-size-' + size;
+  }
+
   grid.replaceChildren();
 
   selected.forEach(medicine => {
@@ -10717,25 +10790,19 @@ function printSelectedLabels() {
       const label = document.createElement('div');
       label.className = 'price-label';
 
-      const nameEl = document.createElement('div');
-      nameEl.className = 'label-med-name';
-      nameEl.textContent = medicine.name;
+      if (pharmacyName) {
+        const nameEl = document.createElement('div');
+        nameEl.className = 'label-pharmacy-name';
+        nameEl.textContent = pharmacyName;
+        label.appendChild(nameEl);
+      }
 
       const priceEl = document.createElement('div');
       priceEl.className = 'label-price';
       priceEl.textContent =
         Number(medicine.selling_price).toFixed(2) + ' جنيه';
-
-      const barcodeEl = buildBarcodeElement(medicine.barcode);
-
-      const numberEl = document.createElement('div');
-      numberEl.className = 'label-barcode-number';
-      numberEl.textContent = code39Normalize(medicine.barcode);
-
-      label.appendChild(nameEl);
       label.appendChild(priceEl);
-      if (barcodeEl) label.appendChild(barcodeEl);
-      label.appendChild(numberEl);
+
       grid.appendChild(label);
     }
   });
@@ -12051,7 +12118,7 @@ document.getElementById('countOpened')
   </table>
 
   <div class="invoice-total">
-    صافي الدرج المتوقع: <span id="printShiftDrawerNet">0.00</span> جنيه
+    متوقع الدرج عند التقفيل: <span id="printShiftDrawerNet">0.00</span> جنيه
   </div>
 
   <p style="margin-top: 40px;">
@@ -12092,7 +12159,7 @@ document.getElementById('countOpened')
   <p style="text-align: center;" data-print-footer></p>
 </section>
 
-<!-- شاشة طباعة ملصقات الأسعار والباركود (المرحلة 6ز): بلا ترويسة
+<!-- شاشة طباعة ملصقات الأسعار: بلا ترويسة
      متجر لأنها ملصقات أرفف، وتُملأ شبكتها ديناميكيًا من لوحة
      الملصقات في قسم المخزون -->
 <section id="labelsPrint" class="labels-print" style="display: none;">
@@ -12296,6 +12363,7 @@ document.getElementById('countOpened')
     <input id="shiftCountedAmount" type="number" min="0" step="0.01" inputmode="decimal" placeholder="مثال: 1250.50">
 
     <button type="button" onclick="closeShiftCounted()">تقفيل الوردية بالمبلغ المعدود</button>
+    <button type="button" id="ownerSettlementBtn" class="hidden" onclick="ownerSettlement()">تسوية المالك واستلام الدرج</button>
 
     <p id="shiftCloseResult" style="font-weight: bold;"></p>
 
@@ -12345,10 +12413,6 @@ document.getElementById('countOpened')
       <option value="صيانة">صيانة</option>
           </select>
 </div>
-<div class="field">
-<label>تاريخ المصروف:</label>
-    <input id="expenseDate" type="date">
-</div>
 <div class="field field-wide">
 <label>ملاحظات:</label>
     <textarea id="expenseNotes" placeholder="ملاحظات"></textarea>
@@ -12371,12 +12435,14 @@ document.getElementById('countOpened')
         <th>اسم المصروف</th>
         <th>التصنيف</th>
         <th>المبلغ</th>
-        <th>التاريخ</th>
+        <th>الوقت</th>
+        <th>كتبه</th>
+        <th></th>
       </tr>
     </thead>
     <tbody id="expensesList">
       <tr>
-        <td colspan="4">لا توجد مصروفات مسجلة</td>
+        <td colspan="6">لا توجد مصروفات مسجلة</td>
       </tr>
     </tbody>
   </table>

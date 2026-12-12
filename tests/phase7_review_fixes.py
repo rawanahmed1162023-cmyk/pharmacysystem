@@ -1197,13 +1197,10 @@ check(
     ),
 )
 check(
-    "barcode bars cannot shrink and have an explicit quiet zone",
-    "flex: 0 0 auto" in INDEX_HTML
-    and re.search(
-        r"\.barcode-bars \{[^}]*padding:[^}]*background: #fff",
-        INDEX_HTML,
-        re.S,
-    ),
+    "labels print pharmacy name + price only, no barcode (2.14.4)",
+    "label-pharmacy-name" in INDEX_HTML
+    and "code39" not in INDEX_HTML.lower()
+    and "barcode-bars" not in INDEX_HTML,
 )
 check(
     "statement shows a delete-payment button for owners",

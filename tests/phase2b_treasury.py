@@ -451,7 +451,7 @@ for block, needle in [
     # backdated expense's cashbox movement lands on the expense's
     # own day. The first five arguments are unchanged; only the
     # wiring needle grew, as with 6C/6E above.
-    (_EXP_ADD_BLOCK, "recordCashbox(\n      'out', 'expense', expenseId, amount, title,\n      undefined, expenseCreatedAt\n    )"),
+    (_EXP_ADD_BLOCK, "recordCashbox('out', 'expense', expenseId, amount, title)"),
     (_EXP_DELETE_BLOCK, "'expense_reversal'"),
     (_EXP_UPDATE_BLOCK, "'expense_adjustment'"),
 ]:

@@ -31,11 +31,11 @@ def check(name, cond, detail=""):
         print("FAIL:", name, detail)
 
 print("== Version 2.13.0 ==")
-check("package.json version", PKG["version"] == "2.14.0")
-check("package-lock version", LOCK["version"] == "2.14.0")
+check("package.json version", PKG["version"] == "2.14.5")
+check("package-lock version", LOCK["version"] == "2.14.5")
 check("package-lock root version",
-      LOCK["packages"][""]["version"] == "2.14.0")
-check("UI badge", "— الإصدار 2.14.0" in H)
+      LOCK["packages"][""]["version"] == "2.14.5")
+check("UI badge", "— الإصدار 2.14.5" in H)
 
 print("== Outer sections shape kept (no tabs/new sections) ==")
 for g in ["شغل اليوم", "المخزون والمشتريات", "الفلوس والمراجعة",
@@ -118,7 +118,6 @@ for section, a, b in [
         ("reports", "movementMedicine", "movementPeriod"),
         ("reports", "shiftFrom", "shiftTo"),
         ("expenses", "expenseTitle", "expenseAmount"),
-        ("expenses", "expenseCategory", "expenseDate"),
         ("treasury", "treasuryDirection", "treasuryAmount"),
         ("customers", "customerName", "customerPhone"),
         ("customers", "customerPaymentAmount", "customerPaymentMethod"),
@@ -132,7 +131,7 @@ for section, a, b in [
 print("== IDs intact and unique ==")
 ids = re.findall(r'\bid="([^"]+)"', H)
 # 2.14.0: +8 ids for the drug-directory fold/panel/search/buttons/results
-check("447 ids", len(ids) == 447, str(len(ids)))
+check("448 ids", len(ids) == 448, str(len(ids)))
 check("ids unique", len(ids) == len(set(ids)))
 
 

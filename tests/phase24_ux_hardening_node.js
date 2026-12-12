@@ -336,93 +336,68 @@ async function main() {
   const yesterday = localDateOf(new Date(Date.now() - 86400000));
   const tomorrow = localDateOf(new Date(Date.now() + 86400000));
 
-  // --- #15: تاريخ المصروف ------------------------------------
+  // --- #15: المصروف بالوقت والكاتب (2.14.3) -------------------
   const backdated = await call('expenses:add', {
     title: 'فاتورة كهرباء أمس', amount: 200, category: 'كهرباء',
-    notes: '', date: yesterday
+    notes: 'بتاعة امبارح', date: yesterday
   });
 
-  check('expense date: backdated add succeeds',
+  check('expense stamp: add with a sent date still succeeds',
     backdated && backdated.success === true, JSON.stringify(backdated));
 
   const expenseRow = db.prepare(
-    'SELECT date(created_at, \'localtime\') AS d FROM expenses WHERE id = ?'
+    'SELECT date(created_at, \'localtime\') AS d, created_by ' +
+    'FROM expenses WHERE id = ?'
   ).get(backdated.id);
 
-  eq('expense date: expense lands on the chosen local day',
-    expenseRow.d, yesterday);
+  eq('expense stamp: sent past date ignored, lands today',
+    expenseRow.d, today);
+  check('expense stamp: writer recorded',
+    expenseRow.created_by !== null && expenseRow.created_by !== undefined,
+    JSON.stringify(expenseRow));
 
   const cashRow = db.prepare(
-    'SELECT date(created_at, \'localtime\') AS d, amount FROM cashbox_transactions ' +
+    'SELECT date(created_at, \'localtime\') AS d, amount, created_by ' +
+    'FROM cashbox_transactions ' +
     'WHERE source = \'expense\' AND reference_id = ?'
   ).get(backdated.id);
 
-  check('expense date: its cashbox movement exists', !!cashRow);
-  eq('expense date: cashbox movement lands on the same chosen day',
-    cashRow && cashRow.d, yesterday);
-  eq('expense date: cashbox amount is the expense amount',
+  check('expense stamp: its cashbox movement exists', !!cashRow);
+  eq('expense stamp: cashbox movement lands today too',
+    cashRow && cashRow.d, today);
+  eq('expense stamp: cashbox amount is the expense amount',
     cashRow && Number(cashRow.amount), 200);
-
-  const noDate = await call('expenses:add', {
-    title: 'مصروف بلا تاريخ', amount: 50, category: 'أخرى', notes: ''
-  });
-
-  check('expense date: missing date still succeeds (old behavior)',
-    noDate && noDate.success === true, JSON.stringify(noDate));
-
-  const noDateRow = db.prepare(
-    'SELECT date(created_at, \'localtime\') AS d FROM expenses WHERE id = ?'
-  ).get(noDate.id);
-
-  eq('expense date: missing date lands today', noDateRow.d, today);
-
-  const todayDated = await call('expenses:add', {
-    title: 'مصروف بتاريخ اليوم', amount: 25, category: 'أخرى',
-    notes: '', date: today
-  });
-
-  const todayRow = db.prepare(
-    'SELECT date(created_at, \'localtime\') AS d FROM expenses WHERE id = ?'
-  ).get(todayDated.id);
-
-  eq('expense date: explicit today lands today', todayRow.d, today);
+  eq('expense stamp: cashbox writer matches expense writer',
+    cashRow && cashRow.created_by, expenseRow.created_by);
 
   const future = await call('expenses:add', {
     title: 'مصروف مستقبلي', amount: 10, category: 'أخرى',
     notes: '', date: tomorrow
   });
-
-  check('expense date: future date is refused',
-    future && future.success === false &&
-    String(future.message).includes('المستقبل'),
-    JSON.stringify(future));
+  const futureRow = db.prepare(
+    'SELECT date(created_at, \'localtime\') AS d FROM expenses WHERE id = ?'
+  ).get(future.id);
+  eq('expense stamp: sent future date ignored, lands today',
+    futureRow.d, today);
 
   const malformed = await call('expenses:add', {
     title: 'مصروف بتاريخ مشوه', amount: 10, category: 'أخرى',
-    notes: '', date: '08-12-2026'
+    notes: '', date: 'مش تاريخ'
   });
+  check('expense stamp: malformed sent date ignored, add succeeds',
+    malformed && malformed.success === true, JSON.stringify(malformed));
 
-  check('expense date: malformed date is refused with a clear message',
-    malformed && malformed.success === false &&
-    String(malformed.message).includes('تاريخ المصروف غير صحيح'),
-    JSON.stringify(malformed));
-
-  const impossible = await call('expenses:add', {
-    title: 'مصروف بتاريخ مستحيل', amount: 10, category: 'أخرى',
-    notes: '', date: '2026-02-30'
-  });
-
-  check('expense date: impossible calendar date is refused',
-    impossible && impossible.success === false &&
-    String(impossible.message).includes('تاريخ المصروف غير صحيح'),
-    JSON.stringify(impossible));
+  const listed = await call('expenses:getAll', {});
+  const listedRow = (listed || []).find(e => e.id === backdated.id);
+  check('expense stamp: list carries writer name field',
+    !!listedRow && 'created_by_name' in listedRow,
+    JSON.stringify(listedRow));
 
   const expenseCount = db.prepare(
     'SELECT COUNT(*) AS c FROM expenses'
   ).get().c;
 
-  eq('expense date: refused adds wrote nothing (3 stored only)',
-    expenseCount, 3);
+  eq('expense stamp: all three adds stored', expenseCount, 3);
 
   // --- #7: آخر سعر شراء في medicines:getAll --------------------
   db.prepare(
