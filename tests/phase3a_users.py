@@ -269,6 +269,10 @@ EXPECTED_GUARDS = {
     # Added in phase 13 / track 4 (Excel medicines import): the
     # xlsx twin of the CSV import, same permission, same core.
     "medicines:importXlsx": ("permission", "medicines:add"),
+    # Added in 2.14.0 (bundled drug directory): search + import,
+    # same permission as adding a medicine.
+    "medicines:directorySearch": ("permission", "medicines:add"),
+    "medicines:directoryImport": ("permission", "medicines:add"),
     # Added in the final-fixes batch (medicine edit): same
     # permission as adding a medicine.
     "medicines:update": ("permission", "medicines:add"),

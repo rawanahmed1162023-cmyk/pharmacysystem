@@ -5,6 +5,7 @@ const path = require('path');
 const crypto = require('crypto');
 const fs = require('fs');
 const os = require('os');
+const zlib = require('zlib');
 const { execFileSync } = require('child_process');
 // وحدة Excel النقية (المسار 4): بناء/قراءة xlsx بمكتبات Node فقط.
 const { buildXlsx, parseXlsx } = require('./xlsx');
@@ -3903,7 +3904,8 @@ ipcMain.handle('medicines:import', (event, rows) => {
 // حرفيًا، مُستخرجًا إلى دالة واحدة حتى يمر عليه مسارا CSV (من
 // الواجهة) وExcel (medicines:importXlsx) معًا دون أي تكرار.
 // sourceLabel يظهر في تفاصيل سجل التدقيق فقط ('CSV' أو 'Excel').
-function importMedicineRows(rows, sourceLabel) {
+function importMedicineRows(rows, sourceLabel, options) {
+  const skipExistingNames = !!(options && options.skipExistingNames);
   if (!Array.isArray(rows)) {
     throw new Error('بيانات الاستيراد غير صحيحة');
   }
@@ -3924,6 +3926,17 @@ function importMedicineRows(rows, sourceLabel) {
       WHERE barcode IS NOT NULL
     `).all().map((row) => row.barcode)
   );
+
+  // تخطي الموجود بالاسم (2.14.0 — دليل الأدوية): مسارا CSV/Excel
+  // لا يطلبانه فيبقى سلوكهما كما كان حرفيًا؛ الدليل يطلبه حتى
+  // لا يتكرر دواء سجّله المالك بنفسه بلا باركود.
+  const existingNames = skipExistingNames
+    ? new Set(
+        db.prepare('SELECT name FROM medicines').all()
+          .map((row) => normalizeDirectoryName(row.name))
+      )
+    : null;
+  const seenNamesInFile = new Set();
 
   const insertMedicine = db.prepare(`
     INSERT INTO medicines (
@@ -4068,6 +4081,21 @@ function importMedicineRows(rows, sourceLabel) {
       } catch (definitionError) {
         errors.push({ row: rowNumber, reason: definitionError.message });
         return;
+      }
+
+      if (existingNames !== null) {
+        const nameKey = normalizeDirectoryName(name);
+
+        if (existingNames.has(nameKey) || seenNamesInFile.has(nameKey)) {
+          skipped += 1;
+          skippedDetails.push({
+            row: rowNumber,
+            reason: 'الدواء مسجل مسبقًا في قاعدة البيانات'
+          });
+          return;
+        }
+
+        seenNamesInFile.add(nameKey);
       }
 
       const barcode = typeof row.barcode === 'string'
@@ -4263,6 +4291,152 @@ ipcMain.handle('medicines:importXlsx', (event, base64) => {
   }
 
   return importMedicineRows(medicines, 'Excel');
+});
+
+
+// دليل الأدوية المدمج (2.14.0 — بطلب المالك): قائمة أدوية
+// مصرية جاهزة تتشحن مع التطبيق أوفلاين (drug-directory.json.gz)
+// حتى لا يدخّل العميل الجديد آلاف الأصناف بيده قبل أول بيعة.
+// البيانات من قاعدة أدوية مفتوحة مرخّصة CC BY 4.0 (النسبة في
+// الإعدادات والدليل وملف الترخيص)، منظّفة عند البناء: بلا سعر
+// أو مكرر الاسم حُذف، والباركود غير الصالح أو المكرر أُسقط
+// وحده وبقي الصنف، وعدد الشرائط/البرشامات لا يُسجَّل إلا حيث
+// تحقق حسابيًا من اسم العبوة. الأسعار لقطة وقت البناء وقد
+// تتغير؛ المالك يراجعها عند الاستلام كما يفعل دائمًا.
+let drugDirectoryCache = null;
+
+function normalizeDirectoryName(text) {
+  return String(text || '')
+    .toLowerCase()
+    .replace(/[ً-ٰٟـ]/g, '')
+    .replace(/[إأآٱ]/g, 'ا')
+    .replace(/ة/g, 'ه')
+    .replace(/ى/g, 'ي')
+    .replace(/ؤ/g, 'و')
+    .replace(/ئ/g, 'ي')
+    .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x660))
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function loadDrugDirectory() {
+  if (drugDirectoryCache !== null) {
+    return drugDirectoryCache;
+  }
+
+  const filePath = path.join(__dirname, 'drug-directory.json.gz');
+  const raw = zlib.gunzipSync(fs.readFileSync(filePath));
+  const parsed = JSON.parse(raw.toString('utf8'));
+
+  if (!Array.isArray(parsed)) {
+    throw new Error('ملف دليل الأدوية غير صالح');
+  }
+
+  drugDirectoryCache = parsed.map((entry, index) => ({
+    id: index,
+    name: String(entry[0] || ''),
+    arabic: String(entry[1] || ''),
+    barcode: String(entry[2] || '') || null,
+    selling_price: Number(entry[3]) || 0,
+    strips_per_box: Number(entry[4]) >= 2 ? Number(entry[4]) : null,
+    tablets_per_box: Number(entry[5]) >= 1 ? Number(entry[5]) : null,
+    searchKey: normalizeDirectoryName(
+      String(entry[0] || '') + ' ' + String(entry[1] || '') +
+      ' ' + String(entry[2] || '')
+    )
+  }));
+
+  return drugDirectoryCache;
+}
+
+// بحث/معاينة الدليل: بصلاحية إضافة الأدوية نفسها، يعيد العدد
+// الكلي وأول 100 مطابقة، وكل صنف موسوم هل هو مسجل أصلًا
+// (باركود أو اسم) حتى يعرف المالك قبل الاستيراد ما سيُتخطى.
+ipcMain.handle('medicines:directorySearch', (event, query) => {
+  requirePermission('medicines:add');
+
+  const directory = loadDrugDirectory();
+  const wanted = normalizeDirectoryName(
+    typeof query === 'string' ? query : ''
+  );
+  const existingBarcodes = new Set(
+    db.prepare(
+      'SELECT barcode FROM medicines WHERE barcode IS NOT NULL'
+    ).all().map((row) => row.barcode)
+  );
+  const existingNames = new Set(
+    db.prepare('SELECT name FROM medicines').all()
+      .map((row) => normalizeDirectoryName(row.name))
+  );
+
+  const matches = wanted
+    ? directory.filter((item) => item.searchKey.includes(wanted))
+    : directory;
+
+  return {
+    total: directory.length,
+    matched: matches.length,
+    items: matches.slice(0, 100).map((item) => ({
+      id: item.id,
+      name: item.name,
+      arabic: item.arabic,
+      barcode: item.barcode,
+      selling_price: item.selling_price,
+      strips_per_box: item.strips_per_box,
+      tablets_per_box: item.tablets_per_box,
+      exists: (item.barcode !== null &&
+        existingBarcodes.has(item.barcode)) ||
+        existingNames.has(normalizeDirectoryName(item.name))
+    }))
+  };
+});
+
+// استيراد من الدليل: إما الكل أو أصناف مختارة بمعرّفاتها في
+// الدليل. يمر على نواة الاستيراد المشتركة نفسها (تخطي موجود
+// بالباركود أو الاسم، معاملة واحدة، سجل عمليات) فلا مسار
+// إدخال ثانٍ ولا مساس بأسعار أو مخزون قائم، والمستورد بلا
+// مخزون ولا تشغيلات — الكمية تدخل بالاستلام كالمعتاد.
+ipcMain.handle('medicines:directoryImport', (event, payload) => {
+  requirePermission('medicines:add');
+  assertWritable();
+
+  const directory = loadDrugDirectory();
+  let selected;
+
+  if (payload && payload.all === true) {
+    selected = directory;
+  } else if (payload && Array.isArray(payload.ids)) {
+    const seen = new Set();
+    selected = [];
+
+    payload.ids.forEach((id) => {
+      if (
+        Number.isInteger(id) && id >= 0 && id < directory.length &&
+        !seen.has(id)
+      ) {
+        seen.add(id);
+        selected.push(directory[id]);
+      }
+    });
+
+    if (selected.length === 0) {
+      throw new Error('اختر دواءً واحدًا على الأقل من الدليل');
+    }
+  } else {
+    throw new Error('بيانات استيراد الدليل غير صحيحة');
+  }
+
+  return importMedicineRows(
+    selected.map((item) => ({
+      name: item.name,
+      barcode: item.barcode || undefined,
+      selling_price: item.selling_price,
+      strips_per_box: item.strips_per_box || undefined,
+      tablets_per_box: item.tablets_per_box || undefined
+    })),
+    'دليل الأدوية',
+    { skipExistingNames: true }
+  );
 });
 
 ipcMain.handle('medicines:delete', (event, id) => {

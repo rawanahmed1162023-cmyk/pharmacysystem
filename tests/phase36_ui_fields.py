@@ -31,11 +31,11 @@ def check(name, cond, detail=""):
         print("FAIL:", name, detail)
 
 print("== Version 2.13.0 ==")
-check("package.json version", PKG["version"] == "2.13.2")
-check("package-lock version", LOCK["version"] == "2.13.2")
+check("package.json version", PKG["version"] == "2.14.0")
+check("package-lock version", LOCK["version"] == "2.14.0")
 check("package-lock root version",
-      LOCK["packages"][""]["version"] == "2.13.2")
-check("UI badge", "— الإصدار 2.13.2" in H)
+      LOCK["packages"][""]["version"] == "2.14.0")
+check("UI badge", "— الإصدار 2.14.0" in H)
 
 print("== Outer sections shape kept (no tabs/new sections) ==")
 for g in ["شغل اليوم", "المخزون والمشتريات", "الفلوس والمراجعة",
@@ -59,7 +59,7 @@ for rule in [".field-grid {", "repeat(auto-fill, minmax(250px, 1fr))",
 
 # شبكات الخانات لكل قسم كما نُفذت
 expected_grids = {
-    "inventory": 5, "suppliers": 2, "purchases": 2,
+    "inventory": 6,  # 2.14.0: +drug-directory search grid "suppliers": 2, "purchases": 2,
     "pharmacySettings": 3, "reports": 4, "expenses": 1,
     "treasury": 1, "customers": 2, "requests": 2, "users": 1,
     "audit": 1,
@@ -131,7 +131,8 @@ for section, a, b in [
 
 print("== IDs intact and unique ==")
 ids = re.findall(r'\bid="([^"]+)"', H)
-check("439 ids", len(ids) == 439, str(len(ids)))
+# 2.14.0: +8 ids for the drug-directory fold/panel/search/buttons/results
+check("447 ids", len(ids) == 447, str(len(ids)))
 check("ids unique", len(ids) == len(set(ids)))
 
 

@@ -16,6 +16,12 @@ contextBridge.exposeInMainWorld('pharmacyAPI', {
   importMedicinesXlsx: (base64) =>
     ipcRenderer.invoke('medicines:importXlsx', base64),
 
+  searchDrugDirectory: (query) =>
+    ipcRenderer.invoke('medicines:directorySearch', query),
+
+  importDrugDirectory: (payload) =>
+    ipcRenderer.invoke('medicines:directoryImport', payload),
+
   exportAllData: (format) =>
     ipcRenderer.invoke('data:exportAll', format),
 

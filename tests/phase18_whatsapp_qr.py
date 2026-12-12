@@ -74,7 +74,7 @@ checks.check(
 )
 checks.check(
     "package version is 2.13.2",
-    '"version": "2.13.2"' in PACKAGE_JSON,
+    '"version": "2.14.0"' in PACKAGE_JSON,
 )
 
 # ---------------------------------------------------------------------------

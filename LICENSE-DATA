@@ -1,0 +1,22 @@
+Drug directory data attribution
+================================
+
+The bundled drug directory (drug-directory.json.gz) is derived from:
+
+  Egyptian Drug Database (eg-drugs) by Mahmoud Mohamed
+  https://github.com/mahmoudfalous/eg-drugs
+
+The source data is licensed under the Creative Commons Attribution
+4.0 International License (CC BY 4.0):
+https://creativecommons.org/licenses/by/4.0/
+
+Changes made for Bershama: records without a usable price and
+duplicate names were removed; invalid or duplicate barcodes were
+dropped while keeping the item; strip/tablet counts are recorded
+only where they could be verified arithmetically from the pack
+name; fields were reduced to name, Arabic name, barcode, selling
+price, strips per box and tablets per box, and the result was
+compressed for offline bundling.
+
+Prices are a snapshot from the source data and may change over
+time; the pharmacy owner reviews prices when receiving stock.

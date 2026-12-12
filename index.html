@@ -763,6 +763,7 @@ details.fold > summary {
   color: var(--ph-primary-dark); padding: 10px 0;
 }
 details.fold .panel { border: none; box-shadow: none; padding: 0 0 10px; margin: 0; }
+.directory-row { display: flex; gap: 8px; align-items: flex-start; padding: 6px 0; border-bottom: 1px solid #e5e7eb; cursor: pointer; }
 .panel h3:first-child { margin-top: 2px; }
 section h3 { color: var(--ph-primary-dark); }
 
@@ -1001,7 +1002,7 @@ hr { margin: 20px 0; }
 </div>
 <header>
   <h1><img src="icon.png" alt="برشامة" style="width: 42px; height: 42px; border-radius: 10px; vertical-align: -10px; margin-inline-end: 10px;">برشامة Bershama</h1>
-  <p>نظام إدارة الصيدلية والمخزون — الإصدار 2.13.2</p>
+  <p>نظام إدارة الصيدلية والمخزون — الإصدار 2.14.0</p>
   <div id="userBar" class="hidden">
     <span id="currentUserLabel"></span>
     <span id="licenseStatusLabel"></span>
@@ -1481,6 +1482,26 @@ hr { margin: 20px 0; }
   </div>
 
   <div id="importResult"></div>
+ </div>
+ </details>
+
+
+ <details class="fold" data-perm="medicines:add" id="drugDirectoryFold">
+  <summary>📚 استيراد من دليل الأدوية</summary>
+ <div class="panel" id="drugDirectoryPanel">
+  <div class="field-grid">
+<div class="field field-wide">
+<label for="directorySearch">ابحث بالاسم أو الباركود</label>
+  <input id="directorySearch" placeholder="مثال: بنادول أو Panadol" autocomplete="off">
+</div>
+</div>
+  <div class="btn-row">
+<button type="button" id="directorySearchBtn">بحث في الدليل</button>
+<button type="button" id="directoryImportSelectedBtn" class="btn-secondary">استيراد المختار</button>
+<button type="button" id="directoryImportAllBtn" class="btn-secondary">استيراد الدليل كله</button>
+</div>
+  <div id="directoryResult"></div>
+  <div id="directoryRows"></div>
  </div>
  </details>
 
@@ -6681,6 +6702,107 @@ document.getElementById('importCsvBtn').addEventListener('click', async function
   }
 });
 
+
+// دليل الأدوية المدمج (2.14.0): بحث بالعربي أو الإنجليزي أو
+// الباركود، اختيار أصناف أو استيراد الكل. الموجود أصلًا يظهر
+// موسومًا ويُتخطى خادميًا، والنتيجة بنفس عرض نتيجة الاستيراد.
+function showDirectoryLines(lines) {
+  const box = document.getElementById('directoryResult');
+  box.replaceChildren();
+  lines.forEach(text => {
+    const p = document.createElement('p');
+    p.textContent = text;
+    box.appendChild(p);
+  });
+}
+
+async function searchDrugDirectory() {
+  const query = document.getElementById('directorySearch').value.trim();
+  const rowsBox = document.getElementById('directoryRows');
+
+  try {
+    const result = await api.searchDrugDirectory(query);
+    showDirectoryLines([
+      'الدليل فيه ' + result.total + ' دواءً، والمطابق لبحثك ' +
+      result.matched + (result.matched > result.items.length
+        ? ' (معروض أول ' + result.items.length + ')'
+        : '') + '.'
+    ]);
+    rowsBox.replaceChildren();
+    result.items.forEach(item => {
+      const label = document.createElement('label');
+      label.className = 'directory-row';
+      const box = document.createElement('input');
+      box.type = 'checkbox';
+      box.className = 'directory-pick';
+      box.value = String(item.id);
+      box.disabled = item.exists;
+      const text = document.createElement('span');
+      text.textContent =
+        (item.arabic ? item.arabic + ' — ' : '') + item.name +
+        ' · ' + item.selling_price + ' جنيه' +
+        (item.barcode ? ' · ' + item.barcode : '') +
+        (item.exists ? ' · مسجل عندك' : '');
+      label.append(box, text);
+      rowsBox.appendChild(label);
+    });
+  } catch (error) {
+    showDirectoryLines(['فشل البحث في الدليل: ' + error.message]);
+  }
+}
+
+async function importDrugDirectory(payload, confirmText) {
+  if (confirmText && !confirm(confirmText)) return;
+
+  try {
+    const result = await api.importDrugDirectory(payload);
+    showDirectoryLines([
+      'نتيجة الاستيراد من الدليل: أُدخل ' + result.inserted +
+      ' دواءً، تُخطي ' + result.skipped +
+      ' (مسجل أصلًا)، أخطاء ' + result.errors.length + '.'
+    ]);
+    await loadMedicines();
+    loadLabelsPanel();
+    searchDrugDirectory();
+  } catch (error) {
+    showDirectoryLines(['فشل الاستيراد من الدليل: ' + error.message]);
+  }
+}
+
+document.getElementById('directorySearchBtn')
+  .addEventListener('click', searchDrugDirectory);
+document.getElementById('directorySearch')
+  .addEventListener('keydown', event => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      searchDrugDirectory();
+    }
+  });
+document.getElementById('directoryImportSelectedBtn')
+  .addEventListener('click', () => {
+    const ids = Array.from(
+      document.querySelectorAll('.directory-pick:checked')
+    ).map(box => Number(box.value));
+
+    if (ids.length === 0) {
+      showDirectoryLines(['ابحث وعلّم على الأدوية اللي عايزها الأول.']);
+      return;
+    }
+
+    importDrugDirectory({ ids });
+  });
+document.getElementById('directoryImportAllBtn')
+  .addEventListener('click', () => {
+    importDrugDirectory(
+      { all: true },
+      'استيراد الدليل كله؟ الأدوية المسجلة عندك هتتخطى زي ما هي.'
+    );
+  });
+document.getElementById('drugDirectoryFold')
+  .addEventListener('toggle', event => {
+    if (event.target.open) searchDrugDirectory();
+  });
+
 function renderMedicines() {
   const rawQuery = document.getElementById('search').value.trim().toLowerCase();
   // توحيد الحروف العربية في مطابقة الاسم (الإصدار 2.5.0)
@@ -11713,6 +11835,7 @@ document.getElementById('countOpened')
 <button class="btn-secondary" type="button" onclick="showHome()">رجوع للقائمة الرئيسية</button>
 </div>
     <div id="settingsMessage"></div>
+    <p class="hint">بيانات دليل الأدوية: Egyptian Drug Database (eg-drugs) by Mahmoud Mohamed — CC BY 4.0.</p>
   </div>
 
   <div class="panel" id="securityQuestionPanel">
