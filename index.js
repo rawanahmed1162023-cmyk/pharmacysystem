@@ -8350,25 +8350,26 @@ ipcMain.handle('reports:getShiftClosings', (event, options) => {
 // الشراء (عمل كاونتر مقصود)، فتعويض غياب موافقة المالك
 // المسبقة هو ظهور أثرها فورًا أمامه وفي سجل التدقيق.
 ipcMain.handle('reports:getHomeSummary', () => {
-  const actor = requireLogin();
+  requireLogin();
   const round2 = (value) => Math.round(Number(value) * 100) / 100;
-  // كل رقم بصلاحيته (2.13.1): رصيد الدرج الكلي كان يظهر
-  // للوردية رغم حجب الخزينة عنها.
-  const can = (permission) => hasPermission(actor, permission);
+  // أرقام الرئيسية ظاهرة لكل المستخدمين بقرار المالك
+  // (2.13.2): «رصيد الدرج والكاش والفيزا وكله كل المستخدمين
+  // يشوفهم عادي عشان لو غلطة يقول للمالك علطول» — عكس
+  // تقييد 2.13.1. صلاحيات الأقسام نفسها كما هي.
 
-  const todaySales = can('sales:view') ? db.prepare(`
+  const todaySales = db.prepare(`
     SELECT COALESCE(SUM(total), 0) AS total
     FROM sales
     WHERE date(created_at, 'localtime') = date('now', 'localtime')
-  `).get() : null;
+  `).get();
 
-  const todayPurchases = can('purchases:view') ? db.prepare(`
+  const todayPurchases = db.prepare(`
     SELECT COALESCE(SUM(total), 0) AS total
     FROM purchases
     WHERE date(created_at, 'localtime') = date('now', 'localtime')
-  `).get() : null;
+  `).get();
 
-  const drawer = can('treasury:view') ? db.prepare(`
+  const drawer = db.prepare(`
     SELECT
       COALESCE(SUM(
         CASE WHEN direction = 'in' THEN amount ELSE 0 END
@@ -8377,9 +8378,9 @@ ipcMain.handle('reports:getHomeSummary', () => {
         CASE WHEN direction = 'out' THEN amount ELSE 0 END
       ), 0) AS total_out
     FROM cashbox_transactions
-  `).get() : null;
+  `).get();
 
-  const receivables = can('customers:view') ? db.prepare(`
+  const receivables = db.prepare(`
     SELECT COALESCE(SUM(
       CASE WHEN balance > 0 THEN balance ELSE 0 END
     ), 0) AS total_receivables
@@ -8410,18 +8411,14 @@ ipcMain.handle('reports:getHomeSummary', () => {
         GROUP BY s.customer_id
       ) cr ON cr.customer_id = c.id
     )
-  `).get() : null;
+  `).get();
 
   return {
-    today_sales: todaySales ? round2(todaySales.total) : null,
-    today_purchases:
-      todayPurchases ? round2(todayPurchases.total) : null,
-    drawer_balance: drawer
-      ? round2(Number(drawer.total_in) - Number(drawer.total_out))
-      : null,
-    total_receivables: receivables
-      ? round2(receivables.total_receivables)
-      : null
+    today_sales: round2(todaySales.total),
+    today_purchases: round2(todayPurchases.total),
+    drawer_balance:
+      round2(Number(drawer.total_in) - Number(drawer.total_out)),
+    total_receivables: round2(receivables.total_receivables)
   };
 });
 

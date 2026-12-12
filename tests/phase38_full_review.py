@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""المرحلة 38 (الإصدار 2.13.1): إصلاحات المراجعة الشاملة
+"""المرحلة 38 (الإصدار 2.13.2): إصلاحات المراجعة الشاملة
 2026-12-12 — 13 عالية + المتوسطات المؤكدة. فحوص ساكنة لكل
 إصلاح + بطارية Node حقيقية (ترحيل تقسيم الاسترداد، تطبيع
 عربي، حقن CSV، CRC، تطبيع سلة الشرائط)."""
@@ -30,10 +30,10 @@ def check(name, cond, detail=""):
         print("FAIL:", name, detail)
 
 
-print("== Version 2.13.1 ==")
-check("package.json version", PKG["version"] == "2.13.1")
-check("package-lock version", LOCK["version"] == "2.13.1")
-check("UI badge", "— الإصدار 2.13.1" in H)
+print("== Version 2.13.2 ==")
+check("package.json version", PKG["version"] == "2.13.2")
+check("package-lock version", LOCK["version"] == "2.13.2")
+check("UI badge", "— الإصدار 2.13.2" in H)
 
 print("== High 1: batch edit ==")
 check("parseStrictExpiryDate defined",
@@ -88,8 +88,10 @@ check("permission editor has no users:manage",
       "'users:manage':" not in H)
 check("users:list enriched",
       "permissions: permissionsForUser(row)" in JS)
-check("home summary per-permission",
-      "can('treasury:view')" in JS and "drawer_balance: drawer" in JS)
+check("home summary visible to all users (owner 2.13.2)",
+      "أرقام الرئيسية ظاهرة لكل المستخدمين" in JS
+      and "drawer_balance:" in JS
+      and "can('treasury:view')" not in JS)
 check("home strip hides null fields",
       "homeDrawerBalanceWrap" in H)
 

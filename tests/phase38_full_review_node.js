@@ -14,7 +14,7 @@ const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'phase38-'));
 const electronStub = {
   app: {
     getPath: () => tempDir,
-    getVersion: () => '2.13.1-test',
+    getVersion: () => '2.13.2-test',
     requestSingleInstanceLock: () => true,
     setPath: () => {},
     on: () => {},

@@ -639,7 +639,7 @@ print("== 9. Lifecycles: updates + customer-name snapshot ==")
 for channel, perm in [
     ("suppliers:update", "suppliers:add"),
     ("medicines:update", "medicines:add"),
-    ("users:update", None),  # v2.13.1: owner-only via requireOwner()
+    ("users:update", None),  # v2.13.2: owner-only via requireOwner()
     ("batches:update", "inventory:adjust"),
 ]:
     block = handler_block(INDEX_JS, channel)

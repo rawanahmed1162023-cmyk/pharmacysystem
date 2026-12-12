@@ -295,7 +295,7 @@ check("empty catalog notice on first day (ع-13)",
       'id="salesEmptyCatalog"' in INDEX_HTML
       and "لا توجد أدوية مسجلة بعد" in INDEX_HTML
       and "medicines.length === 0" in INDEX_HTML)
-check("return confirm uses server preview split (2.13.1)",
+check("return confirm uses server preview split (2.13.2)",
       "previewReturnSale" in INDEX_HTML
       and "نقدًا من الدرج" in INDEX_HTML)
 check("reprint logging wired with first-print suppression (س-م4)",
