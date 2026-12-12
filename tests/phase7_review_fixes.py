@@ -594,7 +594,9 @@ stored = conn.execute(
 ).fetchone()["invoice_number"]
 check("invoice number is stored on the purchase", stored == "INV-2026-77")
 
-listed = conn.execute(SQL["purchases_get_all"]).fetchall()
+listed = conn.execute(
+    SQL["purchases_get_all"].replace("${where}", "")
+).fetchall()
 check(
     "purchases:getAll lists the stored invoice number",
     any(r["invoice_number"] == "INV-2026-77" for r in listed),

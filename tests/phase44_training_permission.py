@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""المرحلة 44 (2.14.6): صلاحية دخول وضع التدريب قابلة للمنح."""
+"""المرحلة 44 (2.14.7): صلاحية دخول وضع التدريب قابلة للمنح."""
 import os
 import subprocess
 import sys
@@ -31,7 +31,7 @@ check("label in permissions editor",
       "'training:enter': 'دخول وضع التدريب'" in INDEX_HTML)
 check("server fresh check",
       "hasPermission(freshActor, 'training:enter')" in INDEX_JS)
-check("version 2.14.6 badge", "الإصدار 2.14.6" in INDEX_HTML)
+check("version 2.14.7 badge", "الإصدار 2.14.7" in INDEX_HTML)
 
 env = dict(os.environ)
 env.setdefault("NODE_PATH", "/tmp/bs3/node_modules")

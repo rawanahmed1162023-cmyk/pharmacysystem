@@ -9382,24 +9382,29 @@ ipcMain.handle('purchases:getAll', (event, options) => {
     ? Math.min(options.limit, 1000)
     : null;
 
-  if (limit === null) {
-    return db.prepare(`
-      SELECT
-        p.id,
-        p.invoice_number,
-        s.name AS supplier_name,
-        p.total,
-        p.created_at,
-        COUNT(pi.id) AS items_count
-      FROM purchases p
-      LEFT JOIN suppliers s ON s.id = p.supplier_id
-      LEFT JOIN purchase_items pi ON pi.purchase_id = p.id
-      GROUP BY p.id
-      ORDER BY p.id DESC
-    `).all();
-  }
+  // بحث سجل المشتريات (الإصدار 2.14.7): مورد/رقم فاتورة
+  // بتوحيد حروف عربية، وتاريخ من/إلى بحدود اليوم المحلي.
+  const search = options && typeof options.search === 'string'
+    ? normalizeDirectoryName(options.search)
+    : '';
+  const dayBound = (value, addDays) => {
+    if (typeof value !== 'string' ||
+        !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
+    const [y, m, d] = value.split('-').map(Number);
+    const date = new Date(y, m - 1, d + addDays);
+    if (Number.isNaN(date.getTime())) return null;
+    return date.toISOString().slice(0, 19).replace('T', ' ');
+  };
+  const fromBound = options ? dayBound(options.dateFrom, 0) : null;
+  const toBound = options ? dayBound(options.dateTo, 1) : null;
 
-  return db.prepare(`
+  const clauses = [];
+  const params = [];
+  if (fromBound) { clauses.push('p.created_at >= ?'); params.push(fromBound); }
+  if (toBound) { clauses.push('p.created_at < ?'); params.push(toBound); }
+  const where = clauses.length ? 'WHERE ' + clauses.join(' AND ') : '';
+
+  let rows = db.prepare(`
     SELECT
       p.id,
       p.invoice_number,
@@ -9410,10 +9415,19 @@ ipcMain.handle('purchases:getAll', (event, options) => {
     FROM purchases p
     LEFT JOIN suppliers s ON s.id = p.supplier_id
     LEFT JOIN purchase_items pi ON pi.purchase_id = p.id
+    ${where}
     GROUP BY p.id
     ORDER BY p.id DESC
-    LIMIT ?
-  `).all(limit);
+  `).all(...params);
+
+  if (search) {
+    rows = rows.filter((row) =>
+      normalizeDirectoryName(row.supplier_name).includes(search) ||
+      normalizeDirectoryName(row.invoice_number).includes(search) ||
+      String(row.id) === search
+    );
+  }
+  return limit === null ? rows : rows.slice(0, limit);
 });
 
 ipcMain.handle('purchases:getDetails', (event, purchaseId) => {

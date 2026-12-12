@@ -1075,7 +1075,7 @@ hr { margin: 14px 0; }
 </div>
 <header>
   <h1><img src="icon.png" alt="برشامة" style="width: 42px; height: 42px; border-radius: 10px; vertical-align: -10px; margin-inline-end: 10px;">برشامة Bershama</h1>
-  <p>نظام إدارة الصيدلية والمخزون — الإصدار 2.14.6</p>
+  <p>نظام إدارة الصيدلية والمخزون — الإصدار 2.14.7</p>
   <div id="userBar" class="hidden">
     <span id="currentUserLabel"></span>
     <span id="licenseStatusLabel"></span>
@@ -1849,8 +1849,26 @@ hr { margin: 14px 0; }
 <h3>سجل فواتير الشراء السابقة</h3>
 <p id="purchaseHistoryCount" class="summary-line"></p>
 
+<div class="field-grid">
+<div class="field">
+<label for="purchaseHistorySearch">بحث بالمورد أو رقم الفاتورة</label>
+<input type="text" id="purchaseHistorySearch" placeholder="اكتب اسم المورد أو الرقم" autocomplete="off">
+</div>
+<div class="field">
+<label for="purchaseHistoryFrom">من تاريخ</label>
+<input type="date" id="purchaseHistoryFrom">
+</div>
+<div class="field">
+<label for="purchaseHistoryTo">إلى تاريخ</label>
+<input type="date" id="purchaseHistoryTo">
+</div>
+</div>
+
 <button onclick="loadPurchaseHistory()">
   تحديث سجل الفواتير
+</button>
+<button type="button" class="btn-secondary" onclick="clearPurchaseHistorySearch()">
+  مسح البحث
 </button>
 
 <table>
@@ -2533,7 +2551,16 @@ async function loadPurchases() {
 
 async function loadPurchaseHistory() {
   try {
-    const purchases = await api.getPurchases();
+    const searchEl = document.getElementById('purchaseHistorySearch');
+    const fromEl = document.getElementById('purchaseHistoryFrom');
+    const toEl = document.getElementById('purchaseHistoryTo');
+    const search = searchEl ? searchEl.value.trim() : '';
+    const dateFrom = fromEl ? fromEl.value : '';
+    const dateTo = toEl ? toEl.value : '';
+    const filtering = Boolean(search || dateFrom || dateTo);
+    const purchases = await api.getPurchases(
+      filtering ? { search, dateFrom, dateTo } : undefined
+    );
     const rows = document.getElementById('purchaseHistoryRows');
 
     rows.replaceChildren();
@@ -2545,16 +2572,20 @@ async function loadPurchaseHistory() {
         (sum, purchase) => sum + (Number(purchase.total) || 0), 0
       );
       purchaseHistoryCount.textContent = purchases.length === 0
-        ? 'لا توجد فواتير شراء محفوظة بعد — أول فاتورة تستلمها هتظهر هنا.'
-        : 'عدد فواتير الشراء المعروضة: ' + purchases.length +
+        ? (filtering
+          ? 'لا توجد فواتير مطابقة للبحث.'
+          : 'لا توجد فواتير شراء محفوظة بعد — أول فاتورة تستلمها هتظهر هنا.')
+        : (filtering ? 'نتائج البحث: ' : 'عدد فواتير الشراء المعروضة: ') +
+          purchases.length +
           ' — إجماليها: ' + purchasesTotal.toFixed(2) + ' جنيه';
     }
     if (purchases.length === 0) {
       const row = document.createElement('tr');
       const cell = document.createElement('td');
       cell.colSpan = 6;
-      cell.textContent =
-        'لا توجد فواتير شراء بعد — سجّل أول فاتورة من النموذج اللي فوق.';
+      cell.textContent = filtering
+        ? 'لا توجد فواتير مطابقة للبحث.'
+        : 'لا توجد فواتير شراء بعد — سجّل أول فاتورة من النموذج اللي فوق.';
       row.appendChild(cell);
       rows.appendChild(row);
     }
@@ -2585,6 +2616,20 @@ detailsButton.addEventListener('click', () => {
 });
 
 actionCell.appendChild(detailsButton);
+const returnButton = document.createElement('button');
+returnButton.type = 'button';
+returnButton.className = 'btn-secondary';
+returnButton.textContent = 'مرتجع شراء';
+returnButton.addEventListener('click', () => {
+  const idInput = document.getElementById('purchaseReturnPurchaseId');
+  if (idInput) idInput.value = purchase.id;
+  const fold = document.getElementById('purchaseReturnPanel');
+  const details = fold ? fold.closest('details') : null;
+  if (details) details.open = true;
+  if (fold) fold.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  searchPurchaseReturn();
+});
+actionCell.appendChild(returnButton);
 row.appendChild(actionCell);
 
       rows.appendChild(row);
@@ -2594,6 +2639,21 @@ row.appendChild(actionCell);
     alert('تعذر تحميل سجل المشتريات: ' + error.message);
   }
 }
+
+function clearPurchaseHistorySearch() {
+  ['purchaseHistorySearch', 'purchaseHistoryFrom', 'purchaseHistoryTo']
+    .forEach(id => {
+      const el = document.getElementById(id);
+      if (el) el.value = '';
+    });
+  loadPurchaseHistory();
+}
+
+['purchaseHistorySearch', 'purchaseHistoryFrom', 'purchaseHistoryTo']
+  .forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.addEventListener('input', loadPurchaseHistory);
+  });
 
 async function showPurchaseDetails(purchaseId) {
   try {
