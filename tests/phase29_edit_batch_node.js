@@ -457,8 +457,13 @@ async function main() {
     sqlTime(new Date(yesterdayStart.getTime() + 10 * 3600e3)));
   insertMovement.run('out', 'sale_return', 50, shift.id,
     sqlTime(new Date(yesterdayStart.getTime() + 12 * 3600e3)));
+  // حركة اليوم بوقت مضمون أنه مضى: المنتج يقصّ نهاية
+  // الفترة عند «الآن» (لا تقفيل لزمن لم يأتِ)، فحركة مؤرخة
+  // 01:00 كانت تخرج من المتوقع لو شُغّلت البطارية قبل
+  // الواحدة فجرًا — عيب افتراض توقيت في الاختبار لا المنتج.
   insertMovement.run('in', 'sale', 200, shift.id,
-    sqlTime(new Date(todayStart.getTime() + 3600e3)));
+    sqlTime(new Date(Math.max(
+      todayStart.getTime(), Date.now() - 60000))));
 
   // البائع نفسه يقفّل وردية أمس المنسية تاني يوم
   asUser(shift);

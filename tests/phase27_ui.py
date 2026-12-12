@@ -274,9 +274,8 @@ check("home summary strip exists (و-م1)",
       'id="homeSummaryStrip"' in INDEX_HTML
       and 'id="homeTodayPurchases"' in INDEX_HTML)
 check("home grid leads with daily work (و-ت1)",
-      INDEX_HTML.find('id="todayStrip"') >= 0
-      and INDEX_HTML.find('id="todayStrip"') < INDEX_HTML.find('class="home-group"')
-      and "شغل النهاردة" in INDEX_HTML)
+      INDEX_HTML.find("openSales()") >= 0
+      and "للبيع: افتح «المبيعات»" in INDEX_HTML)
 check("history card matched to screen name (2.9.0)",
       "📋 سجل الفواتير" in INDEX_HTML and "إعادة طباعتها" in INDEX_HTML)
 check("purchases card opens purchases directly (و-ت3)",

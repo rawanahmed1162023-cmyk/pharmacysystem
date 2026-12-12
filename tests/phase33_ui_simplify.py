@@ -25,9 +25,9 @@ def check(name, cond, detail=""):
         failures += 1
         print("FAIL:", name, detail)
 
-print("== Version 2.10.0 ==")
-check("package.json version 2.10.0", PKG["version"] == "2.10.0")
-check("UI badge 2.10.0", "— الإصدار 2.10.0" in H)
+print("== Version 2.10.1 ==")
+check("package.json version 2.10.1", PKG["version"] == "2.10.1")
+check("UI badge 2.10.1", "— الإصدار 2.10.1" in H)
 
 print("== Home grouping ==")
 for g in ["شغل اليوم", "المخزون والمشتريات", "الفلوس والمراجعة", "إدارة النظام"]:
