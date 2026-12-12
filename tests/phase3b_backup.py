@@ -99,7 +99,7 @@ check(
 )
 check(
     "backup creation goes through db.backup() (createVerifiedBackup)",
-    "await db.backup(destPath)" in INDEX_JS,
+    "await db.backup(tmpPath)" in INDEX_JS,
 )
 manual_body = handler_body(INDEX_JS, "backup:createManual")
 check(
@@ -117,7 +117,7 @@ check(
     "logAudit(" in manual_body and "backup_create" in manual_body,
 )
 copy_uses = [m.start() for m in re.finditer(r"fs\.copyFileSync", INDEX_JS)]
-restore_start = INDEX_JS.find("ipcMain.handle('backup:restore'")
+restore_start = INDEX_JS.find("function recoverInterruptedRestore")
 check(
     "fs.copyFileSync is used ONLY inside/after the restore handler "
     "(never to create a backup)",
@@ -136,7 +136,7 @@ markers = [
     # never the raw source file.
     ".backup(snapshotPath)",
     "closeDatabase()",
-    "fs.copyFileSync(snapshotPath, tmpPath)",
+    "fs.copyFileSync(snapshotPath, restoreTmpPath)",
     "app.relaunch()",
 ]
 positions = [restore_body.find(m) for m in markers]

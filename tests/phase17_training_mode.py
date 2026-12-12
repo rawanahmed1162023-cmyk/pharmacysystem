@@ -136,7 +136,7 @@ exit_block = handler_block(INDEX_JS, "training:exit")
 checks.check(
     "training:enter requires login and writes the flag",
     "requireLogin()" in enter_block
-    and "fs.writeFileSync(TRAINING_FLAG_PATH" in enter_block
+    and "writeFileAtomic(TRAINING_FLAG_PATH" in enter_block
     and "app.relaunch()" in enter_block,
 )
 checks.check(
@@ -198,8 +198,8 @@ checks.check(
     and "api.getMode()" in INDEX_HTML,
 )
 checks.check(
-    "package version is 2.13.0",
-    '"version": "2.13.0"' in PACKAGE_JSON,
+    "package version is 2.13.1",
+    '"version": "2.13.1"' in PACKAGE_JSON,
 )
 
 # ---------------------------------------------------------------------------

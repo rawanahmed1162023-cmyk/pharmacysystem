@@ -154,6 +154,7 @@ function userFacingError(error) { return error; }
 // confirmation does not intercept the restore relaunch; the
 // declaration lives at the top of index.js, outside the slices.
 let internalQuit = false;
+const TRAINING_MODE = false;
 
 
 const combined =

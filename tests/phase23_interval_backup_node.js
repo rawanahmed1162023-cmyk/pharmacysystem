@@ -91,6 +91,7 @@ const combined =
 
 const exported = {};
 const __exports = exported;
+const TRAINING_MODE = false;
 eval(
   combined +
   '\n;__exports.runAutoBackup = runAutoBackup;' +

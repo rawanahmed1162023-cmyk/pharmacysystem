@@ -236,8 +236,8 @@ else:
             # set the same way, so the count became 20.
             # v2.7.0 adaptation: shift_notes joined the same
             # way, so the count is now 21.
-            "export covers all operational tables (21)",
-            len(tables) == 21 and tables[0] == "medicines",
+            "export covers all operational tables (26)",
+            len(tables) == 26 and tables[0] == "medicines",
             f"(got {tables})",
         )
         check(

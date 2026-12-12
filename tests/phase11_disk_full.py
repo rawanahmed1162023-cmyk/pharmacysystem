@@ -120,12 +120,12 @@ check(
     "sidecars, via removeTempDbFile) AND translates disk-full "
     "errors (covers manual backup and the pre-restore safety "
     "backup, which both go through it)",
-    "removeTempDbFile(destPath)" in cvb_body
+    "removeTempDbFile(tmpPath)" in cvb_body
     and "isDiskFullError" in cvb_body
     and "diskFullUserMessage" in cvb_body,
 )
 
-auto_body = function_body(INDEX_JS, "async function runAutoBackup")
+auto_body = function_body(INDEX_JS, "async function runAutoBackupInner")
 check(
     "runAutoBackup cleans its .tmp file (incl. -wal/-shm sidecars) "
     "in the failure (catch) path and after the rename, via the "

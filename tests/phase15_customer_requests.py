@@ -633,9 +633,9 @@ check(
     # same way customer_requests did, so the count became 23.
     # v2.7.0 adaptation: shift_notes (دفتر ملاحظات الورديات)
     # joined the same way, so the count is now 24.
-    "BACKUP_CORE_TABLES counts customer_requests (24 tables)",
+    "BACKUP_CORE_TABLES counts customer_requests (27 tables)",
     "customer_requests" in BACKUP_CORE_TABLES
-    and len(BACKUP_CORE_TABLES) == 24,
+    and len(BACKUP_CORE_TABLES) == 27,
     f"(got {len(BACKUP_CORE_TABLES)})",
 )
 check(
@@ -650,8 +650,8 @@ check(
     # v2.0.0 adaptation: opened_stock joined the export set the
     # same way, so the count became 20. v2.7.0 adaptation:
     # shift_notes joined the same way, so the count is now 21.
-    "EXPORT_TABLES includes customer_requests (21 tables)",
-    "customer_requests" in EXPORT_TABLES and len(EXPORT_TABLES) == 21,
+    "EXPORT_TABLES includes customer_requests (26 tables)",
+    "customer_requests" in EXPORT_TABLES and len(EXPORT_TABLES) == 26,
     f"(got {len(EXPORT_TABLES)})",
 )
 

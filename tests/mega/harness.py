@@ -205,7 +205,7 @@ _S = {
     "auth_status": _handler("auth:status", "auth:getCurrentUser"),
     "setup_owner": _handler("auth:setupOwner", "auth:login"),
     "login": _handler("auth:login", "auth:logout"),
-    "change_pw": _handler("auth:changePassword", "users:list"),
+    "change_pw": _section(INDEX_JS, "function verifyCurrentPasswordWithLimit", "ipcMain.handle('users:list'"),
     "users_list": _handler("users:list", "users:create"),
     "users_create": _handler("users:create", "users:setActive"),
     "users_set_active": _handler("users:setActive", "users:resetPassword"),
@@ -218,7 +218,7 @@ _S = {
     "med_delete": _handler("medicines:delete", "medicines:setArchived"),
     "med_archive": _handler("medicines:setArchived", "sales:complete"),
     "sales_complete": _handler("sales:complete", "sales:return"),
-    "sales_return": _handler("sales:return", "sales:getAll"),
+    "sales_return": _section(INDEX_JS, "function handleSaleReturn", "ipcMain.handle('sales:getAll'"),
     "sales_getall": _handler("sales:getAll", "sales:getReturnDetails"),
     "sales_return_details": _handler(
         "sales:getReturnDetails", "expenses:add"
@@ -1367,9 +1367,16 @@ class Sim:
                         )
                         continue
                     seen.add(barcode)
+                strips = row.get("strips_per_box")
+                tablets = row.get("tablets_per_box")
                 self.conn.execute(
                     SQL["med_import_insert"],
-                    (name, barcode, purchase_price, selling, min_stock),
+                    (
+                        name, barcode, purchase_price, selling,
+                        min_stock,
+                        int(strips) if strips not in (None, "") else None,
+                        int(tablets) if tablets not in (None, "") else None,
+                    ),
                 )
                 inserted += 1
 
@@ -2783,6 +2790,7 @@ class Sim:
             .replace(
                 "${returnDateFilter}", period_filter(period, "sr")
             )
+            .replace("${dateFilter}", period_filter(period, "s"))
         )
         adj_q = (
             SQL["profit_adjustment"]
@@ -2803,9 +2811,11 @@ class Sim:
             - total_returns
         )
         net_cost = sales_report["total_cost"] - total_return_cost
-        gross_profit = (
-            net_sales - sales_report["uncosted_sales"]
-        ) - net_cost
+        uncosted_net = (
+            returns_report["uncosted_net_sales"]
+            - returns_report["uncosted_returns"]
+        )
+        gross_profit = (net_sales - uncosted_net) - net_cost
         return {
             "invoice_count": sales_report["invoice_count"],
             "total_sales": net_sales,
@@ -2815,7 +2825,12 @@ class Sim:
             "total_returns": total_returns,
             "total_return_cost": total_return_cost,
             "total_discount": sales_money["total_discount"],
-            "total_card": sales_money["total_card"],
+            "total_card": sales_money["total_card"]
+            - returns_report["card_refunds"],
+            "total_wallet": sales_money["total_wallet"]
+            - returns_report["wallet_refunds"],
+            "total_instapay": sales_money["total_instapay"]
+            - returns_report["instapay_refunds"],
             "total_expenses": expense_report["total_expenses"],
             "total_inventory_adjustment":
                 adjustment_report["total_inventory_adjustment"],

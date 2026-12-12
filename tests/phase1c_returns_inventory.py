@@ -80,7 +80,7 @@ _SALE_BLOCK = _section(
     INDEX_JS, "ipcMain.handle('sales:complete'", "ipcMain.handle('sales:return'"
 )
 _RETURN_BLOCK = _section(
-    INDEX_JS, "ipcMain.handle('sales:return'", "ipcMain.handle('sales:getAll'"
+    INDEX_JS, "function handleSaleReturn", "ipcMain.handle('sales:getAll'"
 )
 
 SQL = {

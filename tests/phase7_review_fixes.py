@@ -183,6 +183,7 @@ def handler_blocks(src):
 
 
 BLOCKS = handler_blocks(INDEX_JS)
+BLOCKS["sales:return"] += INDEX_JS[INDEX_JS.index("function handleSaleReturn"):INDEX_JS.index("ipcMain.handle('sales:getAll'")]
 
 
 def _sql_candidates(block):
@@ -448,8 +449,8 @@ check(
 check(
     "restore installs a backup-API snapshot, not the raw source file",
     ".backup(snapshotPath)" in RESTORE_BLOCK
-    and "fs.copyFileSync(snapshotPath, tmpPath)" in RESTORE_BLOCK
-    and "fs.copyFileSync(sourcePath, tmpPath)" not in RESTORE_BLOCK,
+    and "fs.copyFileSync(snapshotPath, restoreTmpPath)" in RESTORE_BLOCK
+    and "fs.copyFileSync(sourcePath, restoreTmpPath)" not in RESTORE_BLOCK,
 )
 check(
     "restore re-checks permission, logs permanently, prunes to 3",
@@ -914,8 +915,8 @@ check(
     # same way (counted/verified, not restore-required), so the
     # count became 23. v2.7.0 adaptation: shift_notes joined
     # the same way, so the current table count is 24.
-    "parsed BACKUP_CORE_TABLES has all 24 current tables",
-    len(CORE_TABLES) == 24,
+    "parsed BACKUP_CORE_TABLES has all 27 current tables",
+    len(CORE_TABLES) == 27,
     str(len(CORE_TABLES)),
 )
 check(

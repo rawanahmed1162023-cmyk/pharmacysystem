@@ -332,8 +332,18 @@ function unzipEntries(buffer) {
     throw new Error('الملف ليس ملف Excel صالحًا: دليل ZIP مقطوع أو تالف');
   }
 
+  // سقوف فك الضغط (2.13.1): ملف صغير بنسبة ضغط عالية كان
+  // يفك إلى غيغابايتات ويسقط العملية الرئيسية.
+  const MAX_ENTRIES = 1000;
+  const MAX_ENTRY_BYTES = 64 * 1024 * 1024;
+  const MAX_TOTAL_BYTES = 128 * 1024 * 1024;
+  if (entryCount > MAX_ENTRIES) {
+    throw new Error('الملف ليس ملف Excel صالحًا: أجزاء داخلية أكثر من المعقول');
+  }
+
   const files = new Map();
   let pos = centralOffset;
+  let totalBytes = 0;
 
   for (let n = 0; n < entryCount; n += 1) {
     if (pos + 46 > buffer.length || buffer.readUInt32LE(pos) !== 0x02014b50) {
@@ -341,7 +351,9 @@ function unzipEntries(buffer) {
     }
 
     const method = buffer.readUInt16LE(pos + 10);
+    const expectedCrc = buffer.readUInt32LE(pos + 16);
     const compressedSize = buffer.readUInt32LE(pos + 20);
+    const uncompressedSize = buffer.readUInt32LE(pos + 24);
     const nameLength = buffer.readUInt16LE(pos + 28);
     const extraLength = buffer.readUInt16LE(pos + 30);
     const commentLength = buffer.readUInt16LE(pos + 32);
@@ -366,25 +378,57 @@ function unzipEntries(buffer) {
       throw new Error('الملف ليس ملف Excel صالحًا: بيانات مضغوطة مقطوعة');
     }
 
-    const compressed = buffer.subarray(dataStart, dataEnd);
-    let data;
+    // فك الأجزاء اللازمة فقط (2.13.1).
+    const needed =
+      name === 'xl/workbook.xml' ||
+      name === 'xl/_rels/workbook.xml.rels' ||
+      name === 'xl/sharedStrings.xml' ||
+      /^xl\/worksheets\/[^/]+\.xml$/.test(name);
 
-    try {
-      if (method === 0) {
-        data = Buffer.from(compressed);
-      } else if (method === 8) {
-        data = zlib.inflateRawSync(compressed);
-      } else {
-        throw new Error('طريقة ضغط غير مدعومة: ' + method);
+    if (needed) {
+      if (uncompressedSize > MAX_ENTRY_BYTES) {
+        throw new Error(
+          'الملف أكبر من المعقول بعد فك ضغطه — راجع الملف'
+        );
       }
-    } catch (error) {
-      throw new Error(
-        'الملف ليس ملف Excel صالحًا: تعذر فك ضغط أحد أجزائه (' +
-        error.message + ')'
-      );
-    }
+      totalBytes += uncompressedSize;
+      if (totalBytes > MAX_TOTAL_BYTES) {
+        throw new Error(
+          'الملف أكبر من المعقول بعد فك ضغطه — راجع الملف'
+        );
+      }
 
-    files.set(name, data);
+      const compressed = buffer.subarray(dataStart, dataEnd);
+      let data;
+
+      try {
+        if (method === 0) {
+          data = Buffer.from(compressed);
+        } else if (method === 8) {
+          data = zlib.inflateRawSync(compressed, {
+            maxOutputLength: MAX_ENTRY_BYTES
+          });
+        } else {
+          throw new Error('طريقة ضغط غير مدعومة: ' + method);
+        }
+      } catch (error) {
+        throw new Error(
+          'الملف ليس ملف Excel صالحًا: تعذر فك ضغط أحد أجزائه (' +
+          error.message + ')'
+        );
+      }
+
+      // تحقق الحجم وCRC (2.13.1): عبث بالأرقام مع بقاء
+      // الضغط صالحًا كان يُستورد بصمت.
+      if (data.length !== uncompressedSize ||
+          crc32(data) !== expectedCrc) {
+        throw new Error(
+          'الملف ليس ملف Excel صالحًا: جزء داخلي تالف (فحص CRC)'
+        );
+      }
+
+      files.set(name, data);
+    }
     pos += 46 + nameLength + extraLength + commentLength;
   }
 
@@ -461,6 +505,9 @@ function parseSheetRows(xml, sharedStrings) {
   let rowMatch;
 
   while ((rowMatch = rowRegex.exec(xml)) !== null) {
+    if (rows.length >= 200000) {
+      throw new Error('الملف فيه صفوف أكثر من المعقول — راجع الملف');
+    }
     const cells = [];
     const cellRegex = /<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g;
     let cellMatch;
@@ -471,6 +518,9 @@ function parseSheetRows(xml, sharedStrings) {
       const ref = (attrs.match(/r="([A-Z]+)\d+"/) || [])[1];
       const type = (attrs.match(/t="([^"]+)"/) || [])[1] || '';
       const col = ref ? columnIndex(ref) : cells.length;
+      if (col > 255) {
+        throw new Error('الملف فيه أعمدة أكثر من المعقول — راجع الملف');
+      }
 
       let value = '';
 

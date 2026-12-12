@@ -100,12 +100,17 @@ if (exportBlockStart < 0 || exportBlockEnd < 0) {
 
 const exportCore = new Function(
   'fs', 'path',
+  extractFunction(INDEX_JS, 'function fsyncFile(') +
+  extractFunction(INDEX_JS, 'function fsyncDirBestEffort(') +
+  extractFunction(INDEX_JS, 'function writeFileAtomic(') +
   INDEX_JS.slice(exportBlockStart, exportBlockEnd) +
   '\nreturn { EXPORT_TABLES, collectExportTables, buildCsvText, writeExportCsvFolder };'
 )(fs, path);
 
 const importCore = new Function(
   'db', 'readAllSettings', 'logAudit',
+  extractFunction(INDEX_JS, 'function validateStripDefinition(') +
+  extractFunction(INDEX_JS, 'function validateTabletDefinition(') +
   extractFunction(INDEX_JS, 'function importMedicineRows(') +
   '\nreturn importMedicineRows;'
 );

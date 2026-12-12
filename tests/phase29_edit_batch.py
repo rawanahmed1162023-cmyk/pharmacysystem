@@ -40,11 +40,11 @@ def check(name, condition, detail=""):
 
 
 print("== Version 2.13.0 ==")
-check("package.json version 2.12.1", PACKAGE_JSON["version"] == "2.13.0")
-check("package-lock version 2.12.1", PACKAGE_LOCK["version"] == "2.13.0")
+check("package.json version 2.12.1", PACKAGE_JSON["version"] == "2.13.1")
+check("package-lock version 2.12.1", PACKAGE_LOCK["version"] == "2.13.1")
 check("package-lock root package version 2.13.0",
-      PACKAGE_LOCK["packages"][""]["version"] == "2.13.0")
-check("UI version badge is 2.12.1", "— الإصدار 2.13.0" in INDEX_HTML)
+      PACKAGE_LOCK["packages"][""]["version"] == "2.13.1")
+check("UI version badge is 2.12.1", "— الإصدار 2.13.1" in INDEX_HTML)
 
 print("== Item 1: purchase receiving clears everything ==")
 add_start = INDEX_HTML.index("function addPurchaseItem")
@@ -110,14 +110,14 @@ entries_start = INDEX_HTML.index("function shiftSummaryEntries")
 entries_end = INDEX_HTML.index("function fillShiftRows", entries_start)
 entries_fn = INDEX_HTML[entries_start:entries_end]
 # v2.7.1 adaptation: settlement lines join sale + debt
-# repayment; labels say «(بيع وتحصيل آجل)» instead of «منها».
+# repayment; labels say «(بيع وتحصيل آجل ومرتجع)» instead of «منها».
 check("wallet line in shift summary entries",
-      "مدفوع بالمحفظة الإلكترونية (بيع وتحصيل آجل) — يُراجَع مع تسويتها"
+      "مدفوع بالمحفظة الإلكترونية (بيع وتحصيل آجل ومرتجع) — يُراجَع مع تسويتها"
       in entries_fn
       and "summary.wallet_total" in entries_fn
       and "summary.wallet_count" in entries_fn)
 check("instapay line in shift summary entries",
-      "مدفوع بإنستا باي (بيع وتحصيل آجل) — يُراجَع مع تسويته" in entries_fn
+      "مدفوع بإنستا باي (بيع وتحصيل آجل ومرتجع) — يُراجَع مع تسويته" in entries_fn
       and "summary.instapay_total" in entries_fn
       and "summary.instapay_count" in entries_fn)
 check("wallet line sits after card line before returns",

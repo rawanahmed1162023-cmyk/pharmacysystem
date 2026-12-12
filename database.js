@@ -385,6 +385,10 @@ const saleReturnColumnNames =
   saleReturnColumns.map(column => column.name);
 let refundSplitAdded = false;
 
+// الأعمدة والتعبئة في معاملة واحدة (2.13.1): انقطاع كهرباء
+// بين ALTER والتعبئة كان يترك أعمدة صفرية لا تُعبَّأ أبدًا
+// فتتضخم ديون العملاء بصمت. DDL في SQLite معاملي.
+db.transaction(() => {
 if (!saleReturnColumnNames.includes('cash_refund')) {
   db.exec('ALTER TABLE sale_returns ADD COLUMN cash_refund REAL NOT NULL DEFAULT 0');
   refundSplitAdded = true;
@@ -455,6 +459,7 @@ if (refundSplitAdded) {
 
   backfill();
 }
+})();
 
 // مكوّنا استرداد المحفظة وإنستا باي (الإصدار 2.7.0): بنفس
 // منطق التخزين أعلاه — تقسيم الاسترداد على وسائل دفع الفاتورة
@@ -475,6 +480,93 @@ if (!saleReturnWalletColumns.some(column => column.name === 'wallet_refund')) {
 
 if (!saleReturnWalletColumns.some(column => column.name === 'instapay_refund')) {
   db.exec('ALTER TABLE sale_returns ADD COLUMN instapay_refund REAL NOT NULL DEFAULT 0');
+}
+
+// إصلاح رجعي لقواعد تضررت قبل 2.13.1 (انقطاع بين إضافة
+// الأعمدة والتعبئة): صف إجماليه موجب ومجموع مكوناته الخمسة
+// صفر حالة مستحيلة شرعيًا. يُعاد حساب الصفوف المتضررة
+// بالصيغة التراكمية التاريخية نفسها، ببذر الحالة من الصفوف
+// السليمة السابقة لنفس الفاتورة، داخل معاملة. كشف رخيص
+// عند كل تشغيل وذاتي الإتمام: بعد الإصلاح لا صف متضرر.
+{
+  const damagedSales = db.prepare(`
+    SELECT DISTINCT sale_id FROM sale_returns
+    WHERE ROUND(total_refund * 100) > 0
+      AND ROUND(cash_refund * 100) + ROUND(card_refund * 100)
+        + ROUND(wallet_refund * 100)
+        + ROUND(instapay_refund * 100)
+        + ROUND(deferred_credit * 100) = 0
+  `).all();
+
+  if (damagedSales.length > 0) {
+    const fillSplit = db.prepare(`
+      UPDATE sale_returns
+      SET cash_refund = ?, card_refund = 0,
+          wallet_refund = 0, instapay_refund = 0,
+          deferred_credit = ?
+      WHERE id = ?
+    `);
+
+    db.transaction(() => {
+      for (const { sale_id } of damagedSales) {
+        const rows = db.prepare(`
+          SELECT sr.id, sr.total_refund, sr.cash_refund,
+                 sr.card_refund, sr.wallet_refund,
+                 sr.instapay_refund, sr.deferred_credit,
+                 s.total AS sale_total,
+                 s.deferred_amount AS sale_deferred
+          FROM sale_returns sr
+          JOIN sales s ON s.id = sr.sale_id
+          WHERE sr.sale_id = ?
+          ORDER BY sr.id ASC
+        `).all(sale_id);
+
+        let refunded = 0;
+        let credited = 0;
+
+        for (const row of rows) {
+          const splitSumCents =
+            Math.round(row.cash_refund * 100) +
+            Math.round(row.card_refund * 100) +
+            Math.round(row.wallet_refund * 100) +
+            Math.round(row.instapay_refund * 100) +
+            Math.round(row.deferred_credit * 100);
+          const damaged =
+            Math.round(row.total_refund * 100) > 0 &&
+            splitSumCents === 0;
+
+          if (!damaged) {
+            refunded += row.total_refund;
+            credited = Math.round(
+              (credited + row.deferred_credit) * 100
+            ) / 100;
+            continue;
+          }
+
+          const ratio =
+            row.sale_total > 0 && row.sale_deferred > 0
+              ? row.sale_deferred / row.sale_total
+              : 0;
+          const creditAfter = Math.round(
+            (refunded + row.total_refund) * ratio * 100
+          ) / 100;
+          const credit = Math.max(0, Math.min(
+            row.total_refund,
+            Math.round((creditAfter - credited) * 100) / 100
+          ));
+
+          fillSplit.run(
+            Math.round((row.total_refund - credit) * 100) / 100,
+            credit,
+            row.id
+          );
+
+          refunded += row.total_refund;
+          credited = creditAfter;
+        }
+      }
+    })();
+  }
 }
 
 db.exec(`

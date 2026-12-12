@@ -132,13 +132,14 @@ const combined =
   sliceBetween('const BACKUP_CORE_TABLES', "ipcMain.handle('data:exportAll'") +
   sliceBetween("ipcMain.handle('medicines:getAll'", "ipcMain.handle('medicines:import'") +
   sliceBetween("ipcMain.handle('sales:complete'", "ipcMain.handle('sales:return'") +
-  sliceBetween("ipcMain.handle('sales:return'", "ipcMain.handle('sales:getAll'") +
+  sliceBetween('function handleSaleReturn', "ipcMain.handle('sales:getAll'") +
   sliceBetween("ipcMain.handle('sales:getReturnDetails'", "ipcMain.handle('expenses:add'") +
   sliceBetween("ipcMain.handle('reports:getProfit'", "ipcMain.handle('reports:shiftSummary'") +
   sliceBetween('function applyOpenedStockCount', "ipcMain.handle('batches:update'") +
   sliceBetween("ipcMain.handle('data:exportAll'", "ipcMain.handle('backup:createManual'") +
   sliceBetween("ipcMain.handle('requests:list'", "ipcMain.handle('requests:add'");
 
+const TRAINING_MODE = false;
 const exported = {};
 const __exports = exported;
 eval(
@@ -688,21 +689,21 @@ async function main() {
 
   // ===== M) التصدير الشامل يشمل الرصيد المفتوح =====
   // v2.7.0: shift_notes joined both lists (24 / 21).
-  eq('backup core tables count is 24', __exports.BACKUP_CORE_TABLES.length, 24);
+  eq('backup core tables count is 27', __exports.BACKUP_CORE_TABLES.length, 27);
   check('opened_stock is a backup core table', __exports.BACKUP_CORE_TABLES.includes('opened_stock'));
-  eq('export tables count is 21', __exports.EXPORT_TABLES.length, 21);
+  eq('export tables count is 26', __exports.EXPORT_TABLES.length, 26);
   check('opened_stock is exported', __exports.EXPORT_TABLES.includes('opened_stock'));
 
   const exportResult = await call('data:exportAll', 'xlsx');
   check('export succeeds', exportResult.success === true, JSON.stringify(exportResult));
-  eq('export reports 21 tables', exportResult.tables, 21);
+  eq('export reports 26 tables', exportResult.tables, 26);
   const xlsxHead = fs.readFileSync(exportPath).slice(0, 2).toString('latin1');
   check('exported file is a real xlsx (zip) container', xlsxHead === 'PK', xlsxHead);
 
   const csvResult = await call('data:exportAll', 'csv');
   check('csv export succeeds', csvResult.success === true, JSON.stringify(csvResult));
   const csvFiles = fs.readdirSync(csvResult.directory);
-  eq('csv export writes one file per table', csvFiles.length, 21);
+  eq('csv export writes one file per table', csvFiles.length, 26);
   check('csv export includes opened_stock.csv', csvFiles.includes('opened_stock.csv'));
   const openedCsv = fs.readFileSync(path.join(csvResult.directory, 'opened_stock.csv'), 'utf8')
     .replace(/^\uFEFF/, '');

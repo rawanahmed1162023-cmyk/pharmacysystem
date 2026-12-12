@@ -37,11 +37,11 @@ def check(name, condition, detail=""):
 
 
 print("== Version 2.13.0 ==")
-check("package.json version 2.12.1", PACKAGE_JSON["version"] == "2.13.0")
-check("package-lock version 2.12.1", PACKAGE_LOCK["version"] == "2.13.0")
+check("package.json version 2.12.1", PACKAGE_JSON["version"] == "2.13.1")
+check("package-lock version 2.12.1", PACKAGE_LOCK["version"] == "2.13.1")
 check("package-lock root package version 2.13.0",
-      PACKAGE_LOCK["packages"][""]["version"] == "2.13.0")
-check("UI version badge is 2.12.1", "— الإصدار 2.13.0" in INDEX_HTML)
+      PACKAGE_LOCK["packages"][""]["version"] == "2.13.1")
+check("UI version badge is 2.12.1", "— الإصدار 2.13.1" in INDEX_HTML)
 
 print("== Item 1: purchase-price audit ==")
 check("purchase-price audit action logged in purchase handler",
@@ -127,9 +127,9 @@ entries_start = INDEX_HTML.index("function shiftSummaryEntries")
 entries_end = INDEX_HTML.index("function fillShiftRows", entries_start)
 entries_fn = INDEX_HTML[entries_start:entries_end]
 for label in (
-    "مدفوع بالفيزا/الكارت (بيع وتحصيل آجل)",
-    "مدفوع بالمحفظة الإلكترونية (بيع وتحصيل آجل)",
-    "مدفوع بإنستا باي (بيع وتحصيل آجل)",
+    "مدفوع بالفيزا/الكارت (بيع وتحصيل آجل ومرتجع)",
+    "مدفوع بالمحفظة الإلكترونية (بيع وتحصيل آجل ومرتجع)",
+    "مدفوع بإنستا باي (بيع وتحصيل آجل ومرتجع)",
 ):
     check(f"settlement line: {label}", label in entries_fn)
 check("collections line shows method split",

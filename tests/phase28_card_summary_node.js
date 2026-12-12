@@ -336,8 +336,8 @@ async function main() {
     Number.isInteger(ret.returnId), JSON.stringify(ret));
 
   const afterReturn = await call('reports:shiftSummary', { ...window });
-  eq('card_total unchanged after a return', afterReturn.card_total, 180);
-  eq('card_count unchanged after a return', afterReturn.card_count, 2);
+  eq('card_total net of card refund after a return', afterReturn.card_total, 140);
+  eq('card_count includes the refund operation', afterReturn.card_count, 3);
 
   // ===== المالك يرى نفس الرقم لوردية أخرى =====
   asUser(owner);
@@ -347,9 +347,9 @@ async function main() {
     ownerView && ownerView.user_id === shift.id,
     JSON.stringify(ownerView).slice(0, 200));
   eq('owner sees the same card_total for that shift',
-    ownerView.card_total, 180);
+    ownerView.card_total, 140);
   eq('owner sees the same card_count for that shift',
-    ownerView.card_count, 2);
+    ownerView.card_count, 3);
 
   console.log('RESULT checks=' + checks + ' failures=' + failures);
   process.exit(failures ? 1 : 0);

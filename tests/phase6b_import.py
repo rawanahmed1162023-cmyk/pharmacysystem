@@ -350,7 +350,7 @@ def import_medicines(conn, rows, role, user_id=1, username="owner"):
 
             conn.execute(
                 SQL["medicine_insert"],
-                (name, barcode, purchase_price, selling_price, min_stock),
+                (name, barcode, purchase_price, selling_price, min_stock, None, None),
             )
             inserted += 1
         conn.execute("COMMIT")
@@ -397,7 +397,7 @@ def seed(conn, low_stock_default="7"):
     # دواء موجود مسبقًا بباركود 111 (يُدخل بنفس عبارة إدخال الاستيراد)
     conn.execute(
         SQL["medicine_insert"],
-        ("دواء موجود", "111", 8, 10, 10),
+        ("دواء موجود", "111", 8, 10, 10, None, None),
     )
 
 

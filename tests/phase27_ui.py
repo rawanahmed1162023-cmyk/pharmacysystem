@@ -295,9 +295,9 @@ check("empty catalog notice on first day (ع-13)",
       'id="salesEmptyCatalog"' in INDEX_HTML
       and "لا توجد أدوية مسجلة بعد" in INDEX_HTML
       and "medicines.length === 0" in INDEX_HTML)
-check("return confirm applies the sale discount factor (ع-5)",
-      "discountFactor" in INDEX_HTML
-      and "Number(result.sale.total) / itemsSubtotal" in INDEX_HTML)
+check("return confirm uses server preview split (2.13.1)",
+      "previewReturnSale" in INDEX_HTML
+      and "نقدًا من الدرج" in INDEX_HTML)
 check("reprint logging wired with first-print suppression (س-م4)",
       "api.logSaleReprint" in INDEX_HTML
       and "suppressReprintLogFor" in INDEX_HTML

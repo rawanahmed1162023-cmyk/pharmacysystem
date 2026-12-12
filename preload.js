@@ -43,6 +43,9 @@ contextBridge.exposeInMainWorld('pharmacyAPI', {
   returnSale: (data) =>
     ipcRenderer.invoke('sales:return', data),
 
+  previewReturnSale: (data) =>
+    ipcRenderer.invoke('sales:returnPreview', data),
+
   getSales: (options) =>
     ipcRenderer.invoke('sales:getAll', options),
 
@@ -250,6 +253,9 @@ contextBridge.exposeInMainWorld('pharmacyAPI', {
 
  getAuditLog: (options) =>
   ipcRenderer.invoke('audit:getLog', options),
+
+ getAuditFilterOptions: () =>
+  ipcRenderer.invoke('audit:filterOptions'),
 
  createManualBackup: () =>
   ipcRenderer.invoke('backup:createManual'),

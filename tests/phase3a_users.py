@@ -157,10 +157,14 @@ def handler_blocks(src):
 
 
 BLOCKS = handler_blocks(INDEX_JS)
+BLOCKS["sales:returnPreview"] = BLOCKS.get("sales:returnPreview", "") + INDEX_JS[INDEX_JS.index("function handleSaleReturn"):INDEX_JS.index("ipcMain.handle('sales:getAll'")]
+BLOCKS["sales:return"] += INDEX_JS[INDEX_JS.index("function handleSaleReturn"):INDEX_JS.index("ipcMain.handle('sales:getAll'")]
 
 
 def guard_of(channel):
     block = BLOCKS[channel]
+    if "requireOwner()" in block:
+        return ("owner", None)
     m = re.search(r"requirePermission\('([^']+)'\)", block)
     if m:
         return ("permission", m.group(1))
@@ -228,14 +232,16 @@ EXPECTED_GUARDS = {
     "training:enter": ("login", None),
     "training:exit": (None, None),
     "auth:changePassword": ("login", None),
-    "users:list": ("permission", "users:manage"),
-    "users:create": ("permission", "users:manage"),
-    "users:setActive": ("permission", "users:manage"),
-    "users:resetPassword": ("permission", "users:manage"),
+    "users:list": ("owner", None),
+    "users:create": ("owner", None),
+    "users:setActive": ("owner", None),
+    "users:resetPassword": ("owner", None),
     # Added in the final-fixes batch (user edit): display name +
     # shift role, owner-only like every user-management handler.
-    "users:update": ("permission", "users:manage"),
+    "users:update": ("owner", None),
     "audit:getLog": ("permission", "audit:view"),
+    "audit:filterOptions": ("permission", "audit:view"),
+    "sales:returnPreview": ("permission", "sales:return"),
     # Added in phase 3B (backup handlers, owner-only by design);
     # extending this map is how later phases register new handlers.
     "backup:createManual": ("permission", "backup:manage"),
@@ -308,7 +314,7 @@ EXPECTED_GUARDS = {
     # owner-only user management; the backup status read shares
     # backup:manage; owner-password recovery is a pre-login
     # channel guarded by the signed code itself, like activate.
-    "users:setPermissions": ("permission", "users:manage"),
+    "users:setPermissions": ("owner", None),
     "backup:getStatus": ("permission", "backup:manage"),
     "auth:recoverOwnerPassword": (None, None),
     # v2.8.0: security-question recovery — question fetch and
@@ -384,6 +390,7 @@ SHIFT_ALLOWED_CHANNELS = {
     "medicines:getAll",
     "sales:complete",
     "sales:return",
+    "sales:returnPreview",
     "sales:getAll",
     "sales:getReturnDetails",
     "sales:getDetails",
@@ -503,6 +510,11 @@ class Session:
 
     def guard_for(self, channel):
         kind, permission = EXPECTED_GUARDS[channel]
+        if kind == "owner":
+            user = self.require_login()
+            if user["role"] != "owner":
+                raise HandlerError("هذه العملية لحساب المالك فقط")
+            return user
         if kind == "permission":
             return self.require_permission(permission)
         if kind == "login":
@@ -891,7 +903,8 @@ for channel in [
     expect_reject(
         f"shift is REJECTED from {channel}",
         lambda ch=channel: session.guard_for(ch),
-        "غير مسموحة لحساب الوردية",
+        "المالك فقط" if channel.startswith("users:")
+        else "غير مسموحة لحساب الوردية",
     )
 session.logout()
 

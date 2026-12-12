@@ -196,6 +196,7 @@ def handler_blocks(src):
 
 
 BLOCKS = handler_blocks(INDEX_JS)
+BLOCKS["sales:return"] += INDEX_JS[INDEX_JS.index("function handleSaleReturn"):INDEX_JS.index("ipcMain.handle('sales:getAll'")]
 
 
 def guard_of(channel):
@@ -297,7 +298,7 @@ SQL = {
     ).replace("${expenseDateFilter}", ""),
     "profit_returns": _find_sql(
         PROFIT_BLOCK, "SUM(sri.line_total)", "sale_return_item_batches"
-    ).replace("${returnDateFilter}", ""),
+    ).replace("${returnDateFilter}", "").replace("${dateFilter}", ""),
     # --- sales:getAll (print feed) ---
     # Phase 6E: the query now LEFT JOINs customers for the printed
     # customer name and also returns customer_id / deferred_amount.
@@ -770,7 +771,9 @@ def get_profit(conn, role="owner"):
         sales_report["total_sales"] - money["total_discount"] - total_returns
     )
     net_cost = sales_report["total_cost"] - total_return_cost
-    gross_profit = (net_sales - sales_report["uncosted_sales"]) - net_cost
+    uncosted_net = (returns_report["uncosted_net_sales"]
+                    - returns_report["uncosted_returns"])
+    gross_profit = (net_sales - uncosted_net) - net_cost
 
     return {
         "invoice_count": sales_report["invoice_count"],
@@ -781,7 +784,7 @@ def get_profit(conn, role="owner"):
         "total_returns": total_returns,
         "total_return_cost": total_return_cost,
         "total_discount": money["total_discount"],
-        "total_card": money["total_card"],
+        "total_card": money["total_card"] - returns_report["card_refunds"],
         "total_expenses": expense_report["total_expenses"],
         "net_profit": gross_profit - expense_report["total_expenses"],
     }

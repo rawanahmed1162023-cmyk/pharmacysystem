@@ -639,13 +639,14 @@ print("== 9. Lifecycles: updates + customer-name snapshot ==")
 for channel, perm in [
     ("suppliers:update", "suppliers:add"),
     ("medicines:update", "medicines:add"),
-    ("users:update", "users:manage"),
+    ("users:update", None),  # v2.13.1: owner-only via requireOwner()
     ("batches:update", "inventory:adjust"),
 ]:
     block = handler_block(INDEX_JS, channel)
     checks.check(
-        f"{channel} exists, owner-guarded by {perm}, and audits",
-        f"requirePermission('{perm}')" in block and "logAudit(" in block,
+        f"{channel} exists, owner-guarded by {perm or 'requireOwner'}, and audits",
+        (f"requirePermission('{perm}')" in block if perm
+         else "requireOwner()" in block) and "logAudit(" in block,
     )
 for action in [
     "supplier_add", "supplier_update", "medicine_update",

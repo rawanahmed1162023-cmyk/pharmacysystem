@@ -252,7 +252,9 @@ body.print-thermal .invoice-print .invoice-total {
   #shiftPrint,
   #shiftPrint *,
   #labelsPrint,
-  #labelsPrint * {
+  #labelsPrint *,
+  #reportPrint,
+  #reportPrint * {
     visibility: visible;
   }
 
@@ -260,7 +262,8 @@ body.print-thermal .invoice-print .invoice-total {
   #purchasePrint,
   #returnPrint,
   #shiftPrint,
-  #labelsPrint {
+  #labelsPrint,
+  #reportPrint {
     position: absolute;
     top: 0;
     right: 0;
@@ -998,7 +1001,7 @@ hr { margin: 20px 0; }
 </div>
 <header>
   <h1><img src="icon.png" alt="برشامة" style="width: 42px; height: 42px; border-radius: 10px; vertical-align: -10px; margin-inline-end: 10px;">برشامة Bershama</h1>
-  <p>نظام إدارة الصيدلية والمخزون — الإصدار 2.13.0</p>
+  <p>نظام إدارة الصيدلية والمخزون — الإصدار 2.13.1</p>
   <div id="userBar" class="hidden">
     <span id="currentUserLabel"></span>
     <span id="licenseStatusLabel"></span>
@@ -1006,8 +1009,22 @@ hr { margin: 20px 0; }
     <button type="button" id="lockScreenBtn">🔒 قفل الشاشة</button>
     <button type="button" id="logoutBtn">تسجيل الخروج</button>
   </div>
+  <div id="changePasswordPanel" class="panel hidden">
+    <h3>تغيير كلمة المرور</h3>
+    <label for="changePasswordCurrent">كلمة المرور الحالية</label>
+    <input id="changePasswordCurrent" type="password" autocomplete="current-password">
+    <label for="changePasswordNew">كلمة المرور الجديدة (8 أحرف على الأقل)</label>
+    <input id="changePasswordNew" type="password" autocomplete="new-password">
+    <label for="changePasswordConfirm">تأكيد كلمة المرور الجديدة</label>
+    <input id="changePasswordConfirm" type="password" autocomplete="new-password">
+    <div class="btn-row">
+      <button type="button" onclick="saveChangePassword()">حفظ</button>
+      <button type="button" class="btn-secondary" onclick="closeChangePasswordPanel()">إلغاء</button>
+    </div>
+    <div id="changePasswordMessage"></div>
+  </div>
   <div id="readOnlyBanner" class="hidden" style="background: #fde8e8; color: #b00020; font-weight: bold; padding: 8px; text-align: center;">
-    ⚠ وضع القراءة فقط: الترخيص منتهٍ — تقدر تعرض البيانات وتطبع وتعمل نسخة احتياطية، لكن البيع والتعديل متوقفين لحد ما تفعّل ترخيص جديد من شاشة التفعيل بعد تسجيل الخروج.
+    ⚠ وضع القراءة فقط: الترخيص منتهٍ — تقدر تعرض البيانات وتطبع وتعمل نسخة احتياطية، لكن البيع والتعديل متوقفين لحد ما تفعّل ترخيص جديد.
   </div>
 </header>
 
@@ -1025,6 +1042,7 @@ hr { margin: 20px 0; }
       <textarea id="licenseKeyInput" rows="4" placeholder="الصق مفتاح التفعيل هنا" dir="ltr" autocomplete="off"></textarea>
 
       <button type="button" id="activateLicenseBtn" class="btn-big">تفعيل</button>
+      <button type="button" id="expiredLoginBtn" class="btn-quiet hidden" onclick="showLoginFromActivation()">دخول للقراءة والتصدير</button>
       <p class="hint">البرنامج مرخّص لجهاز واحد فقط.</p>
       <div id="activationMessage"></div>
     </div>
@@ -1040,13 +1058,14 @@ hr { margin: 20px 0; }
       <input id="loginPassword" type="password" autocomplete="current-password" placeholder="كلمة المرور">
 
       <button type="button" id="loginBtn" class="btn-big">دخول</button>
+      <button type="button" id="renewLicenseBtn" class="btn-quiet hidden" onclick="showActivationForRenewal()">إدخال مفتاح تفعيل جديد</button>
       <div id="loginMessage"></div>
       <p id="trainingLoginHint" class="hidden">وضع التدريب — حساب الدخول: demo وكلمة المرور: demo1234 (وحساب وردية: shift وكلمة المرور: shift1234)</p>
       <button type="button" id="toggleSecurityRecoveryBtn" class="btn-quiet">نسيت كلمة المرور؟ استعادة بسؤال الأمان</button>
       <div id="securityRecoveryPanel" class="hidden">
         <p id="securityQuestionText" style="font-weight: bold;"></p>
         <label for="securityAnswer">إجابة سؤال الأمان</label>
-        <input id="securityAnswer" type="text" autocomplete="off" placeholder="اكتب إجابتك زي ما ضبطتها">
+        <input id="securityAnswer" type="password" autocomplete="off" placeholder="اكتب إجابتك زي ما ضبطتها">
 
         <label for="securityNewPassword">كلمة المرور الجديدة (8 أحرف على الأقل)</label>
         <input id="securityNewPassword" type="password" autocomplete="new-password" placeholder="8 أحرف على الأقل">
@@ -1083,7 +1102,7 @@ hr { margin: 20px 0; }
       <label for="setupSecurityQuestion">سؤال أمان لاستعادة كلمة المرور لو نسيتها</label>
       <input id="setupSecurityQuestion" type="text" placeholder="مثال: اسم أول صيدلية اشتغلت فيها؟">
       <label for="setupSecurityAnswer">إجابة سؤال الأمان</label>
-      <input id="setupSecurityAnswer" type="text" autocomplete="off" placeholder="إجابة تعرفها أنت وحدك">
+      <input id="setupSecurityAnswer" type="password" autocomplete="off" placeholder="عبارة 8 أحرف على الأقل تعرفها أنت وحدك">
       <p class="hint">لو نسيت كلمة المرور هتجاوب على السؤال ده من شاشة الدخول. تقدر تسيبه فارغ دلوقتي وتضبطه بعدين من الإعدادات.</p>
 
       <button type="button" id="setupOwnerBtn">إنشاء حساب المالك</button>
@@ -1102,10 +1121,10 @@ hr { margin: 20px 0; }
       <p id="homeLicenseNoticeText" style="margin: 0;"></p>
     </div>
     <div id="homeSummaryStrip" class="panel hidden" style="display: flex; gap: 24px; flex-wrap: wrap; font-weight: bold;">
-      <span>مبيعات اليوم: <span id="homeTodaySales" class="key-number">—</span> جنيه</span>
-      <span>رصيد الدرج: <span id="homeDrawerBalance" class="key-number">—</span> جنيه</span>
-      <span>المستحق على العملاء: <span id="homeReceivables" class="key-number">—</span> جنيه</span>
-      <span>مشتريات اليوم: <span id="homeTodayPurchases" class="key-number">—</span> جنيه</span>
+      <span id="homeTodaySalesWrap">مبيعات اليوم: <span id="homeTodaySales" class="key-number">—</span> جنيه</span>
+      <span id="homeDrawerBalanceWrap">رصيد الدرج: <span id="homeDrawerBalance" class="key-number">—</span> جنيه</span>
+      <span id="homeReceivablesWrap">المستحق على العملاء: <span id="homeReceivables" class="key-number">—</span> جنيه</span>
+      <span id="homeTodayPurchasesWrap">مشتريات اليوم: <span id="homeTodayPurchases" class="key-number">—</span> جنيه</span>
     </div>
     <div id="firstRunGuide" class="panel first-run-panel hidden">
       <h3>بدء التشغيل</h3>
@@ -1147,9 +1166,9 @@ hr { margin: 20px 0; }
       <h3 class="home-group-title">إدارة النظام</h3>
       <div class="grid">
       <div class="card" data-perm="users:manage"><h3>👥 المستخدمون والصلاحيات</h3><p>حسابات الورديات وصلاحيات كل حساب</p><button onclick="openUsers()">فتح القسم</button></div>
-      <div class="card" data-perm="backup:manage"><h3>💾 النسخ الاحتياطي</h3><p>حماية البيانات والنسخ الاحتياطي والاستعادة</p><p id="homeBackupBadge" class="home-stock-alerts"></p><button onclick="openBackup()">فتح القسم</button></div>
+      <div class="card" id="backupCard" data-perm="backup:manage"><h3>💾 النسخ الاحتياطي</h3><p>حماية البيانات والنسخ الاحتياطي والاستعادة</p><p id="homeBackupBadge" class="home-stock-alerts"></p><button onclick="openBackup()">فتح القسم</button></div>
       <div class="card" data-perm="settings:manage"><h3>⚙️ إعدادات الصيدلية</h3><p>بيانات الصيدلية والطباعة والتنبيهات</p><button onclick="openSettings()">فتح القسم</button></div>
-      <div class="card"><h3>🎓 وضع التدريب</h3><p>مساحة تدريب منفصلة عن بياناتك الحقيقية — درّب الموظفين وجرّب براحتك</p><button onclick="enterTrainingMode()">الدخول إلى وضع التدريب</button></div>
+      <div class="card" id="trainingCard"><h3>🎓 وضع التدريب</h3><p>مساحة تدريب منفصلة عن بياناتك الحقيقية — درّب الموظفين وجرّب براحتك</p><button onclick="enterTrainingMode()">الدخول إلى وضع التدريب</button></div>
       </div>
     </div>
   </section>
@@ -2346,6 +2365,10 @@ function renderPurchaseMedicineOptions() {
   ) {
     select.value = previous;
   }
+
+  // التصفية قد تغيّر الاختيار فعليًا بلا حدث change (2.13.1):
+  // الأسعار تتبع الاختيار الحالي دائمًا.
+  prefillPurchasePrices();
 }
 
 // تعبئة الأسعار المعروفة عند اختيار الدواء (الإصدار 2.5.0):
@@ -2358,19 +2381,19 @@ function prefillPurchasePrices() {
     m => m.id === Number(select.value)
   );
 
-  if (!medicine) {
-    return;
-  }
-
   const sellingInput = document.getElementById('purchaseSellingPrice');
   const purchaseInput = document.getElementById('purchasePrice');
 
-  if (sellingInput && Number(medicine.selling_price) > 0) {
-    sellingInput.value = Number(medicine.selling_price).toFixed(2);
+  // إسناد كامل دائمًا (2.13.1): سعر دواء سابق لا يلتصق بدواء
+  // بلا سعر معروف — القيمة أو فراغ، ولا ثالث لهما.
+  if (sellingInput) {
+    sellingInput.value = medicine && Number(medicine.selling_price) > 0
+      ? Number(medicine.selling_price).toFixed(2) : '';
   }
 
-  if (purchaseInput && Number(medicine.purchase_price) > 0) {
-    purchaseInput.value = Number(medicine.purchase_price).toFixed(2);
+  if (purchaseInput) {
+    purchaseInput.value = medicine && Number(medicine.purchase_price) > 0
+      ? Number(medicine.purchase_price).toFixed(2) : '';
   }
 }
 
@@ -2586,6 +2609,20 @@ function addPurchaseItem() {
     return;
   }
 
+  // فارغ ليس صفرًا (2.13.1): Number('') صفر صامت كان يحفظ
+  // فاتورة بلا تكلفة أو يمسح سعر بيع الرف كله لصفر.
+  if (!document.getElementById('purchasePrice').value.trim()) {
+    alert('اكتب سعر الشراء.');
+    document.getElementById('purchasePrice').focus();
+    return;
+  }
+
+  if (!document.getElementById('purchaseSellingPrice').value.trim()) {
+    alert('اكتب سعر البيع.');
+    document.getElementById('purchaseSellingPrice').focus();
+    return;
+  }
+
   if (!Number.isFinite(item.purchasePrice) || item.purchasePrice < 0) {
     alert('اكتب سعر شراء صحيح — صفر أو أكثر.');
     return;
@@ -2593,6 +2630,17 @@ function addPurchaseItem() {
 
   if (!Number.isFinite(item.sellingPrice) || item.sellingPrice < 0) {
     alert('اكتب سعر بيع صحيح — صفر أو أكثر.');
+    return;
+  }
+
+  // صفر صريح ممكن (بونص) لكن بتأكيد يسمّي الأثر (2.13.1).
+  if (item.purchasePrice === 0 &&
+      !confirm('سعر الشراء صفر — بونص من المورد؟')) {
+    return;
+  }
+
+  if (item.sellingPrice === 0 &&
+      !confirm('سعر البيع صفر — سيصبح سعر الدواء على الرف صفرًا. متأكد؟')) {
     return;
   }
 
@@ -2749,7 +2797,35 @@ async function completePurchase() {
     renderPurchaseRequestAlerts(result.requestAlerts);
 
   } catch (error) {
-    alert('تعذر حفظ فاتورة الشراء: ' + error.message);
+    const dup = /DUPLICATE_INVOICE:(\d+):([\d.]+):(.*)$/
+      .exec(error.message || '');
+    if (dup && confirm(
+      'رقم فاتورة المورد ده مسجل قبل كده برقم داخلي ' + dup[1] +
+      ' بإجمالي ' + Number(dup[2]).toFixed(2) + ' جنيه.\n' +
+      'تسجيلها تاني هيضاعف المخزون والفلوس. متأكد؟'
+    )) {
+      submitting = false;
+      if (completePurchaseBtn) completePurchaseBtn.disabled = false;
+      purchase.confirmDuplicateInvoice = true;
+      submitting = true;
+      if (completePurchaseBtn) completePurchaseBtn.disabled = true;
+      try {
+        const result = await api.completePurchase(purchase);
+        alert('تم حفظ فاتورة الشراء بنجاح\nرقم الفاتورة: ' +
+          result.purchaseId + '\nالإجمالي: ' +
+          result.total.toFixed(2) + ' جنيه');
+        purchaseCart = [];
+        renderPurchaseCart();
+        document.getElementById('purchaseNotes').value = '';
+        document.getElementById('purchaseInvoiceNumber').value = '';
+        await loadPurchaseHistory();
+        renderPurchaseRequestAlerts(result.requestAlerts);
+      } catch (retryError) {
+        alert('تعذر حفظ فاتورة الشراء: ' + retryError.message);
+      }
+    } else if (!dup) {
+      alert('تعذر حفظ فاتورة الشراء: ' + error.message);
+    }
   } finally {
     submitting = false;
     if (completePurchaseBtn) completePurchaseBtn.disabled = false;
@@ -3029,6 +3105,11 @@ async function openSales() {
         'حُذف من سلة البيع لأنه أُرشف: ' + removedNames.join('، ')
       );
     }
+
+    [...new Set(saleItems.map(item => item.id))].forEach(id => {
+      const fresh = medicines.find(m => m.id === id);
+      if (fresh) normalizeSaleLinesForMedicine(fresh);
+    });
 
     renderSaleItems();
   }
@@ -3352,7 +3433,7 @@ let submitting = false;
 let saleItems = [];
 
 // سلة بيع محفوظة مؤقتًا عبر قفل الخمول (الإصدار 2.6.0 — ع-7).
-let stashedSaleItems = null;
+let stashedSaleItemsByUser = {};
 
 // تأكيد الخروج (الإصدار 2.7.0 — قرار المالك 2026-12-10):
 // تسجيل الخروج وقفل الشاشة يسألان «متأكد إنك هتغادر؟»
@@ -3463,6 +3544,70 @@ function pushSaleLine(medicine, unit, quantity) {
   }
 }
 
+// توحيد تحليل سلة دواء الشرائط مع الخادم (2.13.1): الخادم
+// يجمع طلب الدواء كله ويحلله علبًا + شرائط + برشامات، فإضافة
+// شريطين ثم شريطين (علبة 3 شرائط بـ10) سعرها عنده 13.50 لا
+// 14 — السلة تعيد تحليل مجموعها بنفس القاعدة حتى لا يقبض
+// الكاشير زيادة غير موثقة ولا يُرفض البيع عند الإتمام.
+function normalizeSaleLinesForMedicine(medicine) {
+  if (!medicine || !medicine.strips_per_box) {
+    return;
+  }
+
+  const unitsPerBox = medicineUnitsPerBox(medicine);
+  const unitsPerStrip = medicineUnitsPerStrip(medicine);
+  const factorOf = u => u === 'box'
+    ? unitsPerBox
+    : u === 'strip'
+      ? unitsPerStrip
+      : 1;
+  const firstIndex = saleItems.findIndex(
+    item => item.id === medicine.id
+  );
+
+  if (firstIndex < 0) {
+    return;
+  }
+
+  let rest = saleItems
+    .filter(item => item.id === medicine.id)
+    .reduce(
+      (sum, item) => sum + item.quantity * factorOf(item.unit || 'box'),
+      0
+    );
+  saleItems = saleItems.filter(item => item.id !== medicine.id);
+
+  const boxes = Math.floor(rest / unitsPerBox);
+  rest -= boxes * unitsPerBox;
+  const strips = Math.floor(rest / unitsPerStrip);
+  rest -= strips * unitsPerStrip;
+
+  const lines = [];
+  if (boxes > 0) {
+    lines.push({
+      id: medicine.id, name: medicine.name,
+      price: Number(medicine.selling_price),
+      quantity: boxes, unit: 'box'
+    });
+  }
+  if (strips > 0) {
+    lines.push({
+      id: medicine.id, name: medicine.name,
+      price: derivedStripPrice(medicine),
+      quantity: strips, unit: 'strip'
+    });
+  }
+  if (rest > 0) {
+    lines.push({
+      id: medicine.id, name: medicine.name,
+      price: derivedTabletPrice(medicine),
+      quantity: rest, unit: 'tablet'
+    });
+  }
+
+  saleItems.splice(firstIndex, 0, ...lines);
+}
+
 function addSaleItem() {
   const medicineId = Number(
     document.getElementById('salesMedicine').value
@@ -3553,6 +3698,8 @@ function addSaleItem() {
     if (rest > 0) {
       pushSaleLine(medicine, 'tablet', rest);
     }
+
+    normalizeSaleLinesForMedicine(medicine);
   } else {
     const existing = saleItems.find(
       item => item.id === medicine.id
@@ -3659,6 +3806,9 @@ function setCartLineQuantity(index, rawValue) {
   }
 
   item.quantity = quantity;
+  if (medicine) {
+    normalizeSaleLinesForMedicine(medicine);
+  }
   renderSaleItems();
 }
 
@@ -4269,15 +4419,28 @@ async function refreshHomeSummary() {
   try {
     const summary = await api.getHomeSummary();
 
-    document.getElementById('homeTodaySales').textContent =
-      Number(summary.today_sales).toFixed(2);
-    document.getElementById('homeDrawerBalance').textContent =
-      Number(summary.drawer_balance).toFixed(2);
-    document.getElementById('homeReceivables').textContent =
-      Number(summary.total_receivables).toFixed(2);
-    document.getElementById('homeTodayPurchases').textContent =
-      Number(summary.today_purchases).toFixed(2);
-    strip.classList.remove('hidden');
+    const fields = [
+      ['homeTodaySalesWrap', 'homeTodaySales', summary.today_sales],
+      ['homeDrawerBalanceWrap', 'homeDrawerBalance',
+        summary.drawer_balance],
+      ['homeReceivablesWrap', 'homeReceivables',
+        summary.total_receivables],
+      ['homeTodayPurchasesWrap', 'homeTodayPurchases',
+        summary.today_purchases]
+    ];
+    let visible = 0;
+    fields.forEach(([wrapId, valueId, value]) => {
+      const wrap = document.getElementById(wrapId);
+      if (value === null || value === undefined) {
+        if (wrap) wrap.classList.add('hidden');
+      } else {
+        if (wrap) wrap.classList.remove('hidden');
+        document.getElementById(valueId).textContent =
+          Number(value).toFixed(2);
+        visible += 1;
+      }
+    });
+    strip.classList.toggle('hidden', visible === 0);
   } catch (error) {
     strip.classList.add('hidden');
   }
@@ -4301,7 +4464,11 @@ async function loadHomeBadges() {
     const low = meds.filter(m => medicineIsLowStock(m)).length;
     const expiring = meds.filter(m =>
       m.expired_quantity > 0 ||
-      (m.expiry_date && m.expiry_date >= today && m.expiry_date <= limit)
+      (m.expired_opened_quantity || 0) > 0 ||
+      (m.expired_opened_tablets_quantity || 0) > 0 ||
+      (m.expiry_date && m.expiry_date >= today && m.expiry_date <= limit) ||
+      (m.opened_expiry_date && m.opened_expiry_date >= today &&
+        m.opened_expiry_date <= limit)
     ).length;
 
     const parts = [];
@@ -4607,7 +4774,7 @@ const APP_SECTION_IDS = [
   'home', 'sales', 'salesHistory', 'inventory', 'suppliers',
   'purchases', 'returns', 'reports', 'expenses', 'treasury',
   'users', 'audit', 'backup', 'pharmacySettings', 'customers',
-  'requests'
+  'requests', 'notes'
 ];
 
 function hideAppSections() {
@@ -4645,6 +4812,17 @@ function applyRoleVisibility() {
     const el = document.getElementById(id);
     if (el) el.classList.toggle('hidden', !hasPerm(permission));
   });
+
+  const trainingCard = document.getElementById('trainingCard');
+  if (trainingCard) {
+    trainingCard.classList.toggle('hidden',
+      trainingModeActive ||
+      !currentUserInfo || currentUserInfo.role !== 'owner');
+  }
+  const backupCard = document.getElementById('backupCard');
+  if (backupCard && trainingModeActive) {
+    backupCard.classList.add('hidden');
+  }
 }
 
 async function onLoggedIn(user) {
@@ -4673,9 +4851,10 @@ async function onLoggedIn(user) {
 
   // استعادة سلة بيع حُفظت قبل قفل الخمول (الإصدار 2.6.0 —
   // ع-7): تُعاد كما كانت مع تنبيه صريح، بدل ضياعها صامتًا.
-  if (stashedSaleItems && stashedSaleItems.length > 0) {
-    saleItems = stashedSaleItems;
-    stashedSaleItems = null;
+  const stashed = stashedSaleItemsByUser[user.id];
+  if (stashed && stashed.length > 0) {
+    saleItems = stashed;
+    delete stashedSaleItemsByUser[user.id];
     renderSaleItems();
     alert(
       'تمت استعادة فاتورة بيع لم تُتمم كانت مفتوحة قبل القفل ' +
@@ -4728,7 +4907,7 @@ async function enterTrainingMode() {
   try {
     await api.enterTraining();
   } catch (error) {
-    // البرنامج يعيد تشغيل نفسه — تجاهل أي خطأ في القناة
+    alert(friendlyErrorMessage(error));
   }
 }
 
@@ -4742,24 +4921,47 @@ async function exitTrainingMode() {
   try {
     await api.exitTraining();
   } catch (error) {
-    // البرنامج يعيد تشغيل نفسه — تجاهل أي خطأ في القناة
+    alert(friendlyErrorMessage(error));
   }
 }
 
+function showActivationForRenewal() {
+  document.getElementById('loginScreen').classList.add('hidden');
+  document.getElementById('activationScreen')
+    .classList.remove('hidden');
+}
+
+function showLoginFromActivation() {
+  document.getElementById('activationScreen').classList.add('hidden');
+  document.getElementById('loginScreen').classList.remove('hidden');
+  focusLoginUsername();
+}
+
 async function initAuth() {
-  initTrainingUi();
+  await initTrainingUi();
   try {
     // بوابة الترخيص أولًا (الإصدار 1.3.0): بلا تفعيل صالح لهذا
     // الجهاز لا تظهر حتى شاشتا الإعداد والدخول — شاشة التفعيل
     // وحدها، وبها بصمة الجهاز ومفتاح التفعيل.
     const license = await api.getLicenseStatus();
 
-    if (!license.licensed) {
+    const expiredLicense =
+      !license.licensed && license.reason === 'expired';
+    const renewBtn = document.getElementById('renewLicenseBtn');
+    if (renewBtn) {
+      renewBtn.classList.toggle('hidden', !expiredLicense);
+    }
+    const expiredBtn = document.getElementById('expiredLoginBtn');
+    if (expiredBtn) {
+      expiredBtn.classList.toggle('hidden', !expiredLicense);
+    }
+    document.getElementById('machineCodeText').value =
+      license.machineCode || '';
+
+    if (!license.licensed && !expiredLicense) {
       hideAppSections();
       document.getElementById('loginScreen').classList.add('hidden');
       document.getElementById('setupScreen').classList.add('hidden');
-      document.getElementById('machineCodeText').value =
-        license.machineCode || '';
       document.getElementById('activationScreen')
         .classList.remove('hidden');
       return;
@@ -4916,6 +5118,16 @@ async function doLogout() {
 
   selectedCustomerId = null;
 
+  const notesList = document.getElementById('shiftNotesList');
+  if (notesList) notesList.replaceChildren();
+  const notesDone = document.getElementById('shiftNotesDoneList');
+  if (notesDone) notesDone.replaceChildren();
+  clearValue('shiftNoteText', '');
+  const notesSummary = document.getElementById('shiftNotesSummary');
+  if (notesSummary) notesSummary.textContent = '';
+  closeChangePasswordPanel();
+
+
   const statementPanel =
     document.getElementById('customerStatementPanel');
   if (statementPanel) statementPanel.classList.add('hidden');
@@ -4930,18 +5142,53 @@ async function doLogout() {
   focusLoginUsername();
 }
 
-async function doChangePassword() {
-  const currentPassword = prompt('كلمة المرور الحالية:');
-  if (currentPassword === null) return;
+function closeChangePasswordPanel() {
+  const panel = document.getElementById('changePasswordPanel');
+  if (panel) panel.classList.add('hidden');
+  ['changePasswordCurrent', 'changePasswordNew',
+   'changePasswordConfirm'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.value = '';
+  });
+  const message = document.getElementById('changePasswordMessage');
+  if (message) message.textContent = '';
+}
 
-  const newPassword = prompt('كلمة المرور الجديدة (8 أحرف على الأقل):');
-  if (newPassword === null) return;
+function doChangePassword() {
+  const panel = document.getElementById('changePasswordPanel');
+  if (!panel.classList.contains('hidden')) {
+    closeChangePasswordPanel();
+    return;
+  }
+  panel.classList.remove('hidden');
+  document.getElementById('changePasswordCurrent').focus();
+}
+
+async function saveChangePassword() {
+  const currentPassword =
+    document.getElementById('changePasswordCurrent').value;
+  const newPassword =
+    document.getElementById('changePasswordNew').value;
+  const confirmPassword =
+    document.getElementById('changePasswordConfirm').value;
+  const message = document.getElementById('changePasswordMessage');
+
+  if (newPassword.length < 8) {
+    message.textContent =
+      'كلمة المرور الجديدة يجب أن تكون 8 أحرف على الأقل';
+    return;
+  }
+  if (newPassword !== confirmPassword) {
+    message.textContent = 'تأكيد كلمة المرور لا يطابق الجديدة';
+    return;
+  }
 
   try {
     await api.changePassword({ currentPassword, newPassword });
+    closeChangePasswordPanel();
     alert('تم تغيير كلمة المرور بنجاح');
   } catch (error) {
-    alert(friendlyErrorMessage(error));
+    message.textContent = friendlyErrorMessage(error);
   }
 }
 
@@ -5033,8 +5280,9 @@ async function onIdleTimeout() {
 
   // حفظ سلة بيع غير متممة قبل القفل التلقائي (الإصدار
   // 2.6.0 — ع-7): تُستعاد بعد تسجيل الدخول التالي مع تنبيه.
-  if (saleItems.length > 0) {
-    stashedSaleItems = JSON.parse(JSON.stringify(saleItems));
+  if (saleItems.length > 0 && currentUserInfo) {
+    stashedSaleItemsByUser[currentUserInfo.id] =
+      JSON.parse(JSON.stringify(saleItems));
   }
 
   await doLogout();
@@ -5393,7 +5641,6 @@ const PERMISSION_LABELS = {
   'treasury:view': 'عرض الخزينة',
   'treasury:manual': 'حركات خزينة يدوية',
   'inventory:adjust': 'الجرد وتسوية المخزون',
-  'users:manage': 'إدارة المستخدمين',
   'audit:view': 'عرض سجل العمليات',
   'backup:manage': 'النسخ الاحتياطي والاستعادة',
   'settings:manage': 'إدارة الإعدادات',
@@ -5495,28 +5742,64 @@ async function doCreateUser() {
 // معروف يظهر كما هو حتى لا يختفي شيء.
 const AUDIT_ACTION_LABELS = {
   login: 'تسجيل دخول',
+  login_failed: 'محاولة دخول فاشلة',
+  login_locked: 'قفل محاولات الدخول',
   logout: 'تسجيل خروج',
-  sale_create: 'بيع',
-  sale_reprint: 'إعادة طباعة فاتورة',
-  sale_return: 'مرتجع بيع',
-  purchase_create: 'شراء',
-  purchase_return: 'مرتجع شراء',
-  medicine_price_change: 'تغيير سعر بيع دواء',
-  medicine_purchase_price_change: 'تغيير سعر شراء دواء',
-  shift_close: 'تقفيل وردية بالمبلغ المعدود',
-  customer_payment: 'تحصيل من عميل',
-  customer_payment_delete: 'حذف تحصيل عميل',
-  user_permissions_update: 'تعديل صلاحيات مستخدم',
+  setup_owner: 'إعداد حساب المالك',
+  change_password: 'تغيير كلمة المرور',
+  password_verify_failed: 'محاولة تحقق خاطئة من كلمة المرور',
   owner_password_recovery: 'استعادة كلمة مرور المالك',
   owner_password_recovery_question:
     'استعادة كلمة مرور المالك بسؤال الأمان',
   owner_password_recovery_question_failed:
     'محاولة استعادة خاطئة بسؤال الأمان',
   security_question_set: 'ضبط سؤال أمان الاستعادة',
-  backup_create: 'إنشاء نسخة احتياطية',
+  license_activate: 'تفعيل البرنامج',
+  sale_create: 'بيع',
+  sale_reprint: 'إعادة طباعة فاتورة',
+  sale_return: 'مرتجع بيع',
+  purchase_create: 'شراء',
+  purchase_return: 'مرتجع شراء',
+  medicine_add: 'إضافة دواء',
+  medicine_update: 'تعديل دواء',
+  medicine_delete: 'حذف دواء',
+  medicine_archive: 'أرشفة دواء',
+  medicine_unarchive: 'إلغاء أرشفة دواء',
+  medicine_import: 'استيراد أدوية',
+  medicine_price_change: 'تغيير سعر بيع دواء',
+  medicine_purchase_price_change: 'تغيير سعر شراء دواء',
+  batch_update: 'تعديل تشغيلة',
+  inventory_adjust: 'تسوية جرد',
+  expense_add: 'إضافة مصروف',
+  expense_update: 'تعديل مصروف',
+  expense_delete: 'حذف مصروف',
+  treasury_manual: 'حركة خزينة يدوية',
+  shift_close: 'تقفيل وردية بالمبلغ المعدود',
+  shift_note_add: 'إضافة ملاحظة وردية',
+  shift_note_done: 'إنجاز ملاحظة وردية',
+  shift_note_delete: 'حذف ملاحظة وردية',
+  customer_add: 'إضافة عميل',
+  customer_update: 'تعديل عميل',
+  customer_delete: 'حذف عميل',
+  customer_payment: 'تحصيل من عميل',
+  customer_payment_delete: 'حذف تحصيل عميل',
+  customer_request_add: 'إضافة طلب عميل',
+  customer_request_complete: 'إتمام طلب عميل',
+  customer_request_cancel: 'إلغاء طلب عميل',
+  customer_request_delete: 'حذف طلب عميل',
+  supplier_add: 'إضافة مورد',
+  supplier_update: 'تعديل مورد',
+  user_create: 'إنشاء مستخدم',
+  user_update: 'تعديل مستخدم',
+  user_activate: 'تفعيل مستخدم',
+  user_deactivate: 'تعطيل مستخدم',
+  user_reset_password: 'إعادة تعيين كلمة مرور مستخدم',
+  user_permissions_update: 'تعديل صلاحيات مستخدم',
+  settings_update: 'تعديل الإعدادات',
+  backup_create: 'إنشاء نسخة احتياطية يدوية',
+  backup_auto: 'نسخة احتياطية تلقائية',
   backup_restore: 'استعادة نسخة احتياطية',
-  stock_adjust: 'تسوية جرد',
-  batch_update: 'تعديل تشغيلة'
+  data_export: 'تصدير شامل للبيانات'
 };
 
 function auditActionLabel(action) {
@@ -5525,31 +5808,50 @@ function auditActionLabel(action) {
 
 async function prepareAuditFilters() {
   const actionSelect = document.getElementById('auditActionFilter');
+  const userSelect = document.getElementById('auditUserFilter');
+  const prevAction = actionSelect ? actionSelect.value : '';
+  const prevUser = userSelect ? userSelect.value : '';
 
-  if (actionSelect && actionSelect.options.length <= 1) {
-    Object.entries(AUDIT_ACTION_LABELS).forEach(([code, label]) => {
-      const option = document.createElement('option');
-      option.value = code;
-      option.textContent = label;
-      actionSelect.appendChild(option);
-    });
+  let options = { users: [], actions: [] };
+  try {
+    options = await api.getAuditFilterOptions();
+  } catch (error) {
+    // الفلاتر تكميلية؛ فشلها لا يمنع عرض السجل
   }
 
-  const userSelect = document.getElementById('auditUserFilter');
+  if (actionSelect) {
+    actionSelect.replaceChildren();
+    const all = document.createElement('option');
+    all.value = '';
+    all.textContent = 'كل العمليات';
+    actionSelect.appendChild(all);
+    const codes = [...new Set([
+      ...Object.keys(AUDIT_ACTION_LABELS),
+      ...(options.actions || [])
+    ])];
+    codes.forEach(code => {
+      const option = document.createElement('option');
+      option.value = code;
+      option.textContent = auditActionLabel(code);
+      actionSelect.appendChild(option);
+    });
+    actionSelect.value = prevAction;
+  }
 
-  if (userSelect && userSelect.options.length <= 1) {
-    try {
-      const users = await api.listUsers();
-
-      users.forEach(user => {
-        const option = document.createElement('option');
-        option.value = user.id;
-        option.textContent = user.display_name + ' (' + user.username + ')';
-        userSelect.appendChild(option);
-      });
-    } catch (error) {
-      // قائمة المستخدمين للتصفية تكميلية؛ فشلها لا يمنع السجل
-    }
+  if (userSelect) {
+    userSelect.replaceChildren();
+    const all = document.createElement('option');
+    all.value = '';
+    all.textContent = 'كل المستخدمين';
+    userSelect.appendChild(all);
+    (options.users || []).forEach(user => {
+      const option = document.createElement('option');
+      option.value = user.id;
+      option.textContent =
+        user.display_name + ' (' + user.username + ')';
+      userSelect.appendChild(option);
+    });
+    userSelect.value = prevUser;
   }
 }
 
@@ -5585,7 +5887,9 @@ async function loadAudit() {
     }
 
     if (to) {
-      filters.to = to + ' 23:59:59';
+      const nextDay = new Date(to + 'T00:00:00');
+      nextDay.setDate(nextDay.getDate() + 1);
+      filters.to = localDateString(nextDay) + ' 00:00:00';
     }
 
     const entries = await api.getAuditLog(filters);
@@ -6148,7 +6452,9 @@ const CSV_HEADER_ALIASES = {
   purchase_price: [
     'purchase_price', 'سعر الشراء', 'buy_price', 'cost', 'سعر شراء الوحدة'
   ],
-  min_stock: ['min_stock', 'الحد الأدنى', 'الحد الادنى', 'حد النواقص', 'minimum']
+  min_stock: ['min_stock', 'الحد الأدنى', 'الحد الادنى', 'حد النواقص', 'minimum'],
+  strips_per_box: ['strips_per_box', 'عدد الشرائط', 'الشرائط', 'شرائط العلبة'],
+  tablets_per_box: ['tablets_per_box', 'عدد البرشامات', 'البرشامات', 'برشامات العلبة']
 };
 
 // تحويل نص CSV إلى صفوف أدوية جاهزة للإرسال للعملية الرئيسية.
@@ -6228,6 +6534,18 @@ function csvRowsToMedicines(text) {
       medicine.min_stock = minStock;
     }
 
+    const stripsPerBox = numericOrRaw(cell(rows[i], 'strips_per_box'));
+
+    if (stripsPerBox !== undefined) {
+      medicine.strips_per_box = stripsPerBox;
+    }
+
+    const tabletsPerBox = numericOrRaw(cell(rows[i], 'tablets_per_box'));
+
+    if (tabletsPerBox !== undefined) {
+      medicine.tablets_per_box = tabletsPerBox;
+    }
+
     medicines.push(medicine);
   }
 
@@ -6262,9 +6580,9 @@ document.getElementById('showCsvTemplateBtn').addEventListener('click', function
   // الصفحة (default-src 'self') لا تسمح بروابط blob:/data: للتنزيل،
   // والنسخ اليدوي يعمل دائمًا داخل Electron دون أي اعتماد إضافي.
   document.getElementById('csvTemplateText').value =
-    'name,barcode,selling_price,purchase_price,min_stock\n' +
-    'Panadol Extra,622100000001,25.5,18,10\n' +
-    'Vitamin C 1000mg,622100000002,40,30,5';
+    'name,barcode,selling_price,purchase_price,min_stock,strips_per_box,tablets_per_box\n' +
+    'Panadol Extra,622100000001,25.5,18,10,2,24\n' +
+    'Vitamin C 1000mg,622100000002,40,30,5,,';
 
   document.getElementById('csvTemplateBox').classList.remove('hidden');
 });
@@ -6379,7 +6697,8 @@ function renderMedicines() {
   filtered.forEach(m => {
     const row = document.createElement('tr');
 
-    const expiry = m.expiry_date || '';
+    const expiry = [m.expiry_date, m.opened_expiry_date]
+      .filter(Boolean).sort()[0] || '';
     const today = localDateString();
     // نافذة تنبيه قرب الانتهاء من الإعدادات (expiry_alert_days،
     // افتراضي 30) بدل رقم ثابت كما كان سابقًا
@@ -6898,6 +7217,7 @@ function updateTreasuryManualSummary() {
 });
 
 async function addManualTreasuryTransaction() {
+  if (submitting) return;
   const direction = document.getElementById('treasuryDirection').value;
   const amount = Number(document.getElementById('treasuryAmount').value);
   const notes = document.getElementById('treasuryNotes').value.trim();
@@ -6907,6 +7227,7 @@ async function addManualTreasuryTransaction() {
     return;
   }
 
+  submitting = true;
   try {
     await api.addManualTreasury({ direction, amount, notes });
 
@@ -6918,6 +7239,8 @@ async function addManualTreasuryTransaction() {
     alert('تم حفظ حركة الخزينة بنجاح');
   } catch (error) {
     alert('تعذر حفظ حركة الخزينة: ' + error.message);
+  } finally {
+    submitting = false;
   }
 }
 
@@ -7895,7 +8218,8 @@ async function openReports() {
 
 // طباعة تقرير الأرباح (الإصدار 2.6.0 — س-م7): تُنسخ القيم
 // الحالية المعروضة في اللوحة إلى قسم طباعة A4 عام.
-function printProfitReport() {
+async function printProfitReport() {
+  if (!(await loadProfitReport())) return;
   const section = document.getElementById('reportPrint');
   fillPrintHeader(section);
 
@@ -7960,7 +8284,8 @@ function printProfitReport() {
 // الجدول المعروض حاليًا كما هو إلى قسم الطباعة.
 // طباعة كارت حركة الصنف (الإصدار 2.6.0 — س-م7): الكارت
 // كان بلا طباعة كبقية اللوحات قبل هذه الدفعة.
-function printMovementCard() {
+async function printMovementCard() {
+  if (!(await loadMedicineMovement())) return;
   const section = document.getElementById('reportPrint');
   fillPrintHeader(section);
 
@@ -7989,7 +8314,8 @@ function printMovementCard() {
   showPrintSection('reportPrint');
 }
 
-function printTopMedicines() {
+async function printTopMedicines() {
+  if (!(await loadTopMedicines())) return;
   const section = document.getElementById('reportPrint');
   fillPrintHeader(section);
 
@@ -9134,6 +9460,7 @@ async function printLastReturn() {
 }
 
 async function addExpense() {
+  if (submitting) return;
   const title = document.getElementById('expenseTitle').value.trim();
   const amount = Number(document.getElementById('expenseAmount').value);
   const category = document.getElementById('expenseCategory').value;
@@ -9145,6 +9472,7 @@ async function addExpense() {
     return;
   }
 
+  submitting = true;
   try {
     await api.addExpense({
       title,
@@ -9165,6 +9493,8 @@ async function addExpense() {
 
   } catch (error) {
     alert('تعذر حفظ المصروف: ' + error.message);
+  } finally {
+    submitting = false;
   }
 }
 
@@ -9223,8 +9553,10 @@ async function loadProfitReport() {
    document.getElementById('reportNetProfit').textContent =
       Number(report.net_profit).toFixed(2);
 
+    return true;
   } catch (error) {
     alert('تعذر تحميل تقرير الأرباح: ' + error.message);
+    return false;
   }
 }
 
@@ -9252,7 +9584,7 @@ async function loadTopMedicines() {
       cell.textContent = 'لا توجد مبيعات في هذه الفترة — جرّب فترة أوسع.';
       row.appendChild(cell);
       rows.appendChild(row);
-      return;
+      return true;
     }
 
     report.forEach(item => {
@@ -9297,8 +9629,10 @@ async function loadTopMedicines() {
 
       rows.appendChild(row);
     });
+    return true;
   } catch (error) {
     alert('تعذر تحميل تقرير الأكثر مبيعًا: ' + error.message);
+    return false;
   }
 }
 
@@ -9351,7 +9685,7 @@ async function loadMedicineMovement() {
 
   if (!Number.isInteger(medicineId) || medicineId < 1) {
     alert('اختر الدواء أولاً.');
-    return;
+    return false;
   }
 
   try {
@@ -9360,23 +9694,28 @@ async function loadMedicineMovement() {
 
     rows.replaceChildren();
 
+    // لدواء شرائط/برشامات لا تُعرض أرقام مخلوطة الوحدات
+    // (2.13.1) — التقسيم لكل وحدة تحتها هو الحقيقة.
+    const mixed = !!(card.strips_per_box || card.tablets_per_box);
     const entries = [
       ['الدواء', card.barcode
         ? card.name + ' — ' + card.barcode
         : card.name],
-      ['كمية مشتراة', card.purchased_qty],
+      ['كمية مشتراة (علب)', card.purchased_qty],
       ['تكلفة الشراء', Number(card.purchase_cost).toFixed(2) + ' جنيه'],
-      ['كمية مباعة', card.sold_qty],
+      ...(mixed ? [] : [['كمية مباعة', card.sold_qty]]),
       ['إيراد المبيعات بعد الخصم والمرتجعات',
         Number(card.revenue).toFixed(2) + ' جنيه'],
       ['قيمة مرتجعات المبيعات',
         Number(card.returns_value || 0).toFixed(2) + ' جنيه'],
-      ['مرتجع مبيعات (كمية)', card.sales_returned_qty],
-      ['صافي الكمية المباعة', card.net_qty],
-      ['مرتجع مشتريات (كمية)', card.purchase_returned_qty],
-      ['صافي تسويات الجرد', card.adjustments_net],
-      ['المخزون الحالي (صالح)', card.current_stock],
-      ['مخزون منتهي الصلاحية', card.expired_stock]
+      ...(mixed ? [] : [
+        ['مرتجع مبيعات (كمية)', card.sales_returned_qty],
+        ['صافي الكمية المباعة', card.net_qty]
+      ]),
+      ['مرتجع مشتريات (علب)', card.purchase_returned_qty],
+      ...(mixed ? [] : [['صافي تسويات الجرد', card.adjustments_net]]),
+      ['المخزون الحالي (علب صالحة)', card.current_stock],
+      ['مخزون منتهي الصلاحية (علب)', card.expired_stock]
     ];
 
     // البيع بالشريط (الإصدار 2.0.0): لدواء معرّف الشرائط
@@ -9389,6 +9728,11 @@ async function loadMedicineMovement() {
         ['مرتجع — علب', card.returned_boxes_qty],
         ['مرتجع — شرائط', card.returned_strips_qty],
         ['مرتجع — برشامات', card.returned_tablets_qty],
+        ['صافي مباع — علب', card.sold_boxes_qty - card.returned_boxes_qty],
+        ['صافي مباع — شرائط', card.sold_strips_qty - card.returned_strips_qty],
+        ['صافي مباع — برشامات', card.sold_tablets_qty - card.returned_tablets_qty],
+        ['تسويات جرد العلب', card.box_adjustments_net],
+        ['تسويات جرد الشرائط', card.strip_adjustments_net],
         ['تسويات جرد البرشامات', card.tablet_adjustments_net],
         ['رصيد مفتوح حالي (برشامات صالحة)', card.opened_tablets_stock],
         ['رصيد مفتوح منتهي (برشامات)', card.expired_opened_tablets_stock],
@@ -9407,6 +9751,9 @@ async function loadMedicineMovement() {
         ['مباع — شرائط', card.sold_strips_qty],
         ['مرتجع — علب', card.returned_boxes_qty],
         ['مرتجع — شرائط', card.returned_strips_qty],
+        ['صافي مباع — علب', card.sold_boxes_qty - card.returned_boxes_qty],
+        ['صافي مباع — شرائط', card.sold_strips_qty - card.returned_strips_qty],
+        ['تسويات جرد العلب', card.box_adjustments_net],
         ['تسويات جرد الشرائط', card.strip_adjustments_net],
         ['رصيد مفتوح حالي (شرائط صالحة)', card.opened_stock],
         ['رصيد مفتوح منتهي (شرائط)', card.expired_opened_stock],
@@ -9433,8 +9780,10 @@ async function loadMedicineMovement() {
 
       rows.appendChild(row);
     });
+    return true;
   } catch (error) {
     alert('تعذر تحميل كارت حركة الصنف: ' + error.message);
+    return false;
   }
 }
 
@@ -9583,7 +9932,7 @@ function shiftSummaryEntries(summary) {
     // هو ما يطابق كشف تسوية الوسيلة — لا مبيعاتها وحدها.
     // لذلك لم يعد «منها» (من إجمالي المبيعات) وعددها عمليات
     // لا فواتير فقط.
-    ['مدفوع بالفيزا/الكارت (بيع وتحصيل آجل) — يُراجَع مع تسوية ماكينة الكارت',
+    ['مدفوع بالفيزا/الكارت (بيع وتحصيل آجل ومرتجع) — يُراجَع مع تسوية ماكينة الكارت',
       Number(summary.card_total || 0).toFixed(2) + ' جنيه' +
         (Number(summary.card_count) > 0
           ? ' (' + summary.card_count + ' عملية)'
@@ -9592,12 +9941,12 @@ function shiftSummaryEntries(summary) {
     // 2.7.0): صورة التقفيل كما أكدها المالك — العدّ والفرق
     // للكاش، وكل وسيلة غير نقدية تُراجَع بإجماليها وعدد
     // عملياتها مع تسويتها، على الشاشة والمطبوع معًا.
-    ['مدفوع بالمحفظة الإلكترونية (بيع وتحصيل آجل) — يُراجَع مع تسويتها',
+    ['مدفوع بالمحفظة الإلكترونية (بيع وتحصيل آجل ومرتجع) — يُراجَع مع تسويتها',
       Number(summary.wallet_total || 0).toFixed(2) + ' جنيه' +
         (Number(summary.wallet_count) > 0
           ? ' (' + summary.wallet_count + ' عملية)'
           : '')],
-    ['مدفوع بإنستا باي (بيع وتحصيل آجل) — يُراجَع مع تسويته',
+    ['مدفوع بإنستا باي (بيع وتحصيل آجل ومرتجع) — يُراجَع مع تسويته',
       Number(summary.instapay_total || 0).toFixed(2) + ' جنيه' +
         (Number(summary.instapay_count) > 0
           ? ' (' + summary.instapay_count + ' عملية)'
@@ -9787,7 +10136,11 @@ async function closeShiftCounted() {
     const payload = {
       counted,
       from: fromValue ? new Date(fromValue).toISOString() : undefined,
-      to: toValue ? new Date(toValue).toISOString() : undefined
+      // «إلى» بالدقيقة شاملة لدقيقتها (2.13.1): الخانة تقتطع
+      // الثواني فبيع آخر دقيقة كان يخرج من التقفيل كله.
+      to: toValue
+        ? new Date(new Date(toValue).getTime() + 60000).toISOString()
+        : undefined
     };
 
     const userSelect = document.getElementById('shiftUser');
@@ -9921,7 +10274,9 @@ async function loadShiftSummary() {
     }
 
     if (toValue) {
-      params.to = new Date(toValue).toISOString();
+      params.to = new Date(
+        new Date(toValue).getTime() + 60000
+      ).toISOString();
     }
 
     const summary = await api.getShiftSummary(params);
@@ -10520,37 +10875,39 @@ async function completeReturn() {
     return;
   }
 
-  const rawRefund = items.reduce((sum, item) => {
-    const saleItem = result.items.find(
-      i => i.id === item.saleItemId
-    );
+  const reason = document.getElementById('returnReason').value;
 
-    return sum + item.quantity * saleItem.unit_price;
-  }, 0);
+  // معاينة خادم (2.13.1): الرقم المؤكَّد وتقسيمه من نفس حساب
+  // التنفيذ حرفيًا — نقد الدرج أولًا، فلا ظن أن استرداد فيزا
+  // يخرج نقدًا ولا فرق قرش من تقريب الواجهة.
+  let preview;
+  try {
+    preview = await api.previewReturnSale({
+      saleId: result.sale.id,
+      items,
+      reason
+    });
+  } catch (error) {
+    message.textContent = 'تعذر حساب المرتجع: ' +
+      friendlyErrorMessage(error);
+    return;
+  }
 
-  // مبلغ التأكيد بنفس حساب الخادم (الإصدار 2.6.0 — ع-5):
-  // الخادم يطبّق معامل خصم الفاتورة الأصلية (صافي الفاتورة ÷
-  // مجموع بنودها) على كل بند، فالتأكيد هنا يطبّق المعامل
-  // نفسه ويُسقَف بالمتبقي من قيمة الفاتورة — الرقم المؤكَّد
-  // هو الرقم الذي يخرج من الدرج فعلًا لا تقدير خام أكبر منه.
-  const itemsSubtotal = result.items.reduce(
-    (sum, i) => sum + Number(i.line_total || 0), 0
-  );
-  const discountFactor = itemsSubtotal > 0
-    ? Number(result.sale.total) / itemsSubtotal
-    : 1;
-
-  // تأكيد يذكر ما سبق استرداده والإجمالي التراكمي (الإصدار
-  // 2.6.0 — ع-5) حتى لا يتجاوز الاسترداد قيمة الفاتورة سهوًا.
   const previouslyRefunded = Number(result.previouslyRefunded) || 0;
-
-  const totalRefund = Math.min(
-    rawRefund * discountFactor,
-    Math.max(0, Number(result.sale.total) - previouslyRefunded)
-  );
+  const totalRefund = Number(preview.totalRefund) || 0;
+  const splitLines = [
+    ['نقدًا من الدرج', preview.cashRefund],
+    ['على الفيزا/الكارت', preview.cardRefund],
+    ['على المحفظة الإلكترونية', preview.walletRefund],
+    ['على إنستا باي', preview.instapayRefund],
+    ['تخفيض دين العميل', preview.deferredRefund]
+  ].filter(([, value]) => Number(value) > 0)
+    .map(([label, value]) =>
+      label + ': ' + Number(value).toFixed(2) + ' جنيه');
 
   const confirmed = confirm(
    ` قيمة المبلغ المسترد الآن: ${totalRefund.toFixed(2)} جنيه` +
+   (splitLines.length ? '\n' + splitLines.join('\n') : '') +
    (previouslyRefunded > 0
      ? `\nسبق استرداده من هذه الفاتورة: ${previouslyRefunded.toFixed(2)} جنيه` +
        `\nالإجمالي المسترد بعد هذا المرتجع: ${(previouslyRefunded + totalRefund).toFixed(2)} جنيه`
@@ -10559,8 +10916,6 @@ async function completeReturn() {
   `);
 
   if (!confirmed) return;
-
-  const reason = document.getElementById('returnReason').value;
 
   submitting = true;
 
@@ -10724,6 +11079,7 @@ async function searchPurchaseReturn() {
 }
 
 async function completePurchaseReturn() {
+  if (submitting) return;
   const result = window.currentPurchaseReturnData;
   const message = document.getElementById('purchaseReturnMessage');
 
@@ -10782,6 +11138,7 @@ async function completePurchaseReturn() {
 
   const reason = document.getElementById('purchaseReturnReason').value;
 
+  submitting = true;
   try {
     const response = await api.returnPurchase({
       purchaseId: result.purchase.id,
@@ -10798,6 +11155,8 @@ async function completePurchaseReturn() {
 
   } catch (error) {
     message.textContent = 'تعذر تسجيل المرتجع: ' + error.message;
+  } finally {
+    submitting = false;
   }
 }
 
@@ -11201,9 +11560,14 @@ async function saveBatchEdit() {
     return;
   }
 
+  const pastWarning = expiryDate < localDateString()
+    ? '\nالتاريخ ده منتهي — التشغيلة هتتحجر من البيع.'
+    : '';
+
   if (!confirm(
     'حفظ تعديل التشغيلة؟\n' +
-    document.getElementById('batchEditSummary').textContent
+    document.getElementById('batchEditSummary').textContent +
+    pastWarning
   )) {
     return;
   }
@@ -11363,7 +11727,7 @@ document.getElementById('countOpened')
 </div>
 <div class="field">
 <label for="settingSecurityAnswer">إجابة سؤال الأمان</label>
-    <input id="settingSecurityAnswer" type="text" autocomplete="off" placeholder="إجابة تعرفها أنت وحدك">
+    <input id="settingSecurityAnswer" type="password" autocomplete="off" placeholder="عبارة 8 أحرف على الأقل تعرفها أنت وحدك">
 </div>
 <div class="field">
 <label for="settingSecurityCurrentPassword">كلمة المرور الحالية (للتأكيد)</label>

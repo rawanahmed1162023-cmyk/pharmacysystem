@@ -48,7 +48,7 @@ checks.check(
 )
 checks.check(
     "training:enter captures the real pharmacy name",
-    "fs.writeFileSync(TRAINING_NAME_PATH, realName);" in INDEX_JS
+    "writeFileAtomic(TRAINING_NAME_PATH, realName);" in INDEX_JS
     and "\"SELECT value FROM settings WHERE key = 'pharmacy_name'\""
     in INDEX_JS,
 )
