@@ -124,7 +124,7 @@ check("auto-filled card mark exists (و-ت12)",
       "auto-filled" in INDEX_HTML)
 check("customer phone suffix in sale options (و-ت13)",
       "phoneDigits.slice(-4)" in INDEX_HTML)
-check("empty-cart explanation removed (owner 2.12.0)",
+check("empty-cart explanation removed (owner 2.12.1)",
       'id="salesEmptyGuide"' not in INDEX_HTML)
 check("print close refocuses the sales search (س-ك1)",
       "id === 'invoicePrint'" in INDEX_HTML)
@@ -149,7 +149,7 @@ check("fill-all returns button exists (و-ك3)",
 print("== C) Purchases / medicines (ع-9..ع-12، و-ك2، و-ت4/9، س-ت7) ==")
 check("purchase summary confirm before save (ع-9)",
       "حفظ فاتورة شراء؟" in INDEX_HTML)
-check("batch label short (owner 2.12.0)",
+check("batch label short (owner 2.12.1)",
       "رقم التشغيلة" in INDEX_HTML
       and "رقم الدفعة المطبوع على علبة الدواء" not in INDEX_HTML)
 check("per-box labels in receiving and medicine form (ع-11)",
@@ -164,7 +164,7 @@ check("purchase save button carries the live item count (ع-12)",
 check("receiving clears all fields after add (v2.7.0)",
       "تصفير كامل بعد كل إضافة" in INDEX_HTML
       and "يُمسح رقم التشغيلة والكمية فقط" not in INDEX_HTML)
-check("A4-vs-thermal explanation removed (owner 2.12.0)",
+check("A4-vs-thermal explanation removed (owner 2.12.1)",
       "فواتير الشراء تُطبع بورق A4" not in INDEX_HTML)
 check("medicine list panel precedes the add form (و-ت4)",
       INDEX_HTML.find("قائمة الأدوية") <
@@ -186,7 +186,7 @@ check("shift status line exists (و-ك11)",
 check("summary shows discounts and returns totals (و-م5)",
       "summary.discounts_total" in INDEX_HTML
       and "summary.returns_total" in INDEX_HTML)
-check("shift explainer removed (owner 2.12.0)",
+check("shift explainer removed (owner 2.12.1)",
       "حساب الوردية يرى ملخصه منذ تسجيل دخوله فقط" not in INDEX_HTML)
 check("custom profit range inputs exist (س-م5)",
       'id="reportFrom"' in INDEX_HTML and 'id="reportTo"' in INDEX_HTML)
@@ -200,7 +200,7 @@ check("expiry losses panel removed (v2.8.0)",
       'id="expiryLossesText"' not in INDEX_HTML
       and "function loadExpiryLosses" not in INDEX_HTML
       and 'id="homeStockAlerts"' in INDEX_HTML)
-check("accounting glosses removed (owner 2.12.0: no useless explanation)",
+check("accounting glosses removed (owner 2.12.1: no useless explanation)",
       "صافي المبيعات = فلوس البيع" not in INDEX_HTML
       and "صافي الربح = إجمالي الربح" not in INDEX_HTML)
 
@@ -248,7 +248,7 @@ check("request cancel confirm names customer and medicine (و-ت14)",
 print("== F) Counts / batch edit / misc (و-ك7/9، و-ت10/17، س-ك2/3، س-م9، و-م10/11) ==")
 check("count confirm shows system/actual/difference (و-ك7)",
       "كمية النظام: " in INDEX_HTML and "العدد الفعلي: " in INDEX_HTML)
-check("count steps explanation removed (owner 2.12.0)",
+check("count steps explanation removed (owner 2.12.1)",
       "خطوات الجرد: ١)" not in INDEX_HTML)
 check("dynamic count unit label exists (و-ت10)",
       'id="countUnitLabel"' in INDEX_HTML
@@ -283,7 +283,7 @@ check("purchases card opens purchases directly (و-ت3)",
       'onclick="openPurchases()">المشتريات</button>' in INDEX_HTML)
 check("setup hints exist (س-ت2)", "هيظهر جنب عملياتك" in INDEX_HTML
       or "placeholder" in INDEX_HTML)
-check("activation fluff removed (owner 2.12.0)",
+check("activation fluff removed (owner 2.12.1)",
       "وصلت للشاشة دي بالصدفة؟" not in INDEX_HTML
       and "البرنامج مرخّص لجهاز واحد فقط" in INDEX_HTML)
 check("recovery panel on the login screen (و-م12)",
@@ -317,7 +317,7 @@ check("shift payment delete visibility is own-and-today (و-ك8)",
 check("statement truncation note exists (س-ب10)",
       'id="statementTruncationNote"' in INDEX_HTML
       and "entries_truncated" in INDEX_HTML)
-check("login explanation removed, recovery links kept (owner 2.12.0)",
+check("login explanation removed, recovery links kept (owner 2.12.1)",
       "حساب وردية؟ كلّم المالك" not in INDEX_HTML
       and 'id="toggleSecurityRecoveryBtn"' in INDEX_HTML)
 check("eastern digit live conversion on text inputs (و-ب5)",

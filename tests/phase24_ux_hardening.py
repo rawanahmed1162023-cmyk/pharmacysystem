@@ -60,8 +60,8 @@ def region(source, start, end):
 
 
 print("== Version ==")
-check("package.json version 2.12.0", PACKAGE_JSON["version"] == "2.12.0")
-check("UI version badge is 2.12.0", "— الإصدار 2.12.0" in INDEX_HTML)
+check("package.json version 2.12.1", PACKAGE_JSON["version"] == "2.12.1")
+check("UI version badge is 2.12.1", "— الإصدار 2.12.1" in INDEX_HTML)
 
 print("== #1 Sales Enter adds the first match ==")
 enter_region = region(
@@ -222,8 +222,9 @@ check("logout clears the inline sale line too",
 print("== #10 License status is visible ==")
 check("user-bar license label exists", 'id="licenseStatusLabel"' in INDEX_HTML)
 check("home license notice exists", 'id="homeLicenseNotice"' in INDEX_HTML)
-check("permanent licenses show the permanent wording",
-      "التفعيل: دائم" in INDEX_HTML)
+check("permanent licenses show no header wording (owner 2.12.1)",
+      "التفعيل: دائم" not in INDEX_HTML
+      and "التفعيل: ينتهي في" in INDEX_HTML)
 badges_idx = INDEX_HTML.index("async function loadHomeBadges()")
 check("license UI refresh runs with the home badges",
       "refreshLicenseUi()" in INDEX_HTML[badges_idx:badges_idx + 4000])

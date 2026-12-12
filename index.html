@@ -734,7 +734,7 @@ button.back-btn { margin: 0 0 10px; }
   background: var(--ph-primary-light);
 }
 .card.card-primary h3 { font-size: 19px; }
-.card.card-primary button { font-size: 16px; padding: 11px 22px; }
+.card button { font-size: 16px; padding: 11px 22px; }
 .pay-grid, .filter-grid, .form-grid {
   display: grid; grid-template-columns: 1fr 1fr; gap: 4px 18px;
   align-items: start;
@@ -965,7 +965,7 @@ hr { margin: 20px 0; }
 </div>
 <header>
   <h1><img src="icon.png" alt="برشامة" style="width: 42px; height: 42px; border-radius: 10px; vertical-align: -10px; margin-inline-end: 10px;">برشامة Bershama</h1>
-  <p>نظام إدارة الصيدلية والمخزون — الإصدار 2.12.0</p>
+  <p>نظام إدارة الصيدلية والمخزون — الإصدار 2.12.1</p>
   <div id="userBar" class="hidden">
     <span id="currentUserLabel"></span>
     <span id="licenseStatusLabel"></span>
@@ -1079,36 +1079,36 @@ hr { margin: 20px 0; }
       <div class="grid">
       <div class="card card-primary" data-perm="sales:create"><h3>🛒 المبيعات</h3><p>بيع الأدوية والفواتير</p><button onclick="openSales()">فتح القسم</button></div>
       <div class="card card-primary"><h3>🔒 تقفيل الوردية</h3><p>ملخص ورديتك وصافي الدرج المتوقع عند التسليم</p><button onclick="openShiftClosing()">فتح القسم</button></div>
-      <div class="card" data-perm="sales:return"><h3>↩️ مرتجعات المبيعات</h3><p>إرجاع أصناف من فواتير البيع</p><button class="btn-secondary" onclick="openReturns()">فتح القسم</button></div>
-      <div class="card" data-perm="customers:view"><h3>📒 العملاء والآجل</h3><p>حسابات العملاء والبيع الآجل وكشوف الحساب</p><button class="btn-secondary" onclick="openCustomers()">فتح القسم</button></div>
-      <div class="card"><h3>🗒️ دفتر الملاحظات</h3><p>نوته تسليم الورديات — اكتب ملاحظة للي بعدك وعلّم على المنجز منها</p><p id="homeNotesBadge" class="home-stock-alerts"></p><button class="btn-secondary" onclick="openShiftNotes()">فتح القسم</button></div>
-      <div class="card" data-perm="requests:view"><h3>📝 طلبات العملاء</h3><p>أدوية طلبها عملاء وهي ناقصة — وتنبيه عند وصولها</p><p id="homeRequestsBadge" class="home-stock-alerts"></p><button class="btn-secondary" onclick="openRequests()">فتح القسم</button></div>
+      <div class="card" data-perm="sales:return"><h3>↩️ مرتجعات المبيعات</h3><p>إرجاع أصناف من فواتير البيع</p><button onclick="openReturns()">فتح القسم</button></div>
+      <div class="card" data-perm="customers:view"><h3>📒 العملاء والآجل</h3><p>حسابات العملاء والبيع الآجل وكشوف الحساب</p><button onclick="openCustomers()">فتح القسم</button></div>
+      <div class="card"><h3>🗒️ دفتر الملاحظات</h3><p>نوته تسليم الورديات — اكتب ملاحظة للي بعدك وعلّم على المنجز منها</p><p id="homeNotesBadge" class="home-stock-alerts"></p><button onclick="openShiftNotes()">فتح القسم</button></div>
+      <div class="card" data-perm="requests:view"><h3>📝 طلبات العملاء</h3><p>أدوية طلبها عملاء وهي ناقصة — وتنبيه عند وصولها</p><p id="homeRequestsBadge" class="home-stock-alerts"></p><button onclick="openRequests()">فتح القسم</button></div>
       </div>
     </div>
     <div class="home-group">
       <h3 class="home-group-title">المخزون والمشتريات</h3>
       <div class="grid">
-      <div class="card" data-perm="medicines:view"><h3>💊 الأدوية والمخزون</h3><p>إضافة الأدوية ومتابعة الكميات والجرد</p><p id="homeStockAlerts" class="home-stock-alerts"></p><button class="btn-secondary" onclick="openInventory()">فتح القسم</button></div>
-      <div class="card" data-perm="suppliers:view"><h3>📦 المشتريات والموردون</h3><p>استلام فواتير الشراء وإدخال الكميات للمخزون</p><button class="btn-secondary" onclick="openPurchases()">المشتريات</button> <button class="btn-secondary" onclick="openSuppliers()">الموردون</button></div>
-      <div class="card" data-perm="sales:view"><h3>📋 سجل الفواتير</h3><p>عرض الفواتير السابقة وتفاصيلها وإعادة طباعتها</p><button class="btn-secondary" onclick="openSalesHistory()">فتح القسم</button></div>
+      <div class="card" data-perm="medicines:view"><h3>💊 الأدوية والمخزون</h3><p>إضافة الأدوية ومتابعة الكميات والجرد</p><p id="homeStockAlerts" class="home-stock-alerts"></p><button onclick="openInventory()">فتح القسم</button></div>
+      <div class="card" data-perm="suppliers:view"><h3>📦 المشتريات والموردون</h3><p>استلام فواتير الشراء وإدخال الكميات للمخزون</p><button onclick="openPurchases()">المشتريات</button> <button onclick="openSuppliers()">الموردون</button></div>
+      <div class="card" data-perm="sales:view"><h3>📋 سجل الفواتير</h3><p>عرض الفواتير السابقة وتفاصيلها وإعادة طباعتها</p><button onclick="openSalesHistory()">فتح القسم</button></div>
       </div>
     </div>
     <div class="home-group">
       <h3 class="home-group-title">الفلوس والمراجعة</h3>
       <div class="grid">
-      <div class="card" data-perm="reports:view"><h3>📊 التقارير والأرباح</h3><p>أرباح الصيدلية والأكثر مبيعًا وحركة الأصناف</p><button class="btn-secondary" onclick="openReports()">فتح القسم</button></div>
-      <div class="card" data-perm="expenses:view"><h3>💰 مصروفات الصيدلية</h3><p>تسجيل ومتابعة المصروفات</p><button class="btn-secondary" onclick="openExpenses()">فتح القسم</button></div>
-      <div class="card" data-perm="treasury:view"><h3>🏦 الخزينة</h3><p>رصيد الخزينة وحركات القبض والصرف</p><button class="btn-secondary" onclick="openTreasury()">فتح القسم</button></div>
-      <div class="card" data-perm="audit:view"><h3>📜 سجل العمليات</h3><p>من فعل ماذا ومتى</p><button class="btn-secondary" onclick="openAudit()">فتح القسم</button></div>
+      <div class="card" data-perm="reports:view"><h3>📊 التقارير والأرباح</h3><p>أرباح الصيدلية والأكثر مبيعًا وحركة الأصناف</p><button onclick="openReports()">فتح القسم</button></div>
+      <div class="card" data-perm="expenses:view"><h3>💰 مصروفات الصيدلية</h3><p>تسجيل ومتابعة المصروفات</p><button onclick="openExpenses()">فتح القسم</button></div>
+      <div class="card" data-perm="treasury:view"><h3>🏦 الخزينة</h3><p>رصيد الخزينة وحركات القبض والصرف</p><button onclick="openTreasury()">فتح القسم</button></div>
+      <div class="card" data-perm="audit:view"><h3>📜 سجل العمليات</h3><p>من فعل ماذا ومتى</p><button onclick="openAudit()">فتح القسم</button></div>
       </div>
     </div>
     <div class="home-group">
       <h3 class="home-group-title">إدارة النظام</h3>
       <div class="grid">
-      <div class="card" data-perm="users:manage"><h3>👥 المستخدمون والصلاحيات</h3><p>حسابات الورديات وصلاحيات كل حساب</p><button class="btn-secondary" onclick="openUsers()">فتح القسم</button></div>
-      <div class="card" data-perm="backup:manage"><h3>💾 النسخ الاحتياطي</h3><p>حماية البيانات والنسخ الاحتياطي والاستعادة</p><p id="homeBackupBadge" class="home-stock-alerts"></p><button class="btn-secondary" onclick="openBackup()">فتح القسم</button></div>
-      <div class="card" data-perm="settings:manage"><h3>⚙️ إعدادات الصيدلية</h3><p>بيانات الصيدلية والطباعة والتنبيهات</p><button class="btn-secondary" onclick="openSettings()">فتح القسم</button></div>
-      <div class="card"><h3>🎓 وضع التدريب</h3><p>مساحة تدريب منفصلة عن بياناتك الحقيقية — درّب الموظفين وجرّب براحتك</p><button class="btn-secondary" onclick="enterTrainingMode()">الدخول إلى وضع التدريب</button></div>
+      <div class="card" data-perm="users:manage"><h3>👥 المستخدمون والصلاحيات</h3><p>حسابات الورديات وصلاحيات كل حساب</p><button onclick="openUsers()">فتح القسم</button></div>
+      <div class="card" data-perm="backup:manage"><h3>💾 النسخ الاحتياطي</h3><p>حماية البيانات والنسخ الاحتياطي والاستعادة</p><p id="homeBackupBadge" class="home-stock-alerts"></p><button onclick="openBackup()">فتح القسم</button></div>
+      <div class="card" data-perm="settings:manage"><h3>⚙️ إعدادات الصيدلية</h3><p>بيانات الصيدلية والطباعة والتنبيهات</p><button onclick="openSettings()">فتح القسم</button></div>
+      <div class="card"><h3>🎓 وضع التدريب</h3><p>مساحة تدريب منفصلة عن بياناتك الحقيقية — درّب الموظفين وجرّب براحتك</p><button onclick="enterTrainingMode()">الدخول إلى وضع التدريب</button></div>
       </div>
     </div>
   </section>
@@ -3235,6 +3235,52 @@ document.addEventListener('keydown', function (event) {
   }
 });
 
+// Esc: رجوع للقائمة الرئيسية من أي قسم (اختيار المالك
+// 2026-12-12: «متخليها Esc»).
+// أمان: حوار تأكيد الخروج المفتوح يقفله Esc الأول (معالجه
+// الخاص) ولا يتجاوزه للرئيسية، ونافذة تعديل المصروف
+// يقفلها Esc الأول، وحوارات confirm الأصلية بتحجب
+// الكيبورد أصلًا. ولو في سلة بيع مفتوحة يظهر نفس تحذير
+// المغادرة القائم قبل الرجوع. لا يشتغل قبل الدخول.
+document.addEventListener('keydown', async function (event) {
+  if (event.key !== 'Escape' || event.repeat ||
+      event.ctrlKey || event.altKey || event.metaKey) {
+    return;
+  }
+
+  const blocked = ['loginScreen', 'setupScreen', 'activationScreen']
+    .some(id => {
+      const el = document.getElementById(id);
+      return el && !el.classList.contains('hidden');
+    });
+  const exitOverlay = document.getElementById('exitConfirmOverlay');
+  const expenseModal = document.getElementById('editExpenseModal');
+  const home = document.getElementById('home');
+  const sales = document.getElementById('sales');
+
+  if (blocked ||
+      (exitOverlay && !exitOverlay.classList.contains('hidden')) ||
+      (home && !home.classList.contains('hidden'))) {
+    return;
+  }
+
+  event.preventDefault();
+
+  if (expenseModal && !expenseModal.classList.contains('hidden')) {
+    closeExpenseEdit();
+    return;
+  }
+
+  if (sales && !sales.classList.contains('hidden') &&
+      saleItems.length > 0) {
+    if (!(await confirmExit('home'))) {
+      return;
+    }
+  }
+
+  showHome();
+});
+
 // حماية الإرسال المكرر (دفعة إصلاحات المراجعة): علم عام واحد
 // لكل عمليات الإتمام/الحفظ المالية (بيع، شراء، مرتجع بيع، دفعة
 // عميل) — أثناء أي عملية جارية تُتجاهل أي محاولة ثانية تمامًا
@@ -3255,7 +3301,7 @@ let stashedSaleItems = null;
 // النافذة نفسه يؤكده حوار العملية الرئيسية بنفس النص.
 // القفل التلقائي بعد خمول ساعتين لا يمر هنا أصلًا — ده
 // قفل مش خروج.
-function confirmExit() {
+function confirmExit(mode) {
   return new Promise(resolve => {
     const overlay = document.getElementById('exitConfirmOverlay');
     const detail = document.getElementById('exitConfirmDetail');
@@ -3273,10 +3319,14 @@ function confirmExit() {
 
     detail.textContent = cartOpen
       ? 'فيه فاتورة بيع مفتوحة في السلة (' + saleItems.length +
-        ' صنف) لسه ما اتممتش، وإكمال الإغلاق هيمسحها.'
+        ' صنف) لسه ما اتممتش' +
+        (mode === 'home'
+          ? '، والسلة هتفضل محفوظة لو رجعت للبيع.'
+          : '، وإكمال الإغلاق هيمسحها.')
       : '';
     cancelBtn.textContent = cartOpen ? 'الرجوع للسلة' : 'رجوع';
-    okBtn.textContent = 'إكمال الإغلاق';
+    okBtn.textContent =
+      mode === 'home' ? 'الرجوع للرئيسية' : 'إكمال الإغلاق';
 
     overlay.classList.remove('hidden');
     cancelBtn.focus();
@@ -4143,7 +4193,9 @@ async function refreshLicenseUi() {
     const info = licenseExpiryInfo(license.expiresAt, Date.now());
 
     if (info.permanent) {
-      if (label) label.textContent = ' — التفعيل: دائم';
+      // بقرار المالك (2.12.1): التفعيل الدائم لا يُعرض في
+      // الترويسة — المؤقت وحده يظهر بتاريخ انتهائه وتنبيهه.
+      if (label) label.textContent = '';
       if (notice) notice.classList.add('hidden');
       return;
     }

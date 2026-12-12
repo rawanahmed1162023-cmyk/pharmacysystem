@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-المرحلة 35 (الإصدار 2.12.0): تظبيط داخل الأقسام نفسها.
+المرحلة 35 (الإصدار 2.11.0): تظبيط داخل الأقسام نفسها.
 أمر المالك: الأقسام والبيانات اللي جواها تتظبط أكتر، من جوه
 القسم نفسه — وشكل الأقسام الخارجي يفضل كما هو (لا تبويبات،
 لا أقسام جديدة، لا نقل بين الأقسام؛ توزيع 2.10.0 مرفوض).
@@ -30,12 +30,12 @@ def check(name, cond, detail=""):
         failures += 1
         print("FAIL:", name, detail)
 
-print("== Version 2.12.0 ==")
-check("package.json version", PKG["version"] == "2.12.0")
-check("package-lock version", LOCK["version"] == "2.12.0")
+print("== Version 2.12.1 ==")
+check("package.json version", PKG["version"] == "2.12.1")
+check("package-lock version", LOCK["version"] == "2.12.1")
 check("package-lock root version",
-      LOCK["packages"][""]["version"] == "2.12.0")
-check("UI badge", "— الإصدار 2.12.0" in H)
+      LOCK["packages"][""]["version"] == "2.12.1")
+check("UI badge", "— الإصدار 2.12.1" in H)
 
 print("== Outer sections shape kept (2.9.0, no tabs/new sections) ==")
 for g in ["شغل اليوم", "المخزون والمشتريات", "الفلوس والمراجعة",

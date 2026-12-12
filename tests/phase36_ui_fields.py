@@ -30,12 +30,12 @@ def check(name, cond, detail=""):
         failures += 1
         print("FAIL:", name, detail)
 
-print("== Version 2.12.0 ==")
-check("package.json version", PKG["version"] == "2.12.0")
-check("package-lock version", LOCK["version"] == "2.12.0")
+print("== Version 2.12.1 ==")
+check("package.json version", PKG["version"] == "2.12.1")
+check("package-lock version", LOCK["version"] == "2.12.1")
 check("package-lock root version",
-      LOCK["packages"][""]["version"] == "2.12.0")
-check("UI badge", "— الإصدار 2.12.0" in H)
+      LOCK["packages"][""]["version"] == "2.12.1")
+check("UI badge", "— الإصدار 2.12.1" in H)
 
 print("== Outer sections shape kept (no tabs/new sections) ==")
 for g in ["شغل اليوم", "المخزون والمشتريات", "الفلوس والمراجعة",
@@ -148,6 +148,39 @@ for kept in ["تحذير:</strong> الاستعادة تستبدل البيان�
              'id="suppliersCount"', 'id="expensesSummary"',
              'id="auditSummary"', "كاش كامل؟ سيب خانات الدفع فاضية"]:
     check("necessary kept: " + kept[:30], kept in H)
+
+print("== Home card buttons unified green (2.12.1, owner order) ==")
+card_lines = [ln for ln in H.split("\n") if 'class="card' in ln]
+check("17 home cards", len(card_lines) == 17, str(len(card_lines)))
+check("no secondary button on home cards",
+      all("btn-secondary" not in ln for ln in card_lines))
+check("18 home card buttons all plain green",
+      sum(ln.count("<button onclick=") for ln in card_lines) == 18,
+      str(sum(ln.count("<button onclick=") for ln in card_lines)))
+check("card button size rule for all cards",
+      ".card button { font-size: 16px; padding: 11px 22px; }" in H)
+
+print("== Esc home shortcut (2.12.1, owner choice) ==")
+check("Esc handler present", "event.key !== 'Escape'" in H)
+check("no F1 shortcut left", "'F1'" not in H)
+check("Esc goes home via showHome", "  showHome();\n});" in H)
+check("Esc plain key only (no modifiers/repeat)",
+      all(x in H for x in ["event.repeat", "event.ctrlKey",
+                            "event.altKey", "event.metaKey"]))
+check("Esc blocked before login",
+      "'loginScreen', 'setupScreen', 'activationScreen'" in H)
+check("Esc does not bypass exit-confirm dialog",
+      "!exitOverlay.classList.contains('hidden')" in H)
+check("Esc closes expense modal first",
+      "closeExpenseEdit();" in H and
+      "!expenseModal.classList.contains('hidden')" in H)
+check("Esc with open cart warns first",
+      "saleItems.length > 0" in H and "confirmExit('home')" in H)
+check("cart warning says cart is kept",
+      "السلة هتفضل محفوظة لو رجعت للبيع" in H)
+check("sale shortcuts intact",
+      "event.key === 'F2'" in H and "event.key === 'F9'" in H and
+      "event.altKey && (event.key === 'u'" in H)
 
 print(f"\nphase36: {checks - failures}/{checks} checks passed")
 raise SystemExit(1 if failures else 0)
