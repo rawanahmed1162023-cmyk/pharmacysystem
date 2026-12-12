@@ -1301,19 +1301,31 @@ ipcMain.handle('auth:setupOwner', (event, data) => {
   // حتى يضبطه، وكود البائع هو الحل حتى ذلك الحين.
   const security = validateSecurityQuestionFields(data, false);
 
-  const result = db.prepare(`
-    INSERT INTO users (
-      username, display_name, password_hash, role,
-      security_question, security_answer_hash
-    )
-    VALUES (?, ?, ?, 'owner', ?, ?)
-  `).run(
-    fields.username,
-    fields.displayName,
-    hashPassword(fields.password),
-    security ? security.question : null,
-    security ? hashPassword(security.answer) : null
-  );
+  const createOwner = db.transaction(() => {
+    const result = db.prepare(`
+      INSERT INTO users (
+        username, display_name, password_hash, role,
+        security_question, security_answer_hash
+      )
+      VALUES (?, ?, ?, 'owner', ?, ?)
+    `).run(
+      fields.username,
+      fields.displayName,
+      hashPassword(fields.password),
+      security ? security.question : null,
+      security ? hashPassword(security.answer) : null
+    );
+
+    db.prepare(`
+      INSERT INTO settings (key, value)
+      VALUES ('first_run_guide_state', 'pending')
+      ON CONFLICT(key) DO UPDATE SET value = excluded.value
+    `).run();
+
+    return result;
+  });
+
+  const result = createOwner();
 
   const owner = {
     id: Number(result.lastInsertRowid),
@@ -2794,7 +2806,11 @@ const SETTINGS_KEYS = [
   // لاحقة للفواتير) فلا يُعرض في الإعدادات ولا يُفرض في أي
   // مسار، ولا يُحذف المفتاح حتى تظل القيم القديمة مقروءة.
   'shift_discount_cap_percent',
-  'shift_return_limit'
+  'shift_return_limit',
+  // بدء التشغيل الموجّه (2.13.0): pending عند إنشاء حساب
+  // المالك أول مرة فقط، وdone افتراضيًا حتى لا تظهر القائمة
+  // لأي منشأة قائمة عند التحديث.
+  'first_run_guide_state'
 ];
 
 const SETTINGS_DEFAULTS = {
@@ -2809,7 +2825,8 @@ const SETTINGS_DEFAULTS = {
   receipt_printer: '',
   whatsapp_number: '',
   shift_discount_cap_percent: '20',
-  shift_return_limit: '500'
+  shift_return_limit: '500',
+  first_run_guide_state: 'done'
 };
 
 // مفاتيح يجب أن تكون أعدادًا صحيحة غير سالبة عند إدخالها.
@@ -2964,6 +2981,13 @@ ipcMain.handle('settings:update', (event, data) => {
         rawValue === null || rawValue === undefined
           ? ''
           : String(rawValue).trim();
+
+      if (
+        key === 'first_run_guide_state' &&
+        !['pending', 'done', 'skipped'].includes(value)
+      ) {
+        throw new Error('قيمة إعداد غير صحيحة: ' + key);
+      }
 
       if (
         value !== '' &&

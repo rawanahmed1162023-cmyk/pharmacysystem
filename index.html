@@ -947,6 +947,39 @@ hr { margin: 20px 0; }
 ::-webkit-scrollbar-thumb:hover { background: #93b3a2; }
 ::-webkit-scrollbar-track { background: transparent; }
 
+/* ===== بيع أوضح وأسرع + بدء تشغيل (الإصدار 2.13.0) ===== */
+.sale-layout { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(340px, .85fr); gap: 22px; align-items: start; }
+.sale-main, .sale-pay { min-width: 0; }
+.sale-pay { position: sticky; top: 14px; background: #fbfdfc; border: 1px solid var(--ph-border); border-radius: 14px; padding: 4px 16px 16px; }
+.sale-find { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 6px 18px; align-items: end; }
+.sale-find label { margin-top: 4px; }
+.sale-add-row { grid-template-columns: 150px minmax(170px, 1fr) auto; align-items: end; }
+.sale-add-row button { margin-bottom: 2px; white-space: nowrap; }
+.sale-cart-wrap { max-height: 420px; }
+.sale-cart-wrap td { font-size: 15px; padding: 11px 10px; }
+.sale-cart-wrap tbody tr:nth-child(even) { background: #f6faf8; }
+.sale-cart-wrap td:last-child, .sale-cart-wrap th:last-child { text-align: center; }
+#salesTotal { font-size: 19px; }
+.sale-action-bar { position: sticky; bottom: 10px; z-index: 3; background: rgba(255,255,255,.96); border: 1px solid var(--ph-border); border-radius: 14px; padding: 12px; box-shadow: var(--ph-shadow); }
+.sale-action-bar .sale-mirror { margin-inline-end: auto; font-weight: 800; color: var(--ph-primary-dark); line-height: 1.5; }
+.sale-action-bar .sale-mirror small { display: block; font-size: 14px; }
+#saleChangeDue:empty { display: none; }
+.first-run-panel { border-inline-start: 5px solid var(--ph-primary); }
+.first-run-steps { list-style: none; margin: 8px 0 4px; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; }
+.first-run-steps li { display: flex; align-items: center; gap: 10px; background: #f6faf8; border: 1px solid var(--ph-border); border-radius: 12px; padding: 10px 12px; }
+.first-run-steps .step-state { font-size: 19px; flex: none; }
+.first-run-steps .step-title { font-weight: 700; flex: 1; }
+.first-run-steps li.is-done { color: var(--ph-muted); }
+.first-run-steps button { padding: 7px 14px; min-height: 36px; }
+@media (max-width: 980px) {
+  .sale-layout { grid-template-columns: 1fr; }
+  .sale-pay { position: static; }
+}
+@media (max-width: 760px) {
+  .sale-find, .sale-add-row { grid-template-columns: 1fr; }
+  .sale-add-row button { width: 100%; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -965,7 +998,7 @@ hr { margin: 20px 0; }
 </div>
 <header>
   <h1><img src="icon.png" alt="برشامة" style="width: 42px; height: 42px; border-radius: 10px; vertical-align: -10px; margin-inline-end: 10px;">برشامة Bershama</h1>
-  <p>نظام إدارة الصيدلية والمخزون — الإصدار 2.12.1</p>
+  <p>نظام إدارة الصيدلية والمخزون — الإصدار 2.13.0</p>
   <div id="userBar" class="hidden">
     <span id="currentUserLabel"></span>
     <span id="licenseStatusLabel"></span>
@@ -1074,6 +1107,14 @@ hr { margin: 20px 0; }
       <span>المستحق على العملاء: <span id="homeReceivables" class="key-number">—</span> جنيه</span>
       <span>مشتريات اليوم: <span id="homeTodayPurchases" class="key-number">—</span> جنيه</span>
     </div>
+    <div id="firstRunGuide" class="panel first-run-panel hidden">
+      <h3>بدء التشغيل</h3>
+      <ol id="firstRunSteps" class="first-run-steps"></ol>
+      <div class="btn-row">
+        <button type="button" onclick="finishFirstRunGuide('done')">إنهاء</button>
+        <button type="button" class="btn-secondary" onclick="finishFirstRunGuide('skipped')">تخطي</button>
+      </div>
+    </div>
     <div class="home-group">
       <h3 class="home-group-title">شغل اليوم</h3>
       <div class="grid">
@@ -1116,15 +1157,21 @@ hr { margin: 20px 0; }
  <section id="sales" class="hidden">
   <h2>🛒 المبيعات والفواتير</h2>
 
-  <div class="panel">
+  <div class="panel sale-panel">
+   <div class="sale-layout">
+    <div class="sale-main">
+    <div class="sale-find">
+    <div>
     <label for="salesSearch">ابحث عن الدواء بالاسم أو الباركود</label>
     <input id="salesSearch" placeholder="اكتب اسم الدواء أو الباركود" autocomplete="off">
-    <p class="hint">اختصارات: F2 للرجوع للبحث — F9 لإتمام البيع — السهم لأسفل للتنقل في النتائج</p>
-
+    </div>
+    <div>
     <label for="salesMedicine">اختار الدواء</label>
     <select id="salesMedicine">
       <option value="">اختار الدواء</option>
     </select>
+    </div>
+    </div>
     <p id="salesEmptyCatalog" class="hint" style="display: none;">
       لا توجد أدوية مسجلة بعد في النظام — عشان تبدأ البيع،
       سجّل أدويتك الأول من قسم الأدوية والمخزون أو باستيراد
@@ -1132,7 +1179,7 @@ hr { margin: 20px 0; }
       <button type="button" onclick="openInventory()">فتح قسم الأدوية والمخزون</button>
     </p>
 
-    <div class="form-grid">
+    <div class="form-grid sale-add-row">
     <div>
     <label for="salesQty">الكمية المطلوبة</label>
     <input id="salesQty" type="number" min="1" step="1" value="1" inputmode="numeric">
@@ -1145,13 +1192,13 @@ hr { margin: 20px 0; }
       <option value="tablet">برشامة</option>
     </select>
     </div>
+    <button type="button" onclick="addSaleItemAndRefocus()">إضافة للفاتورة</button>
     </div>
-    <p class="hint">الوحدة ترجع لـ«علبة» تلقائيًا بعد كل إضافة — Alt+U للتبديل بين الوحدات</p>
+    <p class="hint">F2 للرجوع للبحث · F9 لإتمام البيع · Alt+U لتبديل الوحدة · Esc للرئيسية</p>
 
-    <button type="button" onclick="addSaleItem()">إضافة للفاتورة</button>
+    <h3 id="salesCartTitle">تفاصيل الفاتورة</h3>
 
-    <h3>تفاصيل الفاتورة</h3>
-
+    <div class="table-wrap sale-cart-wrap">
     <table>
       <thead>
         <tr>
@@ -1164,8 +1211,11 @@ hr { margin: 20px 0; }
       </thead>
       <tbody id="salesRows"></tbody>
     </table>
+    </div>
 
     <h3 id="salesTotal">الإجمالي: 0.00 جنيه</h3>
+    </div>
+    <div class="sale-pay">
 
     <div class="form-grid">
     <div>
@@ -1227,13 +1277,16 @@ hr { margin: 20px 0; }
     <p class="hint">كاش كامل؟ سيب خانات الدفع فاضية. دفع مقسم؟ اكتب كل جزء في خانته.</p>
     <p id="saleChangeDue" class="summary-line"></p>
 
-    <div class="btn-row">
+    <div class="btn-row sale-action-bar">
+<span class="sale-mirror"><span id="saleNetMirror">الصافي: 0.00 جنيه</span><small id="saleChangeMirror"></small></span>
 <button type="button" id="completeSaleBtn" class="btn-big" onclick="completeSale()">إتمام البيع (F9)</button>
 <button type="button" id="cancelSaleBtn" class="btn-secondary" onclick="cancelCurrentSale()">إلغاء الفاتورة</button>
 <button type="button" id="startNewSaleBtn" class="hidden" onclick="startNewSale()">بدء فاتورة جديدة</button>
 <button type="button" id="printLastSaleBtn" class="hidden btn-secondary" onclick="printLastSale()">🖨 طباعة الفاتورة</button>
 </div>
     <p id="lastSaleInfo" class="hidden" style="color: #137333; font-weight: bold;"></p>
+    </div>
+   </div>
 
     <h3>آخر الفواتير (لإعادة الطباعة)</h3>
     <div id="recentSalesList"></div>
@@ -3175,6 +3228,15 @@ document.getElementById('salesSearch').addEventListener('keydown', function (eve
   }
 });
 
+function addSaleItemAndRefocus() {
+  if (addSaleItem()) {
+    const search = document.getElementById('salesSearch');
+    search.value = '';
+    search.dispatchEvent(new Event('input'));
+    search.focus();
+  }
+}
+
 document.getElementById('salesQty').addEventListener('keydown', function (event) {
   if (event.key !== 'Enter') {
     return;
@@ -3620,6 +3682,23 @@ function renderSaleItems() {
     emptyGuide.classList.toggle('hidden', saleItems.length > 0);
   }
 
+  const cartTitle = document.getElementById('salesCartTitle');
+  if (cartTitle) {
+    cartTitle.textContent = saleItems.length > 0
+      ? 'تفاصيل الفاتورة (' + saleItems.length + ')'
+      : 'تفاصيل الفاتورة';
+  }
+
+  if (saleItems.length === 0) {
+    const emptyRow = document.createElement('tr');
+    const emptyCell = document.createElement('td');
+    emptyCell.colSpan = 5;
+    emptyCell.className = 'empty-state';
+    emptyCell.textContent = 'السلة فاضية';
+    emptyRow.appendChild(emptyCell);
+    rows.appendChild(emptyRow);
+  }
+
   let total = 0;
 
   saleItems.forEach((item, index) => {
@@ -3880,6 +3959,11 @@ function updateSaleSummary() {
   document.getElementById('saleNetTotal').textContent =
     'الصافي المستحق: ' + net.toFixed(2) + ' جنيه';
 
+  const netMirror = document.getElementById('saleNetMirror');
+  if (netMirror) {
+    netMirror.textContent = 'الصافي: ' + net.toFixed(2) + ' جنيه';
+  }
+
   // ترجمة الخصم الحية (الإصدار 2.6.0 — و-ت11): النسبة تظهر
   // مبلغًا والمبلغ يظهر نسبة حتى يعرف الكاشير قيمة ما يمنحه.
   const discountHint = document.getElementById('saleDiscountHint');
@@ -3935,6 +4019,12 @@ function updateSaleSummary() {
       changeDueEl.style.color = change >= 0 ? '#137333' : '#b00020';
     } else {
       changeDueEl.textContent = '';
+    }
+
+    const changeMirror = document.getElementById('saleChangeMirror');
+    if (changeMirror) {
+      changeMirror.textContent = changeDueEl.textContent;
+      changeMirror.style.color = changeDueEl.style.color;
     }
   }
 
@@ -4008,6 +4098,17 @@ document.getElementById('saleCustomer')
 document.getElementById('saleReceived')
   .addEventListener('input', updateSaleSummary);
 
+// Enter في «المستلم من العميل» يتمم البيع (2.13.0): ضغطة
+// واحدة زي F9 بالظبط، من غير ما الكاشير يسيب الكيبورد.
+document.getElementById('saleReceived')
+  .addEventListener('keydown', function (event) {
+    if (event.key !== 'Enter' || event.repeat) {
+      return;
+    }
+    event.preventDefault();
+    completeSale();
+  });
+
 // Enter يُرسل في باقي النماذج (الإصدار 2.6.0 — و-ك9): بحث
 // المرتجع، إضافة صنف شراء، دفعة عميل، مصروف، حركة خزينة —
 // بدل نماذج لا تستجيب إلا للفأرة.
@@ -4041,9 +4142,116 @@ submitOnEnter('treasuryNotes', addManualTreasuryTransaction);
 
 
 
+// بدء التشغيل الموجّه (2.13.0): قائمة قصيرة على الرئيسية
+// للمالك الجديد وحده. الحالة محفوظة في الإعدادات: setupOwner
+// يضبطها pending، والمنشآت القديمة بلا قيمة فتقرأ done ولا
+// تظهر لها أبدًا. كل خطوة تفتح قسمها الحقيقي، والرجوع
+// للرئيسية يحدّث علامات الإنجاز من البيانات نفسها.
+function firstRunStepStates(input) {
+  const data = input || {};
+  return [
+    { key: 'pharmacy', title: 'بيانات الصيدلية',
+      done: !!(String(data.pharmacyName || '').trim() &&
+               String(data.pharmacyPhone || '').trim()) },
+    { key: 'printer', title: 'طابعة الفواتير',
+      done: !!String(data.receiptPrinter || '').trim() },
+    { key: 'medicines', title: 'الأدوية',
+      done: Number(data.medicinesCount) > 0 },
+    { key: 'backup', title: 'نسخة احتياطية',
+      done: !!data.lastManualBackupAt },
+    { key: 'security', title: 'سؤال الأمان',
+      done: !!data.securityQuestionSet }
+  ];
+}
+
+function openFirstRunStep(key) {
+  if (key === 'medicines') {
+    openInventory();
+    return;
+  }
+  if (key === 'backup') {
+    openBackup();
+    return;
+  }
+  openSettings();
+  const focusId = key === 'printer'
+    ? 'settingReceiptPrinter'
+    : key === 'security'
+      ? 'settingSecurityQuestion'
+      : 'settingPharmacyName';
+  setTimeout(() => {
+    const el = document.getElementById(focusId);
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      el.focus();
+    }
+  }, 80);
+}
+
+async function refreshFirstRunGuide() {
+  const panel = document.getElementById('firstRunGuide');
+  const list = document.getElementById('firstRunSteps');
+  if (!panel || !list) return;
+
+  const show = settingsLoaded && !trainingModeActive &&
+    currentUserInfo && currentUserInfo.role === 'owner' &&
+    appSettings.first_run_guide_state === 'pending';
+  panel.classList.toggle('hidden', !show);
+  if (!show) return;
+
+  const [meds, backup, security] = await Promise.allSettled([
+    api.getMedicines(),
+    api.getBackupStatus(),
+    api.getSecurityQuestionStatus()
+  ]);
+  const steps = firstRunStepStates({
+    pharmacyName: appSettings.pharmacy_name,
+    pharmacyPhone: appSettings.pharmacy_phone,
+    receiptPrinter: appSettings.receipt_printer,
+    medicinesCount: meds.status === 'fulfilled' && Array.isArray(meds.value)
+      ? meds.value.length : 0,
+    lastManualBackupAt: backup.status === 'fulfilled'
+      ? backup.value.last_manual_backup_at : null,
+    securityQuestionSet: security.status === 'fulfilled'
+      ? security.value.isSet : false
+  });
+
+  list.replaceChildren();
+  steps.forEach((step, index) => {
+    const item = document.createElement('li');
+    if (step.done) item.classList.add('is-done');
+    const state = document.createElement('span');
+    state.className = 'step-state';
+    state.textContent = step.done ? '✓' : String(index + 1);
+    const title = document.createElement('span');
+    title.className = 'step-title';
+    title.textContent = step.title;
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = step.done ? 'btn-secondary' : '';
+    button.textContent = 'فتح';
+    button.addEventListener('click', () => openFirstRunStep(step.key));
+    item.append(state, title, button);
+    list.appendChild(item);
+  });
+}
+
+async function finishFirstRunGuide(state) {
+  try {
+    appSettings = await api.updateSettings({
+      first_run_guide_state: state
+    });
+  } catch (error) {
+    // فشل الحفظ لا يحبس المالك في القائمة هذه الجلسة.
+    appSettings.first_run_guide_state = state;
+  }
+  refreshFirstRunGuide();
+}
+
 function showHome() {
   showSection('home');
   loadHomeBadges();
+  refreshFirstRunGuide();
 }
 
 // شارات الرئيسية: عدد النواقص والأصناف المنتهية أو القاربة على
@@ -8102,7 +8310,8 @@ const SETTINGS_UI_DEFAULTS = {
   shift_return_limit: '500',
   backup_reminder: '1',
   receipt_printer: '',
-  whatsapp_number: ''
+  whatsapp_number: '',
+  first_run_guide_state: 'done'
 };
 
 let appSettings = { ...SETTINGS_UI_DEFAULTS };
@@ -8235,6 +8444,7 @@ async function loadAppSettings() {
 
   fillSettingsForm();
   syncMedMinStockDefault();
+  refreshFirstRunGuide();
 
   return appSettings;
 }

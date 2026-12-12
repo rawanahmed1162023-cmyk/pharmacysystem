@@ -307,6 +307,8 @@ check(
         # return limit — owner-tunable control settings.
         "shift_discount_cap_percent",
         "shift_return_limit",
+        # v2.13.0: first-run guide state (pending/done/skipped).
+        "first_run_guide_state",
     ],
     f"(got {SETTINGS_KEYS})",
 )

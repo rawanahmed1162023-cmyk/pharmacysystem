@@ -116,6 +116,8 @@ async function runChild(workdir, seed) {
   const dialog = electronStub.dialog;
   const ipcMain = electronStub.ipcMain;
   function requirePermission() { return ownerUser; }
+  function requireLogin() { return currentUser; }
+  function assertWritable() {}
 
   async function call(channel, ...args) {
     try {
