@@ -52,7 +52,7 @@ const REPO = path.resolve(__dirname, '..');
 const REPO_DIR = REPO;
 const INDEX_JS = fs.readFileSync(path.join(REPO, 'index.js'), 'utf8');
 const INDEX_HTML = fs.readFileSync(path.join(REPO, 'index.html'), 'utf8');
-const MONTHS = Math.max(1, Math.min(60,
+const MONTHS = Math.max(1, Math.min(240,
   Number(process.env.PHASE42_MONTHS || 60) || 60));
 
 let checks = 0;
@@ -1797,7 +1797,7 @@ function closeShiftFor(userKey, fromHour, toHour) {
 async function simulate() {
   setup();
   let monthIndex = 0;
-  for (let year = 2027; year <= 2031 && monthIndex < MONTHS; year++) {
+  for (let year = 2027; year <= 2046 && monthIndex < MONTHS; year++) {
     for (let month = 1; month <= 12 && monthIndex < MONTHS; month++) {
       monthIndex++;
       stats.months++;

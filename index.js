@@ -9588,8 +9588,16 @@ ipcMain.handle('purchases:getDetails', (event, purchaseId) => {
   return { purchase, items };
 });
 
+// منع تنفيذ مرتجع الشراء نفسه مرتين (2.14.9): نفس نمط
+// مرتجع البيع — الواجهة ترسل مفتاح محاولة واحدًا لكل تأكيد،
+// فإعادة إرسال الطلب نفسه (نقرة مزدوجة/إعادة IPC) تعيد
+// نتيجة المرتجع الأول ولا تخصم مخزونًا ولا تدخل فلوسًا
+// ثانية. مرتجع جزئي جديد لاحقًا بمفتاح جديد يبقى مسموحًا.
+// الذاكرة قصيرة العمر ومحدودة الحجم.
+const completedPurchaseReturnRequests = new Map();
+
 ipcMain.handle('purchases:return', (event, data) => {
-  requirePermission('purchases:return');
+  const returnActor = requirePermission('purchases:return');
   assertWritable();
 
   if (
@@ -9600,6 +9608,44 @@ ipcMain.handle('purchases:return', (event, data) => {
     data.items.length === 0
   ) {
     throw new Error('بيانات مرتجع الشراء غير صحيحة');
+  }
+
+  const returnReason = typeof data.reason === 'string'
+    ? data.reason.trim()
+    : '';
+
+  const requestKey =
+    typeof data.requestKey === 'string' &&
+    data.requestKey.trim()
+    ? data.requestKey.trim().slice(0, 128)
+    : null;
+  const requestFingerprint = requestKey
+    ? JSON.stringify({
+        actorId: returnActor.id,
+        purchaseId: data.purchaseId,
+        items: data.items,
+        reason: returnReason
+      })
+    : null;
+
+  if (requestKey) {
+    const now = Date.now();
+    for (const [key, entry] of completedPurchaseReturnRequests) {
+      if (now - entry.at > 10 * 60 * 1000) {
+        completedPurchaseReturnRequests.delete(key);
+      }
+    }
+
+    const previous = completedPurchaseReturnRequests.get(requestKey);
+    if (previous) {
+      if (previous.fingerprint !== requestFingerprint) {
+        throw new Error(
+          'مفتاح محاولة مرتجع الشراء مستخدم لطلب مختلف؛ ' +
+          'أعد فتح المرتجع وحاول من جديد'
+        );
+      }
+      return JSON.parse(JSON.stringify(previous.result));
+    }
   }
 
   const completePurchaseReturn = db.transaction(() => {
@@ -9619,9 +9665,7 @@ ipcMain.handle('purchases:return', (event, data) => {
       VALUES (?, ?)
     `).run(
       data.purchaseId,
-      typeof data.reason === 'string'
-        ? data.reason.trim() || null
-        : null
+      returnReason || null
     );
 
     const returnId = Number(returnRecord.lastInsertRowid);
@@ -9769,7 +9813,22 @@ ipcMain.handle('purchases:return', (event, data) => {
     };
   });
 
-  return completePurchaseReturn();
+  const result = completePurchaseReturn();
+
+  if (requestKey) {
+    completedPurchaseReturnRequests.set(requestKey, {
+      at: Date.now(),
+      fingerprint: requestFingerprint,
+      result: JSON.parse(JSON.stringify(result))
+    });
+    while (completedPurchaseReturnRequests.size > 100) {
+      completedPurchaseReturnRequests.delete(
+        completedPurchaseReturnRequests.keys().next().value
+      );
+    }
+  }
+
+  return result;
 });
 
 ipcMain.handle('purchases:getReturnDetails', (event, purchaseId) => {
