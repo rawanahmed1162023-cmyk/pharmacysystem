@@ -184,8 +184,8 @@ def _find_sql(block, *needles):
 
 IMPORT_BLOCK = BLOCKS["medicines:import"]
 SQL = {
-    "existing_barcodes": _find_sql(
-        IMPORT_BLOCK, "SELECT barcode", "FROM medicines"
+    "existing_rows": _find_sql(
+        IMPORT_BLOCK, "SELECT name, barcode", "FROM medicines"
     ),
     "medicine_insert": _find_sql(IMPORT_BLOCK, "INSERT INTO medicines"),
     "audit_insert": _find_sql(INDEX_JS, "INSERT INTO audit_log"),
@@ -262,12 +262,25 @@ def import_medicines(conn, rows, role, user_id=1, username="owner"):
         else 10
     )
 
-    existing_barcodes = {
-        row["barcode"]
-        for row in conn.execute(SQL["existing_barcodes"])
+    # 2.14.13 mirror: identity is (name, barcode) pair; a
+    # different barcode is a different item even with the
+    # same name, and a no-barcode row skips on name alone.
+    existing = list(conn.execute(SQL["existing_rows"]))
+    existing_pairs = {
+        (row["name"].strip().lower(), row["barcode"] or "")
+        for row in existing
+    }
+    existing_names = {
+        row["name"].strip().lower() for row in existing
+    }
+    existing_barcode_names = {
+        row["barcode"]: row["name"].strip().lower()
+        for row in existing if row["barcode"]
     }
 
-    seen_in_file = set()
+    seen_pairs_in_file = set()
+    seen_names_in_file = set()
+    seen_barcode_names_in_file = {}
     errors = []
     skipped_details = []
     inserted = 0
@@ -330,23 +343,51 @@ def import_medicines(conn, rows, role, user_id=1, username="owner"):
                 if isinstance(row.get("barcode"), str)
                 else ""
             ) or None
+            name_key = name.strip().lower()
+            pair = (name_key, barcode or "")
 
+            if pair in existing_pairs or pair in seen_pairs_in_file:
+                skipped += 1
+                skipped_details.append({
+                    "row": row_number,
+                    "reason": (
+                        "نفس الاسم والباركود مكرران داخل الملف"
+                        if pair in seen_pairs_in_file
+                        and pair not in existing_pairs
+                        else "نفس الاسم والباركود مسجلان مسبقًا"
+                        if barcode else
+                        "الاسم مسجل مسبقًا بلا باركود"
+                    ),
+                })
+                continue
             if barcode is not None:
-                if barcode in existing_barcodes:
+                if barcode in existing_barcode_names:
                     skipped += 1
                     skipped_details.append({
                         "row": row_number,
-                        "reason": "الباركود مسجل مسبقًا في قاعدة البيانات",
+                        "reason": "الباركود مسجل مسبقًا لدواء باسم مختلف",
                     })
                     continue
-                if barcode in seen_in_file:
+                if barcode in seen_barcode_names_in_file:
                     skipped += 1
                     skipped_details.append({
                         "row": row_number,
-                        "reason": "الباركود مكرر داخل الملف",
+                        "reason": "الباركود مكرر داخل الملف باسم مختلف",
                     })
                     continue
-                seen_in_file.add(barcode)
+            elif (name_key in existing_names
+                  or name_key in seen_names_in_file):
+                skipped += 1
+                skipped_details.append({
+                    "row": row_number,
+                    "reason": "الاسم مسجل مسبقًا وصف الاستيراد "
+                              "بلا باركود يميّزه",
+                })
+                continue
+            seen_pairs_in_file.add(pair)
+            seen_names_in_file.add(name_key)
+            if barcode is not None:
+                seen_barcode_names_in_file[barcode] = name_key
 
             conn.execute(
                 SQL["medicine_insert"],
@@ -494,7 +535,7 @@ check(
 check(
     "skip reasons distinguish database vs in-file duplicates",
     [s["row"] for s in result["skippedDetails"]] == [4, 6]
-    and "قاعدة البيانات" in result["skippedDetails"][0]["reason"]
+    and "باسم مختلف" in result["skippedDetails"][0]["reason"]
     and "داخل الملف" in result["skippedDetails"][1]["reason"],
     f"(got {result['skippedDetails']})",
 )

@@ -220,7 +220,7 @@ SQL = {
     ),
     "purchase_insert": _find_sql(
         PURCHASE_BLOCK,
-        "INSERT INTO purchases (supplier_id, invoice_number, total, notes)",
+        "INSERT INTO purchases (", "paid_now", "payment_method",
     ),
     "purchases_get_all": _find_sql(
         BLOCKS["purchases:getAll"], "invoice_number", "FROM purchases p"
@@ -377,8 +377,9 @@ check(
     and "strftime('%Y', s.created_at, 'localtime')" in PROFIT_BLOCK,
 )
 check(
-    "reports:getProfit documents the fall-through to 'all'",
-    "سقوط مقصود وموثق" in PROFIT_BLOCK,
+    "reports:getProfit refuses unknown period (2.14.12)",
+    "قيمة غير معروفة" in PROFIT_BLOCK
+    and "فترة تقرير الأرباح غير صحيحة" in PROFIT_BLOCK,
 )
 check(
     "medicines:add audits and pre-checks duplicate barcodes kindly",
@@ -586,7 +587,7 @@ supplier_id = conn.execute(
     "INSERT INTO suppliers (name) VALUES ('مورد')"
 ).lastrowid
 cur = conn.execute(
-    SQL["purchase_insert"], (supplier_id, "INV-2026-77", 600.0, None)
+    SQL["purchase_insert"], (supplier_id, "INV-2026-77", 600.0, None, 600.0, "cash")
 )
 purchase_id = cur.lastrowid
 stored = conn.execute(
@@ -917,8 +918,8 @@ check(
     # same way (counted/verified, not restore-required), so the
     # count became 23. v2.7.0 adaptation: shift_notes joined
     # the same way, so the current table count is 24.
-    "parsed BACKUP_CORE_TABLES has all 27 current tables",
-    len(CORE_TABLES) == 27,
+    "parsed BACKUP_CORE_TABLES has all 28 current tables",
+    len(CORE_TABLES) == 28,
     str(len(CORE_TABLES)),
 )
 check(

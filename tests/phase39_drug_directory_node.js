@@ -118,13 +118,18 @@ check('exists flag after import',
   en2.items.filter(i => pick.some(p => p.id === i.id))
     .every(i => i.exists));
 
-// دواء سجّله المالك بنفس اسم صنف في الدليل بلا باركود: يُتخطى
+// دواء سجّله المالك بنفس اسم صنف في الدليل بلا باركود،
+// وصنف الدليل بباركود يميّزه (2.14.13): باركود مختلف
+// يعني صنفًا مختلفًا حتى لو الاسم واحد، فيدخل.
 const other = search('augmentin').items[0];
 db.prepare(`INSERT INTO medicines (name, selling_price)
   VALUES (?, 55)`).run(other.name);
 const r3 = imp({ ids: [other.id] });
-check('owner-registered same name skipped',
-  r3.inserted === 0 && r3.skipped === 1, JSON.stringify(r3));
+check('owner same name, directory barcode differs: inserted',
+  r3.inserted === 1 && r3.skipped === 0, JSON.stringify(r3));
+const r3b = imp({ ids: [other.id] });
+check('re-import same name+barcode skipped',
+  r3b.inserted === 0 && r3b.skipped === 1, JSON.stringify(r3b));
 
 // --- ذرية: فشل داخل المعاملة يلغي الكل ---
 const before = medCount();

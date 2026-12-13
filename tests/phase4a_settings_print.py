@@ -666,8 +666,8 @@ check(
     and "printDocument('a4')" in shift_section,
 )
 check(
-    "exactly four printDocument('a4') buttons remain (purchase, shift, labels, reports v2.6.0)",
-    INDEX_HTML.count("printDocument('a4')") == 4,
+    "exactly five printDocument('a4') buttons remain (purchase, shift, labels, reports, customer statement 2.14.13)",
+    INDEX_HTML.count("printDocument('a4')") == 5,
 )
 print_doc = js_function_body(INDEX_HTML, "printDocument")
 check(

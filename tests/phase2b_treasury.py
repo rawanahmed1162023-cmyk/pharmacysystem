@@ -207,7 +207,7 @@ SQL = {
     # Five-pass review fixes: the INSERT also stores the supplier
     # invoice number (None here — not part of this scenario), so
     # the needle and parameters grew again; figures are unchanged.
-    "purchase_insert": _find_sql(_PURCHASE_BLOCK, "INSERT INTO purchases (supplier_id, invoice_number, total, notes)"),
+    "purchase_insert": _find_sql(_PURCHASE_BLOCK, "INSERT INTO purchases (", "paid_now"),
     "purchase_return_insert": _find_sql(_PURCHASE_RETURN_BLOCK, "INSERT INTO purchase_returns (purchase_id, reason)"),
     "purchase_return_total": _find_sql(_PURCHASE_RETURN_BLOCK, "UPDATE purchase_returns", "total_refund"),
     # expenses
@@ -289,7 +289,7 @@ def sale_return(conn, sale_id, total_refund):
 
 def purchase_complete(conn, supplier_id, total):
     def work():
-        cur = conn.execute(SQL["purchase_insert"], (supplier_id, None, total, None))
+        cur = conn.execute(SQL["purchase_insert"], (supplier_id, None, total, None, total, "cash"))
         purchase_id = cur.lastrowid
         if total > 0:
             record_cashbox(conn, "out", "purchase", purchase_id, total)
@@ -302,7 +302,11 @@ def purchase_return(conn, purchase_id, total_refund):
     def work():
         cur = conn.execute(SQL["purchase_return_insert"], (purchase_id, None))
         return_id = cur.lastrowid
-        conn.execute(SQL["purchase_return_total"], (total_refund, return_id))
+        # 2.14.13: fully-paid purchase -> all-cash return split.
+        conn.execute(
+            SQL["purchase_return_total"],
+            (total_refund, 0, total_refund, return_id),
+        )
         if total_refund > 0:
             record_cashbox(conn, "in", "purchase_return", return_id, total_refund)
         return {"success": True, "returnId": return_id, "totalRefund": total_refund}
@@ -444,8 +448,8 @@ for block, needle in [
     # no deferred part, so cashRefund == totalRefund in every figure
     # asserted below — only the wiring needle changed.
     (_SALE_RETURN_BLOCK, "recordCashbox('out', 'sale_return', returnId, cashRefund)"),
-    (_PURCHASE_BLOCK, "recordCashbox('out', 'purchase', purchaseId, total)"),
-    (_PURCHASE_RETURN_BLOCK, "recordCashbox('in', 'purchase_return', returnId, totalRefund)"),
+    (_PURCHASE_BLOCK, "recordCashbox('out', 'purchase', purchaseId, paidNow)"),
+    (_PURCHASE_RETURN_BLOCK, "'in', 'purchase_return', returnId, cashRefund"),
     # Phase 24 (v2.5.0): the expense call passes a 7th argument —
     # the chosen expense date's noon timestamp (or null) — so a
     # backdated expense's cashbox movement lands on the expense's

@@ -779,6 +779,121 @@ if (!customerPaymentColumns.some(
   db.exec("ALTER TABLE customer_payments ADD COLUMN payment_method TEXT NOT NULL DEFAULT 'cash'");
 }
 
+// الشراء الآجل من المورد (الإصدار 2.14.13 — اعتماد المالك
+// 2026-12-13): فاتورة الشراء لم تعد مدفوعة كاملة كاش بالضرورة؛
+// paid_now هو ما دُفع وقت الاستلام وpayment_method وسيلته
+// (cash/card/wallet/instapay)، والباقي مستحق للمورد يُسدَّد
+// لاحقًا من جدول supplier_payments ويُخصَّص لأقدم فاتورة
+// مستحقة أولًا (FIFO — انظر index.js). الترحيل الرجعي: كل
+// فاتورة سابقة لهذا الإصدار كانت مدفوعة كاملة نقدًا من الدرج
+// فعلًا، فتُملأ paid_now = total وpayment_method = 'cash'
+// في معاملة واحدة مع إضافة العمودين (انقطاع كهرباء بين
+// الإضافة والتعبئة كان سيترك فواتير قديمة تبدو آجلة كلها).
+// صف لاحق بقيمة فارغة في أي منهما يُفسَّر بنفس القاعدة
+// (مدفوع كامل كاش) ويُستكمل هنا عند كل بدء تشغيل، فلا تظهر
+// مستحقات وهمية من بيانات قديمة أو مستعادة أبدًا.
+const purchasePaymentColumns = db.prepare(
+  'PRAGMA table_info(purchases)'
+).all();
+
+db.transaction(() => {
+  if (!purchasePaymentColumns.some(
+    column => column.name === 'paid_now'
+  )) {
+    db.exec('ALTER TABLE purchases ADD COLUMN paid_now REAL');
+  }
+
+  if (!purchasePaymentColumns.some(
+    column => column.name === 'payment_method'
+  )) {
+    db.exec('ALTER TABLE purchases ADD COLUMN payment_method TEXT');
+  }
+
+  db.prepare(
+    'UPDATE purchases ' +
+    'SET paid_now = COALESCE(paid_now, total), ' +
+    "payment_method = COALESCE(payment_method, 'cash') " +
+    'WHERE paid_now IS NULL OR payment_method IS NULL'
+  ).run();
+})();
+
+// دفعات سداد مستحقات الموردين (الإصدار 2.14.13): كل دفعة
+// لاحقة على فواتير آجلة صفٌّ هنا بمبلغها ووسيلتها ومنفّذها؛
+// الكاش وحده يصنع حركة خزينة خارجة (في index.js داخل نفس
+// معاملة الدفعة)، وغير النقدي ينقص تسوية وسيلته في ملخص
+// الوردية. لا يُخزَّن رصيد المورد في عمود؛ يُشتق دائمًا:
+// مستحق الفاتورة = total − paid_now − دفعات مخصصة لها
+// FIFO − إزاحات مرتجعاتها، ولا ينزل تحت الصفر أبدًا.
+// الإنشاء بـ CREATE TABLE IF NOT EXISTS آمن على القواعد
+// القديمة والجديدة فلا يحتاج رفع user_version كسوابقه،
+// ونسخة احتياطية سابقة لهذا الإصدار تُستعاد ثم يُنشأ
+// الجدول عند بدء التشغيل.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS supplier_payments (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    supplier_id INTEGER NOT NULL,
+    amount REAL NOT NULL CHECK(amount > 0),
+    payment_method TEXT NOT NULL DEFAULT 'cash'
+      CHECK(payment_method IN
+        ('cash', 'card', 'wallet', 'instapay')),
+    notes TEXT,
+    created_by INTEGER,
+    created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+
+    FOREIGN KEY (supplier_id) REFERENCES suppliers(id)
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_supplier_payments_supplier
+  ON supplier_payments(supplier_id);
+
+  CREATE INDEX IF NOT EXISTS idx_supplier_payments_created
+  ON supplier_payments(created_at);
+`);
+
+// تقسيم مرتجع الشراء (الإصدار 2.14.13): قيمة المرتجع تخصم
+// مستحق فاتورته أولًا (due_offset — دين لم يعد قائمًا فلا
+// نقد يتحرك)، والفائض فوق المستحق وحده نقد داخل الدرج
+// (cash_refund) بحركة خزينة. مجموع الاثنين يساوي
+// total_refund دائمًا. الترحيل الرجعي: مرتجعات ما قبل هذا
+// الإصدار كانت فواتيرها مدفوعة كاملة فاستُردت نقدًا كلها،
+// فتُملأ cash_refund = total_refund وdue_offset = 0 في
+// معاملة واحدة مع إضافة العمودين. وصف إجماليه موجب
+// وتقسيمه صفر حالة مستحيلة شرعيًا (انقطاع/استعادة قديمة)
+// يُعالج ذاتيًا عند كل تشغيل بنفس قاعدة الماضي: نقد كامل.
+const purchaseReturnSplitColumns = db.prepare(
+  'PRAGMA table_info(purchase_returns)'
+).all();
+
+db.transaction(() => {
+  let cashRefundAdded = false;
+
+  if (!purchaseReturnSplitColumns.some(
+    column => column.name === 'due_offset'
+  )) {
+    db.exec('ALTER TABLE purchase_returns ADD COLUMN due_offset REAL NOT NULL DEFAULT 0');
+  }
+
+  if (!purchaseReturnSplitColumns.some(
+    column => column.name === 'cash_refund'
+  )) {
+    db.exec('ALTER TABLE purchase_returns ADD COLUMN cash_refund REAL NOT NULL DEFAULT 0');
+    cashRefundAdded = true;
+  }
+
+  if (cashRefundAdded) {
+    db.exec(
+      'UPDATE purchase_returns SET cash_refund = total_refund'
+    );
+  }
+
+  db.prepare(
+    'UPDATE purchase_returns SET cash_refund = total_refund ' +
+    'WHERE ROUND(total_refund * 100) > 0 ' +
+    'AND ROUND(due_offset * 100) + ' +
+    'ROUND(cash_refund * 100) = 0'
+  ).run();
+})();
+
 // جدول طلبات العملاء (الإصدار 1.6.0): دفتر طلبات الأدوية الناقصة —
 // عميل سأل عن دواء غير متوفر فيُسجَّل طلبه، وعند وصول الصنف في
 // فاتورة شراء لاحقة يُنبَّه الكاشير بالطالبين وأرقامهم. الإنشاء

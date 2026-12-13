@@ -31,11 +31,11 @@ def check(name, cond, detail=""):
         print("FAIL:", name, detail)
 
 print("== Version 2.13.0 ==")
-check("package.json version", PKG["version"] == "2.14.11")
-check("package-lock version", LOCK["version"] == "2.14.11")
+check("package.json version", PKG["version"] == "2.14.13")
+check("package-lock version", LOCK["version"] == "2.14.13")
 check("package-lock root version",
-      LOCK["packages"][""]["version"] == "2.14.11")
-check("UI badge", "— الإصدار 2.14.11" in H)
+      LOCK["packages"][""]["version"] == "2.14.13")
+check("UI badge", "— الإصدار 2.14.13" in H)
 
 print("== Outer sections shape kept (no tabs/new sections) ==")
 for g in ["شغل اليوم", "المخزون والمشتريات", "الفلوس والمراجعة",
@@ -130,8 +130,9 @@ for section, a, b in [
 
 print("== IDs intact and unique ==")
 ids = re.findall(r'\bid="([^"]+)"', H)
-# 2.14.0: +8 ids for the drug-directory fold/panel/search/buttons/results
-check("457 ids", len(ids) == 457, str(len(ids)))
+# 2.14.0: +8 ids drug directory; 2.14.13: +22 ids supplier
+# credit; +12 ids customer-statement A4 print (2.14.13)
+check("491 ids", len(ids) == 491, str(len(ids)))
 check("ids unique", len(ids) == len(set(ids)))
 
 
@@ -141,7 +142,7 @@ for gone in ["خطوات الجرد:", "خطوات الاستلام:", "خطوا
              "سيب الفلاتر فاضية", "وصلت للشاشة دي بالصدفة؟",
              "العميل (اختره للبيع الآجل"]:
     check("explanation gone: " + gone[:30], gone not in H)
-check("hint paragraphs trimmed", H.count('<p class="hint"') <= 13,
+check("hint paragraphs trimmed", H.count('<p class="hint"') <= 15,
       str(H.count('<p class="hint"')))
 for kept in ["تحذير:</strong> الاستعادة تستبدل البيانات",
              "البرنامج مرخّص لجهاز واحد فقط",

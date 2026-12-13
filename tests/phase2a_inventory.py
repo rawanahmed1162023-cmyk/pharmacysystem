@@ -167,7 +167,7 @@ _COUNTS_BLOCK = _section(
 
 SQL = {
     # --- purchases:return ---
-    "ret_get_purchase": _find_sql(_RETURN_BLOCK, "SELECT id FROM purchases"),
+    "ret_get_purchase": _find_sql(_RETURN_BLOCK, "SELECT id, supplier_id FROM purchases"),
     "ret_insert_return": _find_sql(_RETURN_BLOCK, "INSERT INTO purchase_returns"),
     "ret_get_item": _find_sql(_RETURN_BLOCK, "FROM purchase_items", "medicine_name"),
     "ret_returned_qty": _find_sql(_RETURN_BLOCK, "returned_quantity", "purchase_return_items"),
@@ -287,7 +287,12 @@ def purchase_return(conn, data):
             )
             total_refund += line_total
 
-        conn.execute(SQL["ret_update_total"], (total_refund, return_id))
+        # 2.14.13: purchases here are fully paid (legacy heal),
+        # so the return split is all cash, no due offset.
+        conn.execute(
+            SQL["ret_update_total"],
+            (total_refund, 0, total_refund, return_id),
+        )
         conn.execute("COMMIT")
         return {"success": True, "returnId": return_id, "totalRefund": total_refund}
     except Exception:

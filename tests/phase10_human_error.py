@@ -283,10 +283,11 @@ def section_static(checks):
         "treasury manual rejects non-finite amounts in production",
         "Number.isFinite(data.amount)" in js,
     )
-    # The v1.3.2 money cap exists in all four amount handlers.
+    # The v1.3.2 money cap exists in all five amount handlers
+    # (supplier payment joined in 2.14.13).
     checks.eq(
-        "money-amount cap present in all four amount handlers",
-        js.count("المبلغ أكبر من الحد المعقول (مليار)"), 4,
+        "money-amount cap present in all five amount handlers",
+        js.count("المبلغ أكبر من الحد المعقول (مليار)"), 5,
     )
 
 
@@ -983,7 +984,7 @@ def section_csv_chaos(checks):
     checks.eq("in-file duplicate barcodes: first wins",
               (out["inserted"], out["skipped"]), (2, 1))
     checks.eq("skip reason names the in-file duplication",
-              out["skippedDetails"][0]["reason"], "الباركود مكرر داخل الملف")
+              out["skippedDetails"][0]["reason"], "الباركود مكرر داخل الملف باسم مختلف")
 
     checks.check("empty file rejected by the parser",
                  "error" in results["empty_file"])

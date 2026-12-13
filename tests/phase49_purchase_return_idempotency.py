@@ -20,7 +20,7 @@ def check(name, cond, detail=""):
         print("FAIL:", name, detail)
 
 
-check("version 2.14.11 badge", "الإصدار 2.14.11" in INDEX_HTML)
+check("version 2.14.11 badge", "الإصدار 2.14.13" in INDEX_HTML)
 check("purchase return request key server",
       "completedPurchaseReturnRequests" in INDEX_JS)
 check("purchase return key UI",

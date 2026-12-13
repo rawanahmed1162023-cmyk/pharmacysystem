@@ -24,10 +24,10 @@ def check(name, cond, detail=""):
         print("FAIL:", name, detail)
 
 print("== Version 2.14.4 ==")
-check("package.json version", PKG["version"] == "2.14.11")
-check("package-lock version", LOCK["version"] == "2.14.11")
-check("package-lock root version", LOCK["packages"][""]["version"] == "2.14.11")
-check("UI badge", "— الإصدار 2.14.11" in H)
+check("package.json version", PKG["version"] == "2.14.13")
+check("package-lock version", LOCK["version"] == "2.14.13")
+check("package-lock root version", LOCK["packages"][""]["version"] == "2.14.13")
+check("UI badge", "— الإصدار 2.14.13" in H)
 
 block = H[H.index("خط موحد أصغر قليلًا"):H.index("@media (prefers-reduced-motion")]
 print("== Unified type scale ==")

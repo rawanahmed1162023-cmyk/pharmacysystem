@@ -27,10 +27,10 @@ def check(name, cond, detail=""):
         print("FAIL:", name, detail)
 
 print("== Version 2.13.0 ==")
-check("package.json version", PKG["version"] == "2.14.11")
-check("package-lock version", LOCK["version"] == "2.14.11")
-check("package-lock root version", LOCK["packages"][""]["version"] == "2.14.11")
-check("UI badge", "— الإصدار 2.14.11" in H)
+check("package.json version", PKG["version"] == "2.14.13")
+check("package-lock version", LOCK["version"] == "2.14.13")
+check("package-lock root version", LOCK["packages"][""]["version"] == "2.14.13")
+check("UI badge", "— الإصدار 2.14.13" in H)
 
 sales = H[H.index('<section id="sales"'):H.index('<section id="salesHistory"')]
 print("== Sale screen clearer ==")
@@ -115,7 +115,7 @@ check("no guide explanation paragraphs",
 
 ids = re.findall(r'\bid="([^"]+)"', H)
 # 2.14.0: +8 drug-directory ids
-check("457 ids unique", len(ids) == 457 and len(ids) == len(set(ids)),
+check("491 ids unique", len(ids) == 491 and len(ids) == len(set(ids)),
       str(len(ids)))
 
 print("== Node battery (real handlers) ==")

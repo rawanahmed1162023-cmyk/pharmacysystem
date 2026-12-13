@@ -283,7 +283,7 @@ SQL = {
     "users_list": _find_sql(_S["users_list"], "FROM users", "ORDER BY id ASC"),
     "insert_user": _find_sql(_S["users_create"], "INSERT INTO users"),
     "user_target": _find_sql(
-        _S["users_set_active"], "SELECT id, username, role FROM users WHERE id = ?"
+        _S["users_set_active"], "SELECT id, username, display_name, role, is_active FROM users WHERE id = ?"
     ),
     "update_user_active": _find_sql(
         _S["users_set_active"], "UPDATE users SET is_active = ? WHERE id = ?"
@@ -299,8 +299,8 @@ SQL = {
         _S["med_add"], "SELECT id FROM medicines WHERE barcode = ?"
     ),
     "med_insert": _find_sql(_S["med_add"], "INSERT INTO medicines"),
-    "med_import_barcodes": _find_sql(
-        _S["med_import"], "SELECT barcode", "WHERE barcode IS NOT NULL"
+    "med_import_existing": _find_sql(
+        _S["med_import"], "SELECT name, barcode", "FROM medicines"
     ),
     "med_import_insert": _find_sql(_S["med_import"], "INSERT INTO medicines"),
     "med_get": _find_sql(_S["med_delete"], "SELECT id, name FROM medicines WHERE id = ?"),
@@ -406,7 +406,7 @@ SQL = {
     ),
     "purch_insert": _find_sql(
         _S["purch_complete"],
-        "INSERT INTO purchases (supplier_id, invoice_number, total, notes)",
+        "INSERT INTO purchases (", "paid_now", "payment_method",
     ),
     "purch_insert_batch": _find_sql(
         _S["purch_complete"], "INSERT INTO batches"
@@ -424,7 +424,8 @@ SQL = {
         _S["purch_details"], "batch_number", "WHERE pi.purchase_id = ?"
     ),
     "pret_purchase": _find_sql(
-        _S["purch_return"], "SELECT id FROM purchases WHERE id = ?"
+        _S["purch_return"],
+        "SELECT id, supplier_id FROM purchases WHERE id = ?",
     ),
     "pret_insert": _find_sql(
         _S["purch_return"], "INSERT INTO purchase_returns (purchase_id, reason)"
@@ -1275,11 +1276,25 @@ class Sim:
             if parsed_default is not None and parsed_default >= 0
             else 10
         )
-        existing = {
-            r["barcode"]
-            for r in self.conn.execute(SQL["med_import_barcodes"])
+        # 2.14.13 mirror: identity is (name, barcode) pair;
+        # different barcode = different item, no-barcode row
+        # skips on name alone (no twins on re-import).
+        existing_rows = list(
+            self.conn.execute(SQL["med_import_existing"]))
+        existing_pairs = {
+            (r["name"].strip().lower(), r["barcode"] or "")
+            for r in existing_rows
         }
-        seen = set()
+        existing_names = {
+            r["name"].strip().lower() for r in existing_rows
+        }
+        existing_barcode_names = {
+            r["barcode"]: r["name"].strip().lower()
+            for r in existing_rows if r["barcode"]
+        }
+        seen_pairs = set()
+        seen_names = set()
+        seen_barcode_names = {}
         errors, skipped_details = [], []
         inserted = 0
         skipped = 0
@@ -1353,20 +1368,38 @@ class Sim:
                     if isinstance(row.get("barcode"), str)
                     else None
                 )
+                name_key = name.strip().lower()
+                pair = (name_key, barcode or "")
+                if pair in existing_pairs or pair in seen_pairs:
+                    skipped += 1
+                    skipped_details.append(
+                        {"row": row_number, "reason": "نفس الاسم والباركود مسجلان مسبقًا" if barcode else "الاسم مسجل مسبقًا بلا باركود"}
+                    )
+                    continue
                 if barcode is not None:
-                    if barcode in existing:
+                    if barcode in existing_barcode_names:
                         skipped += 1
                         skipped_details.append(
-                            {"row": row_number, "reason": "الباركود مسجل مسبقًا في قاعدة البيانات"}
+                            {"row": row_number, "reason": "الباركود مسجل مسبقًا لدواء باسم مختلف"}
                         )
                         continue
-                    if barcode in seen:
+                    if barcode in seen_barcode_names:
                         skipped += 1
                         skipped_details.append(
-                            {"row": row_number, "reason": "الباركود مكرر داخل الملف"}
+                            {"row": row_number, "reason": "الباركود مكرر داخل الملف باسم مختلف"}
                         )
                         continue
-                    seen.add(barcode)
+                elif (name_key in existing_names
+                        or name_key in seen_names):
+                    skipped += 1
+                    skipped_details.append(
+                        {"row": row_number, "reason": "الاسم مسجل مسبقًا وصف الاستيراد بلا باركود يميّزه"}
+                    )
+                    continue
+                seen_pairs.add(pair)
+                seen_names.add(name_key)
+                if barcode is not None:
+                    seen_barcode_names[barcode] = name_key
                 strips = row.get("strips_per_box")
                 tablets = row.get("tablets_per_box")
                 self.conn.execute(
@@ -2067,11 +2100,27 @@ class Sim:
                 total += item["quantity"] * item["purchasePrice"]
                 items.append(item)
             total = js_round2(total)
+            # 2.14.13 mirror: absent paidNow/paymentMethod =
+            # paid in full in cash (historical behaviour).
+            method = purchase.get("paymentMethod") or "cash"
+            if method not in ("cash", "card", "wallet", "instapay"):
+                raise SimError("وسيلة الدفع غير صحيحة")
+            raw_paid = purchase.get("paidNow")
+            if raw_paid is None:
+                paid_now = total
+            elif not is_num(raw_paid) or raw_paid < 0:
+                raise SimError("المبلغ المدفوع الآن غير صحيح")
+            else:
+                paid_now = js_round2(raw_paid)
+                if paid_now > total:
+                    raise SimError(
+                        "المبلغ المدفوع الآن أكبر من إجمالي الفاتورة"
+                    )
             cur = self.conn.execute(
                 SQL["purch_insert"],
                 (
                     purchase["supplierId"], invoice_number, total,
-                    purchase.get("notes"),
+                    purchase.get("notes"), paid_now, method,
                 ),
             )
             purchase_id = cur.lastrowid
@@ -2098,13 +2147,19 @@ class Sim:
                     SQL["purch_update_price"],
                     (item["sellingPrice"], item["medicineId"]),
                 )
-            if total > 0:
-                self._cashbox("out", "purchase", purchase_id, total)
+            if method == "cash" and paid_now > 0:
+                self._cashbox("out", "purchase", purchase_id, paid_now)
             self._audit(
                 "purchase_create", "purchases", purchase_id,
-                f"فاتورة شراء بإجمالي {total}",
+                f"فاتورة شراء بإجمالي {total} — المدفوع الآن {paid_now} "
+                f"— المستحق للمورد {js_round2(total - paid_now)}",
             )
-            return {"success": True, "purchaseId": purchase_id, "total": total}
+            return {
+                "success": True, "purchaseId": purchase_id,
+                "total": total, "paidNow": paid_now,
+                "paymentMethod": method,
+                "due": js_round2(total - paid_now),
+            }
 
         return self._tx(work)
 
@@ -2213,22 +2268,52 @@ class Sim:
             # Final-fixes mirror: the purchase-return total is
             # rounded to 2dp before it is stored and paid in.
             total_refund = js_round2(total_refund)
+            # 2.14.13 mirror: offset the invoice due first,
+            # excess is cash in. (No supplier payments are
+            # modelled in the mega harness; due here is
+            # total - paid_now - prior offsets.)
+            prow = self.conn.execute(
+                "SELECT total, paid_now FROM purchases WHERE id = ?",
+                (data["purchaseId"],),
+            ).fetchone()
+            prior_offset = self.conn.execute(
+                "SELECT COALESCE(SUM(due_offset), 0) AS s "
+                "FROM purchase_returns WHERE purchase_id = ? "
+                "AND id <> ?",
+                (data["purchaseId"], return_id),
+            ).fetchone()["s"]
+            paid_now = (
+                prow["total"] if prow["paid_now"] is None
+                else prow["paid_now"]
+            )
+            due_before = max(
+                0.0, js_round2(
+                    prow["total"] - paid_now - prior_offset)
+            )
+            due_offset = min(total_refund, due_before)
+            cash_refund = js_round2(total_refund - due_offset)
             self.conn.execute(
-                SQL["pret_update_total"], (total_refund, return_id)
+                SQL["pret_update_total"],
+                (total_refund, due_offset, cash_refund, return_id),
             )
             self._stamp("purchase_returns", return_id)
-            if total_refund > 0:
+            if cash_refund > 0:
                 self._cashbox(
-                    "in", "purchase_return", return_id, total_refund
+                    "in", "purchase_return", return_id, cash_refund
                 )
             self._audit(
                 "purchase_return", "purchase_returns", return_id,
-                f"مرتجع شراء لفاتورة {data['purchaseId']} بمبلغ مسترد {total_refund}",
+                f"مرتجع شراء لفاتورة {data['purchaseId']} "
+                f"بقيمة {total_refund} — خُصم من مستحق الفاتورة "
+                f"{due_offset}، ونقد داخل الدرج {cash_refund}",
             )
             return {
                 "success": True,
                 "returnId": return_id,
                 "totalRefund": total_refund,
+                "dueOffset": due_offset,
+                "cashRefund": cash_refund,
+                "dueAfter": js_round2(due_before - due_offset),
             }
 
         return self._tx(work)

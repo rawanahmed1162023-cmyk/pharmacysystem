@@ -794,6 +794,30 @@ function requireLogin() {
   return currentUser;
 }
 
+// جلسة حية فعلًا (2.14.12 — تعطيل الموظفين السابقين): قناتا
+// auth:status وauth:getCurrentUser كانتا ترجعان كائن الجلسة
+// كما هو، فحساب عُطّل أثناء جلسته يظهر للواجهة مسجلًا حتى
+// أول عملية محروسة. الآن يُعاد التحقق من is_active هنا أيضًا
+// وتُنهى الجلسة فورًا إن لم يعد الحساب نشطًا.
+function liveSessionUser() {
+  if (!currentUser) {
+    return null;
+  }
+
+  const row = db.prepare(
+    'SELECT is_active FROM users WHERE id = ?'
+  ).get(currentUser.id);
+
+  if (!row || row.is_active !== 1) {
+    currentUser = null;
+    sessionReadOnly = false;
+    sessionLicenseTracked = false;
+    return null;
+  }
+
+  return currentUser;
+}
+
 function requireOwner() {
   const user = requireLogin();
   if (user.role !== 'owner') {
@@ -1383,7 +1407,7 @@ ipcMain.handle('auth:status', () => {
 
   return {
     hasUsers: count > 0,
-    currentUser: publicUser(currentUser),
+    currentUser: publicUser(liveSessionUser()),
     // الإصدار 1.3.0: حالة التفعيل حتى تقرر الواجهة بين شاشة
     // التفعيل وشاشتي الإعداد/الدخول قبل أي شيء آخر.
     licensed: licenseStatus.licensed,
@@ -1394,7 +1418,7 @@ ipcMain.handle('auth:status', () => {
 });
 
 ipcMain.handle('auth:getCurrentUser', () => {
-  return publicUser(currentUser);
+  return publicUser(liveSessionUser());
 });
 
 ipcMain.handle('auth:setupOwner', (event, data) => {
@@ -1563,15 +1587,26 @@ ipcMain.handle('auth:login', (event, data) => {
 
   writeLoginLock(username, null);
 
+  // حساب معطّل (2.14.12): يُرفض الدخول ويُدقَّق الرفض نفسه
+  // حتى يرى المالك محاولات دخول موظف سابق، وقبل أي تصفير
+  // لعدّادات الاستعادة — الدخول لم ينجح أصلًا.
+  if (user.is_active !== 1) {
+    logAudit(
+      'login_disabled',
+      'users',
+      user.id,
+      'محاولة دخول بحساب معطّل: ' + username,
+      auditActor
+    );
+
+    throw new Error('هذا الحساب معطّل، راجع مالك النظام');
+  }
+
   // دخول ناجح بكلمة المرور يصفّر عدّاد محاولات استعادة سؤال
   // الأمان ودرجات قفله (الإصدار 2.8.0) ويحدّث أرضية الساعة.
   if (user.role === 'owner') {
     resetSecurityRecoveryState(user.id);
     touchSecurityRecoveryClock(user, securityRecoveryNow(user));
-  }
-
-  if (user.is_active !== 1) {
-    throw new Error('هذا الحساب معطّل، راجع مالك النظام');
   }
 
   currentUser = {
@@ -2178,8 +2213,13 @@ ipcMain.handle('auth:recoverOwnerPassword', (event, data) => {
   }
 
   const recover = db.transaction(() => {
+    // الاستعادة الموثقة تعيد تفعيل حساب المالك أيضًا
+    // (2.14.12): المالك لا يُعطَّل من النظام أصلًا، فلو وُجد
+    // معطّلًا بأي مسار خارجي لا يُقفل النظام عليه نهائيًا بعد
+    // إثبات هويته بكود البائع/سؤال الأمان.
     db.prepare(
-      'UPDATE users SET password_hash = ? WHERE id = ?'
+      'UPDATE users SET password_hash = ?, is_active = 1 ' +
+      'WHERE id = ?'
     ).run(hashPassword(newPassword), owner.id);
 
     // كود البائع هو الحل الأخير بعد القفل النهائي لمحاولات
@@ -2384,8 +2424,13 @@ ipcMain.handle('auth:recoverWithSecurityAnswer', (event, data) => {
   }
 
   const recover = db.transaction(() => {
+    // الاستعادة الموثقة تعيد تفعيل حساب المالك أيضًا
+    // (2.14.12): المالك لا يُعطَّل من النظام أصلًا، فلو وُجد
+    // معطّلًا بأي مسار خارجي لا يُقفل النظام عليه نهائيًا بعد
+    // إثبات هويته بكود البائع/سؤال الأمان.
     db.prepare(
-      'UPDATE users SET password_hash = ? WHERE id = ?'
+      'UPDATE users SET password_hash = ?, is_active = 1 ' +
+      'WHERE id = ?'
     ).run(hashPassword(newPassword), owner.id);
 
     if (answerOkLegacy) {
@@ -2658,7 +2703,7 @@ ipcMain.handle('users:setActive', (event, data) => {
   }
 
   const target = db.prepare(
-    'SELECT id, username, role FROM users WHERE id = ?'
+    'SELECT id, username, display_name, role, is_active FROM users WHERE id = ?'
   ).get(data.id);
 
   if (!target) {
@@ -2669,21 +2714,35 @@ ipcMain.handle('users:setActive', (event, data) => {
     throw new Error('لا يمكن تعطيل حساب المالك');
   }
 
-  const result = db.prepare(
-    'UPDATE users SET is_active = ? WHERE id = ?'
-  ).run(data.isActive ? 1 : 0, data.id);
-
-  if (result.changes !== 1) {
-    throw new Error('المستخدم غير موجود');
+  // طلب الحالة القائمة نفسها (2.14.12) ليس تعطيلًا/تفعيلًا
+  // جديدًا: ينجح بلا كتابة ولا سطر تدقيق مكرر يوهم بحدث لم
+  // يقع. والتعطيل/التفعيل الحقيقي وسطر تدقيقه في معاملة
+  // واحدة فلا توجد حالة بلا تدقيق ولا تدقيق بلا حالة.
+  // التعطيل لا يحذف الحساب ولا يمس أي عملية تاريخية منسوبة
+  // له؛ يمنع الدخول فقط، وإعادة التفعيل تعيد الدخول كما كان.
+  if ((target.is_active === 1) === data.isActive) {
+    return { success: true, unchanged: true };
   }
 
-  logAudit(
-    data.isActive ? 'user_activate' : 'user_deactivate',
-    'users',
-    data.id,
-    (data.isActive ? 'تفعيل مستخدم: ' : 'تعطيل مستخدم: ') +
-      target.username
-  );
+  const applyActive = db.transaction(() => {
+    const result = db.prepare(
+      'UPDATE users SET is_active = ? WHERE id = ?'
+    ).run(data.isActive ? 1 : 0, data.id);
+
+    if (result.changes !== 1) {
+      throw new Error('المستخدم غير موجود');
+    }
+
+    logAudit(
+      data.isActive ? 'user_activate' : 'user_deactivate',
+      'users',
+      data.id,
+      (data.isActive ? 'تفعيل مستخدم: ' : 'تعطيل مستخدم: ') +
+        target.display_name + ' (' + target.username + ')'
+    );
+  });
+
+  applyActive();
 
   return { success: true };
 });
@@ -2875,7 +2934,8 @@ ipcMain.handle('audit:filterOptions', () => {
   requirePermission('audit:view');
   return {
     users: db.prepare(`
-      SELECT id, username, display_name FROM users ORDER BY id ASC
+      SELECT id, username, display_name, is_active
+      FROM users ORDER BY id ASC
     `).all(),
     actions: db.prepare(`
       SELECT DISTINCT action FROM audit_log ORDER BY action ASC
@@ -3948,9 +4008,12 @@ function importMedicineRows(rows, sourceLabel, options) {
             (d) => String(d.charCodeAt(0) - 0x660))
           .replace(/\s+/g, ' ')
           .trim();
-  // تخطي الاسم المطابق صار قاعدة كل مسارات الاستيراد
-  // (2.14.8): إعادة استيراد ملف CSV/Excel بلا باركود كانت
-  // تصنع توائم لكل صنف، كما كان الدليل محميًا وحده قبلها.
+  // قاعدة التخطي (2.14.13 — اعتماد المالك): باركود مختلف
+  // يعني صنفًا مختلفًا حتى لو الاسم واحد، فلا يُتخطى صف
+  // بالاسم وحده إن حمل باركودًا يميّزه؛ التخطي للاسم
+  // والباركود معًا، وللاسم وحده فقط حين لا باركود في الصف
+  // يميّزه — وبذلك تبقى إعادة استيراد نفس الملف بلا باركود
+  // بلا توائم كما حمتها 2.14.8.
   const forcedDefaultMinStock =
     options && Number.isInteger(options.defaultMinStock) &&
     options.defaultMinStock >= 0
@@ -3970,22 +4033,23 @@ function importMedicineRows(rows, sourceLabel, options) {
       ? parsedDefault
       : 10;
 
-  const existingBarcodes = new Set(
-    db.prepare(`
-      SELECT barcode
-      FROM medicines
-      WHERE barcode IS NOT NULL
-    `).all().map((row) => row.barcode)
+  const existingRows = db.prepare(
+    'SELECT name, barcode FROM medicines'
+  ).all();
+  // الاسم بعد توحيد الحروف العربية والأرقام، مقترنًا
+  // بباركوده: الهوية زوج (اسم، باركود) لا اسم وحده.
+  const existingPairs = new Set(existingRows.map((row) =>
+    normalizeName(row.name) + '\u0000' + (row.barcode || '')));
+  const existingNames = new Set(existingRows.map((row) =>
+    normalizeName(row.name)));
+  const existingBarcodeNames = new Map(
+    existingRows
+      .filter((row) => row.barcode)
+      .map((row) => [row.barcode, normalizeName(row.name)])
   );
-
-  // تخطي الموجود بالاسم بعد توحيد الحروف العربية والأرقام
-  // (الدليل 2.14.0، وCSV/Excel منذ 2.14.8): الاسم نفسه لا
-  // يُدخَل مرتين ولو بلا باركود أو بكتابة عربية مختلفة.
-  const existingNames = new Set(
-    db.prepare('SELECT name FROM medicines').all()
-      .map((row) => normalizeName(row.name))
-  );
+  const seenPairsInFile = new Set();
   const seenNamesInFile = new Set();
+  const seenBarcodeNamesInFile = new Map();
 
   const insertMedicine = db.prepare(`
     INSERT INTO medicines (
@@ -4016,7 +4080,6 @@ function importMedicineRows(rows, sourceLabel, options) {
     return Number.isFinite(number) ? number : null;
   };
 
-  const seenInFile = new Set();
   const errors = [];
   const skippedDetails = [];
   let inserted = 0;
@@ -4133,42 +4196,76 @@ function importMedicineRows(rows, sourceLabel, options) {
       }
 
       const nameKey = normalizeName(name);
+      const barcode = typeof row.barcode === 'string'
+        ? row.barcode.trim() || null
+        : null;
+      const pairKey = nameKey + '\u0000' + (barcode || '');
 
-      if (existingNames.has(nameKey) || seenNamesInFile.has(nameKey)) {
+      // التخطي للاسم والباركود معًا: نفس الزوج مسجل أو
+      // سبق في الملف نفسه.
+      if (existingPairs.has(pairKey) ||
+          seenPairsInFile.has(pairKey)) {
         skipped += 1;
         skippedDetails.push({
           row: rowNumber,
-          reason: 'الدواء مسجل مسبقًا في قاعدة البيانات'
+          reason: seenPairsInFile.has(pairKey) &&
+              !existingPairs.has(pairKey)
+            ? (barcode
+              ? 'نفس الاسم والباركود مكرران داخل الملف: «' +
+                name + '» (' + barcode + ')'
+              : 'الاسم مكرر داخل الملف بلا باركود: «' + name +
+                '» — لا يُدخَل توأمًا')
+            : (barcode
+              ? 'نفس الاسم والباركود مسجلان مسبقًا: «' + name +
+                '» (' + barcode + ')'
+              : 'الاسم مسجل مسبقًا بلا باركود: «' + name +
+                '» — إعادة الاستيراد لا تصنع توأمًا')
         });
         return;
       }
 
-      seenNamesInFile.add(nameKey);
-
-      const barcode = typeof row.barcode === 'string'
-        ? row.barcode.trim() || null
-        : null;
-
       if (barcode !== null) {
-        if (existingBarcodes.has(barcode)) {
+        // باركود مسجل لاسم مختلف: الباركود هوية فريدة في
+        // قاعدة البيانات فلا يدخل، ويُقال سببه بوضوح.
+        if (existingBarcodeNames.has(barcode)) {
           skipped += 1;
           skippedDetails.push({
             row: rowNumber,
-            reason: 'الباركود مسجل مسبقًا في قاعدة البيانات'
+            reason: 'الباركود ' + barcode +
+              ' مسجل مسبقًا لدواء باسم مختلف عن «' + name + '»'
           });
           return;
         }
 
-        if (seenInFile.has(barcode)) {
+        if (seenBarcodeNamesInFile.has(barcode)) {
           skipped += 1;
           skippedDetails.push({
             row: rowNumber,
-            reason: 'الباركود مكرر داخل الملف'
+            reason: seenBarcodeNamesInFile.get(barcode) === nameKey
+              ? 'نفس الاسم والباركود مكرران داخل الملف: «' +
+                name + '» (' + barcode + ')'
+              : 'الباركود ' + barcode +
+                ' مكرر داخل الملف باسم مختلف عن «' + name + '»'
           });
           return;
         }
+      } else if (existingNames.has(nameKey) ||
+                 seenNamesInFile.has(nameKey)) {
+        // صف بلا باركود لا شيء يميّزه عن المسجل بنفس الاسم:
+        // يُتخطى حتى لا تصنع إعادة الاستيراد توائم.
+        skipped += 1;
+        skippedDetails.push({
+          row: rowNumber,
+          reason: 'الاسم مسجل مسبقًا وصف الاستيراد بلا باركود ' +
+            'يميّزه: «' + name + '»'
+        });
+        return;
+      }
 
-        seenInFile.add(barcode);
+      seenPairsInFile.add(pairKey);
+      seenNamesInFile.add(nameKey);
+      if (barcode !== null) {
+        seenBarcodeNamesInFile.set(barcode, nameKey);
       }
 
       insertMedicine.run(
@@ -4406,15 +4503,17 @@ ipcMain.handle('medicines:directorySearch', (event, query) => {
   const wanted = normalizeDirectoryName(
     typeof query === 'string' ? query : ''
   );
-  const existingBarcodes = new Set(
-    db.prepare(
-      'SELECT barcode FROM medicines WHERE barcode IS NOT NULL'
-    ).all().map((row) => row.barcode)
-  );
-  const existingNames = new Set(
-    db.prepare('SELECT name FROM medicines').all()
-      .map((row) => normalizeDirectoryName(row.name))
-  );
+  const existingRows = db.prepare(
+    'SELECT name, barcode FROM medicines'
+  ).all();
+  const existingPairs = new Set(existingRows.map((row) =>
+    normalizeDirectoryName(row.name) + '\u0000' +
+    (row.barcode || '')));
+  const existingNames = new Set(existingRows.map((row) =>
+    normalizeDirectoryName(row.name)));
+  const existingBarcodes = new Set(existingRows
+    .filter((row) => row.barcode)
+    .map((row) => row.barcode));
 
   const matches = wanted
     ? directory.filter((item) => item.searchKey.includes(wanted))
@@ -4431,16 +4530,25 @@ ipcMain.handle('medicines:directorySearch', (event, query) => {
       selling_price: item.selling_price,
       strips_per_box: item.strips_per_box,
       tablets_per_box: item.tablets_per_box,
-      exists: (item.barcode !== null &&
-        existingBarcodes.has(item.barcode)) ||
-        existingNames.has(normalizeDirectoryName(item.name))
+      // «مسجل أصلًا» بنفس قاعدة الاستيراد (2.14.13): نفس
+      // الاسم والباركود معًا، أو باركود مسجل لاسم مختلف،
+      // أو اسم مسجل لصنف بلا باركود يميّزه؛ نفس الاسم
+      // بباركود مختلف صنف جديد لا يُوسم موجودًا.
+      exists: existingPairs.has(
+          normalizeDirectoryName(item.name) + '\u0000' +
+          (item.barcode || '')
+        ) ||
+        (item.barcode !== null &&
+          existingBarcodes.has(item.barcode)) ||
+        (item.barcode === null &&
+          existingNames.has(normalizeDirectoryName(item.name)))
     }))
   };
 });
 
 // استيراد من الدليل: إما الكل أو أصناف مختارة بمعرّفاتها في
-// الدليل. يمر على نواة الاستيراد المشتركة نفسها (تخطي موجود
-// بالباركود أو الاسم، معاملة واحدة، سجل عمليات) فلا مسار
+// الدليل. يمر على نواة الاستيراد المشتركة نفسها (تخطي الاسم
+// والباركود معًا، معاملة واحدة، سجل عمليات) فلا مسار
 // إدخال ثانٍ ولا مساس بأسعار أو مخزون قائم، والمستورد بلا
 // مخزون ولا تشغيلات — الكمية تدخل بالاستلام كالمعتاد.
 ipcMain.handle('medicines:directoryImport', (event, payload) => {
@@ -4486,7 +4594,7 @@ ipcMain.handle('medicines:directoryImport', (event, payload) => {
       tablets_per_box: item.tablets_per_box || undefined
     })),
     'دليل الأدوية',
-    { skipExistingNames: true, defaultMinStock: 0 }
+    { defaultMinStock: 0 }
   );
 });
 
@@ -7300,9 +7408,25 @@ ipcMain.handle('reports:getProfit', (event, period) => {
     returnDateFilter = rangeFilter('sr');
     adjustmentDateFilter = rangeFilter('ic');
   }
-  // أي فترة أخرى (بما فيها 'all' أو قيمة غير معروفة) تعني «كل
-  // الفترات» بلا فلتر تاريخ — سقوط مقصود وموثق هنا، والواجهة
-  // لا تعرض إلا الفترات المدعومة صراحة.
+  // «كل الفترات» بطلب صريح 'all' فقط (2.14.12 — تقرير ربح
+  // بفترة محددة): قيمة غير معروفة كانت تسقط صامتة إلى كل
+  // الفترات فتظهر أرقام عمر الصيدلية كأنها فترة مختارة.
+  // الآن تُرفض صراحة؛ المعادلات نفسها لم تتغير إطلاقًا.
+  if (
+    period !== 'all' &&
+    period !== 'today' &&
+    period !== 'week' &&
+    period !== 'month' &&
+    period !== 'year' &&
+    !(
+      period &&
+      typeof period === 'object' &&
+      typeof period.from === 'string' &&
+      typeof period.to === 'string'
+    )
+  ) {
+    throw new Error('فترة تقرير الأرباح غير صحيحة');
+  }
 
 
   const salesReport = db.prepare(`
@@ -8176,6 +8300,34 @@ function shiftChainContext(fromIso, toIso) {
       AND datetime(created_at) < datetime(?)
   `).get(dayFromIso, toIso);
 
+  // مدفوعات الموردين غير النقدية (2.14.13): المدفوع الآن
+  // بفيزا/محفظة/إنستا باي عند الاستلام ودفعات السداد
+  // اللاحقة بنفس الوسائل تنقص تسوية وسيلتها في إجمالي
+  // اليوم التراكمي — مال خرج من حساب الوسيلة فعلًا، فصافي
+  // اليوم هو ما يطابق كشفها. الكاش منها داخل حركات الدرج
+  // أصلًا (dayCash) فلا يُخصم هنا ثانية.
+  const daySupplierOut = db.prepare(`
+    SELECT
+      COALESCE(SUM(CASE WHEN payment_method = 'card'
+        THEN amount ELSE 0 END), 0) AS card_total,
+      COALESCE(SUM(CASE WHEN payment_method = 'wallet'
+        THEN amount ELSE 0 END), 0) AS wallet_total,
+      COALESCE(SUM(CASE WHEN payment_method = 'instapay'
+        THEN amount ELSE 0 END), 0) AS instapay_total
+    FROM (
+      SELECT COALESCE(paid_now, total) AS amount,
+             COALESCE(payment_method, 'cash') AS payment_method,
+             created_at
+      FROM purchases
+      UNION ALL
+      SELECT amount, payment_method, created_at
+      FROM supplier_payments
+    )
+    WHERE payment_method <> 'cash'
+      AND datetime(created_at) >= datetime(?)
+      AND datetime(created_at) < datetime(?)
+  `).get(dayFromIso, toIso);
+
   const dayCash = db.prepare(`
     SELECT COALESCE(SUM(CASE
       WHEN direction = 'in' THEN amount ELSE -amount END), 0) AS net
@@ -8198,15 +8350,15 @@ function shiftChainContext(fromIso, toIso) {
     day_cash_cents: cents(dayCash.net),
     day_card_cents: cents(
       daySales.card_total + dayPayments.card_total -
-        dayReturns.card_total
+        dayReturns.card_total - daySupplierOut.card_total
     ),
     day_wallet_cents: cents(
       daySales.wallet_total + dayPayments.wallet_total -
-        dayReturns.wallet_total
+        dayReturns.wallet_total - daySupplierOut.wallet_total
     ),
     day_instapay_cents: cents(
       daySales.instapay_total + dayPayments.instapay_total -
-        dayReturns.instapay_total
+        dayReturns.instapay_total - daySupplierOut.instapay_total
     )
   };
 }
@@ -8391,6 +8543,62 @@ ipcMain.handle('reports:shiftSummary', (event, payload) => {
       AND datetime(cp.created_at) < datetime(?)
   `).get(targetId, fromIso, toIso);
 
+  // مدفوعات الموردين في فترة المستهدف (2.14.13): المدفوع
+  // الآن عند الاستلام ودفعات السداد اللاحقة، مقسمة
+  // بالوسيلة. غير النقدي ينقص سطر تسوية وسيلته بالأسفل
+  // (مال خرج من حسابها)، والكاش وحده داخل حركات الدرج
+  // (out:purchase وout:supplier_payment) فلا يُخصم ثانية.
+  const supplierOut = db.prepare(`
+    SELECT
+      COUNT(*) AS payments_count,
+      COALESCE(SUM(amount), 0) AS payments_total,
+      COALESCE(SUM(CASE WHEN payment_method = 'cash'
+        THEN amount ELSE 0 END), 0) AS cash_total,
+      COALESCE(SUM(CASE WHEN payment_method = 'card'
+        THEN amount ELSE 0 END), 0) AS card_total,
+      COALESCE(SUM(CASE WHEN payment_method = 'card'
+        THEN 1 ELSE 0 END), 0) AS card_count,
+      COALESCE(SUM(CASE WHEN payment_method = 'wallet'
+        THEN amount ELSE 0 END), 0) AS wallet_total,
+      COALESCE(SUM(CASE WHEN payment_method = 'wallet'
+        THEN 1 ELSE 0 END), 0) AS wallet_count,
+      COALESCE(SUM(CASE WHEN payment_method = 'instapay'
+        THEN amount ELSE 0 END), 0) AS instapay_total,
+      COALESCE(SUM(CASE WHEN payment_method = 'instapay'
+        THEN 1 ELSE 0 END), 0) AS instapay_count
+    FROM (
+      SELECT COALESCE(paid_now, total) AS amount,
+             COALESCE(payment_method, 'cash') AS payment_method,
+             created_at, created_by
+      FROM purchases
+      WHERE COALESCE(paid_now, total) > 0
+      UNION ALL
+      SELECT amount, payment_method, created_at, created_by
+      FROM supplier_payments
+    )
+    WHERE created_by = ?
+      AND datetime(created_at) >= datetime(?)
+      AND datetime(created_at) < datetime(?)
+  `).get(targetId, fromIso, toIso);
+
+  const supplierPayments = db.prepare(`
+    SELECT
+      COUNT(*) AS payments_count,
+      COALESCE(SUM(amount), 0) AS payments_total,
+      COALESCE(SUM(CASE WHEN payment_method = 'cash'
+        THEN amount ELSE 0 END), 0) AS cash_total,
+      COALESCE(SUM(CASE WHEN payment_method = 'card'
+        THEN amount ELSE 0 END), 0) AS card_total,
+      COALESCE(SUM(CASE WHEN payment_method = 'wallet'
+        THEN amount ELSE 0 END), 0) AS wallet_total,
+      COALESCE(SUM(CASE WHEN payment_method = 'instapay'
+        THEN amount ELSE 0 END), 0) AS instapay_total
+    FROM supplier_payments
+    WHERE created_by = ?
+      AND datetime(created_at) >= datetime(?)
+      AND datetime(created_at) < datetime(?)
+  `).get(targetId, fromIso, toIso);
+
   // حركات درج المستهدف مجمعة بالمصدر والاتجاه؛ الاسترداد
   // النقدي للمرتجعات هو صف (out, sale_return) منها نفسه، فلا
   // مصدر ثانٍ قد يختلف عنه.
@@ -8497,31 +8705,36 @@ ipcMain.handle('reports:shiftSummary', (event, payload) => {
     // تسويتها، لا مبيعاتها وحدها.
     // التسوية صافية (2.13.1): مرتجع الوسيلة في الفترة ينقص
     // تسويتها — بيع فيزا 1000 ومرتجع 400 تسويته 600 لا 1000.
+    // صافية أيضًا من مدفوعات الموردين غير النقدية
+    // (2.14.13): بيع فيزا 10000 وشراء دُفع منه 4000 فيزا
+    // تسويته 6000 — كشف ماكينة الكارت وحسابها يريان
+    // الصافي فعلًا.
     card_total: Math.round(
       (sales.card_total + customerPayments.payments_card_total -
-        returns.card_refund_total)
+        returns.card_refund_total - supplierOut.card_total)
         * 100
     ) / 100,
     card_count:
       sales.card_count + customerPayments.payments_card_count +
-      returns.card_refund_count,
+      returns.card_refund_count + supplierOut.card_count,
     wallet_total: Math.round(
       (sales.wallet_total +
         customerPayments.payments_wallet_total -
-        returns.wallet_refund_total) * 100
+        returns.wallet_refund_total - supplierOut.wallet_total) * 100
     ) / 100,
     wallet_count:
       sales.wallet_count + customerPayments.payments_wallet_count +
-      returns.wallet_refund_count,
+      returns.wallet_refund_count + supplierOut.wallet_count,
     instapay_total: Math.round(
       (sales.instapay_total +
         customerPayments.payments_instapay_total -
-        returns.instapay_refund_total) * 100
+        returns.instapay_refund_total -
+        supplierOut.instapay_total) * 100
     ) / 100,
     instapay_count:
       sales.instapay_count +
         customerPayments.payments_instapay_count +
-        returns.instapay_refund_count,
+        returns.instapay_refund_count + supplierOut.instapay_count,
     discounts_total: Math.round(sales.discounts_total * 100) / 100,
     returns_count: returns.returns_count,
     returns_total: Math.round(returns.returns_total * 100) / 100,
@@ -8542,6 +8755,44 @@ ipcMain.handle('reports:shiftSummary', (event, payload) => {
     ) / 100,
     customer_payments_instapay_total: Math.round(
       customerPayments.payments_instapay_total * 100
+    ) / 100,
+    // سداد مستحقات الموردين في الفترة مقسمًا بالوسيلة
+    // (2.14.13): الكاش منه داخل خارج الدرج أصلًا، وغير
+    // النقدي منقوص من سطور تسوياته أعلاه — فيبان للكاشير
+    // ليه تسوية وسيلة أقل من مبيعاتها.
+    supplier_payments_count: supplierPayments.payments_count,
+    supplier_payments_total: Math.round(
+      supplierPayments.payments_total * 100
+    ) / 100,
+    supplier_payments_cash_total: Math.round(
+      supplierPayments.cash_total * 100
+    ) / 100,
+    supplier_payments_card_total: Math.round(
+      supplierPayments.card_total * 100
+    ) / 100,
+    supplier_payments_wallet_total: Math.round(
+      supplierPayments.wallet_total * 100
+    ) / 100,
+    supplier_payments_instapay_total: Math.round(
+      supplierPayments.instapay_total * 100
+    ) / 100,
+    // كل ما خرج للموردين في الفترة (مدفوع الآن + سداد
+    // لاحق) مقسمًا بالوسيلة، وهو ما خُصم غيرُ نقديه من
+    // التسويات أعلاه.
+    supplier_out_total: Math.round(
+      supplierOut.payments_total * 100
+    ) / 100,
+    supplier_out_cash_total: Math.round(
+      supplierOut.cash_total * 100
+    ) / 100,
+    supplier_out_card_total: Math.round(
+      supplierOut.card_total * 100
+    ) / 100,
+    supplier_out_wallet_total: Math.round(
+      supplierOut.wallet_total * 100
+    ) / 100,
+    supplier_out_instapay_total: Math.round(
+      supplierOut.instapay_total * 100
     ) / 100,
     cashbox: cashboxRows,
     total_in: Math.round(totalIn * 100) / 100,
@@ -9020,16 +9271,232 @@ ipcMain.handle('sales:getDetails', (event, saleId) => {
 });
 
 
+// ===== الشراء الآجل من المورد (الإصدار 2.14.13) =====
+// فاتورة الشراء تحمل paid_now (ما دُفع وقت الاستلام) ووسيلته،
+// والباقي مستحق للمورد. مستحق أي فاتورة يُشتق دائمًا ولا
+// يُخزَّن: الإجمالي − المدفوع الآن − دفعات لاحقة مخصصة لها
+// − إزاحات مرتجعاتها (due_offset)، ولا ينزل تحت الصفر.
+// الدفعات اللاحقة (supplier_payments) تُخصَّص لأقدم فاتورة
+// مستحقة أولًا (FIFO بتاريخ الفاتورة ثم رقمها) بنفس منطق
+// أعمار ديون العملاء: مجموع المتبقي يساوي رصيد المورد
+// بالضبط لأن مكوناته هي مكونات صيغة الرصيد نفسها موزعة.
+// كل الحساب بقروش صحيحة فلا كسور عائمة في مستحق أو سداد.
+// الكاش وحده يمس الدرج (حركة خزينة) في الشراء والدفعة
+// اللاحقة معًا؛ غير النقدي ينقص تسوية وسيلته في ملخص
+// الوردية واليوم التراكمي (انظر shiftChainContext وملخص
+// الوردية). فواتير ما قبل هذا الإصدار مدفوعة كاملة كاش
+// بالترحيل الرجعي في database.js، وغياب الحقلين من طلب
+// شراء جديد يعني المعنى نفسه حرفيًا.
+const SUPPLIER_PAYMENT_METHOD_LABELS = {
+  cash: 'كاش',
+  card: 'فيزا/كارت',
+  wallet: 'محفظة إلكترونية',
+  instapay: 'إنستا باي'
+};
+
+function parseSupplierPaymentMethod(value) {
+  const method =
+    value === undefined || value === null || value === ''
+      ? 'cash'
+      : value;
+
+  if (!SUPPLIER_PAYMENT_METHOD_LABELS[method]) {
+    throw new Error(
+      'وسيلة الدفع غير صحيحة؛ اختر كاش أو فيزا/كارت ' +
+      'أو محفظة إلكترونية أو إنستا باي'
+    );
+  }
+
+  return method;
+}
+
+// حالة كل فاتورة شراء ماليًا (مدفوع/مستحق) بتخصيص دفعات
+// موردها FIFO. بلا وسيط: كل الفواتير مجمعة بمورديها؛
+// وبمورد محدد: فواتيره وحده. ترجع قائمة مرتبة بالمورد ثم
+// الأقدم فالأحدث، وكل مبلغ فيها بقروش صحيحة.
+function supplierInvoiceStates(supplierId) {
+  const purchases = supplierId === undefined ||
+    supplierId === null
+    ? db.prepare(`
+        SELECT id, supplier_id, invoice_number, total,
+               paid_now, payment_method, created_at
+        FROM purchases
+        ORDER BY supplier_id ASC, created_at ASC, id ASC
+      `).all()
+    : db.prepare(`
+        SELECT id, supplier_id, invoice_number, total,
+               paid_now, payment_method, created_at
+        FROM purchases
+        WHERE supplier_id = ?
+        ORDER BY created_at ASC, id ASC
+      `).all(supplierId);
+
+  const returnRows = db.prepare(`
+    SELECT purchase_id,
+           COALESCE(SUM(ROUND(due_offset * 100)), 0)
+             AS offset_cents,
+           COALESCE(SUM(ROUND(cash_refund * 100)), 0)
+             AS cash_refund_cents,
+           COALESCE(SUM(ROUND(total_refund * 100)), 0)
+             AS refund_cents
+    FROM purchase_returns
+    GROUP BY purchase_id
+  `).all();
+  const returnsByPurchase = new Map(returnRows.map(row => [
+    row.purchase_id, row
+  ]));
+
+  const paymentRows = db.prepare(`
+    SELECT supplier_id,
+           COALESCE(SUM(ROUND(amount * 100)), 0) AS paid_cents
+    FROM supplier_payments
+    GROUP BY supplier_id
+  `).all();
+  const poolBySupplier = new Map(paymentRows.map(row => [
+    row.supplier_id, Math.max(0, Math.round(row.paid_cents))
+  ]));
+
+  return purchases.map(purchase => {
+    const totalCents = Math.round(Number(purchase.total) * 100);
+    // غياب paid_now (بيانات قبل الترحيل لم تُستكمل بعد)
+    // يعني مدفوعًا كاملًا كاش كما كان تاريخيًا.
+    const paidNowCents = purchase.paid_now === null ||
+      purchase.paid_now === undefined
+      ? totalCents
+      : Math.round(Number(purchase.paid_now) * 100);
+    const returns = returnsByPurchase.get(purchase.id) || {};
+    const offsetCents = Math.max(
+      0, Math.round(Number(returns.offset_cents) || 0)
+    );
+    const grossDueCents = Math.max(
+      0, totalCents - paidNowCents - offsetCents
+    );
+
+    let pool = poolBySupplier.get(purchase.supplier_id) || 0;
+    const allocatedCents = Math.min(pool, grossDueCents);
+    pool -= allocatedCents;
+    poolBySupplier.set(purchase.supplier_id, pool);
+
+    return {
+      purchase_id: purchase.id,
+      supplier_id: purchase.supplier_id,
+      invoice_number: purchase.invoice_number,
+      created_at: purchase.created_at,
+      total_cents: totalCents,
+      paid_now_cents: paidNowCents,
+      payment_method: purchase.payment_method || 'cash',
+      due_offset_cents: offsetCents,
+      cash_refund_cents: Math.max(
+        0, Math.round(Number(returns.cash_refund_cents) || 0)
+      ),
+      refund_cents: Math.max(
+        0, Math.round(Number(returns.refund_cents) || 0)
+      ),
+      allocated_payment_cents: allocatedCents,
+      paid_total_cents: paidNowCents + allocatedCents,
+      due_cents: grossDueCents - allocatedCents
+    };
+  });
+}
+
+function supplierBalanceCents(supplierId) {
+  return supplierInvoiceStates(supplierId)
+    .reduce((sum, state) => sum + state.due_cents, 0);
+}
+
+// حقول المدفوع/المستحق المعروضة لفاتورة واحدة من حالتها:
+// paid_total هو المدفوع الآن + دفعات لاحقة مخصصة لها،
+// وdue_amount متبقيها الحالي — نفس أرقام سجل المشتريات
+// وتفاصيل الفاتورة ومطبوعتها وكشف المورد.
+function purchaseStateFields(state) {
+  if (!state) return {};
+  return {
+    paid_now: state.paid_now_cents / 100,
+    payment_method: state.payment_method,
+    allocated_payments: state.allocated_payment_cents / 100,
+    paid_total: state.paid_total_cents / 100,
+    due_offset: state.due_offset_cents / 100,
+    cash_refund: state.cash_refund_cents / 100,
+    due_amount: state.due_cents / 100
+  };
+}
+
+function purchaseStateById(purchaseId, supplierId) {
+  return supplierInvoiceStates(supplierId)
+    .find(state => state.purchase_id === purchaseId) || null;
+}
+
 ipcMain.handle('suppliers:getAll', () => {
   requireAnyPermission([
     'suppliers:view', 'suppliers:add', 'purchases:create'
   ]);
 
-  return db.prepare(`
+  const suppliers = db.prepare(`
     SELECT *
     FROM suppliers
     ORDER BY name ASC
   `).all();
+
+  // رصيد كل مورد المستحق (2.14.13) من حالات فواتيره
+  // نفسها بتخصيص FIFO، فلا رقم ثانٍ قد يختلف عن كشفه.
+  const states = supplierInvoiceStates();
+  const bySupplier = new Map();
+
+  for (const state of states) {
+    const entry = bySupplier.get(state.supplier_id) || {
+      balance_cents: 0,
+      open_invoices_count: 0,
+      oldest_due_at: null,
+      total_purchases_cents: 0,
+      total_paid_now_cents: 0,
+      total_offset_cents: 0
+    };
+    entry.balance_cents += state.due_cents;
+    entry.total_purchases_cents += state.total_cents;
+    entry.total_paid_now_cents += state.paid_now_cents;
+    entry.total_offset_cents += state.due_offset_cents;
+    if (state.due_cents > 0) {
+      entry.open_invoices_count += 1;
+      if (!entry.oldest_due_at) {
+        entry.oldest_due_at = state.created_at;
+      }
+    }
+    bySupplier.set(state.supplier_id, entry);
+  }
+
+  const paymentRows = db.prepare(`
+    SELECT supplier_id,
+           COALESCE(SUM(ROUND(amount * 100)), 0) AS paid_cents
+    FROM supplier_payments
+    GROUP BY supplier_id
+  `).all();
+  const paymentsBySupplier = new Map(paymentRows.map(row => [
+    row.supplier_id, Math.round(row.paid_cents)
+  ]));
+
+  for (const supplier of suppliers) {
+    const entry = bySupplier.get(supplier.id) || {
+      balance_cents: 0,
+      open_invoices_count: 0,
+      oldest_due_at: null,
+      total_purchases_cents: 0,
+      total_paid_now_cents: 0,
+      total_offset_cents: 0
+    };
+    supplier.balance_due = entry.balance_cents / 100;
+    supplier.open_invoices_count = entry.open_invoices_count;
+    supplier.oldest_due_at = entry.oldest_due_at;
+    supplier.total_purchases =
+      entry.total_purchases_cents / 100;
+    supplier.total_paid_now =
+      entry.total_paid_now_cents / 100;
+    supplier.total_payments =
+      (paymentsBySupplier.get(supplier.id) || 0) / 100;
+    supplier.total_due_offset =
+      entry.total_offset_cents / 100;
+  }
+
+  return suppliers;
 });
 
 ipcMain.handle('suppliers:add', (event, supplier) => {
@@ -9158,6 +9625,344 @@ ipcMain.handle('suppliers:update', (event, data) => {
   })();
 
   return { success: true };
+});
+
+// كشف حساب مورد (الإصدار 2.14.13): خط زمني واحد برصيد
+// جارٍ — الفاتورة ترفع المستحق بباقيها بعد المدفوع الآن
+// فقط، والدفعة اللاحقة تخفضه، ومرتجع الشراء يخفضه بإزاحته
+// (due_offset) وحدها بينما فائضه النقدي معلومة مرافقة لا
+// تمس الرصيد لأنه نقد عاد فعلًا. الفواتير المفتوحة في
+// آخره بتخصيص FIFO نفسه الذي يبني رصيد شاشة الموردين،
+// فمجموع متبقيها يساوي رصيد الكشف بالضبط.
+ipcMain.handle('suppliers:getStatement', (event, data) => {
+  requireAnyPermission([
+    'suppliers:view', 'suppliers:add', 'purchases:create'
+  ]);
+
+  const supplierId = data && Number.isInteger(data.supplierId)
+    ? data.supplierId
+    : null;
+
+  if (supplierId === null || supplierId < 1) {
+    throw new Error('رقم المورد غير صحيح');
+  }
+
+  const supplier = db.prepare(`
+    SELECT id, name, phone, address, notes, created_at
+    FROM suppliers
+    WHERE id = ?
+  `).get(supplierId);
+
+  if (!supplier) {
+    throw new Error('المورد غير موجود');
+  }
+
+  const purchases = db.prepare(`
+    SELECT id, invoice_number, total, paid_now,
+           payment_method, notes, created_at, created_by
+    FROM purchases
+    WHERE supplier_id = ?
+    ORDER BY created_at ASC, id ASC
+  `).all(supplierId);
+
+  const payments = db.prepare(`
+    SELECT id, amount, payment_method, notes,
+           created_at, created_by
+    FROM supplier_payments
+    WHERE supplier_id = ?
+    ORDER BY created_at ASC, id ASC
+  `).all(supplierId);
+
+  const returns = db.prepare(`
+    SELECT pr.id, pr.purchase_id, pr.total_refund,
+           pr.due_offset, pr.cash_refund, pr.reason,
+           pr.created_at, pr.created_by
+    FROM purchase_returns pr
+    JOIN purchases p ON p.id = pr.purchase_id
+    WHERE p.supplier_id = ?
+    ORDER BY pr.created_at ASC, pr.id ASC
+  `).all(supplierId);
+
+  const entries = [];
+
+  for (const purchase of purchases) {
+    const totalCents = Math.round(purchase.total * 100);
+    const paidNowCents = purchase.paid_now === null ||
+      purchase.paid_now === undefined
+      ? totalCents
+      : Math.round(purchase.paid_now * 100);
+    entries.push({
+      type: 'purchase',
+      id: purchase.id,
+      invoice_number: purchase.invoice_number,
+      created_at: purchase.created_at,
+      total: totalCents / 100,
+      paid_now: paidNowCents / 100,
+      payment_method: purchase.payment_method || 'cash',
+      amount: Math.max(0, totalCents - paidNowCents) / 100,
+      notes: purchase.notes,
+      created_by: purchase.created_by
+    });
+  }
+
+  for (const purchaseReturn of returns) {
+    entries.push({
+      type: 'purchase_return',
+      id: purchaseReturn.id,
+      purchase_id: purchaseReturn.purchase_id,
+      created_at: purchaseReturn.created_at,
+      total_refund: purchaseReturn.total_refund,
+      due_offset: purchaseReturn.due_offset || 0,
+      cash_refund: purchaseReturn.cash_refund || 0,
+      amount: purchaseReturn.due_offset || 0,
+      reason: purchaseReturn.reason,
+      created_by: purchaseReturn.created_by
+    });
+  }
+
+  for (const payment of payments) {
+    entries.push({
+      type: 'payment',
+      id: payment.id,
+      created_at: payment.created_at,
+      amount: payment.amount,
+      payment_method: payment.payment_method || 'cash',
+      notes: payment.notes,
+      created_by: payment.created_by
+    });
+  }
+
+  const typeRank = { purchase: 0, purchase_return: 1, payment: 2 };
+
+  entries.sort((a, b) => {
+    if (a.created_at !== b.created_at) {
+      return a.created_at < b.created_at ? -1 : 1;
+    }
+    if (typeRank[a.type] !== typeRank[b.type]) {
+      return typeRank[a.type] - typeRank[b.type];
+    }
+    return a.id - b.id;
+  });
+
+  let balanceCents = 0;
+
+  for (const entry of entries) {
+    const amountCents = Math.round(entry.amount * 100);
+    balanceCents += entry.type === 'purchase'
+      ? amountCents
+      : -amountCents;
+    // الرصيد المعروض لا ينزل تحت الصفر أبدًا؛ الحساب
+    // الجاري بلا قصّ حتى لا يأكل القصّ جزءًا من دفعة أو
+    // إزاحة في ترتيب زمني متداخل فيختلف رصيد الكشف عن
+    // مجموع الحركات (نفس قاعدة كشف العميل).
+    entry.balance_after = Math.max(0, balanceCents) / 100;
+  }
+
+  let entriesLimit = data && Number(data.limit);
+  if (!Number.isInteger(entriesLimit) || entriesLimit < 1) {
+    entriesLimit = 1000;
+  }
+  if (entriesLimit > 5000) {
+    entriesLimit = 5000;
+  }
+
+  const entriesTotal = entries.length;
+  const shownEntries = entriesTotal > entriesLimit
+    ? entries.slice(entriesTotal - entriesLimit)
+    : entries;
+
+  const states = supplierInvoiceStates(supplierId);
+  const openInvoices = states
+    .filter(state => state.due_cents > 0)
+    .map(state => ({
+      purchase_id: state.purchase_id,
+      invoice_number: state.invoice_number,
+      created_at: state.created_at,
+      total: state.total_cents / 100,
+      paid_now: state.paid_now_cents / 100,
+      allocated_payments:
+        state.allocated_payment_cents / 100,
+      due_offset: state.due_offset_cents / 100,
+      due: state.due_cents / 100
+    }));
+
+  const sumCents = (rows, pick) => rows.reduce(
+    (sum, row) => sum + Math.round(pick(row) * 100), 0
+  );
+
+  return {
+    supplier,
+    entries: shownEntries,
+    entries_total: entriesTotal,
+    entries_truncated: entriesTotal > entriesLimit,
+    balance_due: Math.max(0, balanceCents) / 100,
+    open_invoices: openInvoices,
+    totals: {
+      total_purchases: sumCents(purchases, p => p.total) / 100,
+      total_paid_now: purchases.reduce((sum, p) => sum + (
+        p.paid_now === null || p.paid_now === undefined
+          ? Math.round(p.total * 100)
+          : Math.round(p.paid_now * 100)
+      ), 0) / 100,
+      total_payments: sumCents(payments, p => p.amount) / 100,
+      total_due_offset:
+        sumCents(returns, r => r.due_offset || 0) / 100,
+      total_cash_refund:
+        sumCents(returns, r => r.cash_refund || 0) / 100
+    }
+  };
+});
+
+// سداد مستحق مورد (الإصدار 2.14.13) بصلاحية إنشاء
+// المشتريات نفسها: من يستلم الفواتير يسدد مستحقاتها،
+// وكل دفعة منسوبة لمنفّذها ومدققة. دفعة أكبر من إجمالي
+// المستحق تُرفض كاملة — لا رصيد دائن للمورد عند الصيدلية
+// ولا مال يخرج بلا دين يقابله. التخصيص FIFO لأقدم فاتورة
+// مستحقة ويُعاد في النتيجة ويُدوَّن في التدقيق. الكاش
+// وحده حركة خزينة خارجة؛ غير النقدي ينقص تسوية وسيلته
+// في ملخص الوردية ولا يلمس الدرج.
+ipcMain.handle('suppliers:pay', (event, data) => {
+  requirePermission('purchases:create');
+  assertWritable();
+
+  if (
+    !data ||
+    !Number.isInteger(data.supplierId) ||
+    data.supplierId < 1 ||
+    typeof data.amount !== 'number' ||
+    !Number.isFinite(data.amount) ||
+    data.amount <= 0
+  ) {
+    throw new Error(
+      'بيانات الدفعة غير صحيحة: المورد والمبلغ ' +
+      '(أكبر من صفر) مطلوبان'
+    );
+  }
+
+  const amountCents = Math.round(data.amount * 100);
+
+  if (amountCents <= 0) {
+    throw new Error(
+      'بيانات الدفعة غير صحيحة: المورد والمبلغ ' +
+      '(أكبر من صفر) مطلوبان'
+    );
+  }
+
+  if (amountCents > 1e9 * 100) {
+    throw new Error('المبلغ أكبر من الحد المعقول (مليار)');
+  }
+
+  const paymentMethod =
+    parseSupplierPaymentMethod(data.paymentMethod);
+
+  let notes = null;
+  if (data.notes !== undefined && data.notes !== null &&
+      data.notes !== '') {
+    if (typeof data.notes !== 'string') {
+      throw new Error('ملاحظات الدفعة يجب أن تكون نصًا');
+    }
+    notes = data.notes.trim() || null;
+    if (notes && notes.length > 500) {
+      throw new Error(
+        'ملاحظات الدفعة أطول من اللازم (500 حرف كحد أقصى)'
+      );
+    }
+  }
+
+  const amount = amountCents / 100;
+
+  const recordPayment = db.transaction(() => {
+    const supplier = db.prepare(
+      'SELECT id, name FROM suppliers WHERE id = ?'
+    ).get(data.supplierId);
+
+    if (!supplier) {
+      throw new Error('المورد غير موجود');
+    }
+
+    const states = supplierInvoiceStates(data.supplierId);
+    const balanceCents = states.reduce(
+      (sum, state) => sum + state.due_cents, 0
+    );
+
+    if (amountCents > balanceCents) {
+      throw new Error(
+        'مبلغ الدفعة ' + amount.toFixed(2) +
+        ' جنيه أكبر من مستحق المورد ' + supplier.name +
+        ' البالغ ' + (balanceCents / 100).toFixed(2) +
+        ' جنيه؛ لا يمكن سداد أكثر من المستحق'
+      );
+    }
+
+    // تخصيص هذه الدفعة FIFO على الفواتير المفتوحة الآن:
+    // أقدم مستحق يُغلق أولًا ثم الذي يليه.
+    let remainingCents = amountCents;
+    const allocations = [];
+
+    for (const state of states) {
+      if (remainingCents <= 0) break;
+      if (state.due_cents <= 0) continue;
+      const allocated = Math.min(
+        remainingCents, state.due_cents
+      );
+      allocations.push({
+        purchase_id: state.purchase_id,
+        amount: allocated / 100
+      });
+      remainingCents -= allocated;
+    }
+
+    const result = db.prepare(`
+      INSERT INTO supplier_payments
+        (supplier_id, amount, payment_method, notes)
+      VALUES (?, ?, ?, ?)
+    `).run(data.supplierId, amount, paymentMethod, notes);
+
+    const paymentId = Number(result.lastInsertRowid);
+
+    stampCreatedBy('supplier_payments', paymentId);
+
+    if (paymentMethod === 'cash') {
+      recordCashbox(
+        'out',
+        'supplier_payment',
+        paymentId,
+        amount,
+        'سداد مستحق مورد: ' + supplier.name +
+          (notes ? ' — ' + notes : '')
+      );
+    }
+
+    const balanceAfterCents = balanceCents - amountCents;
+
+    logAudit(
+      'supplier_payment',
+      'supplier_payments',
+      paymentId,
+      'دفعة سداد لمستحق المورد ' + supplier.name +
+        ' بمبلغ ' + amount +
+        ' بوسيلة دفع: ' +
+        SUPPLIER_PAYMENT_METHOD_LABELS[paymentMethod] +
+        ' — خُصصت لأقدم المستحقات (فاتورة ' +
+        allocations.map(a =>
+          a.purchase_id + ': ' + a.amount.toFixed(2)
+        ).join('، فاتورة ') +
+        ') — المتبقي للمورد ' +
+        (balanceAfterCents / 100) + ' جنيه' +
+        (notes ? ' — ' + notes : '')
+    );
+
+    return {
+      success: true,
+      id: paymentId,
+      amount,
+      paymentMethod,
+      allocations,
+      balance_due: balanceAfterCents / 100
+    };
+  });
+
+  return recordPayment();
 });
 
 // تاريخ صلاحية صالح للتشغيلات: صيغة YYYY-MM-DD حقيقية (شهر/يوم
@@ -9437,6 +10242,46 @@ ipcMain.handle('purchases:complete', (event, purchase) => {
       throw new Error('إجمالي الفاتورة أكبر من الحد المعقول (مليار)');
     }
 
+    // المدفوع الآن ووسيلته (الإصدار 2.14.13): غياب الحقلين
+    // يعني مدفوعًا كاملًا كاش كما كان قبل الشراء الآجل
+    // حرفيًا، فلا ينكسر أي مسار قديم. المدفوع بين صفر
+    // والإجمالي بالقروش الصحيحة؛ أكبر من الإجمالي يُرفض
+    // فلا يخرج مال بلا مقابل ولا يصير للمورد رصيد دائن.
+    const totalCents = Math.round(total * 100);
+    const rawPaidNow = purchase.paidNow !== undefined
+      ? purchase.paidNow
+      : purchase.paid_now;
+    const paymentMethod = parseSupplierPaymentMethod(
+      purchase.paymentMethod !== undefined
+        ? purchase.paymentMethod
+        : purchase.payment_method
+    );
+    let paidNowCents = totalCents;
+
+    if (rawPaidNow !== undefined && rawPaidNow !== null &&
+        rawPaidNow !== '') {
+      if (typeof rawPaidNow !== 'number' ||
+          !Number.isFinite(rawPaidNow) || rawPaidNow < 0) {
+        throw new Error(
+          'المبلغ المدفوع الآن غير صحيح؛ اكتب صفرًا أو أكثر ' +
+          'ولا يتجاوز إجمالي الفاتورة'
+        );
+      }
+      paidNowCents = Math.round(rawPaidNow * 100);
+      if (paidNowCents > totalCents) {
+        throw new Error(
+          'المبلغ المدفوع الآن ' +
+          (paidNowCents / 100).toFixed(2) +
+          ' جنيه أكبر من إجمالي الفاتورة ' +
+          total.toFixed(2) +
+          ' جنيه؛ المدفوع لا يتجاوز الإجمالي'
+        );
+      }
+    }
+
+    const paidNow = paidNowCents / 100;
+    const dueNow = (totalCents - paidNowCents) / 100;
+
     // لقطة آخر سعر شراء معروف لكل صنف قبل إدخال هذه الفاتورة
     // (الإصدار 2.7.1 — قرار المالك 2026-12-10): سعر الشراء
     // هو باب الفلوس الخارجة — تضخيمه على الورق (الصنف بـ2.5
@@ -9467,13 +10312,18 @@ ipcMain.handle('purchases:complete', (event, purchase) => {
     }
 
     const result = db.prepare(`
-      INSERT INTO purchases (supplier_id, invoice_number, total, notes)
-      VALUES (?, ?, ?, ?)
+      INSERT INTO purchases (
+        supplier_id, invoice_number, total, notes,
+        paid_now, payment_method
+      )
+      VALUES (?, ?, ?, ?, ?, ?)
     `).run(
       purchase.supplierId,
       invoiceNumber,
       total,
-      purchase.notes || null
+      purchase.notes || null,
+      paidNow,
+      paymentMethod
     );
 
     const purchaseId = Number(result.lastInsertRowid);
@@ -9585,8 +10435,13 @@ ipcMain.handle('purchases:complete', (event, purchase) => {
       }
     }
 
-    if (total > 0) {
-      recordCashbox('out', 'purchase', purchaseId, total);
+    // الكاش وحده يخرج من الدرج وبقدر المدفوع الآن فقط
+    // (الإصدار 2.14.13): فاتورة 10000 دُفع منها 4000 كاش
+    // تنقص الدرج 4000 لا 10000، والباقي مستحق للمورد لا
+    // نقد خرج. غير النقدي لا يلمس الدرج وينقص تسوية
+    // وسيلته في ملخص الوردية، والآجل الكامل بلا حركة.
+    if (paymentMethod === 'cash' && paidNowCents > 0) {
+      recordCashbox('out', 'purchase', purchaseId, paidNow);
     }
 
     logAudit(
@@ -9594,6 +10449,10 @@ ipcMain.handle('purchases:complete', (event, purchase) => {
       'purchases',
       purchaseId,
       'فاتورة شراء بإجمالي ' + total +
+        ' — المدفوع الآن ' + paidNow +
+        ' بوسيلة دفع: ' +
+        SUPPLIER_PAYMENT_METHOD_LABELS[paymentMethod] +
+        ' — المستحق للمورد ' + dueNow +
         (duplicateInvoice
           ? ' — تجاوز تحذير تكرار رقم فاتورة المورد «' +
             invoiceNumber + '» المسجلة قبلًا برقم داخلي ' +
@@ -9601,7 +10460,14 @@ ipcMain.handle('purchases:complete', (event, purchase) => {
           : '')
     );
 
-    return { success: true, purchaseId, total };
+    return {
+      success: true,
+      purchaseId,
+      total,
+      paidNow,
+      paymentMethod,
+      due: dueNow
+    };
   });
 
   const result = completePurchase();
@@ -9651,9 +10517,12 @@ ipcMain.handle('purchases:getAll', (event, options) => {
   let rows = db.prepare(`
     SELECT
       p.id,
+      p.supplier_id,
       p.invoice_number,
       s.name AS supplier_name,
       p.total,
+      p.paid_now,
+      p.payment_method,
       p.created_at,
       COUNT(pi.id) AS items_count
     FROM purchases p
@@ -9663,6 +10532,20 @@ ipcMain.handle('purchases:getAll', (event, options) => {
     GROUP BY p.id
     ORDER BY p.id DESC
   `).all(...params);
+
+  // المدفوع والمستحق الحاليان لكل فاتورة (2.14.13) من
+  // حالات FIFO نفسها، فالسجل يطابق كشف المورد دائمًا.
+  const statesByPurchase = new Map(
+    supplierInvoiceStates().map(state => [
+      state.purchase_id, state
+    ])
+  );
+  for (const row of rows) {
+    Object.assign(
+      row,
+      purchaseStateFields(statesByPurchase.get(row.id))
+    );
+  }
 
   if (search) {
     rows = rows.filter((row) =>
@@ -9693,6 +10576,12 @@ ipcMain.handle('purchases:getDetails', (event, purchaseId) => {
   if (!purchase) {
     throw new Error('الفاتورة غير موجودة');
   }
+
+  // المدفوع والمستحق الحاليان (2.14.13) لشاشة التفاصيل
+  // ومطبوعة فاتورة الشراء من حالة FIFO نفسها.
+  Object.assign(purchase, purchaseStateFields(
+    purchaseStateById(purchaseId, purchase.supplier_id)
+  ));
 
   const items = db.prepare(`
     SELECT
@@ -9770,7 +10659,7 @@ ipcMain.handle('purchases:return', (event, data) => {
 
   const completePurchaseReturn = db.transaction(() => {
     const purchase = db.prepare(
-      'SELECT id FROM purchases WHERE id = ?'
+      'SELECT id, supplier_id FROM purchases WHERE id = ?'
     ).get(data.purchaseId);
 
     if (!purchase) {
@@ -9906,16 +10795,40 @@ ipcMain.handle('purchases:return', (event, data) => {
 
     totalRefund = Math.round(totalRefund * 100) / 100;
 
+    // تقسيم المرتجع (الإصدار 2.14.13): يخصم مستحق
+    // فاتورته الحالي أولًا (due_offset) فلا نقد يتحرك عن
+    // دين لم يُدفع أصلًا، والفائض فوق المستحق وحده نقد
+    // داخل الدرج (cash_refund). مرتجع قبل أي سداد لفاتورة
+    // آجلة كلها إزاحة؛ وبعد سدادها كلها نقد داخل؛ وأكبر
+    // من المستحق ينقسم بين الاثنين. المستحق لا ينزل تحت
+    // الصفر أبدًا لأن الإزاحة محدودة به قبل المرتجع.
+    const stateBefore = purchaseStateById(
+      data.purchaseId, purchase.supplier_id
+    );
+    const dueBeforeCents = stateBefore
+      ? stateBefore.due_cents
+      : 0;
+    const totalRefundCents = Math.round(totalRefund * 100);
+    const dueOffsetCents = Math.min(
+      totalRefundCents, dueBeforeCents
+    );
+    const cashRefundCents =
+      totalRefundCents - dueOffsetCents;
+    const dueOffset = dueOffsetCents / 100;
+    const cashRefund = cashRefundCents / 100;
+
     db.prepare(`
       UPDATE purchase_returns
-      SET total_refund = ?
+      SET total_refund = ?, due_offset = ?, cash_refund = ?
       WHERE id = ?
-    `).run(totalRefund, returnId);
+    `).run(totalRefund, dueOffset, cashRefund, returnId);
 
     stampCreatedBy('purchase_returns', returnId);
 
-    if (totalRefund > 0) {
-      recordCashbox('in', 'purchase_return', returnId, totalRefund);
+    if (cashRefundCents > 0) {
+      recordCashbox(
+        'in', 'purchase_return', returnId, cashRefund
+      );
     }
 
     logAudit(
@@ -9923,13 +10836,20 @@ ipcMain.handle('purchases:return', (event, data) => {
       'purchase_returns',
       returnId,
       'مرتجع شراء لفاتورة ' + data.purchaseId +
-        ' بمبلغ مسترد ' + totalRefund
+        ' بقيمة ' + totalRefund +
+        ' — خُصم من مستحق الفاتورة ' + dueOffset +
+        '، ونقد داخل الدرج ' + cashRefund +
+        '، والمستحق المتبقي للفاتورة ' +
+        ((dueBeforeCents - dueOffsetCents) / 100)
     );
 
     return {
       success: true,
       returnId,
-      totalRefund
+      totalRefund,
+      dueOffset,
+      cashRefund,
+      dueAfter: (dueBeforeCents - dueOffsetCents) / 100
     };
   });
 
@@ -9970,6 +10890,10 @@ ipcMain.handle('purchases:getReturnDetails', (event, purchaseId) => {
   if (!purchase) {
     throw new Error('فاتورة الشراء غير موجودة');
   }
+
+  Object.assign(purchase, purchaseStateFields(
+    purchaseStateById(purchaseId, purchase.supplier_id)
+  ));
 
   const items = db.prepare(`
     SELECT
@@ -10723,7 +11647,6 @@ ipcMain.handle('customers:getAll', () => {
         AS total_paid,
       ROUND(COALESCE(credits.return_credits, 0), 2)
         AS return_credits,
-
       ROUND(MAX(0,
         COALESCE(deferred.total_deferred, 0)
         - COALESCE(payments.total_paid, 0)
@@ -12126,7 +13049,8 @@ const BACKUP_CORE_TABLES = [
   'shift_notes',
   'sale_item_opened',
   'sale_return_item_opened',
-  'shift_closings'
+  'shift_closings',
+  'supplier_payments'
 ];
 
 // جداول الاستعادة الإلزامية (دفعة الإصلاحات النهائية): النسخ
@@ -12141,12 +13065,16 @@ const BACKUP_CORE_TABLES = [
 // نفسها: نسخة ما قبله تُستعاد ثم يُنشأ عند بدء التشغيل.
 // ودفتر ملاحظات الورديات (الإصدار 2.7.0) كذلك: نسخة ما
 // قبله تُستعاد ثم يُنشأ الجدول عند بدء التشغيل.
+// ودفعات الموردين (الإصدار 2.14.13) كذلك: نسخة ما قبل
+// الشراء الآجل تُستعاد، ويُنشأ الجدول وتُرحَّل فواتيرها
+// مدفوعة كاملة كاش عند بدء التشغيل فلا مستحق وهمي.
 const RESTORE_REQUIRED_TABLES = BACKUP_CORE_TABLES.filter(
   (table) => table !== 'customers' && table !== 'customer_payments'
     && table !== 'customer_requests' && table !== 'opened_stock'
     && table !== 'shift_notes' && table !== 'sale_item_opened'
     && table !== 'sale_return_item_opened'
     && table !== 'shift_closings'
+    && table !== 'supplier_payments'
 );
 
 // أعمدة حرجة يجب وجودها في ملف الاستعادة: أعمدة لا ينشئها أي
@@ -12881,6 +13809,7 @@ const EXPORT_TABLES = [
   'sale_item_opened',
   'sale_return_item_opened',
   'shift_closings',
+  'supplier_payments',
   'audit_log',
   'settings'
 ];

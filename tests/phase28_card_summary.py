@@ -62,7 +62,7 @@ entries_fn = INDEX_HTML[entries_start:entries_end]
 
 # v2.7.1 adaptation: settlement lines now join sale + debt
 # repayment, so «منها» (of sales total) became «(بيع وتحصيل آجل ومرتجع)».
-CARD_LABEL = "مدفوع بالفيزا/الكارت (بيع وتحصيل آجل ومرتجع) — يُراجَع مع تسوية ماكينة الكارت"
+CARD_LABEL = "صافي الفيزا/الكارت (بيع وتحصيل آجل ومرتجع ومدفوعات موردين) — يُراجَع مع تسوية ماكينة الكارت"
 check("card line label exists inside shiftSummaryEntries",
       CARD_LABEL in entries_fn)
 check("card line reads summary.card_total / card_count",

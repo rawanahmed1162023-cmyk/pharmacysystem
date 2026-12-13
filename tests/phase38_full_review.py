@@ -31,9 +31,9 @@ def check(name, cond, detail=""):
 
 
 print("== Version 2.13.2 ==")
-check("package.json version", PKG["version"] == "2.14.11")
-check("package-lock version", LOCK["version"] == "2.14.11")
-check("UI badge", "— الإصدار 2.14.11" in H)
+check("package.json version", PKG["version"] == "2.14.13")
+check("package-lock version", LOCK["version"] == "2.14.13")
+check("UI badge", "— الإصدار 2.14.13" in H)
 
 print("== High 1: batch edit ==")
 check("parseStrictExpiryDate defined",
@@ -51,7 +51,7 @@ check("settlements subtract refunds",
       and "returns.wallet_refund_total" in JS
       and "returns.instapay_refund_total" in JS)
 check("settlement labels mention returns",
-      H.count("(بيع وتحصيل آجل ومرتجع)") == 3)
+      H.count("(بيع وتحصيل آجل ومرتجع ومدفوعات موردين)") == 3)
 
 print("== High 4: refund split migration ==")
 check("atomic alter+backfill", "db.transaction(() => {" in DB)

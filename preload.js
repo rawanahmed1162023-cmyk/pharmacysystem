@@ -104,6 +104,12 @@ contextBridge.exposeInMainWorld('pharmacyAPI', {
  updateSupplier: (data) =>
    ipcRenderer.invoke('suppliers:update', data),
 
+ getSupplierStatement: (supplierId) =>
+   ipcRenderer.invoke('suppliers:getStatement', { supplierId }),
+
+ paySupplier: (data) =>
+   ipcRenderer.invoke('suppliers:pay', data),
+
  completePurchase: (purchase) =>
    ipcRenderer.invoke('purchases:complete', purchase),
 
@@ -121,6 +127,7 @@ contextBridge.exposeInMainWorld('pharmacyAPI', {
 
  adjustInventory: (data) =>
   ipcRenderer.invoke('inventory:adjust', data),
+
 
  getInventoryCounts: () =>
   ipcRenderer.invoke('inventory:getCounts'),
@@ -160,6 +167,7 @@ contextBridge.exposeInMainWorld('pharmacyAPI', {
 
   recordCustomerPayment: (data) =>
   ipcRenderer.invoke('customers:recordPayment', data),
+
 
   deleteCustomerPayment: (paymentId, reason) =>
   ipcRenderer.invoke('customers:deletePayment', { paymentId, reason }),

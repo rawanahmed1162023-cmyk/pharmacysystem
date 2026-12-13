@@ -16,12 +16,18 @@ const db = new Database(path.join(tempDir, 't.db'));
 db.exec(`
 CREATE TABLE suppliers (id INTEGER PRIMARY KEY, name TEXT);
 CREATE TABLE purchases (id INTEGER PRIMARY KEY, supplier_id INTEGER,
-  invoice_number TEXT, total REAL, created_at TEXT);
+  invoice_number TEXT, total REAL, paid_now REAL,
+  payment_method TEXT, created_at TEXT);
 CREATE TABLE purchase_items (id INTEGER PRIMARY KEY, purchase_id INTEGER);
+CREATE TABLE purchase_returns (id INTEGER PRIMARY KEY,
+  purchase_id INTEGER, total_refund REAL, due_offset REAL,
+  cash_refund REAL);
+CREATE TABLE supplier_payments (id INTEGER PRIMARY KEY,
+  supplier_id INTEGER, amount REAL, payment_method TEXT);
 INSERT INTO suppliers VALUES (1,'شركة الأمل للأدوية'),(2,'مخزن النور'),(3,'شركه الشفاء');
 `);
 const ins = db.prepare(
-  'INSERT INTO purchases VALUES (?,?,?,?,?)');
+  'INSERT INTO purchases VALUES (?,?,?,?,NULL,NULL,?)');
 const insItem = db.prepare(
   'INSERT INTO purchase_items (purchase_id) VALUES (?)');
 // تواريخ محلية صريحة بصيغة UTC المخزنة: منتصف نهار محلي
@@ -44,6 +50,8 @@ function sliceBetween(a, b) {
   return INDEX_JS.slice(s, e);
 }
 eval(sliceBetween('function normalizeDirectoryName', 'function loadDrugDirectory') +
+     sliceBetween('const SUPPLIER_PAYMENT_METHOD_LABELS',
+                  "ipcMain.handle('suppliers:getAll'") +
      sliceBetween("ipcMain.handle('purchases:getAll'",
                   "ipcMain.handle('purchases:getDetails'"));
 const getAll = (opts) => handlers['purchases:getAll'](null, opts);

@@ -241,7 +241,9 @@ body.print-thermal .invoice-print .invoice-total {
   #labelsPrint,
   #labelsPrint *,
   #reportPrint,
-  #reportPrint * {
+  #reportPrint *,
+  #customerStatementPrint,
+  #customerStatementPrint * {
     visibility: visible;
   }
 
@@ -250,7 +252,8 @@ body.print-thermal .invoice-print .invoice-total {
   #returnPrint,
   #shiftPrint,
   #labelsPrint,
-  #reportPrint {
+  #reportPrint,
+  #customerStatementPrint {
     position: absolute;
     top: 0;
     right: 0;
@@ -1075,7 +1078,7 @@ hr { margin: 14px 0; }
 </div>
 <header>
   <h1><img src="icon.png" alt="برشامة" style="width: 42px; height: 42px; border-radius: 10px; vertical-align: -10px; margin-inline-end: 10px;">برشامة Bershama</h1>
-  <p>نظام إدارة الصيدلية والمخزون — الإصدار 2.14.11</p>
+  <p>نظام إدارة الصيدلية والمخزون — الإصدار 2.14.13</p>
   <div id="userBar" class="hidden">
     <span id="currentUserLabel"></span>
     <span id="licenseStatusLabel"></span>
@@ -1774,6 +1777,7 @@ hr { margin: 14px 0; }
         <th>الهاتف</th>
         <th>العنوان</th>
         <th>ملاحظات</th>
+        <th>المستحق للمورد</th>
         <th>إجراء</th>
       </tr>
     </thead>
@@ -1781,6 +1785,78 @@ hr { margin: 14px 0; }
   </table>
   </div>
   </div>
+
+  <div class="panel hidden" id="supplierStatementPanel">
+    <h3>كشف حساب مورد: <span id="supplierStatementName"></span></h3>
+    <p>
+      إجمالي المشتريات: <strong id="supplierStatementTotalPurchases">0.00</strong> جنيه —
+      المدفوع الآن: <strong id="supplierStatementTotalPaidNow">0.00</strong> جنيه —
+      دفعات السداد: <strong id="supplierStatementTotalPayments">0.00</strong> جنيه —
+      مرتجعات خُصمت من المستحق: <strong id="supplierStatementTotalOffset">0.00</strong> جنيه —
+      المستحق الآن: <strong id="supplierStatementBalance" class="key-number">0.00</strong> جنيه
+    </p>
+    <p id="supplierStatementTruncationNote" class="hint" style="display: none;"></p>
+
+    <div id="supplierStatementOpenInvoices" class="hidden">
+      <h3>الفواتير المستحقة — كل فاتورة بمتبقيها</h3>
+      <p class="hint">الدفعات تسدد أقدم فاتورة مستحقة أولًا.</p>
+      <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>رقم الفاتورة</th>
+            <th>تاريخها</th>
+            <th>إجماليها</th>
+            <th>المدفوع منها</th>
+            <th>المتبقي المستحق</th>
+          </tr>
+        </thead>
+        <tbody id="supplierStatementOpenInvoiceRows"></tbody>
+      </table>
+      </div>
+    </div>
+
+    <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>التاريخ</th>
+          <th>الحركة</th>
+          <th>التفاصيل</th>
+          <th>المبلغ (+ يزوّد المستحق / − ينقّصه)</th>
+          <th>المستحق بعدها</th>
+        </tr>
+      </thead>
+      <tbody id="supplierStatementRows"></tbody>
+    </table>
+    </div>
+
+    <div id="supplierPayPanel">
+    <h3>تسجيل دفعة سداد للمورد</h3>
+    <div class="field-grid">
+<div class="field">
+<label>المبلغ بالجنيه:</label>
+    <input id="supplierPaymentAmount" type="number" min="0.01" step="0.01" inputmode="decimal" placeholder="0.00">
+</div>
+<div class="field">
+<label>وسيلة الدفع:</label>
+    <select id="supplierPaymentMethod">
+      <option value="cash" selected>كاش</option>
+      <option value="card">فيزا/كارت</option>
+      <option value="wallet">محفظة إلكترونية</option>
+      <option value="instapay">إنستا باي</option>
+    </select>
+</div>
+<div class="field">
+<label>ملاحظات:</label>
+    <input id="supplierPaymentNotes" type="text" placeholder="مثال: سداد فاتورة الشهر">
+</div>
+</div>
+    <button type="button" id="recordSupplierPaymentBtn" onclick="recordSupplierPaymentFromForm()">حفظ الدفعة</button>
+    <div id="supplierPaymentMessage"></div>
+    </div>
+  </div>
+
   <button class="btn-secondary" type="button" onclick="showHome()">رجوع للقائمة الرئيسية</button>
 
 </section>
@@ -1837,8 +1913,30 @@ hr { margin: 14px 0; }
 
   <div id="purchaseItems"></div>
 
+  <h3>دفع الفاتورة</h3>
+  <div class="field-grid">
+<div class="field">
+<label>المدفوع الآن بالجنيه</label>
+  <input type="number" id="purchasePaidNow" min="0" step="0.01" inputmode="decimal" placeholder="0.00" oninput="updatePurchaseDueLive()">
+</div>
+<div class="field">
+<label>وسيلة دفع المدفوع الآن</label>
+  <select id="purchasePaymentMethod" onchange="updatePurchaseDueLive()">
+    <option value="cash" selected>كاش</option>
+    <option value="card">فيزا/كارت</option>
+    <option value="wallet">محفظة إلكترونية</option>
+    <option value="instapay">إنستا باي</option>
+  </select>
+</div>
+<div class="field">
+<label>المستحق للمورد بعد الحفظ</label>
+  <p id="purchaseDueLive" class="summary-line">0.00 جنيه</p>
+</div>
+</div>
+  <p class="hint">اكتب ما دفعته فعلًا وقت الاستلام؛ الباقي يبقى مستحقًا للمورد في كشف حسابه وتسدده لاحقًا من شاشة الموردين. صفر يعني الفاتورة آجلة كلها.</p>
+
   <h3>ملاحظات الفاتورة</h3>
-  <textarea id="purchaseNotes" placeholder="مثال: دفعة على الحساب — الباقي أول الشهر"></textarea>
+  <textarea id="purchaseNotes" placeholder="ملاحظات على الفاتورة"></textarea>
 
   <button type="button" id="completePurchaseBtn" onclick="completePurchase()">حفظ فاتورة الشراء</button>
 
@@ -1878,6 +1976,8 @@ hr { margin: 14px 0; }
       <th>المورد</th>
       <th>عدد الأصناف</th>
       <th>الإجمالي</th>
+      <th>المدفوع</th>
+      <th>المستحق</th>
       <th>التاريخ</th>
       <th>التفاصيل</th>
     </tr>
@@ -2626,7 +2726,7 @@ async function loadPurchaseHistory() {
     if (purchases.length === 0) {
       const row = document.createElement('tr');
       const cell = document.createElement('td');
-      cell.colSpan = 6;
+      cell.colSpan = 8;
       cell.textContent = filtering
         ? 'لا توجد فواتير مطابقة للبحث.'
         : 'لا توجد فواتير شراء بعد — سجّل أول فاتورة من النموذج اللي فوق.';
@@ -2642,6 +2742,9 @@ async function loadPurchaseHistory() {
         purchase.supplier_name || 'غير محدد',
         purchase.items_count,
         Number(purchase.total).toFixed(2) + ' جنيه',
+        Number(purchase.paid_total ?? purchase.paid_now ??
+          purchase.total).toFixed(2) + ' جنيه',
+        Number(purchase.due_amount || 0).toFixed(2) + ' جنيه',
         formatLocalDateTime(purchase.created_at)
       ];
 
@@ -2768,6 +2871,22 @@ async function showPurchaseDetails(purchaseId) {
     total.textContent = 'إجمالي الفاتورة: ' +
       Number(result.purchase.total).toFixed(2) + ' جنيه';
     container.appendChild(total);
+
+    const paidDue = document.createElement('p');
+    paidDue.textContent =
+      'المدفوع الآن: ' +
+      Number(result.purchase.paid_now ??
+        result.purchase.total).toFixed(2) + ' جنيه (' +
+      (SUPPLIER_PAYMENT_METHOD_LABELS[
+        result.purchase.payment_method || 'cash'
+      ] || result.purchase.payment_method) + ')' +
+      ' — المدفوع كله حتى الآن: ' +
+      Number(result.purchase.paid_total ??
+        result.purchase.total).toFixed(2) + ' جنيه' +
+      ' — المستحق للمورد: ' +
+      Number(result.purchase.due_amount || 0).toFixed(2) +
+      ' جنيه';
+    container.appendChild(paidDue);
 
     const printButton = document.createElement('button');
     printButton.type = 'button';
@@ -2918,6 +3037,39 @@ function addPurchaseItem() {
   document.getElementById('batchNumber').focus();
 }
 
+const SUPPLIER_PAYMENT_METHOD_LABELS = {
+  cash: 'كاش',
+  card: 'فيزا/كارت',
+  wallet: 'محفظة إلكترونية',
+  instapay: 'إنستا باي'
+};
+
+function purchaseCartTotal() {
+  return purchaseCart.reduce(
+    (sum, item) => sum + item.quantity * item.purchasePrice,
+    0
+  );
+}
+
+// المستحق الحي في نموذج الشراء (2.14.13): إجمالي السلة
+// ناقص المدفوع الآن، يتحدث مع كل صنف وكل تعديل للمدفوع،
+// فلا يُحفظ شراء آجل أو جزئي على غير ما رآه المستلم.
+function updatePurchaseDueLive() {
+  const dueEl = document.getElementById('purchaseDueLive');
+  if (!dueEl) return;
+  const total = purchaseCartTotal();
+  const paidInput = document.getElementById('purchasePaidNow');
+  const paidRaw = paidInput ? paidInput.value.trim() : '';
+  const paid = paidRaw === '' ? 0 : Number(paidRaw);
+  const due = Number.isFinite(paid)
+    ? Math.max(0, total - paid)
+    : total;
+  dueEl.textContent = due.toFixed(2) + ' جنيه' +
+    (paidRaw !== '' && Number.isFinite(paid) && paid > total
+      ? ' — المدفوع أكبر من الإجمالي، راجعه قبل الحفظ'
+      : '');
+}
+
 function renderPurchaseCart() {
   // تعقيم (المرحلة 4أ): كانت تُبنى بـ innerHTML مع اسم الدواء ورقم
   // التشغيلة كنصوص خام من إدخال المستخدم؛ الآن DOM + textContent.
@@ -2966,6 +3118,8 @@ function renderPurchaseCart() {
       ? 'حفظ فاتورة الشراء (' + purchaseCart.length + ' صنف)'
       : 'حفظ فاتورة الشراء';
   }
+
+  updatePurchaseDueLive();
 }
 
 function removePurchaseItem(index) {
@@ -2994,12 +3148,36 @@ async function completePurchase() {
     return;
   }
 
+  const purchaseTotalForPay = purchaseCartTotal();
+  const paidNowRaw =
+    document.getElementById('purchasePaidNow').value.trim();
+  // فارغ ليس صفرًا صامتًا ولا مدفوعًا كاملًا: المستلم
+  // يكتب ما دفعه فعلًا، وصفر صريح يعني آجلًا كاملًا.
+  if (paidNowRaw === '') {
+    alert('اكتب المدفوع الآن — صفر لو الفاتورة آجلة كلها، أو الإجمالي كله لو دفعتها كاملة.');
+    document.getElementById('purchasePaidNow').focus();
+    return;
+  }
+  const paidNow = Number(paidNowRaw);
+  if (!Number.isFinite(paidNow) || paidNow < 0 ||
+      Math.round(paidNow * 100) >
+        Math.round(purchaseTotalForPay * 100)) {
+    alert('المدفوع الآن لازم يكون صفرًا أو أكثر ولا يتجاوز إجمالي الفاتورة (' +
+      purchaseTotalForPay.toFixed(2) + ' جنيه).');
+    document.getElementById('purchasePaidNow').focus();
+    return;
+  }
+  const paymentMethod =
+    document.getElementById('purchasePaymentMethod').value;
+
   const purchase = {
     supplierId,
     items: purchaseCart,
     notes: document.getElementById('purchaseNotes').value.trim(),
     invoiceNumber:
-      document.getElementById('purchaseInvoiceNumber').value.trim()
+      document.getElementById('purchaseInvoiceNumber').value.trim(),
+    paidNow,
+    paymentMethod
   };
 
   // تأكيد ملخص قبل الحفظ (الإصدار 2.6.0 — ع-9): المورد وعدد
@@ -3018,6 +3196,11 @@ async function completePurchase() {
     'حفظ فاتورة شراء؟\nالمورد: ' + supplierName +
     '\nعدد الأصناف: ' + purchaseCart.length +
     '\nإجمالي الفاتورة: ' + purchaseTotal.toFixed(2) + ' جنيه' +
+    '\nالمدفوع الآن: ' + paidNow.toFixed(2) + ' جنيه (' +
+      (SUPPLIER_PAYMENT_METHOD_LABELS[paymentMethod] ||
+        paymentMethod) + ')' +
+    '\nالمستحق للمورد بعد الحفظ: ' +
+      Math.max(0, purchaseTotal - paidNow).toFixed(2) + ' جنيه' +
     '\nالحفظ سيضيف الكميات للمخزون ويحدّث أسعار بيع الأصناف كما هي مكتوبة.'
   );
 
@@ -3034,9 +3217,15 @@ async function completePurchase() {
   try {
     const result = await api.completePurchase(purchase);
 
-    alert(`
-      تم حفظ فاتورة الشراء بنجاح\nرقم الفاتورة: ${result.purchaseId}\nالإجمالي: ${result.total.toFixed(2)} جنيه
-    `);
+    alert(
+      'تم حفظ فاتورة الشراء بنجاح\nرقم الفاتورة: ' +
+      result.purchaseId +
+      '\nالإجمالي: ' + result.total.toFixed(2) + ' جنيه' +
+      '\nالمدفوع الآن: ' +
+      Number(result.paidNow || 0).toFixed(2) + ' جنيه' +
+      '\nالمستحق للمورد: ' +
+      Number(result.due || 0).toFixed(2) + ' جنيه'
+    );
 
     syncPurchaseMedicineCache(purchaseCart);
     purchaseCart = [];
@@ -3045,6 +3234,9 @@ async function completePurchase() {
 
     document.getElementById('purchaseNotes').value = '';
     document.getElementById('purchaseInvoiceNumber').value = '';
+    document.getElementById('purchasePaidNow').value = '';
+    document.getElementById('purchasePaymentMethod').value = 'cash';
+    updatePurchaseDueLive();
     await loadPurchaseHistory();
 
     renderPurchaseRequestAlerts(result.requestAlerts);
@@ -3066,13 +3258,20 @@ async function completePurchase() {
         const result = await api.completePurchase(purchase);
         alert('تم حفظ فاتورة الشراء بنجاح\nرقم الفاتورة: ' +
           result.purchaseId + '\nالإجمالي: ' +
-          result.total.toFixed(2) + ' جنيه');
+          result.total.toFixed(2) + ' جنيه' +
+          '\nالمدفوع الآن: ' +
+          Number(result.paidNow || 0).toFixed(2) + ' جنيه' +
+          '\nالمستحق للمورد: ' +
+          Number(result.due || 0).toFixed(2) + ' جنيه');
         syncPurchaseMedicineCache(purchaseCart);
         purchaseCart = [];
         renderPurchaseCart();
         prefillPurchasePrices();
         document.getElementById('purchaseNotes').value = '';
         document.getElementById('purchaseInvoiceNumber').value = '';
+        document.getElementById('purchasePaidNow').value = '';
+        document.getElementById('purchasePaymentMethod').value = 'cash';
+        updatePurchaseDueLive();
         await loadPurchaseHistory();
         renderPurchaseRequestAlerts(result.requestAlerts);
       } catch (retryError) {
@@ -3099,9 +3298,14 @@ async function loadSuppliers() {
 
     const suppliersCount = document.getElementById('suppliersCount');
     if (suppliersCount) {
+      const totalDue = suppliers.reduce(
+        (sum, supplier) => sum + (Number(supplier.balance_due) || 0), 0
+      );
       suppliersCount.textContent = suppliers.length === 0
         ? 'لا يوجد موردون بعد — أضف أول مورد من النموذج اللي فوق عشان تستلم منه فواتير شراء.'
-        : 'عدد الموردين: ' + suppliers.length + ' مورد';
+        : 'عدد الموردين: ' + suppliers.length + ' مورد' +
+          ' — إجمالي المستحق للموردين: ' +
+          totalDue.toFixed(2) + ' جنيه';
     }
 
     suppliers.forEach(supplier => {
@@ -3111,7 +3315,11 @@ async function loadSuppliers() {
         supplier.name,
         supplier.phone || '-',
         supplier.address || '-',
-        supplier.notes || '-'
+        supplier.notes || '-',
+        Number(supplier.balance_due || 0).toFixed(2) + ' جنيه' +
+          (Number(supplier.open_invoices_count) > 0
+            ? ' (' + supplier.open_invoices_count + ' فاتورة)'
+            : '')
       ].forEach(value => {
         const cell = document.createElement('td');
         cell.textContent = value;
@@ -3119,6 +3327,40 @@ async function loadSuppliers() {
       });
 
       const actionCell = document.createElement('td');
+
+      const statementButton = document.createElement('button');
+      statementButton.type = 'button';
+      statementButton.className = 'btn-secondary';
+      statementButton.textContent = 'كشف الحساب';
+      statementButton.addEventListener('click', () =>
+        showSupplierStatement(supplier.id)
+      );
+      actionCell.appendChild(statementButton);
+
+      if (hasPerm('purchases:create') &&
+          Number(supplier.balance_due) > 0) {
+        const payButton = document.createElement('button');
+        payButton.type = 'button';
+        payButton.textContent = 'دفع مستحق';
+        payButton.addEventListener('click', async () => {
+          await showSupplierStatement(supplier.id);
+          const amountInput =
+            document.getElementById('supplierPaymentAmount');
+          if (amountInput) {
+            amountInput.value =
+              Number(supplier.balance_due).toFixed(2);
+            amountInput.focus();
+          }
+          const panel =
+            document.getElementById('supplierStatementPanel');
+          if (panel) {
+            panel.scrollIntoView({
+              behavior: 'smooth', block: 'start'
+            });
+          }
+        });
+        actionCell.appendChild(payButton);
+      }
 
       if (hasPerm('suppliers:add')) {
         const editButton = document.createElement('button');
@@ -3135,6 +3377,230 @@ async function loadSuppliers() {
     });
   } catch (error) {
     alert('تعذر تحميل الموردين: ' + error.message);
+  }
+}
+
+let selectedSupplierId = null;
+
+async function showSupplierStatement(supplierId) {
+  selectedSupplierId = supplierId;
+
+  try {
+    const statement = await api.getSupplierStatement(supplierId);
+    const panel = document.getElementById('supplierStatementPanel');
+    panel.classList.remove('hidden');
+
+    document.getElementById('supplierStatementName').textContent =
+      statement.supplier.name;
+    document.getElementById(
+      'supplierStatementTotalPurchases'
+    ).textContent =
+      Number(statement.totals.total_purchases).toFixed(2);
+    document.getElementById(
+      'supplierStatementTotalPaidNow'
+    ).textContent =
+      Number(statement.totals.total_paid_now).toFixed(2);
+    document.getElementById(
+      'supplierStatementTotalPayments'
+    ).textContent =
+      Number(statement.totals.total_payments).toFixed(2);
+    document.getElementById(
+      'supplierStatementTotalOffset'
+    ).textContent =
+      Number(statement.totals.total_due_offset).toFixed(2);
+    document.getElementById('supplierStatementBalance').textContent =
+      Math.max(0, Number(statement.balance_due) || 0).toFixed(2);
+
+    const truncationNote = document.getElementById(
+      'supplierStatementTruncationNote'
+    );
+    if (truncationNote) {
+      truncationNote.style.display =
+        statement.entries_truncated ? '' : 'none';
+      if (statement.entries_truncated) {
+        truncationNote.textContent =
+          'الكشف ده بيعرض أحدث ' + statement.entries.length +
+          ' حركة من أصل ' + statement.entries_total +
+          ' — الإجماليات والمستحق النهائي محسوبين من كل الحركات.';
+      }
+    }
+
+    const openPanel = document.getElementById(
+      'supplierStatementOpenInvoices'
+    );
+    const openRows = document.getElementById(
+      'supplierStatementOpenInvoiceRows'
+    );
+    if (openPanel && openRows) {
+      const openInvoices = statement.open_invoices || [];
+      openPanel.classList.toggle(
+        'hidden', openInvoices.length === 0
+      );
+      openRows.replaceChildren();
+      openInvoices.forEach(invoice => {
+        const row = document.createElement('tr');
+        [
+          invoice.invoice_number ||
+            ('#' + invoice.purchase_id),
+          formatLocalDateTime(invoice.created_at),
+          Number(invoice.total).toFixed(2) + ' جنيه',
+          (Number(invoice.paid_now) +
+            Number(invoice.allocated_payments)).toFixed(2) +
+            ' جنيه',
+          Number(invoice.due).toFixed(2) + ' جنيه'
+        ].forEach(value => {
+          const cell = document.createElement('td');
+          cell.textContent = value;
+          row.appendChild(cell);
+        });
+        openRows.appendChild(row);
+      });
+    }
+
+    const payPanel = document.getElementById('supplierPayPanel');
+    if (payPanel) {
+      payPanel.classList.toggle(
+        'hidden', !hasPerm('purchases:create')
+      );
+    }
+
+    const rows = document.getElementById('supplierStatementRows');
+    rows.replaceChildren();
+
+    if (statement.entries.length === 0) {
+      const row = document.createElement('tr');
+      const cell = document.createElement('td');
+      cell.colSpan = 5;
+      cell.textContent =
+        'لا توجد حركات على حساب هذا المورد حتى الآن — ' +
+        'أول فاتورة شراء منه هتظهر هنا.';
+      row.appendChild(cell);
+      rows.appendChild(row);
+      return;
+    }
+
+    const typeLabels = {
+      purchase: 'فاتورة شراء',
+      purchase_return: 'مرتجع شراء',
+      payment: 'دفعة سداد'
+    };
+
+    statement.entries.forEach(entry => {
+      const row = document.createElement('tr');
+      let details = '';
+      if (entry.type === 'purchase') {
+        details = 'فاتورة ' +
+          (entry.invoice_number || ('#' + entry.id)) +
+          ' — إجماليها ' + Number(entry.total).toFixed(2) +
+          ' جنيه، المدفوع الآن ' +
+          Number(entry.paid_now).toFixed(2) + ' جنيه (' +
+          (SUPPLIER_PAYMENT_METHOD_LABELS[
+            entry.payment_method || 'cash'
+          ] || entry.payment_method) + ')';
+      } else if (entry.type === 'purchase_return') {
+        details = 'مرتجع #' + entry.id +
+          ' على فاتورة #' + entry.purchase_id +
+          ' — قيمته ' + Number(entry.total_refund).toFixed(2) +
+          ' جنيه، خُصم من المستحق ' +
+          Number(entry.due_offset).toFixed(2) +
+          ' جنيه، ونقد دخل الدرج ' +
+          Number(entry.cash_refund).toFixed(2) + ' جنيه' +
+          (entry.reason ? ' — ' + entry.reason : '');
+      } else {
+        details = 'وسيلة الدفع: ' +
+          (SUPPLIER_PAYMENT_METHOD_LABELS[
+            entry.payment_method || 'cash'
+          ] || entry.payment_method) +
+          (entry.notes ? ' — ' + entry.notes : '');
+      }
+
+      const signed = entry.type === 'purchase'
+        ? Number(entry.amount)
+        : -Number(entry.amount);
+
+      [
+        formatLocalDateTime(entry.created_at),
+        typeLabels[entry.type] || entry.type,
+        details,
+        (signed > 0 ? '+' : '') + signed.toFixed(2) + ' جنيه',
+        Number(entry.balance_after).toFixed(2) + ' جنيه'
+      ].forEach(value => {
+        const cell = document.createElement('td');
+        cell.textContent = value;
+        row.appendChild(cell);
+      });
+      rows.appendChild(row);
+    });
+  } catch (error) {
+    alert('تعذر تحميل كشف حساب المورد: ' + error.message);
+  }
+}
+
+async function recordSupplierPaymentFromForm() {
+  if (submitting) return;
+
+  if (!selectedSupplierId) {
+    alert('اختر المورد من قائمة الموردين الأول.');
+    return;
+  }
+
+  const amountInput =
+    document.getElementById('supplierPaymentAmount');
+  const amount = Number(amountInput.value);
+  const paymentMethod =
+    document.getElementById('supplierPaymentMethod').value;
+  const notes =
+    document.getElementById('supplierPaymentNotes').value.trim();
+  const message =
+    document.getElementById('supplierPaymentMessage');
+
+  if (amountInput.value.trim() === '' ||
+      !Number.isFinite(amount) || amount <= 0) {
+    alert('اكتب مبلغ الدفعة — أكبر من صفر.');
+    amountInput.focus();
+    return;
+  }
+
+  if (!confirm(
+    'تسجيل دفعة سداد للمورد بمبلغ ' + amount.toFixed(2) +
+    ' جنيه (' +
+    (SUPPLIER_PAYMENT_METHOD_LABELS[paymentMethod] ||
+      paymentMethod) +
+    ')؟ الدفعة هتسدد أقدم فاتورة مستحقة الأول.'
+  )) {
+    return;
+  }
+
+  submitting = true;
+  const payBtn = document.getElementById(
+    'recordSupplierPaymentBtn');
+  if (payBtn) payBtn.disabled = true;
+
+  try {
+    const result = await api.paySupplier({
+      supplierId: selectedSupplierId,
+      amount,
+      paymentMethod,
+      notes
+    });
+
+    if (message) {
+      message.textContent =
+        'تم تسجيل الدفعة — المتبقي للمورد ' +
+        Number(result.balance_due).toFixed(2) + ' جنيه.';
+    }
+    amountInput.value = '';
+    document.getElementById('supplierPaymentNotes').value = '';
+    document.getElementById('supplierPaymentMethod').value =
+      'cash';
+    await showSupplierStatement(selectedSupplierId);
+    await loadSuppliers();
+  } catch (error) {
+    if (message) message.textContent = '';
+    alert('تعذر تسجيل الدفعة: ' + error.message);
+  } finally {
+    submitting = false;
+    if (payBtn) payBtn.disabled = false;
   }
 }
 
@@ -5358,6 +5824,11 @@ async function doLogout() {
   renderPurchaseCart();
   clearValue('purchaseNotes', '');
   clearValue('purchaseInvoiceNumber', '');
+  clearValue('purchasePaidNow', '');
+  clearValue('purchasePaymentMethod', 'cash');
+  clearValue('supplierPaymentAmount', '');
+  clearValue('supplierPaymentNotes', '');
+  clearValue('supplierPaymentMethod', 'cash');
 
   window.currentReturnSaleData = null;
 
@@ -5388,6 +5859,7 @@ async function doLogout() {
   renderLabelsMedicineList();
 
   selectedCustomerId = null;
+  lastCustomerStatement = null;
 
   const notesList = document.getElementById('shiftNotesList');
   if (notesList) notesList.replaceChildren();
@@ -6016,6 +6488,7 @@ const AUDIT_ACTION_LABELS = {
   login: 'تسجيل دخول',
   login_failed: 'محاولة دخول فاشلة',
   login_locked: 'قفل محاولات الدخول',
+  login_disabled: 'محاولة دخول بحساب معطّل',
   logout: 'تسجيل خروج',
   setup_owner: 'إعداد حساب المالك',
   change_password: 'تغيير كلمة المرور',
@@ -6061,6 +6534,7 @@ const AUDIT_ACTION_LABELS = {
   customer_request_delete: 'حذف طلب عميل',
   supplier_add: 'إضافة مورد',
   supplier_update: 'تعديل مورد',
+  supplier_payment: 'سداد مستحق مورد',
   user_create: 'إنشاء مستخدم',
   user_update: 'تعديل مستخدم',
   user_activate: 'تفعيل مستخدم',
@@ -6119,8 +6593,11 @@ async function prepareAuditFilters() {
     (options.users || []).forEach(user => {
       const option = document.createElement('option');
       option.value = user.id;
+      // المعطّل يبقى قابلًا للفلترة لمراجعة تاريخه (2.14.12)
+      // موسومًا بحالته.
       option.textContent =
-        user.display_name + ' (' + user.username + ')';
+        user.display_name + ' (' + user.username + ')' +
+        (user.is_active ? '' : ' — معطّل');
       userSelect.appendChild(option);
     });
     userSelect.value = prevUser;
@@ -6902,6 +7379,13 @@ async function showImportResult(result) {
     lines.push('تُخطي الصف ' + entry.row + ': ' + entry.reason);
   });
 
+  if ((result.skippedDetails || []).length > 5) {
+    lines.push(
+      '...و' + (result.skippedDetails.length - 5) +
+      ' صفوف متخطاة أخرى لنفس الأسباب الموضحة.'
+    );
+  }
+
   showImportLines(lines);
   await loadMedicines();
   loadLabelsPanel();
@@ -7496,6 +7980,7 @@ const TREASURY_SOURCE_LABELS = {
   sale_return: 'مرتجع بيع',
   customer_payment: 'دفعة عميل آجل',
   purchase: 'شراء',
+  supplier_payment: 'سداد مستحق مورد',
   purchase_return: 'مرتجع شراء',
   expense: 'مصروف',
   expense_reversal: 'عكس مصروف محذوف',
@@ -7637,6 +8122,9 @@ async function addManualTreasuryTransaction() {
 // في العملية الرئيسية على أي حال).
 let selectedCustomerId = null;
 let customersCache = [];
+// آخر كشف عميل معروض: الطباعة تبني منه بعد إعادة جلب
+// الكشف نفسه، فتطابق الورقة الشاشة رقمًا برقم.
+let lastCustomerStatement = null;
 
 function openCustomers() {
   showSection('customers');
@@ -7892,6 +8380,7 @@ async function showCustomerStatement(customerId) {
 
   try {
     const statement = await api.getCustomerStatement(customerId);
+    lastCustomerStatement = statement;
     const panel = document.getElementById('customerStatementPanel');
     panel.classList.remove('hidden');
 
@@ -7937,18 +8426,8 @@ async function showCustomerStatement(customerId) {
 
       openDebts.forEach(debt => {
         const row = document.createElement('tr');
-        const ageLabel = debt.bucket === 'over60'
-          ? debt.age_days + ' يوم — أكثر من 60 يوم'
-          : debt.bucket === 'over30'
-            ? debt.age_days + ' يوم — أكثر من 30 يوم'
-            : debt.age_days + ' يوم';
 
-        [
-          '#' + debt.sale_id,
-          formatLocalDateTime(debt.created_at),
-          Number(debt.amount).toFixed(2) + ' جنيه',
-          ageLabel
-        ].forEach(value => {
+        customerStatementOpenDebtCells(debt).forEach(value => {
           const cell = document.createElement('td');
           cell.textContent = value;
           row.appendChild(cell);
@@ -7974,34 +8453,7 @@ async function showCustomerStatement(customerId) {
     statement.entries.forEach(entry => {
       const row = document.createElement('tr');
 
-      let details = '';
-      if (entry.type === 'sale') {
-        details = 'فاتورة #' + entry.id +
-          ' — إجماليها ' + Number(entry.total).toFixed(2) + ' جنيه';
-      } else if (entry.type === 'return') {
-        details = 'مرتجع #' + entry.id + ' على فاتورة #' + entry.sale_id +
-          ' — قيمته الكلية ' + Number(entry.total_refund).toFixed(2) + ' جنيه';
-      } else {
-        // وسيلة السداد باينة في الكشف (الإصدار 2.7.1) قبل
-        // الملاحظات: المالك يعرف الدين اتسدد إزاي من سطرها.
-        details = 'وسيلة الدفع: ' +
-          (CUSTOMER_PAYMENT_METHOD_LABELS[
-            entry.payment_method || 'cash'
-          ] || entry.payment_method) +
-          (entry.notes ? ' — ' + entry.notes : '');
-      }
-
-      const signed = entry.type === 'sale'
-        ? Number(entry.amount)
-        : -Number(entry.amount);
-
-      const values = [
-        formatLocalDateTime(entry.created_at),
-        STATEMENT_TYPE_LABELS[entry.type] || entry.type,
-        details,
-        (signed > 0 ? '+' : '') + signed.toFixed(2) + ' جنيه',
-        Number(entry.balance_after).toFixed(2) + ' جنيه'
-      ];
+      const values = customerStatementEntryCells(entry);
 
       values.forEach(value => {
         const cell = document.createElement('td');
@@ -8087,6 +8539,163 @@ async function showCustomerStatement(customerId) {
   } catch (error) {
     alert('تعذر تحميل كشف الحساب: ' + error.message);
   }
+}
+
+// خلايا سطر حركة كشف العميل: مصدر واحد لجدول الشاشة
+// وجدول الطباعة حتى لا تختلف الورقة عن الشاشة أبدًا.
+function customerStatementEntryCells(entry) {
+  let details = '';
+  if (entry.type === 'sale') {
+    details = 'فاتورة #' + entry.id +
+      ' — إجماليها ' + Number(entry.total).toFixed(2) + ' جنيه';
+  } else if (entry.type === 'return') {
+    details = 'مرتجع #' + entry.id + ' على فاتورة #' + entry.sale_id +
+      ' — قيمته الكلية ' + Number(entry.total_refund).toFixed(2) +
+      ' جنيه';
+  } else {
+    // وسيلة السداد باينة في الكشف قبل الملاحظات: العميل
+    // والمالك يعرفان الدين اتسدد إزاي من سطرها.
+    details = 'وسيلة الدفع: ' +
+      (CUSTOMER_PAYMENT_METHOD_LABELS[
+        entry.payment_method || 'cash'
+      ] || entry.payment_method) +
+      (entry.notes ? ' — ' + entry.notes : '');
+  }
+
+  const signed = entry.type === 'sale'
+    ? Number(entry.amount)
+    : -Number(entry.amount);
+
+  return [
+    formatLocalDateTime(entry.created_at),
+    STATEMENT_TYPE_LABELS[entry.type] || entry.type,
+    details,
+    (signed > 0 ? '+' : '') + signed.toFixed(2) + ' جنيه',
+    Number(entry.balance_after).toFixed(2) + ' جنيه'
+  ];
+}
+
+function customerStatementOpenDebtCells(debt) {
+  const ageLabel = debt.bucket === 'over60'
+    ? debt.age_days + ' يوم — أكثر من 60 يوم'
+    : debt.bucket === 'over30'
+      ? debt.age_days + ' يوم — أكثر من 30 يوم'
+      : debt.age_days + ' يوم';
+
+  return [
+    '#' + debt.sale_id,
+    formatLocalDateTime(debt.created_at),
+    Number(debt.amount).toFixed(2) + ' جنيه',
+    ageLabel
+  ];
+}
+
+// نموذج طباعة كشف حساب العميل A4 (الإصدار 2.14.13): يبنى
+// من كائن الكشف نفسه المعروض على الشاشة، بالإجماليات
+// والديون المفتوحة والحركات والرصيد الجاري كما هي.
+function buildCustomerStatementPrintModel(
+  statement, pharmacyName, printedAt
+) {
+  return {
+    pharmacyName: pharmacyName || 'اسم الصيدلية',
+    customerName: statement.customer.name,
+    printedAt: printedAt,
+    totals: {
+      totalDeferred:
+        Number(statement.totals.total_deferred).toFixed(2),
+      totalPaid: Number(statement.totals.total_paid).toFixed(2),
+      returnCredits:
+        Number(statement.totals.return_credits).toFixed(2),
+      balance:
+        Math.max(0, Number(statement.balance) || 0).toFixed(2)
+    },
+    truncationNote: statement.entries_truncated
+      ? 'الكشف ده بيعرض أحدث ' + statement.entries.length +
+        ' حركة من أصل ' + statement.entries_total +
+        ' — الإجماليات والرصيد النهائي محسوبين من كل الحركات.'
+      : '',
+    openDebtRows: (statement.open_debts || [])
+      .map(customerStatementOpenDebtCells),
+    entryRows: statement.entries.map(customerStatementEntryCells)
+  };
+}
+
+async function printCustomerStatement() {
+  if (selectedCustomerId === null) {
+    alert('اختر عميلًا واعرض كشف حسابه أولًا');
+    return;
+  }
+
+  // إعادة جلب الكشف وعرضه قبل الطباعة: الورقة والشاشة من
+  // نفس الجلبة، فلا تطبع أرقام قديمة بعد دفعة جديدة.
+  lastCustomerStatement = null;
+  await showCustomerStatement(selectedCustomerId);
+
+  if (!lastCustomerStatement) return;
+
+  const model = buildCustomerStatementPrintModel(
+    lastCustomerStatement,
+    appSettings.pharmacy_name,
+    new Date().toLocaleString()
+  );
+  const section =
+    document.getElementById('customerStatementPrint');
+  fillPrintHeader(section);
+
+  document.getElementById('printStatementCustomer').textContent =
+    model.customerName;
+  document.getElementById('printStatementDate').textContent =
+    model.printedAt;
+  document.getElementById('printStatementTotalDeferred')
+    .textContent = model.totals.totalDeferred;
+  document.getElementById('printStatementTotalPaid').textContent =
+    model.totals.totalPaid;
+  document.getElementById('printStatementReturnCredits')
+    .textContent = model.totals.returnCredits;
+  document.getElementById('printStatementBalance').textContent =
+    model.totals.balance;
+
+  const note =
+    document.getElementById('printStatementTruncationNote');
+  note.textContent = model.truncationNote;
+  note.style.display = model.truncationNote ? '' : 'none';
+
+  const fillRows = (tbodyId, rowsData, emptyText, colSpan) => {
+    const tbody = document.getElementById(tbodyId);
+    tbody.replaceChildren();
+
+    if (rowsData.length === 0) {
+      const row = document.createElement('tr');
+      const cell = document.createElement('td');
+      cell.colSpan = colSpan;
+      cell.textContent = emptyText;
+      row.appendChild(cell);
+      tbody.appendChild(row);
+      return;
+    }
+
+    rowsData.forEach(values => {
+      const row = document.createElement('tr');
+      values.forEach(value => {
+        const cell = document.createElement('td');
+        cell.textContent = value;
+        row.appendChild(cell);
+      });
+      tbody.appendChild(row);
+    });
+  };
+
+  document.getElementById('printStatementOpenDebts')
+    .style.display = model.openDebtRows.length ? '' : 'none';
+  fillRows(
+    'printStatementOpenDebtRows', model.openDebtRows, '', 4
+  );
+  fillRows(
+    'printStatementRows', model.entryRows,
+    'لا توجد حركات على حساب هذا العميل حتى الآن.', 5
+  );
+
+  showPrintSection('customerStatementPrint');
 }
 
 async function recordCustomerPaymentFromForm() {
@@ -9327,7 +9936,7 @@ function fillPrintHeader(section) {
   set('footer', appSettings.receipt_footer || '');
 }
 
-const PRINT_SECTION_IDS = ['invoicePrint', 'purchasePrint', 'returnPrint', 'shiftPrint', 'labelsPrint', 'reportPrint'];
+const PRINT_SECTION_IDS = ['invoicePrint', 'purchasePrint', 'returnPrint', 'shiftPrint', 'labelsPrint', 'reportPrint', 'customerStatementPrint'];
 
 function showPrintSection(id) {
   PRINT_SECTION_IDS.forEach(sectionId => {
@@ -9706,6 +10315,12 @@ function showPrintablePurchase(result) {
     formatLocalDateTime(result.purchase.created_at);
   document.getElementById('printPurchaseTotal').textContent =
     Number(result.purchase.total).toFixed(2);
+  document.getElementById('printPurchasePaid').textContent =
+    Number(result.purchase.paid_total ??
+      result.purchase.paid_now ??
+      result.purchase.total).toFixed(2);
+  document.getElementById('printPurchaseDue').textContent =
+    Number(result.purchase.due_amount || 0).toFixed(2);
 
   const tbody = document.getElementById('printPurchaseItems');
   tbody.replaceChildren();
@@ -9892,14 +10507,36 @@ async function addExpense() {
 }
 
 
+// تغيير الفترة الجاهزة يمسح التاريخين المخصصين (2.14.12):
+// كانا يتقدمان صامتَين على اختيار القائمة فتظهر أرقام فترة
+// قديمة تحت اسم فترة جديدة، والمطبوعة وحدها تكشف الفرق.
+function onProfitPeriodChange() {
+  document.getElementById('reportFrom').value = '';
+  document.getElementById('reportTo').value = '';
+  loadProfitReport();
+}
+
 async function loadProfitReport() {
   try {
     const period = document.getElementById('reportPeriod').value;
 
     // فترة مخصصة بتاريخين (الإصدار 2.6.0 — س-م5): عند
     // تعبئتهما معًا تُرسل الفترة المخصصة بدل قائمة الفترات.
+    // تاريخ واحد فقط (2.14.12) خطأ صريح لا سقوط صامت لفترة
+    // القائمة، حتى لا تُقرأ أرقام غير الفترة المقصودة.
     const customFrom = document.getElementById('reportFrom').value;
     const customTo = document.getElementById('reportTo').value;
+
+    if (Boolean(customFrom) !== Boolean(customTo)) {
+      alert('اكتب تاريخي الفترة المخصصة معًا (من وإلى) ' +
+        'أو امسحهما لاستخدام الفترة الجاهزة');
+      return false;
+    }
+
+    if (customFrom && customTo && customFrom > customTo) {
+      alert('تاريخ بداية الفترة بعد تاريخ نهايتها');
+      return false;
+    }
     const report = (customFrom && customTo)
       ? await api.getProfitReport({ from: customFrom, to: customTo })
       : await api.getProfitReport(period);
@@ -10196,7 +10833,8 @@ const SHIFT_CASHBOX_LABELS = {
   'out:sale_return': 'خارج — استرداد مرتجعات بيع',
   'out:expense': 'خارج — مصروفات',
   'out:owner_settlement': 'خارج — تسوية المالك',
-  'out:purchase': 'خارج — مشتريات',
+  'out:purchase': 'خارج — مشتريات (مدفوع الآن كاش)',
+  'out:supplier_payment': 'خارج — سداد مستحقات موردين',
   'out:manual': 'خارج — حركة يدوية',
   'out:expense_adjustment': 'خارج — تسوية مصروف'
 };
@@ -10282,8 +10920,11 @@ async function prepareShiftPanel() {
         users.forEach(user => {
           const option = document.createElement('option');
           option.value = user.id;
+          // المعطّل يبقى في القائمة لمراجعة وردياته التاريخية
+          // (2.14.12) مع وسمه حتى لا يُختار ظنًا أنه حالي.
           option.textContent =
-            user.display_name + ' (' + user.username + ')';
+            user.display_name + ' (' + user.username + ')' +
+            (user.is_active ? '' : ' — معطّل');
           userSelect.appendChild(option);
         });
 
@@ -10335,7 +10976,7 @@ function shiftSummaryEntries(summary) {
     // هو ما يطابق كشف تسوية الوسيلة — لا مبيعاتها وحدها.
     // لذلك لم يعد «منها» (من إجمالي المبيعات) وعددها عمليات
     // لا فواتير فقط.
-    ['مدفوع بالفيزا/الكارت (بيع وتحصيل آجل ومرتجع) — يُراجَع مع تسوية ماكينة الكارت',
+    ['صافي الفيزا/الكارت (بيع وتحصيل آجل ومرتجع ومدفوعات موردين) — يُراجَع مع تسوية ماكينة الكارت',
       Number(summary.card_total || 0).toFixed(2) + ' جنيه' +
         (Number(summary.card_count) > 0
           ? ' (' + summary.card_count + ' عملية)'
@@ -10344,12 +10985,12 @@ function shiftSummaryEntries(summary) {
     // 2.7.0): صورة التقفيل كما أكدها المالك — العدّ والفرق
     // للكاش، وكل وسيلة غير نقدية تُراجَع بإجماليها وعدد
     // عملياتها مع تسويتها، على الشاشة والمطبوع معًا.
-    ['مدفوع بالمحفظة الإلكترونية (بيع وتحصيل آجل ومرتجع) — يُراجَع مع تسويتها',
+    ['صافي المحفظة الإلكترونية (بيع وتحصيل آجل ومرتجع ومدفوعات موردين) — يُراجَع مع تسويتها',
       Number(summary.wallet_total || 0).toFixed(2) + ' جنيه' +
         (Number(summary.wallet_count) > 0
           ? ' (' + summary.wallet_count + ' عملية)'
           : '')],
-    ['مدفوع بإنستا باي (بيع وتحصيل آجل ومرتجع) — يُراجَع مع تسويته',
+    ['صافي إنستا باي (بيع وتحصيل آجل ومرتجع ومدفوعات موردين) — يُراجَع مع تسويته',
       Number(summary.instapay_total || 0).toFixed(2) + ' جنيه' +
         (Number(summary.instapay_count) > 0
           ? ' (' + summary.instapay_count + ' عملية)'
@@ -10379,6 +11020,36 @@ function shiftSummaryEntries(summary) {
             Number(summary.customer_payments_instapay_total || 0)
               .toFixed(2) + ')'
           : '')],
+    ['عدد دفعات سداد الموردين', summary.supplier_payments_count || 0],
+    ['إجمالي سداد مستحقات الموردين',
+      Number(summary.supplier_payments_total || 0).toFixed(2) + ' جنيه' +
+        ((Number(summary.supplier_payments_card_total) > 0 ||
+          Number(summary.supplier_payments_wallet_total) > 0 ||
+          Number(summary.supplier_payments_instapay_total) > 0)
+          ? ' (كاش ' +
+            Number(summary.supplier_payments_cash_total || 0)
+              .toFixed(2) +
+            ' — فيزا ' +
+            Number(summary.supplier_payments_card_total || 0)
+              .toFixed(2) +
+            ' — محفظة ' +
+            Number(summary.supplier_payments_wallet_total || 0)
+              .toFixed(2) +
+            ' — إنستا باي ' +
+            Number(summary.supplier_payments_instapay_total || 0)
+              .toFixed(2) + ')'
+          : '')],
+    ['كل ما خرج للموردين في الفترة (مدفوع الآن وسداد لاحق)',
+      Number(summary.supplier_out_total || 0).toFixed(2) + ' جنيه' +
+        ' (كاش ' +
+        Number(summary.supplier_out_cash_total || 0).toFixed(2) +
+        ' — فيزا ' +
+        Number(summary.supplier_out_card_total || 0).toFixed(2) +
+        ' — محفظة ' +
+        Number(summary.supplier_out_wallet_total || 0).toFixed(2) +
+        ' — إنستا باي ' +
+        Number(summary.supplier_out_instapay_total || 0)
+          .toFixed(2) + ')'],
     // خصومات ومرتجعات الفترة ظاهرة للمالك في ملخص الوردية
     // (الإصدار 2.6.0 — و-م5) بدل غيابها الكامل عن التسليم.
     ['إجمالي خصومات الفواتير في الفترة',
@@ -11441,7 +12112,15 @@ async function searchPurchaseReturn() {
 
     const info = document.createElement('p');
     info.textContent =
-      `المورد: ${result.purchase.supplier_name || 'غير محدد'} — إجمالي الفاتورة: ${Number(result.purchase.total).toFixed(2)} جنيه`;
+      'المورد: ' + (result.purchase.supplier_name || 'غير محدد') +
+      ' — إجمالي الفاتورة: ' +
+      Number(result.purchase.total).toFixed(2) + ' جنيه' +
+      ' — المدفوع: ' +
+      Number(result.purchase.paid_total ??
+        result.purchase.total).toFixed(2) + ' جنيه' +
+      ' — المستحق للمورد: ' +
+      Number(result.purchase.due_amount || 0).toFixed(2) +
+      ' جنيه (المرتجع يخصم المستحق أولًا والفائض نقد داخل الدرج)';
     container.appendChild(info);
 
     const table = document.createElement('table');
@@ -11587,8 +12266,14 @@ async function completePurchaseReturnInner() {
     return sum + item.quantity * purchaseItem.purchase_price;
   }, 0);
 
+  const dueBefore = Number(result.purchase.due_amount || 0);
+  const offsetPreview = Math.min(totalRefund, dueBefore);
+  const cashPreview = totalRefund - offsetPreview;
   const confirmed = confirm(
-    `قيمة المبلغ المسترد من المورد: ${totalRefund.toFixed(2)} جنيه\nهل تريد تأكيد المرتجع؟`
+    'قيمة مرتجع الشراء: ' + totalRefund.toFixed(2) + ' جنيه\n' +
+    'هيتخصم من مستحق الفاتورة: ' + offsetPreview.toFixed(2) +
+    ' جنيه\nنقد هيدخل الدرج: ' + cashPreview.toFixed(2) +
+    ' جنيه\nهل تريد تأكيد المرتجع؟'
   );
 
   if (!confirmed) return;
@@ -11614,7 +12299,14 @@ async function completePurchaseReturnInner() {
     await searchPurchaseReturn();
 
     message.textContent =
-      `تم تسجيل مرتجع الشراء بنجاح. المبلغ المسترد: ${response.totalRefund.toFixed(2)} جنيه`;
+      'تم تسجيل مرتجع الشراء بنجاح. قيمته: ' +
+      response.totalRefund.toFixed(2) + ' جنيه — خُصم من ' +
+      'مستحق الفاتورة ' +
+      Number(response.dueOffset || 0).toFixed(2) +
+      ' جنيه، ونقد دخل الدرج ' +
+      Number(response.cashRefund || 0).toFixed(2) +
+      ' جنيه، والمستحق المتبقي للفاتورة ' +
+      Number(response.dueAfter || 0).toFixed(2) + ' جنيه.';
 
   } catch (error) {
     message.textContent = 'تعذر تسجيل المرتجع: ' + error.message;
@@ -12298,6 +12990,10 @@ document.getElementById('countOpened')
   <div class="invoice-total">
     الإجمالي: <span id="printPurchaseTotal">0.00</span> جنيه
   </div>
+  <div class="invoice-info">
+    <p>المدفوع: <span id="printPurchasePaid">0.00</span> جنيه</p>
+    <p>المستحق للمورد: <span id="printPurchaseDue">0.00</span> جنيه</p>
+  </div>
 
   <div class="no-print">
     <button type="button" onclick="printDocument('a4')">🖨 طباعة A4</button>
@@ -12431,6 +13127,68 @@ document.getElementById('countOpened')
   <p style="text-align: center;" data-print-footer></p>
 </section>
 
+
+<!-- شاشة طباعة كشف حساب العميل A4 (الإصدار 2.14.13):
+     تُملأ من كائن الكشف المعروض نفسه فتطابق الشاشة رقمًا برقم -->
+<section id="customerStatementPrint" class="invoice-print" style="display: none;">
+  <h2 data-print-name>اسم الصيدلية</h2>
+  <p style="text-align: center;" data-print-logo></p>
+  <p style="text-align: center;">العنوان: <span data-print-address>__</span></p>
+  <p style="text-align: center;">تليفون: <span data-print-phone>__</span></p>
+  <hr>
+  <h3 style="text-align: center;">كشف حساب عميل</h3>
+
+  <div class="invoice-info">
+    <p>العميل: <span id="printStatementCustomer"></span></p>
+    <p>تاريخ الطباعة: <span id="printStatementDate"></span></p>
+  </div>
+
+  <p>
+    إجمالي الآجل: <strong id="printStatementTotalDeferred">0.00</strong> جنيه —
+    المدفوع: <strong id="printStatementTotalPaid">0.00</strong> جنيه —
+    أرصدة مرتجعات (تخصم من المستحق): <strong id="printStatementReturnCredits">0.00</strong> جنيه —
+    المستحق الآن: <strong id="printStatementBalance">0.00</strong> جنيه
+  </p>
+  <p id="printStatementTruncationNote" style="display: none;"></p>
+
+  <div id="printStatementOpenDebts">
+    <h3>الديون المفتوحة — كل دين بتاريخه</h3>
+    <table>
+      <thead>
+        <tr>
+          <th>رقم الفاتورة</th>
+          <th>تاريخها</th>
+          <th>المتبقي منها</th>
+          <th>عمر الدين</th>
+        </tr>
+      </thead>
+      <tbody id="printStatementOpenDebtRows"></tbody>
+    </table>
+  </div>
+
+  <h3>حركات الحساب</h3>
+  <table>
+    <thead>
+      <tr>
+        <th>التاريخ</th>
+        <th>الحركة</th>
+        <th>التفاصيل</th>
+        <th>المبلغ (+ يزوّد الدين / − ينقّصه)</th>
+        <th>الرصيد بعدها</th>
+      </tr>
+    </thead>
+    <tbody id="printStatementRows"></tbody>
+  </table>
+
+  <div class="no-print">
+    <button type="button" onclick="printDocument('a4')">🖨 طباعة A4</button>
+    <button type="button" onclick="hidePrintSection('customerStatementPrint')">
+      إغلاق الكشف
+    </button>
+  </div>
+  <p style="text-align: center;" data-print-footer></p>
+</section>
+
 <!-- شاشة طباعة ملصقات الأسعار: بلا ترويسة
      متجر لأنها ملصقات أرفف، وتُملأ شبكتها ديناميكيًا من لوحة
      الملصقات في قسم المخزون -->
@@ -12451,11 +13209,11 @@ document.getElementById('countOpened')
   <div class="panel" id="profitPanel">
 
     <label for="reportPeriod">الفترة الزمنية:</label>
-    <select id="reportPeriod" onchange="loadProfitReport()">
+    <select id="reportPeriod" onchange="onProfitPeriodChange()">
       <option value="all">كل الفترات</option>
       <option value="today">اليوم</option>
       <option value="week">آخر 7 أيام</option>
-      <option value="month">الشهر الحالي</option>
+      <option value="month" selected>الشهر الحالي</option>
       <option value="year">السنة الحالية</option>
     </select>
     
@@ -12854,6 +13612,7 @@ document.getElementById('countOpened')
       المستحق الآن: <strong id="statementBalance" class="key-number">0.00</strong> جنيه
     </p>
     <p id="statementTruncationNote" class="hint" style="display: none;"></p>
+    <button type="button" class="btn-secondary" id="printCustomerStatementBtn" onclick="printCustomerStatement()">🖨 طباعة كشف الحساب A4</button>
 
     <div id="statementOpenDebts" class="hidden">
       <h3>الديون المفتوحة — كل دين بتاريخه</h3>

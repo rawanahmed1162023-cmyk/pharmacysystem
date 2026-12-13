@@ -30,10 +30,10 @@ def check(name, cond, detail=""):
 
 
 print("== Version 2.14.0 ==")
-check("package.json version", PKG["version"] == "2.14.11")
-check("package-lock version", LOCK["version"] == "2.14.11")
-check("package-lock root version", LOCK["packages"][""]["version"] == "2.14.11")
-check("UI badge", "— الإصدار 2.14.11" in H)
+check("package.json version", PKG["version"] == "2.14.13")
+check("package-lock version", LOCK["version"] == "2.14.13")
+check("package-lock root version", LOCK["packages"][""]["version"] == "2.14.13")
+check("UI badge", "— الإصدار 2.14.13" in H)
 check("directory file in build",
       "drug-directory.json.gz" in PKG["build"]["files"])
 check("license file in build", "LICENSE-DATA" in PKG["build"]["files"])
@@ -62,7 +62,7 @@ check("handlers exist", "medicines:directorySearch" in JS
 check("permission on both",
       JS.count("requirePermission('medicines:add');") >= 5)
 check("reuses import core with name skip",
-      "skipExistingNames: true" in JS and "'دليل الأدوية'" in JS)
+      "existingPairs" in JS and "'دليل الأدوية'" in JS)
 check("offline bundled file", "drug-directory.json.gz" in JS
       and "gunzipSync" in JS)
 

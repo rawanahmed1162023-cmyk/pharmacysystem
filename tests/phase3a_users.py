@@ -340,6 +340,10 @@ EXPECTED_GUARDS = {
     # Added in the final-fixes batch (supplier edit): same
     # permission as adding a supplier.
     "suppliers:update": ("permission", "suppliers:add"),
+    # 2.14.13 supplier credit: statement is a suppliers view,
+    # paying a due needs the purchase-creation permission.
+    "suppliers:getStatement": ("permission", "suppliers:view"),
+    "suppliers:pay": ("permission", "purchases:create"),
     "purchases:complete": ("permission", "purchases:create"),
     "purchases:getAll": ("permission", "purchases:view"),
     "purchases:getDetails": ("permission", "purchases:view"),
@@ -406,6 +410,10 @@ SHIFT_ALLOWED_CHANNELS = {
     "sales:getDetails",
     "expenses:getAll",
     "suppliers:getAll",
+    # 2.14.13: shift views supplier statement and pays dues
+    # (suppliers:view + purchases:create are shift permissions).
+    "suppliers:getStatement",
+    "suppliers:pay",
     "purchases:complete",
     "purchases:getAll",
     "purchases:getDetails",

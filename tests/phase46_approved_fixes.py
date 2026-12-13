@@ -20,7 +20,7 @@ def check(name, cond, detail=""):
         print("FAIL:", name, detail)
 
 
-check("version badge", "الإصدار 2.14.11" in INDEX_HTML)
+check("version badge", "الإصدار 2.14.13" in INDEX_HTML)
 check("directory min zero", "min_stock: 0" in INDEX_HTML or
       "min_stock: 0" in INDEX_JS)
 check("import-all count confirm",
@@ -28,8 +28,9 @@ check("import-all count confirm",
 check("return request key server", "completedSaleReturnRequests" in INDEX_JS)
 check("return guard UI", "completeReturnInner" in INDEX_HTML)
 check("purchase cache sync", "syncPurchaseMedicineCache" in INDEX_HTML)
-check("name skip all imports",
-      "تخطي الاسم المطابق صار قاعدة كل مسارات الاستيراد" in INDEX_JS)
+check("name+barcode skip all imports",
+      "قاعدة التخطي (2.14.13" in INDEX_JS
+      and "existingPairs" in INDEX_JS)
 check("export whitelist", "EXPORT_SETTINGS_KEYS" in INDEX_JS)
 check("overpayment hard reject",
       "رفض كامل لسداد يتجاوز رصيد العميل" in INDEX_JS)

@@ -690,21 +690,21 @@ async function main() {
 
   // ===== M) التصدير الشامل يشمل الرصيد المفتوح =====
   // v2.7.0: shift_notes joined both lists (24 / 21).
-  eq('backup core tables count is 27', __exports.BACKUP_CORE_TABLES.length, 27);
+  eq('backup core tables count is 28', __exports.BACKUP_CORE_TABLES.length, 28);
   check('opened_stock is a backup core table', __exports.BACKUP_CORE_TABLES.includes('opened_stock'));
-  eq('export tables count is 26', __exports.EXPORT_TABLES.length, 26);
+  eq('export tables count is 27', __exports.EXPORT_TABLES.length, 27);
   check('opened_stock is exported', __exports.EXPORT_TABLES.includes('opened_stock'));
 
   const exportResult = await call('data:exportAll', 'xlsx');
   check('export succeeds', exportResult.success === true, JSON.stringify(exportResult));
-  eq('export reports 26 tables', exportResult.tables, 26);
+  eq('export reports 27 tables', exportResult.tables, 27);
   const xlsxHead = fs.readFileSync(exportPath).slice(0, 2).toString('latin1');
   check('exported file is a real xlsx (zip) container', xlsxHead === 'PK', xlsxHead);
 
   const csvResult = await call('data:exportAll', 'csv');
   check('csv export succeeds', csvResult.success === true, JSON.stringify(csvResult));
   const csvFiles = fs.readdirSync(csvResult.directory);
-  eq('csv export writes one file per table', csvFiles.length, 26);
+  eq('csv export writes one file per table', csvFiles.length, 27);
   check('csv export includes opened_stock.csv', csvFiles.includes('opened_stock.csv'));
   const openedCsv = fs.readFileSync(path.join(csvResult.directory, 'opened_stock.csv'), 'utf8')
     .replace(/^\uFEFF/, '');
