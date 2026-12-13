@@ -482,6 +482,22 @@ if (!saleReturnWalletColumns.some(column => column.name === 'instapay_refund')) 
   db.exec('ALTER TABLE sale_returns ADD COLUMN instapay_refund REAL NOT NULL DEFAULT 0');
 }
 
+// وسيلة رد فائض المرتجع فوق دين العميل (2.14.11 — قرار
+// المالك): كاش/فيزا/محفظة/إنستا باي باختيار الكاشير،
+// ومبلغه داخل عمود وسيلته أصلًا فيدخل تسويتها. NULL يعني
+// لا فائض في هذا المرتجع أو مرتجع قبل هذا الإصدار.
+const saleReturnMethodColumns = db.prepare(
+  'PRAGMA table_info(sale_returns)'
+).all();
+
+if (!saleReturnMethodColumns.some(
+  column => column.name === 'excess_refund_method'
+)) {
+  db.exec(
+    'ALTER TABLE sale_returns ADD COLUMN excess_refund_method TEXT'
+  );
+}
+
 // إصلاح رجعي لقواعد تضررت قبل 2.13.1 (انقطاع بين إضافة
 // الأعمدة والتعبئة): صف إجماليه موجب ومجموع مكوناته الخمسة
 // صفر حالة مستحيلة شرعيًا. يُعاد حساب الصفوف المتضررة
@@ -1143,6 +1159,81 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_shift_notes_created
   ON shift_notes(created_at);
 `);
+
+
+// لا رصيد دائن للعميل أبدًا (قرار المالك 2026-12-13،
+// 2.14.11): بيانات قديمة قد تحمل deferred_credit تجاوز دين
+// العميل (ترحيل رجعي بالصيغة التراكمية بلا سقف دين) فيظهر
+// رصيده سالبًا كأن له مالًا عند الصيدلية. العلاج ذاتي
+// الإتمام عند كل تشغيل: الفائض فوق الدين يُعاد تصنيفه من
+// أحدث مرتجعات العميل نقدًا خارجًا (cash_refund) مع حركة
+// خزينة خارجة بتاريخ المرتجع نفسه وباسم منفّذه، فيعود
+// الرصيد صفرًا كحد أدنى ويطابق الدرج ما خرج فعلًا وقتها.
+// بعد العلاج لا عميل سالب، فالتشغيل التالي لا يمس شيئًا،
+// والاستعادة من نسخة قديمة تُعالج بنفس الطريق عند فتحها.
+{
+  const negativeCustomers = db.prepare(`
+    SELECT c.id AS customer_id,
+      COALESCE((SELECT SUM(ROUND(s.deferred_amount * 100))
+        FROM sales s WHERE s.customer_id = c.id), 0)
+      - COALESCE((SELECT SUM(ROUND(cp.amount * 100))
+        FROM customer_payments cp WHERE cp.customer_id = c.id), 0)
+      - COALESCE((SELECT SUM(ROUND(sr.deferred_credit * 100))
+        FROM sale_returns sr JOIN sales s ON s.id = sr.sale_id
+        WHERE s.customer_id = c.id), 0) AS balance_cents
+    FROM customers c
+  `).all().filter(row => row.balance_cents < 0);
+
+  if (negativeCustomers.length > 0) {
+    const healReturn = db.prepare(`
+      UPDATE sale_returns
+      SET deferred_credit = ?, cash_refund = ?
+      WHERE id = ?
+    `);
+    const healCashbox = db.prepare(`
+      INSERT INTO cashbox_transactions
+        (direction, source, reference_id, amount, notes,
+         created_at, created_by)
+      VALUES ('out', 'sale_return', ?, ?, ?, ?, ?)
+    `);
+
+    db.transaction(() => {
+      for (const customer of negativeCustomers) {
+        let excessCents = -customer.balance_cents;
+        const returns = db.prepare(`
+          SELECT sr.id, sr.deferred_credit, sr.cash_refund,
+                 sr.created_at, sr.created_by
+          FROM sale_returns sr
+          JOIN sales s ON s.id = sr.sale_id
+          WHERE s.customer_id = ?
+            AND ROUND(sr.deferred_credit * 100) > 0
+          ORDER BY sr.id DESC
+        `).all(customer.customer_id);
+
+        for (const row of returns) {
+          if (excessCents <= 0) break;
+          const creditCents =
+            Math.round(row.deferred_credit * 100);
+          const movedCents = Math.min(creditCents, excessCents);
+          healReturn.run(
+            (creditCents - movedCents) / 100,
+            (Math.round(row.cash_refund * 100) + movedCents) / 100,
+            row.id
+          );
+          healCashbox.run(
+            row.id,
+            movedCents / 100,
+            'تسوية مرتجع قديم: فائض فوق دين العميل صُرف نقدًا ' +
+              'وقت المرتجع (لا رصيد دائن للعميل)',
+            row.created_at,
+            row.created_by
+          );
+          excessCents -= movedCents;
+        }
+      }
+    })();
+  }
+}
 
 // ترقيم إصدار المخطط: كل ما سبق (إنشاء الجداول وفحوص الأعمدة) هو الإصدار 1
 // ويعمل كما هو على القواعد القديمة. أي تغيير مستقبلي في بنية قاعدة البيانات

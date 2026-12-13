@@ -1075,7 +1075,7 @@ hr { margin: 14px 0; }
 </div>
 <header>
   <h1><img src="icon.png" alt="برشامة" style="width: 42px; height: 42px; border-radius: 10px; vertical-align: -10px; margin-inline-end: 10px;">برشامة Bershama</h1>
-  <p>نظام إدارة الصيدلية والمخزون — الإصدار 2.14.9</p>
+  <p>نظام إدارة الصيدلية والمخزون — الإصدار 2.14.11</p>
   <div id="userBar" class="hidden">
     <span id="currentUserLabel"></span>
     <span id="licenseStatusLabel"></span>
@@ -1959,6 +1959,16 @@ hr { margin: 14px 0; }
     placeholder="اكتب سبب إرجاع الأصناف"
   ></textarea>
 
+  <label>وسيلة رد الفائض فوق دين العميل</label>
+  <select id="returnExcessMethod"
+    onchange="updateReturnExcessMethodHint()">
+    <option value="cash">كاش من الدرج</option>
+    <option value="card">فيزا/كارت</option>
+    <option value="wallet">محفظة إلكترونية</option>
+    <option value="instapay">إنستا باي</option>
+  </select>
+  <p id="returnExcessMethodHint" class="hint"></p>
+
   <div class="btn-row">
 <button type="button" class="btn-secondary" onclick="fillAllReturnQuantities()">
     تعبئة الكل بالمتاح للإرجاع
@@ -2257,16 +2267,12 @@ function derivedTabletPrice(medicine) {
   return Math.floor((stripCents + step - 1) / step) * 50 / 100;
 }
 
-// وصف رصيد العميل (دفعة الإصلاحات النهائية): الرصيد السالب
-// يعني أن للعميل مالًا عند الصيدلية (دفع أكثر من دينه أو
-// أُرجع له ما سُدد نقدًا) فيُعرض «له رصيد دائن» بقيمته
-// الموجبة بدل رقم سالب مربك.
+// وصف رصيد العميل (2.14.11 — قرار المالك): العميل لا يكون
+// له رصيد عند الصيدلية أبدًا؛ المرتجع يخصم من دينه أو يُصرف
+// كاشًا وقت المرتجع، والسداد لا يتجاوز الدين. أي قيمة سالبة
+// من بيانات قديمة تُعرض صفرًا لا «رصيدًا دائنًا».
 function customerBalanceLabel(balance) {
-  const value = Number(balance) || 0;
-
-  if (value < 0) {
-    return 'له رصيد دائن: ' + Math.abs(value).toFixed(2) + ' جنيه';
-  }
+  const value = Math.max(0, Number(balance) || 0);
 
   return value.toFixed(2) + ' جنيه';
 }
@@ -3408,10 +3414,7 @@ async function loadSaleCustomers() {
         phoneSuffix +
         (Number(customer.balance) > 0
           ? ' — عليه: ' + Number(customer.balance).toFixed(2) + ' جنيه'
-          : Number(customer.balance) < 0
-            ? ' — له رصيد دائن: ' +
-              Math.abs(Number(customer.balance)).toFixed(2) + ' جنيه'
-            : '');
+          : '');
       select.appendChild(option);
     });
 
@@ -7901,10 +7904,7 @@ async function showCustomerStatement(customerId) {
     document.getElementById('statementReturnCredits').textContent =
       Number(statement.totals.return_credits).toFixed(2);
     document.getElementById('statementBalance').textContent =
-      Number(statement.balance) < 0
-        ? 'له رصيد دائن: ' +
-          Math.abs(Number(statement.balance)).toFixed(2)
-        : Number(statement.balance).toFixed(2);
+      Math.max(0, Number(statement.balance) || 0).toFixed(2);
 
     // تنبيه قصّ الكشف (الإصدار 2.6.0 — س-ب10): الكشف يعرض
     // أحدث 1000 حركة؛ الإجماليات والرصيد من التاريخ الكامل.
@@ -11078,6 +11078,33 @@ function closeExpenseEdit() {
   document.getElementById('editExpenseModal').classList.add('hidden');
 }
 
+const REFUND_METHOD_LABELS_UI = {
+  cash: 'كاش من الدرج',
+  card: 'فيزا/كارت',
+  wallet: 'محفظة إلكترونية',
+  instapay: 'إنستا باي'
+};
+
+function updateReturnExcessMethodHint() {
+  const hint = document.getElementById('returnExcessMethodHint');
+  const select = document.getElementById('returnExcessMethod');
+  if (!hint || !select) return;
+  const result = window.currentReturnSaleData;
+  const original = result && result.defaultExcessRefundMethod;
+  if (!original) {
+    hint.textContent =
+      'الافتراضي وسيلة دفع الفاتورة الأصلية، وغيّرها لو ' +
+      'الرد الفعلي بوسيلة تانية.';
+    return;
+  }
+  hint.textContent = select.value === original
+    ? 'الافتراضي وسيلة دفع الفاتورة الأصلية: ' +
+      REFUND_METHOD_LABELS_UI[original] +
+      ' — غيّرها لو الرد الفعلي بوسيلة تانية.'
+    : 'تنبيه: الرد بوسيلة مختلفة عن وسيلة الدفع الأصلية (' +
+      REFUND_METHOD_LABELS_UI[original] + ').';
+}
+
 async function searchReturnSale() {
   const saleId = Number(
     document.getElementById('returnSaleId').value
@@ -11098,6 +11125,15 @@ async function searchReturnSale() {
     const result = await api.getSaleReturnDetails(saleId);
 
     window.currentReturnSaleData = result;
+
+    // الافتراضي وسيلة دفع الفاتورة الأصلية (2.14.11)،
+    // والكاشير يغيرها لو الرد الفعلي بوسيلة تانية.
+    const excessMethodSelect =
+      document.getElementById('returnExcessMethod');
+    if (excessMethodSelect && result.defaultExcessRefundMethod) {
+      excessMethodSelect.value = result.defaultExcessRefundMethod;
+    }
+    updateReturnExcessMethodHint();
 
     const heading = document.createElement('h3');
     heading.textContent =
@@ -11266,6 +11302,8 @@ async function completeReturnInner() {
   }
 
   const reason = document.getElementById('returnReason').value;
+  const excessRefundMethod =
+    document.getElementById('returnExcessMethod').value;
 
   // معاينة خادم (2.13.1): الرقم المؤكَّد وتقسيمه من نفس حساب
   // التنفيذ حرفيًا — نقد الدرج أولًا، فلا ظن أن استرداد فيزا
@@ -11275,7 +11313,8 @@ async function completeReturnInner() {
     preview = await api.previewReturnSale({
       saleId: result.sale.id,
       items,
-      reason
+      reason,
+      excessRefundMethod
     });
   } catch (error) {
     message.textContent = 'تعذر حساب المرتجع: ' +
@@ -11295,8 +11334,17 @@ async function completeReturnInner() {
     .map(([label, value]) =>
       label + ': ' + Number(value).toFixed(2) + ' جنيه');
 
+  const methodDiffers = Number(preview.excessRefund) > 0 &&
+    result.defaultExcessRefundMethod &&
+    excessRefundMethod !== result.defaultExcessRefundMethod;
   const confirmed = confirm(
    ` قيمة المبلغ المسترد الآن: ${totalRefund.toFixed(2)} جنيه` +
+   (methodDiffers
+     ? '\nتنبيه: فائض المرتجع يُرد بوسيلة مختلفة عن ' +
+       'وسيلة الدفع الأصلية (' +
+       REFUND_METHOD_LABELS_UI[result.defaultExcessRefundMethod] +
+       ').'
+     : '') +
    (splitLines.length ? '\n' + splitLines.join('\n') : '') +
    (previouslyRefunded > 0
      ? `\nسبق استرداده من هذه الفاتورة: ${previouslyRefunded.toFixed(2)} جنيه` +
@@ -11316,6 +11364,7 @@ async function completeReturnInner() {
       saleId: result.sale.id,
       items,
       reason,
+      excessRefundMethod,
       requestKey
     });
 
@@ -11332,6 +11381,8 @@ async function completeReturnInner() {
       walletRefund: response.walletRefund,
       instapayRefund: response.instapayRefund,
       deferredRefund: response.deferredRefund,
+      excessRefund: response.excessRefund,
+      excessRefundMethod: response.excessRefundMethod,
       saleDiscount: response.saleDiscount,
       reason: reason || '',
       items: response.items || []

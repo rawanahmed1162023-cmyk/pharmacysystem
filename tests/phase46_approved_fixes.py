@@ -20,7 +20,7 @@ def check(name, cond, detail=""):
         print("FAIL:", name, detail)
 
 
-check("version badge", "الإصدار 2.14.9" in INDEX_HTML)
+check("version badge", "الإصدار 2.14.11" in INDEX_HTML)
 check("directory min zero", "min_stock: 0" in INDEX_HTML or
       "min_stock: 0" in INDEX_JS)
 check("import-all count confirm",

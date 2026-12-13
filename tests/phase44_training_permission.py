@@ -31,7 +31,7 @@ check("label in permissions editor",
       "'training:enter': 'دخول وضع التدريب'" in INDEX_HTML)
 check("server fresh check",
       "hasPermission(freshActor, 'training:enter')" in INDEX_JS)
-check("version 2.14.8 badge", "الإصدار 2.14.9" in INDEX_HTML)
+check("version 2.14.8 badge", "الإصدار 2.14.11" in INDEX_HTML)
 
 env = dict(os.environ)
 env.setdefault("NODE_PATH", "/tmp/bs3/node_modules")

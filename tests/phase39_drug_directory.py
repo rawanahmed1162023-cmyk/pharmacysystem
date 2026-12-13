@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""المرحلة 39 (الإصدار 2.14.9): دليل الأدوية المدمج.
+"""المرحلة 39 (الإصدار 2.14.11): دليل الأدوية المدمج.
 فحوص ساكنة (النسخة، الزرار، النسبة الهادية، ملف الدليل في
 البناء) + سلامة بيانات الدليل نفسه + بطارية Node بالـ Handlers
 الحقيقية (بحث عربي/إنجليزي/باركود، استيراد مختار/الكل، تخطي
@@ -30,10 +30,10 @@ def check(name, cond, detail=""):
 
 
 print("== Version 2.14.0 ==")
-check("package.json version", PKG["version"] == "2.14.9")
-check("package-lock version", LOCK["version"] == "2.14.9")
-check("package-lock root version", LOCK["packages"][""]["version"] == "2.14.9")
-check("UI badge", "— الإصدار 2.14.9" in H)
+check("package.json version", PKG["version"] == "2.14.11")
+check("package-lock version", LOCK["version"] == "2.14.11")
+check("package-lock root version", LOCK["packages"][""]["version"] == "2.14.11")
+check("UI badge", "— الإصدار 2.14.11" in H)
 check("directory file in build",
       "drug-directory.json.gz" in PKG["build"]["files"])
 check("license file in build", "LICENSE-DATA" in PKG["build"]["files"])

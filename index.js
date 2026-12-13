@@ -5605,6 +5605,41 @@ ipcMain.handle('sales:complete', (event, payload) => {
 // (نقرة مزدوجة/إعادة IPC) تعيد نتيجة المرتجع الأول ولا
 // تخرج فلوسًا ثانية. مرتجع جزئي جديد لاحقًا بمفتاح جديد
 // يبقى مسموحًا كالمعتاد. الذاكرة قصيرة العمر ومحدودة الحجم.
+
+// وسيلة رد المرتجع الافتراضية (موافقة المالك 2026-12-13،
+// 2.14.11): نفس وسيلة دفع الفاتورة الأصلية، والكاشير يقدر
+// يغيرها لو الرد الفعلي بوسيلة تانية. المختلط: الوسيلة
+// الأكبر مبلغًا في الدفع الأصلي (وعند التساوي أولها بترتيب
+// كاش/فيزا/محفظة/إنستا باي). فاتورة آجلة بالكامل أو قديمة
+// بلا تقسيم دفع: كاش، لأن وسيلة سداد الدين غير محفوظة على
+// الفاتورة والكاش هو الرد العملي المعتاد.
+const REFUND_METHOD_LABELS = {
+  cash: 'كاش',
+  card: 'فيزا/كارت',
+  wallet: 'محفظة إلكترونية',
+  instapay: 'إنستا باي'
+};
+
+function originalPaymentMethod(saleRow) {
+  if (!saleRow) return 'cash';
+  const amounts = [
+    ['cash', saleRow.paid_cash],
+    ['card', saleRow.paid_card],
+    ['wallet', saleRow.paid_wallet],
+    ['instapay', saleRow.paid_instapay]
+  ];
+  let best = 'cash';
+  let bestAmount = 0;
+  for (const [method, amount] of amounts) {
+    const value = Number(amount) || 0;
+    if (value > bestAmount) {
+      best = method;
+      bestAmount = value;
+    }
+  }
+  return best;
+}
+
 const completedSaleReturnRequests = new Map();
 
 function handleSaleReturn(data, previewOnly) {
@@ -5633,6 +5668,34 @@ function handleSaleReturn(data, previewOnly) {
     ? data.reason.trim()
     : '';
 
+  // وسيلة رد الفائض فوق الدين (قرار المالك 2026-12-13،
+  // 2.14.11): ما تجاوز دين العميل يُصرف له بوسيلة يختارها
+  // الكاشير — كاش/فيزا/محفظة/إنستا باي — فتتسجل وتدخل
+  // تقفيل وسيلتها؛ الكاش وحده يمس الدرج. غيابها يعني كاش
+  // (سلوك ما قبل هذا الإصدار)، وقيمة غريبة تُرفض.
+  // غياب الاختيار يعني الافتراضي: وسيلة دفع الفاتورة
+  // الأصلية نفسها (لا كاش دائمًا) — فمرتجع فاتورة فيزا
+  // يرد على الفيزا ما لم يغير الكاشير الوسيلة صراحة.
+  const originalMethodRow = db.prepare(
+    'SELECT paid_cash, paid_card, paid_wallet, paid_instapay ' +
+    'FROM sales WHERE id = ?'
+  ).get(data.saleId);
+  const defaultExcessRefundMethod =
+    originalPaymentMethod(originalMethodRow);
+  const excessRefundMethod =
+    data.excessRefundMethod === undefined ||
+    data.excessRefundMethod === null ||
+    data.excessRefundMethod === ''
+      ? defaultExcessRefundMethod
+      : data.excessRefundMethod;
+
+  if (!REFUND_METHOD_LABELS[excessRefundMethod]) {
+    throw new Error(
+      'وسيلة رد المرتجع غير صحيحة؛ اختر كاش أو فيزا/كارت ' +
+      'أو محفظة إلكترونية أو إنستا باي'
+    );
+  }
+
   const requestKey = !previewOnly &&
     typeof data.requestKey === 'string' &&
     data.requestKey.trim()
@@ -5643,7 +5706,8 @@ function handleSaleReturn(data, previewOnly) {
         actorId: returnActor.id,
         saleId: data.saleId,
         items: data.items,
-        reason: returnReason
+        reason: returnReason,
+        excessRefundMethod
       })
     : null;
 
@@ -6475,16 +6539,43 @@ function handleSaleReturn(data, previewOnly) {
       }
     }
 
+    // لا رصيد دائن للعميل أبدًا (قرار المالك 2026-12-13،
+    // 2.14.11): نصيب الآجل يخفض الدين القائم فقط، وما تجاوزه
+    // يُصرف كاشًا مسجلًا وقت المرتجع نفسه. فاتورة آجلة قديمة
+    // بلا عميل لا صاحب لدينها، فنصيبها كله نقد خارج مسجل —
+    // لا يختفي ولا يتكون به رصيد لأحد.
+    if (!sale.customer_id) {
+      deferredCredit = 0;
+    }
+
     const deferredExcess = Math.round(
       (deferredGross - deferredCredit) * 100
     ) / 100;
+
+    // الفائض فوق الدين يُرد بوسيلة اختيار الكاشير (2.14.11)
+    // فيدخل عمود وسيلته وتسويتها وتقاريرها؛ الكاش وحده نقد
+    // درج وحركة خزينة، وغير النقدي ينقص تسوية وسيلته.
+    if (deferredExcess > 0) {
+      if (excessRefundMethod === 'card') {
+        cardRefund = Math.round(
+          (cardRefund + deferredExcess) * 100) / 100;
+      } else if (excessRefundMethod === 'wallet') {
+        walletRefund = Math.round(
+          (walletRefund + deferredExcess) * 100) / 100;
+      } else if (excessRefundMethod === 'instapay') {
+        instapayRefund = Math.round(
+          (instapayRefund + deferredExcess) * 100) / 100;
+      }
+    }
     const cashRefund = Math.round(
-      (cashPart + deferredExcess) * 100
+      (cashPart +
+        (excessRefundMethod === 'cash' ? deferredExcess : 0)) * 100
     ) / 100;
 
-    // سبب إلزامي لأي نقد خارج فعليًا (2.13.1): فائض الآجل فوق
-    // الدين القائم يتحول نقدًا حتى لو الفاتورة بلا كاش أصلي.
-    if (cashRefund > 0 && !returnReason) {
+    // سبب إلزامي لأي مبلغ مصروف فعليًا (2.13.1، وموسع
+    // 2.14.11): فائض الآجل فوق الدين يُصرف للعميل بأي وسيلة
+    // حتى لو الفاتورة بلا كاش أصلي، فسببه مكتوب دائمًا.
+    if ((cashRefund > 0 || deferredExcess > 0) && !returnReason) {
       throw new Error(
         'سبب المرتجع مطلوب لأن هذا المرتجع يُخرج نقدًا من ' +
         'الدرج؛ اكتب سببًا واضحًا ثم أعد المحاولة'
@@ -6509,6 +6600,12 @@ function handleSaleReturn(data, previewOnly) {
       WHERE id = ?
     `).run(walletRefund, instapayRefund, returnId);
 
+    if (deferredExcess > 0) {
+      db.prepare(
+        'UPDATE sale_returns SET excess_refund_method = ? WHERE id = ?'
+      ).run(excessRefundMethod, returnId);
+    }
+
     stampCreatedBy('sale_returns', returnId);
 
     // حركة الخزينة الخارجة هي الجزء النقدي فقط: الفيزا
@@ -6526,6 +6623,16 @@ function handleSaleReturn(data, previewOnly) {
         ' بمبلغ مسترد ' + totalRefund +
         // تسويات فائض استعادة دفعات الفرط (الإصدار 2.6.0 —
         // و-ب2) تُدوَّن صراحة هنا فلا تضيع بصمت.
+        ' — نقد خارج من الدرج ' + cashRefund +
+        '، تخفيض دين العميل ' + deferredCredit +
+        (deferredExcess > 0
+          ? '، فائض فوق الدين رُد ' + deferredExcess +
+            ' بوسيلة: ' + REFUND_METHOD_LABELS[excessRefundMethod] +
+            (excessRefundMethod !== defaultExcessRefundMethod
+              ? ' (مختلفة عن وسيلة الدفع الأصلية: ' +
+                REFUND_METHOD_LABELS[defaultExcessRefundMethod] + ')'
+              : '')
+          : '') +
         (lotSettlementNotes.length > 0
           ? ' — ' + lotSettlementNotes.join('؛ ')
           : '')
@@ -6540,6 +6647,10 @@ function handleSaleReturn(data, previewOnly) {
       walletRefund,
       instapayRefund,
       deferredRefund: deferredCredit,
+      excessRefund: deferredExcess,
+      excessRefundMethod:
+        deferredExcess > 0 ? excessRefundMethod : null,
+      defaultExcessRefundMethod,
       saleDiscount: salePayment.discount || 0,
       items: returnedItems
     };
@@ -6741,7 +6852,9 @@ ipcMain.handle('sales:getReturnDetails', (event, saleId) => {
   }
 
   const sale = db.prepare(`
-    SELECT id, total, created_at
+    SELECT id, total, created_at,
+      paid_cash, paid_card, paid_wallet, paid_instapay,
+      deferred_amount
     FROM sales
     WHERE id = ?
   `).get(saleId);
@@ -6785,7 +6898,14 @@ ipcMain.handle('sales:getReturnDetails', (event, saleId) => {
     WHERE sale_id = ?
   `).get(saleId).refunded;
 
-  return { sale, items, previouslyRefunded };
+  // الافتراضي المعروض في منتقي وسيلة الرد: وسيلة دفع
+  // الفاتورة الأصلية (الأكبر في المختلط)، والتغيير حر.
+  return {
+    sale,
+    items,
+    previouslyRefunded,
+    defaultExcessRefundMethod: originalPaymentMethod(sale)
+  };
 });
 
 ipcMain.handle('expenses:add', (event, expense) => {
@@ -10604,12 +10724,11 @@ ipcMain.handle('customers:getAll', () => {
       ROUND(COALESCE(credits.return_credits, 0), 2)
         AS return_credits,
 
-      ROUND(
+      ROUND(MAX(0,
         COALESCE(deferred.total_deferred, 0)
         - COALESCE(payments.total_paid, 0)
-        - COALESCE(credits.return_credits, 0),
-        2
-      ) AS balance,
+        - COALESCE(credits.return_credits, 0)
+      ), 2) AS balance,
 
       (SELECT MIN(s2.created_at)
        FROM sales s2
@@ -11092,8 +11211,13 @@ ipcMain.handle('customers:getStatement', (event, data) => {
       ? entry.amount
       : -entry.amount;
 
+    // الرصيد المعروض لا ينزل تحت الصفر أبدًا (2.14.11):
+    // العميل لا يكون له رصيد عند الصيدلية. القصّ للعرض
+    // فقط، والحساب الجاري بلا قصّ حتى لا يأكل القصّ جزءًا
+    // من تخفيض دين أو دفعة في ترتيب زمني متداخل فيختلف
+    // رصيد الكشف عن مجموع الحركات.
     balance = Math.round((balance + delta) * 100) / 100;
-    entry.balance_after = balance;
+    entry.balance_after = Math.max(0, balance);
   }
 
   const totalDeferred = sales.reduce(
@@ -11156,7 +11280,7 @@ ipcMain.handle('customers:getStatement', (event, data) => {
     entries: shownEntries,
     entries_total: entriesTotal,
     entries_truncated: entriesTotal > entriesLimit,
-    balance,
+    balance: Math.max(0, balance),
     open_debts: allocation.openDebts.map(debt => ({
       sale_id: debt.sale_id,
       created_at: debt.created_at,
@@ -12782,6 +12906,24 @@ const EXPORT_SETTINGS_KEYS = (() => {
     ];
   }
 })();
+
+// تصنيف صريح لكل مفتاح إعدادات معروف (2.14.10 — حارس قائمة
+// التصدير): ما يُصدَّر هو SETTINGS_KEYS أعلاه فقط، والمفاتيح
+// التالية لا تُصدَّر أبدًا. أي مفتاح إعدادات جديد يجب تصنيفه
+// هنا أو في SETTINGS_KEYS قبل شحنه — بطارية phase50 تفشل لو
+// وجدت مفتاحًا في الكود غير مصنف، فلا يخرج ملف المحاسب ناقصًا
+// بصمت ولا تتسرب قيمة سرية.
+const NON_EXPORT_SETTINGS_KEYS = [
+  'license_key',
+  'used_recovery_codes'
+];
+
+// مفاتيح مركبة ببادئة: أقفال الدخول لكل مستخدم، ومنها حد
+// تخمين كلمة المرور الحالية (login_lock:pw_verify:<id>).
+const NON_EXPORT_SETTINGS_KEY_PREFIXES = [
+  'login_lock:',
+  'pw_verify:'
+];
 
 function exportTableRows(database, name, columns) {
   const rows = database

@@ -876,8 +876,8 @@ checks.check(
     and "unattributed_count" in INDEX_HTML,
 )
 checks.check(
-    "negative customer balance reads 'له رصيد دائن' in list/statement/picker",
-    INDEX_HTML.count("له رصيد دائن") >= 3,
+    "no credit-balance wording anywhere (2.14.11 owner rule)",
+    INDEX_HTML.count("له رصيد دائن") == 0,
     str(INDEX_HTML.count("له رصيد دائن")),
 )
 checks.check(

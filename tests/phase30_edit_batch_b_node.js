@@ -476,8 +476,9 @@ async function main() {
       JSON.stringify(
         ['wallet', 'instapay', 'card', 'cash', 'cash', 'cash']),
     JSON.stringify(paymentEntries.map(e => e.payment_method)));
-  eq('statement balance = 25 deferred - 27 paid',
-    statement.balance, -2);
+  // 2.14.11: لا رصيد دائن للعميل — الكشف لا ينزل تحت الصفر.
+  eq('statement balance floored at zero (no customer credit)',
+    statement.balance, 0);
 
   // التدقيق يذكر الوسيلة.
   const payAudits = auditRows('customer_payment');

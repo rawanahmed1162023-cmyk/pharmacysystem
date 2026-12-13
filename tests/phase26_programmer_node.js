@@ -507,8 +507,9 @@ async function main() {
     statement.entries_total, 3);
   check('statement flags truncation',
     statement.entries_truncated === true);
-  eq('statement balance still reflects every entry',
-    statement.balance, -60);
+  // 2.14.11: لا رصيد دائن للعميل — الكشف لا ينزل تحت الصفر.
+  eq('statement balance never below zero (no customer credit)',
+    statement.balance, 0);
 
   // ===== س-م5: الأكثر مبيعًا بمدى تاريخ مخصص =====
   const todayRow = db.prepare(

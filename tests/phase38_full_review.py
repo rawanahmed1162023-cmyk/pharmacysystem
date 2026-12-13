@@ -31,9 +31,9 @@ def check(name, cond, detail=""):
 
 
 print("== Version 2.13.2 ==")
-check("package.json version", PKG["version"] == "2.14.9")
-check("package-lock version", LOCK["version"] == "2.14.9")
-check("UI badge", "— الإصدار 2.14.9" in H)
+check("package.json version", PKG["version"] == "2.14.11")
+check("package-lock version", LOCK["version"] == "2.14.11")
+check("UI badge", "— الإصدار 2.14.11" in H)
 
 print("== High 1: batch edit ==")
 check("parseStrictExpiryDate defined",
@@ -119,7 +119,7 @@ check("double-submit guards",
 check("expense stamped now, no backdating possible (2.14.4)",
       "expenseCreatedAt" not in JS and 'id="expenseDate"' not in H)
 check("return reason on actual cash out",
-      "cashRefund > 0 && !returnReason" in JS)
+      "(cashRefund > 0 || deferredExcess > 0) && !returnReason" in JS)
 check("return preview channel",
       "sales:returnPreview" in JS and "previewReturnSale" in PRE
       and "نقدًا من الدرج" in H)
