@@ -32,6 +32,7 @@ const ipcMain = electronStub.ipcMain;
 let currentUser = null;
 function requireValidLicense() {}
 function requireLogin() { return currentUser; }
+function requireAnyPermission() {}
 function requirePermission() { return currentUser; }
 function assertWritable() {}
 function validateUserFields(data) {

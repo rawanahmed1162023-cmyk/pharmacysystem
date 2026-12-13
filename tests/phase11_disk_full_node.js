@@ -93,7 +93,9 @@ const app = {
 const dialogState = { savePath: null, openPath: null };
 const dialog = {
   showSaveDialog: async () => ({ canceled: false, filePath: dialogState.savePath }),
-  showOpenDialog: async () => ({ canceled: false, filePaths: [dialogState.openPath] })
+  showOpenDialog: async () => ({ canceled: false, filePaths: [dialogState.openPath] }),
+  // تأكيد هوية الاستعادة (2.14.8): الزر الأول = استعادة.
+  showMessageBox: async () => ({ response: 0 })
 };
 
 const handlers = {};
@@ -141,6 +143,7 @@ let currentUser = ownerUser;
 let dbClosed = false;
 const mainWindow = null;
 
+function requireAnyPermission() {}
 function requirePermission() {
   return ownerUser;
 }

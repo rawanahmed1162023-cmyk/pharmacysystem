@@ -2705,6 +2705,26 @@ class Sim:
             ).fetchone()
             if not customer:
                 raise SimError("العميل غير موجود")
+            # v2.14.8 owner decision: hard reject overpayment.
+            balance_cents = self.conn.execute(
+                """
+                SELECT
+                  COALESCE((SELECT SUM(ROUND(deferred_amount * 100))
+                    FROM sales WHERE customer_id = ?), 0)
+                  - COALESCE((SELECT SUM(ROUND(amount * 100))
+                    FROM customer_payments WHERE customer_id = ?), 0)
+                  - COALESCE((SELECT SUM(ROUND(sr.deferred_credit * 100))
+                    FROM sale_returns sr
+                    JOIN sales s ON s.id = sr.sale_id
+                    WHERE s.customer_id = ?), 0)
+                """,
+                (data["customerId"],) * 3,
+            ).fetchone()[0]
+            balance_cents = max(0, round(balance_cents or 0))
+            if round(amount * 100) > balance_cents:
+                raise SimError(
+                    "مبلغ السداد أكبر من رصيد العميل المستحق"
+                )
             cur = self.conn.execute(
                 SQL["pay_insert"],
                 (data["customerId"], amount, notes, payment_method),

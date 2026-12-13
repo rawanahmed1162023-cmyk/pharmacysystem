@@ -1,5 +1,5 @@
 'use strict';
-// المرحلة 45 (2.14.7): بحث سجل المشتريات بالمورد والرقم والتاريخ.
+// المرحلة 45 (2.14.8): بحث سجل المشتريات بالمورد والرقم والتاريخ.
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -37,6 +37,7 @@ ins.run(4, 3, 'INV-400', 4000, stamp(2026, 11, 20));
 const handlers = {};
 const ipcMain = { handle: (c, fn) => { handlers[c] = fn; } };
 function requirePermission() {}
+function requireAnyPermission() {}
 function sliceBetween(a, b) {
   const s = INDEX_JS.indexOf(a); if (s < 0) throw new Error(a);
   const e = INDEX_JS.indexOf(b, s + a.length); if (e < 0) throw new Error(b);

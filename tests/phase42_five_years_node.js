@@ -1236,8 +1236,8 @@ function doCustomerPayment() {
   if (!debtors.length) return;
   const customerId = pick(debtors);
   const balanceC = customersModel.get(customerId);
-  const amountC = Math.max(100,
-    Math.round(balanceC * (0.35 + rand() * 0.65)));
+  const amountC = Math.min(balanceC, Math.max(100,
+    Math.round(balanceC * (0.35 + rand() * 0.65))));
   const method = pick(['cash', 'cash', 'cash', 'card', 'wallet',
     'instapay']);
   const result = callSync('customers:recordPayment', {

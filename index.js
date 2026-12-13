@@ -802,6 +802,19 @@ function requireOwner() {
   return user;
 }
 
+// صلاحية فعل تفتح قراءاته المساعدة (2.14.8): من مُنح فعلًا
+// كحذف دواء أو مرتجع شراء أو حركة خزينة يدوية لازم يقدر
+// يوصل لقائمته وينفذه، لا صلاحية شكلية بلا باب. الفعل نفسه
+// يبقى محروسًا بصلاحيته وحدها في معالجه.
+function requireAnyPermission(permissions) {
+  const user = requireLogin();
+  if (!permissions.some((permission) =>
+    hasPermission(user, permission))) {
+    throw new Error('ليست لديك صلاحية لتنفيذ هذه العملية');
+  }
+  return user;
+}
+
 function requirePermission(permission) {
   const user = requireLogin();
 
@@ -3239,7 +3252,11 @@ ipcMain.handle('settings:update', (event, data) => {
 });
 
 ipcMain.handle('medicines:getAll', (event, options) => {
-  requirePermission('medicines:view');
+  requireAnyPermission([
+    'medicines:view', 'medicines:add', 'medicines:delete',
+    'medicines:archive', 'inventory:adjust', 'purchases:create',
+    'sales:create', 'requests:view', 'reports:view'
+  ]);
 
   // ملاحظة للإصدار 2.5.0: عمود purchase_price في نتيجة هذا
   // الاستعلام هو آخر سعر شراء معروف للصنف (من أحدث بند شراء،
@@ -3916,7 +3933,29 @@ ipcMain.handle('medicines:import', (event, rows) => {
 // الواجهة) وExcel (medicines:importXlsx) معًا دون أي تكرار.
 // sourceLabel يظهر في تفاصيل سجل التدقيق فقط ('CSV' أو 'Excel').
 function importMedicineRows(rows, sourceLabel, options) {
-  const skipExistingNames = !!(options && options.skipExistingNames);
+  const normalizeName =
+    typeof normalizeDirectoryName === 'function'
+      ? normalizeDirectoryName
+      : (text) => String(text || '')
+          .toLowerCase()
+          .replace(/[ً-ٰٟـ]/g, '')
+          .replace(/[إأآٱ]/g, 'ا')
+          .replace(/ة/g, 'ه')
+          .replace(/ى/g, 'ي')
+          .replace(/ؤ/g, 'و')
+          .replace(/ئ/g, 'ي')
+          .replace(/[٠-٩]/g,
+            (d) => String(d.charCodeAt(0) - 0x660))
+          .replace(/\s+/g, ' ')
+          .trim();
+  // تخطي الاسم المطابق صار قاعدة كل مسارات الاستيراد
+  // (2.14.8): إعادة استيراد ملف CSV/Excel بلا باركود كانت
+  // تصنع توائم لكل صنف، كما كان الدليل محميًا وحده قبلها.
+  const forcedDefaultMinStock =
+    options && Number.isInteger(options.defaultMinStock) &&
+    options.defaultMinStock >= 0
+      ? options.defaultMinStock
+      : null;
   if (!Array.isArray(rows)) {
     throw new Error('بيانات الاستيراد غير صحيحة');
   }
@@ -3925,8 +3964,9 @@ function importMedicineRows(rows, sourceLabel, options) {
   // إن كان عددًا صحيحًا غير سالب، وإلا 10 (نفس افتراضي medicines:add).
   const settings = readAllSettings();
   const parsedDefault = Number.parseInt(settings.low_stock_default, 10);
-  const defaultMinStock =
-    Number.isInteger(parsedDefault) && parsedDefault >= 0
+  const defaultMinStock = forcedDefaultMinStock !== null
+    ? forcedDefaultMinStock
+    : Number.isInteger(parsedDefault) && parsedDefault >= 0
       ? parsedDefault
       : 10;
 
@@ -3938,15 +3978,13 @@ function importMedicineRows(rows, sourceLabel, options) {
     `).all().map((row) => row.barcode)
   );
 
-  // تخطي الموجود بالاسم (2.14.0 — دليل الأدوية): مسارا CSV/Excel
-  // لا يطلبانه فيبقى سلوكهما كما كان حرفيًا؛ الدليل يطلبه حتى
-  // لا يتكرر دواء سجّله المالك بنفسه بلا باركود.
-  const existingNames = skipExistingNames
-    ? new Set(
-        db.prepare('SELECT name FROM medicines').all()
-          .map((row) => normalizeDirectoryName(row.name))
-      )
-    : null;
+  // تخطي الموجود بالاسم بعد توحيد الحروف العربية والأرقام
+  // (الدليل 2.14.0، وCSV/Excel منذ 2.14.8): الاسم نفسه لا
+  // يُدخَل مرتين ولو بلا باركود أو بكتابة عربية مختلفة.
+  const existingNames = new Set(
+    db.prepare('SELECT name FROM medicines').all()
+      .map((row) => normalizeName(row.name))
+  );
   const seenNamesInFile = new Set();
 
   const insertMedicine = db.prepare(`
@@ -4094,20 +4132,18 @@ function importMedicineRows(rows, sourceLabel, options) {
         return;
       }
 
-      if (existingNames !== null) {
-        const nameKey = normalizeDirectoryName(name);
+      const nameKey = normalizeName(name);
 
-        if (existingNames.has(nameKey) || seenNamesInFile.has(nameKey)) {
-          skipped += 1;
-          skippedDetails.push({
-            row: rowNumber,
-            reason: 'الدواء مسجل مسبقًا في قاعدة البيانات'
-          });
-          return;
-        }
-
-        seenNamesInFile.add(nameKey);
+      if (existingNames.has(nameKey) || seenNamesInFile.has(nameKey)) {
+        skipped += 1;
+        skippedDetails.push({
+          row: rowNumber,
+          reason: 'الدواء مسجل مسبقًا في قاعدة البيانات'
+        });
+        return;
       }
+
+      seenNamesInFile.add(nameKey);
 
       const barcode = typeof row.barcode === 'string'
         ? row.barcode.trim() || null
@@ -4442,11 +4478,15 @@ ipcMain.handle('medicines:directoryImport', (event, payload) => {
       name: item.name,
       barcode: item.barcode || undefined,
       selling_price: item.selling_price,
+      // أصناف الدليل تعريفات بداية بلا مخزون (2.14.8): حدها
+      // الأدنى صفر حتى لا تغرق شارة النواقص بآلاف الأصناف
+      // التي لم تشتغل بعد؛ المالك يضبط حد ما يبيعه فعلًا.
+      min_stock: 0,
       strips_per_box: item.strips_per_box || undefined,
       tablets_per_box: item.tablets_per_box || undefined
     })),
     'دليل الأدوية',
-    { skipExistingNames: true }
+    { skipExistingNames: true, defaultMinStock: 0 }
   );
 });
 
@@ -5560,6 +5600,13 @@ ipcMain.handle('sales:complete', (event, payload) => {
     }
 });
 
+// منع تنفيذ مرتجع البيع نفسه مرتين (2.14.8): الواجهة ترسل
+// مفتاح محاولة واحدًا لكل تأكيد، فإعادة إرسال الطلب نفسه
+// (نقرة مزدوجة/إعادة IPC) تعيد نتيجة المرتجع الأول ولا
+// تخرج فلوسًا ثانية. مرتجع جزئي جديد لاحقًا بمفتاح جديد
+// يبقى مسموحًا كالمعتاد. الذاكرة قصيرة العمر ومحدودة الحجم.
+const completedSaleReturnRequests = new Map();
+
 function handleSaleReturn(data, previewOnly) {
   const returnActor = requirePermission('sales:return');
   assertWritable();
@@ -5585,6 +5632,39 @@ function handleSaleReturn(data, previewOnly) {
   const returnReason = typeof data.reason === 'string'
     ? data.reason.trim()
     : '';
+
+  const requestKey = !previewOnly &&
+    typeof data.requestKey === 'string' &&
+    data.requestKey.trim()
+    ? data.requestKey.trim().slice(0, 128)
+    : null;
+  const requestFingerprint = requestKey
+    ? JSON.stringify({
+        actorId: returnActor.id,
+        saleId: data.saleId,
+        items: data.items,
+        reason: returnReason
+      })
+    : null;
+
+  if (requestKey) {
+    const now = Date.now();
+    for (const [key, entry] of completedSaleReturnRequests) {
+      if (now - entry.at > 10 * 60 * 1000) {
+        completedSaleReturnRequests.delete(key);
+      }
+    }
+
+    const previous = completedSaleReturnRequests.get(requestKey);
+    if (previous) {
+      if (previous.fingerprint !== requestFingerprint) {
+        throw new Error(
+          'مفتاح محاولة المرتجع مستخدم لطلب مختلف؛ أعد فتح المرتجع وحاول من جديد'
+        );
+      }
+      return JSON.parse(JSON.stringify(previous.result));
+    }
+  }
 
   const salePaymentRow = db.prepare(
     'SELECT paid_cash FROM sales WHERE id = ?'
@@ -6473,7 +6553,22 @@ function handleSaleReturn(data, previewOnly) {
     return result;
   });
 
-  return completeReturn();
+  const result = completeReturn();
+
+  if (requestKey) {
+    completedSaleReturnRequests.set(requestKey, {
+      at: Date.now(),
+      fingerprint: requestFingerprint,
+      result: JSON.parse(JSON.stringify(result))
+    });
+    while (completedSaleReturnRequests.size > 100) {
+      completedSaleReturnRequests.delete(
+        completedSaleReturnRequests.keys().next().value
+      );
+    }
+  }
+
+  return result;
 }
 
 ipcMain.handle('sales:return', (event, data) =>
@@ -6582,7 +6677,7 @@ ipcMain.handle('sales:getAll', (event, options) => {
 // بيانات الفاتورة» إن اختلفت لحظة الجلبين. الآن معالج واحد
 // يعيد الفاتورة وبنودها معًا من مصدر واحد.
 ipcMain.handle('sales:getById', (event, saleId) => {
-  requirePermission('sales:view');
+  requireAnyPermission(['sales:view', 'sales:return']);
 
   if (!Number.isInteger(saleId) || saleId < 1) {
     throw new Error('رقم الفاتورة غير صحيح');
@@ -6762,7 +6857,7 @@ ipcMain.handle('expenses:add', (event, expense) => {
 });
 
 ipcMain.handle('expenses:getAll', (event, options) => {
-  requirePermission('expenses:view');
+  requireAnyPermission(['expenses:view', 'expenses:manage']);
 
   // حدّ اختياري (الإصدار 2.6.0 — س-ب11): بلا خيارات يبقى
   // السلوك التاريخي الكامل كما هو.
@@ -8240,6 +8335,32 @@ ipcMain.handle('reports:shiftSummary', (event, payload) => {
   // وسيلة — بجانب أرقام فترة المستخدم نفسه أعلاه كما هي.
   const chain = shiftChainContext(fromIso, toIso);
 
+  // التقفيل المسجل لهذه الفترة (2.14.8): الملخص والمطبوعة
+  // يعرضان متوقعه ومعدوده وفرقه كما حُفظت، فلا يضيع المعدود
+  // والفرق عند إعادة تحميل الملخص قبل الطباعة ولا يلتصق
+  // تقفيل جلسة بفترة أو مستخدم آخر.
+  const recordedClosingRow = db.prepare(`
+    SELECT id, period_from, period_to, opening_cents,
+      expected_cents, counted_cents, variance_cents, created_at
+    FROM shift_closings
+    WHERE user_id = ?
+      AND datetime(period_from) >= datetime(?)
+      AND datetime(period_from) < datetime(?)
+      AND datetime(period_to) <= datetime(?)
+    ORDER BY id DESC
+    LIMIT 1
+  `).get(targetId, fromIso, toIso, toIso);
+  const recordedClosing = recordedClosingRow ? {
+    id: recordedClosingRow.id,
+    from: recordedClosingRow.period_from,
+    to: recordedClosingRow.period_to,
+    opening: recordedClosingRow.opening_cents / 100,
+    expected: recordedClosingRow.expected_cents / 100,
+    counted: recordedClosingRow.counted_cents / 100,
+    variance: recordedClosingRow.variance_cents / 100,
+    created_at: recordedClosingRow.created_at
+  } : null;
+
   return {
     user_id: target.id,
     username: target.username,
@@ -8247,6 +8368,7 @@ ipcMain.handle('reports:shiftSummary', (event, payload) => {
     role: target.role,
     from: fromIso,
     to: toIso,
+    closing: recordedClosing,
     sales_count: sales.sales_count,
     sales_total: Math.round(sales.sales_total * 100) / 100,
     // سطور تسوية الوسائل غير النقدية (الإصدار 2.7.1): مبيعات
@@ -8756,7 +8878,7 @@ ipcMain.handle('reports:getHomeSummary', () => {
 });
 
 ipcMain.handle('sales:getDetails', (event, saleId) => {
-  requirePermission('sales:view');
+  requireAnyPermission(['sales:view', 'sales:return']);
 
   saleId = Number(saleId);
 
@@ -8779,7 +8901,9 @@ ipcMain.handle('sales:getDetails', (event, saleId) => {
 
 
 ipcMain.handle('suppliers:getAll', () => {
-  requirePermission('suppliers:view');
+  requireAnyPermission([
+    'suppliers:view', 'suppliers:add', 'purchases:create'
+  ]);
 
   return db.prepare(`
     SELECT *
@@ -9372,7 +9496,7 @@ ipcMain.handle('purchases:complete', (event, purchase) => {
 });
 
 ipcMain.handle('purchases:getAll', (event, options) => {
-  requirePermission('purchases:view');
+  requireAnyPermission(['purchases:view', 'purchases:return']);
 
   // حدّ اختياري (الإصدار 2.6.0 — و-ب6): بلا خيارات يبقى
   // السلوك التاريخي الكامل كما هو.
@@ -9431,7 +9555,7 @@ ipcMain.handle('purchases:getAll', (event, options) => {
 });
 
 ipcMain.handle('purchases:getDetails', (event, purchaseId) => {
-  requirePermission('purchases:view');
+  requireAnyPermission(['purchases:view', 'purchases:return']);
 
   if (!Number.isInteger(purchaseId) || purchaseId < 1) {
     throw new Error('رقم الفاتورة غير صحيح');
@@ -10395,7 +10519,9 @@ function allocateCustomerOpenDebts(
 }
 
 ipcMain.handle('customers:getAll', () => {
-  requirePermission('customers:view');
+  requireAnyPermission([
+    'customers:view', 'customers:manage', 'sales:create'
+  ]);
 
   // الإصدار 2.6.0 (و-م2): العمود الأخير oldest_debt_at هو
   // تاريخ أقدم فاتورة آجلة للعميل. (التعليق هنا لا داخل نص
@@ -10785,7 +10911,7 @@ ipcMain.handle('customers:delete', (event, id) => {
 });
 
 ipcMain.handle('customers:getStatement', (event, data) => {
-  requirePermission('customers:view');
+  requireAnyPermission(['customers:view', 'customers:manage']);
 
   const customerId = data && Number.isInteger(data.customerId)
     ? data.customerId
@@ -11060,6 +11186,42 @@ ipcMain.handle('customers:recordPayment', (event, data) => {
       throw new Error('العميل غير موجود');
     }
 
+    // رفض كامل لسداد يتجاوز رصيد العميل (قرار المالك
+    // 2026-12-13): صفر زيادة لا يمر بتأكيد ولا يصنع رصيدًا
+    // دائنًا؛ السداد لا يزيد أبدًا عما على العميل فعلًا.
+    // الرصيد = آجل الفواتير − الدفعات − أرصدة مرتجعات
+    // الآجل، بالقروش الصحيحة داخل نفس المعاملة.
+    const balanceRow = db.prepare(`
+      SELECT
+        COALESCE((
+          SELECT SUM(ROUND(deferred_amount * 100))
+          FROM sales WHERE customer_id = ?
+        ), 0)
+        - COALESCE((
+          SELECT SUM(ROUND(amount * 100))
+          FROM customer_payments WHERE customer_id = ?
+        ), 0)
+        - COALESCE((
+          SELECT SUM(ROUND(sr.deferred_credit * 100))
+          FROM sale_returns sr
+          JOIN sales s ON s.id = sr.sale_id
+          WHERE s.customer_id = ?
+        ), 0) AS balance_cents
+    `).get(data.customerId, data.customerId, data.customerId);
+    const balanceCents = Math.max(
+      0, Math.round(Number(balanceRow.balance_cents) || 0)
+    );
+    const amountCents = Math.round(amount * 100);
+
+    if (amountCents > balanceCents) {
+      throw new Error(
+        'مبلغ السداد ' + amount.toFixed(2) +
+        ' جنيه أكبر من رصيد العميل ' + customer.name +
+        ' المستحق ' + (balanceCents / 100).toFixed(2) +
+        ' جنيه؛ لا يمكن سداد أكثر مما على العميل'
+      );
+    }
+
     const result = db.prepare(`
       INSERT INTO customer_payments
         (customer_id, amount, notes, payment_method)
@@ -11237,7 +11399,7 @@ ipcMain.handle('customers:deletePayment', (event, data) => {
 // تعريف مخزون medicines:getAll (مجموع التشغيلات غير المنتهية
 // ذات الكمية الموجبة) حتى لا تختلف الشاشتان في معنى «متوفر».
 ipcMain.handle('requests:list', (event, data) => {
-  requirePermission('requests:view');
+  requireAnyPermission(['requests:view', 'requests:manage']);
 
   const status = data && typeof data.status === 'string'
     ? data.status
@@ -11938,8 +12100,45 @@ function inspectDatabaseFile(filePath) {
       }
     }
 
+    // هوية ملف الاستعادة لعرضها قبل الاستبدال (2.14.8):
+    // اسم الصيدلية وآخر نشاط مسجل، حتى لا تُستعاد نسخة
+    // قديمة أو نسخة صيدلية أخرى بالغلط.
+    let pharmacyName = '';
+    if (tables.includes('settings')) {
+      const settingColumns = other
+        .prepare('PRAGMA table_info(settings)')
+        .all()
+        .map((column) => column.name);
+      if (settingColumns.includes('key') &&
+          settingColumns.includes('value')) {
+        const nameRow = other.prepare(
+          "SELECT value FROM settings WHERE key = 'pharmacy_name'"
+        ).get();
+        pharmacyName = nameRow ? String(nameRow.value || '') : '';
+      }
+    }
+
+    let latestActivityAt = null;
+    for (const table of ['sales', 'purchases', 'audit_log']) {
+      if (!tables.includes(table)) continue;
+      const columns = other
+        .prepare('PRAGMA table_info(' + table + ')')
+        .all()
+        .map((column) => column.name);
+      if (!columns.includes('created_at')) continue;
+      const row = other.prepare(
+        'SELECT MAX(created_at) AS latest FROM ' + table
+      ).get();
+      if (row && row.latest &&
+          (!latestActivityAt || row.latest > latestActivityAt)) {
+        latestActivityAt = row.latest;
+      }
+    }
+
     return {
       integrity,
+      pharmacyName,
+      latestActivityAt,
       tables,
       missing: BACKUP_CORE_TABLES.filter(
         (table) => !tables.includes(table)
@@ -12507,6 +12706,36 @@ const EXPORT_TABLES = [
 // وصفوفه مرتبة بـ rowid، والقيم كما هي في القاعدة (رقم/نص/null).
 // تأخذ اتصال القاعدة معاملًا حتى تعمل في الاختبارات على قاعدة
 // حقيقية من database.js دون Electron.
+// إعدادات التصدير للمحاسب قائمة بيضاء فقط (2.14.8): مفتاح
+// الترخيص وأكواد الاستعادة المستعملة وأقفال الدخول وأي مفتاح
+// داخلي مستقبلي لا تخرج في ملف التصدير الشامل. النسخة
+// الاحتياطية نفسها لا تُمس، فالاستعادة المشروعة كما هي.
+const EXPORT_SETTINGS_KEYS = (() => {
+  try {
+    return SETTINGS_KEYS;
+  } catch (error) {
+    return [
+        'pharmacy_name', 'pharmacy_address', 'pharmacy_phone',
+        'pharmacy_logo_text', 'receipt_footer', 'low_stock_default',
+        'expiry_alert_days', 'backup_reminder', 'receipt_printer',
+        'whatsapp_number', 'shift_discount_cap_percent',
+        'shift_return_limit', 'first_run_guide_state'
+    ];
+  }
+})();
+
+function exportTableRows(database, name, columns) {
+  const rows = database
+    .prepare('SELECT * FROM ' + name + ' ORDER BY rowid')
+    .all()
+    .filter((row) => name !== 'settings' ||
+      EXPORT_SETTINGS_KEYS.includes(row.key));
+
+  return rows.map((row) => columns.map(
+    (column) => (row[column] === undefined ? null : row[column])
+  ));
+}
+
 function collectExportTables(database) {
   return EXPORT_TABLES.map((name) => {
     const columns = database
@@ -12514,12 +12743,7 @@ function collectExportTables(database) {
       .all()
       .map((column) => column.name);
 
-    const rows = database
-      .prepare('SELECT * FROM ' + name + ' ORDER BY rowid')
-      .all()
-      .map((row) => columns.map(
-        (column) => (row[column] === undefined ? null : row[column])
-      ));
+    const rows = exportTableRows(database, name, columns);
 
     return { name, columns, rows };
   });
@@ -12539,12 +12763,7 @@ async function collectExportTablesChunked(database) {
       .all()
       .map((column) => column.name);
 
-    const rows = database
-      .prepare('SELECT * FROM ' + name + ' ORDER BY rowid')
-      .all()
-      .map((row) => columns.map(
-        (column) => (row[column] === undefined ? null : row[column])
-      ));
+    const rows = exportTableRows(database, name, columns);
 
     tables.push({ name, columns, rows });
 
@@ -12966,6 +13185,43 @@ ipcMain.handle('backup:restore', async () => {
       SUPPORTED_USER_VERSION +
       ') ولا يمكن استعادته'
     );
+  }
+
+  // تأكيد أخير بهوية الملف قبل أي استبدال (2.14.8): اسم
+  // الصيدلية وتاريخ الملف وحجمه وآخر نشاط وأعداد أساسية.
+  // الإلغاء هنا لا يمس البيانات الحالية ولا يصنع نسخة أمان.
+  const sourceStat = fs.statSync(sourcePath);
+  const countOf = (table) =>
+    info.counts && info.counts[table] !== undefined
+      ? info.counts[table]
+      : '—';
+  const identityLines = [
+    'الملف: ' + path.basename(sourcePath),
+    'الصيدلية: ' + (info.pharmacyName || 'غير مسجل اسمها'),
+    'تاريخ تعديل الملف: ' + sourceStat.mtime.toLocaleString('ar-EG'),
+    'حجم الملف: ' +
+      (sourceStat.size / (1024 * 1024)).toFixed(2) + ' ميجابايت',
+    'آخر نشاط مسجل: ' + (info.latestActivityAt || 'غير معروف'),
+    'الأدوية: ' + countOf('medicines') +
+      ' — فواتير البيع: ' + countOf('sales') +
+      ' — فواتير الشراء: ' + countOf('purchases') +
+      ' — العملاء: ' + countOf('customers'),
+    '',
+    'الاستعادة تستبدل البيانات الحالية بالكامل بعد أخذ نسخة أمان منها، ثم يعاد تشغيل البرنامج.'
+  ];
+  const identityConfirm = await dialog.showMessageBox(mainWindow, {
+    type: 'warning',
+    title: 'تأكيد استعادة نسخة احتياطية',
+    message: 'متأكد إن دي النسخة الصح للاستعادة؟',
+    detail: identityLines.join('\n'),
+    buttons: ['استعادة هذه النسخة', 'إلغاء'],
+    defaultId: 1,
+    cancelId: 1,
+    noLink: true
+  });
+
+  if (identityConfirm.response !== 0) {
+    return { canceled: true };
   }
 
   // نسخة أمان موثقة من القاعدة الحالية قبل أي استبدال، حتى يمكن

@@ -88,6 +88,7 @@ const ownerUser = {
 };
 let currentUser = ownerUser;
 
+function requireAnyPermission() {}
 function requirePermission() {
   return ownerUser;
 }

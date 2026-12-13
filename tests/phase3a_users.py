@@ -168,6 +168,9 @@ def guard_of(channel):
     m = re.search(r"requirePermission\('([^']+)'\)", block)
     if m:
         return ("permission", m.group(1))
+    m = re.search(r"requireAnyPermission\(\[\s*'([^']+)'", block)
+    if m:
+        return ("permission", m.group(1))
     if "requireLogin()" in block:
         return ("login", None)
     return (None, None)
@@ -706,7 +709,7 @@ for channel in [
 for marker in [
     'id="loginScreen"', 'id="setupScreen"', 'id="userBar"',
     'id="users"', 'id="audit"', 'data-perm="reports:view"',
-    'data-perm="treasury:view"', 'data-perm="users:manage"',
+    'data-perm-any="treasury:view,treasury:manual"', 'data-perm="users:manage"',
     'data-perm="audit:view"', "initAuth();",
 ]:
     check(f"index.html contains {marker}", marker in INDEX_HTML)

@@ -386,12 +386,12 @@ async function main() {
     cashboxSum('customer_payment', 'in'), 0);
 
   const payCash = await call('customers:recordPayment', {
-    customerId: customer.id, amount: 6, paymentMethod: 'cash'
+    customerId: customer.id, amount: 5, paymentMethod: 'cash'
   });
   check('cash repayment recorded', payCash.success === true,
     JSON.stringify(payCash));
   eq('cash repayment enters drawer exactly',
-    cashboxSum('customer_payment', 'in'), 6);
+    cashboxSum('customer_payment', 'in'), 5);
 
   // غياب الوسيلة = كاش كما كان قبل 2.7.1 حرفيًا.
   const payDefault = await call('customers:recordPayment', {
@@ -402,7 +402,7 @@ async function main() {
   check('method-less repayment defaults to cash',
     payDefault.paymentMethod === 'cash', payDefault.paymentMethod);
   eq('method-less repayment entered drawer',
-    cashboxSum('customer_payment', 'in'), 7);
+    cashboxSum('customer_payment', 'in'), 6);
 
   // وسيلة غريبة تُرفض ولا تترك أثرًا.
   expectError('unknown payment method rejected',
@@ -411,7 +411,7 @@ async function main() {
     }),
     'وسيلة دفع الدفعة غير صحيحة');
   eq('rejected repayment left drawer untouched',
-    cashboxSum('customer_payment', 'in'), 7);
+    cashboxSum('customer_payment', 'in'), 6);
 
   // الصفوف المخزونة تحمل وسائلها.
   const storedMethods = db.prepare(
@@ -437,7 +437,7 @@ async function main() {
   // ملخص الوردية: سطور التسوية تجمع بيع + تحصيل، والدرج
   // المتوقع كاش فقط. مشتريات الوردية خرجت من الدرج:
   // 25+25+30+30+32.5+72.5+32.5 = 247.5؛ داخل الدرج:
-  // تحصيل كاش 7 فقط (بيع المحفظة والآجل لا يدخلان).
+  // تحصيل كاش 6 فقط (بيع المحفظة والآجل لا يدخلان).
   const summary = await call('reports:shiftSummary', window);
   eq('summary wallet_total = wallet sale 25 + repayment 10',
     summary.wallet_total, 35);
@@ -449,8 +449,8 @@ async function main() {
   eq('summary card_total = repayment only', summary.card_total, 4);
   eq('summary card_count', summary.card_count, 1);
   eq('collections total all methods',
-    summary.customer_payments_total, 28);
-  eq('collections cash part', summary.customer_payments_cash_total, 9);
+    summary.customer_payments_total, 27);
+  eq('collections cash part', summary.customer_payments_cash_total, 8);
   eq('collections wallet part',
     summary.customer_payments_wallet_total, 10);
   eq('collections instapay part',
@@ -462,8 +462,8 @@ async function main() {
       summary.customer_payments_wallet_total +
       summary.customer_payments_instapay_total,
     summary.customer_payments_total);
-  eq('expected drawer counts cash only (7 in - 247.5 purchases out)',
-    summary.expected_drawer_net, -240.5);
+  eq('expected drawer counts cash only (6 in - 247.5 purchases out)',
+    summary.expected_drawer_net, -241.5);
 
   // كشف العميل: كل دفعة بوسيلتها، والرصيد نقص بالكل.
   const statement = await call('customers:getStatement', {
@@ -476,8 +476,8 @@ async function main() {
       JSON.stringify(
         ['wallet', 'instapay', 'card', 'cash', 'cash', 'cash']),
     JSON.stringify(paymentEntries.map(e => e.payment_method)));
-  eq('statement balance = 25 deferred - 28 paid',
-    statement.balance, -3);
+  eq('statement balance = 25 deferred - 27 paid',
+    statement.balance, -2);
 
   // التدقيق يذكر الوسيلة.
   const payAudits = auditRows('customer_payment');
@@ -510,7 +510,7 @@ async function main() {
   eq('deleting wallet repayment: no drawer reversal',
     cashboxSum('customer_payment', 'out'), outBefore);
   eq('deleting wallet repayment: drawer inflow unchanged',
-    cashboxSum('customer_payment', 'in'), 7);
+    cashboxSum('customer_payment', 'in'), 6);
 
   // حذف دفعة كاش: العكس يخرج من الدرج بنفس المبلغ.
   const delCash = await call('customers:deletePayment', {
@@ -519,7 +519,7 @@ async function main() {
   check('cash repayment deleted', delCash.success === true,
     JSON.stringify(delCash));
   eq('deleting cash repayment reverses drawer exactly',
-    cashboxSum('customer_payment', 'out'), outBefore + 6);
+    cashboxSum('customer_payment', 'out'), outBefore + 5);
 
   // تدقيق الحذف يفرّق بين النقدي وغير النقدي.
   const deleteAudits = auditRows('customer_payment_delete');

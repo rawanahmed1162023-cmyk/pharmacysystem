@@ -4,7 +4,7 @@
 Mega 03 — Deferred sales and customers day
 ============================================
 Multiple customers with independent balances: a fully deferred
-sale, partial and over-payments, a mixed cash/deferred sale with
+sale, partial payments and overpayment rejection, a mixed cash/deferred sale with
 a return split between drawer cash and debt reduction, payment
 deletion with its cashbox reversal (owner-only), delete-customer
 guards, statement running balances entry by entry, and payment
@@ -54,7 +54,7 @@ def main():
     for cid in (c1, c2, c3):
         model.customer_add(cid)
 
-    # --- C1: fully deferred, partial pay, then overpay -------------
+    # --- C1: fully deferred, partial pay, overpay rejected --------
     s1, _r1 = do_sale(
         sim, model, [(med_p, 2)],
         customerId=c1, paidCash=0, paidCard=0, paidDeferred=160,
@@ -63,12 +63,16 @@ def main():
     sim.customers_record_payment({"customerId": c1, "amount": 60})
     model.customer_payment(c1, 60)
     checks.money("C1 balance after partial pay", balance_of(sim, c1), 100)
-    sim.customers_record_payment({"customerId": c1, "amount": 150})
-    model.customer_payment(c1, 150)
-    checks.money(
-        "C1 overpayment becomes a credit balance",
-        balance_of(sim, c1), -50,
+    checks.raises(
+        "C1 overpayment hard-rejected (owner decision 2.14.8)",
+        sim.customers_record_payment,
+        {"customerId": c1, "amount": 150},
     )
+    checks.money("C1 balance unchanged after rejected overpay",
+                 balance_of(sim, c1), 100)
+    sim.customers_record_payment({"customerId": c1, "amount": 100})
+    model.customer_payment(c1, 100)
+    checks.money("C1 settled exactly", balance_of(sim, c1), 0)
     stmt1 = sim.customers_get_statement({"customerId": c1})
     checks.eq(
         "C1 statement entry types",
@@ -78,7 +82,7 @@ def main():
     checks.eq(
         "C1 statement running balances",
         [e["balance_after"] for e in stmt1["entries"]],
-        [160, 100, -50],
+        [160, 100, 0],
     )
 
     # --- C2: mixed sale, return split, settle, payment deletion ----
@@ -93,14 +97,16 @@ def main():
     checks.money("C2 return cash part", r2["cashRefund"], 10)
     checks.money("C2 model agrees", r2["deferredRefund"], exp2[2])
     checks.money("C2 balance after return", balance_of(sim, c2), 45)
-    sim.customers_record_payment({"customerId": c2, "amount": 45})
-    model.customer_payment(c2, 45)
-    checks.money("C2 settled", balance_of(sim, c2), 0)
     extra_pay = sim.customers_record_payment(
         {"customerId": c2, "amount": 20}
     )
     model.customer_payment(c2, 20)
-    checks.money("C2 credit after extra pay", balance_of(sim, c2), -20)
+    checks.money("C2 balance after partial pay", balance_of(sim, c2), 25)
+    checks.raises(
+        "C2 overpayment hard-rejected",
+        sim.customers_record_payment,
+        {"customerId": c2, "amount": 26},
+    )
 
     # A shift may collect but may NOT delete a payment or edit the
     # customer (customers:manage is owner-only).
@@ -129,8 +135,11 @@ def main():
     model.customer_delete_payment(c2, 20)
     checks.money(
         "C2 balance restored after payment deletion",
-        balance_of(sim, c2), 0,
+        balance_of(sim, c2), 45,
     )
+    sim.customers_record_payment({"customerId": c2, "amount": 45})
+    model.customer_payment(c2, 45)
+    checks.money("C2 settled", balance_of(sim, c2), 0)
     stmt2 = sim.customers_get_statement({"customerId": c2})
     checks.money("C2 statement balance", stmt2["balance"], 0)
     checks.money(
@@ -142,15 +151,12 @@ def main():
         stmt2["totals"]["return_credits"], 15,
     )
 
-    # --- C3: payment-only customer, then clean deletion -------------
-    pay3 = sim.customers_record_payment({"customerId": c3, "amount": 10})
-    model.customer_payment(c3, 10)
+    # --- C3: no-debt payment rejected, then clean deletion ----------
     checks.raises(
-        "customer with payments cannot be deleted",
-        sim.customers_delete, c3,
+        "payment with no debt hard-rejected",
+        sim.customers_record_payment,
+        {"customerId": c3, "amount": 10},
     )
-    sim.customers_delete_payment({"paymentId": pay3["id"]})
-    model.customer_delete_payment(c3, 10)
     checks.raises(
         "customer with sales cannot be deleted",
         sim.customers_delete, c1,

@@ -215,6 +215,18 @@ def main():
 
     cust = sim.customers_add({"name": "عميل الكسور"})["id"]
     model.customer_add(cust)
+    tiny_med = sim.medicines_add(
+        {"name": "دواء قرش", "barcode": "TINY",
+         "selling_price": 0.01, "min_stock": 0}
+    )["id"]
+    model.add_medicine(tiny_med, 0.01, 0)
+    do_purchase(sim, model, supplier, [
+        {"medicineId": tiny_med, "quantity": 1,
+         "batchNumber": "T1", "expiryDate": fut(30),
+         "purchasePrice": 0, "sellingPrice": 0.01},
+    ])
+    do_sale(sim, model, [(tiny_med, 1)],
+            customerId=cust, paidCash=0, paidDeferred=0.01)
     checks.raises(
         "sub-cent payment rounds to zero and is refused",
         sim.customers_record_payment,

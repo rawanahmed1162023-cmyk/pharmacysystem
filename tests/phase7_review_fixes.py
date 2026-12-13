@@ -1153,7 +1153,7 @@ check(
 )
 check(
     "the return printout is built from the server response",
-    "items: response.items" in js_function_body("completeReturn")
+    "items: response.items" in js_function_body("completeReturnInner")
     and "printReturnCashRow" in INDEX_HTML
     and "printReturnDeferredRow" in INDEX_HTML
     and "deferredRefund" in js_function_body("showPrintableReturn"),

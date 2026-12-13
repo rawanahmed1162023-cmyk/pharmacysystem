@@ -1,5 +1,5 @@
 'use strict';
-// المرحلة 44 (2.14.7): صلاحية دخول وضع التدريب قابلة للمنح.
+// المرحلة 44 (2.14.8): صلاحية دخول وضع التدريب قابلة للمنح.
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -15,7 +15,7 @@ const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'phase44-'));
 const handlers = {};
 let relaunches = 0;
 const electronStub = {
-  app: { getPath: () => tempDir, getVersion: () => '2.14.7-test',
+  app: { getPath: () => tempDir, getVersion: () => '2.14.8-test',
     relaunch: () => { relaunches++; }, exit: () => {} },
   ipcMain: { handle: (c, fn) => { handlers[c] = fn; } },
   BrowserWindow: function () {}, dialog: {}, shell: {}

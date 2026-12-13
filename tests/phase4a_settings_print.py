@@ -705,7 +705,7 @@ check(
     'id="printLastReturnBtn"' in INDEX_HTML
     and 'onclick="printLastReturn()"' in INDEX_HTML,
 )
-complete_return = js_function_body(INDEX_HTML, "completeReturn")
+complete_return = js_function_body(INDEX_HTML, "completeReturnInner")
 check(
     "completeReturn stores printable data for the last return",
     "lastCompletedReturn" in complete_return

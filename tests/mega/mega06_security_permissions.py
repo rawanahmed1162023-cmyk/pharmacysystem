@@ -92,6 +92,8 @@ def main():
     ])
     cust2 = sim.customers_add({"name": "عميل الوردية"})["id"]
     model.customer_add(cust2)
+    do_sale(sim, model, [(med, 1)],
+            customerId=cust2, paidCash=55, paidDeferred=5)
     sim.customers_record_payment({"customerId": cust2, "amount": 5})
     model.customer_payment(cust2, 5)
     checks.check(

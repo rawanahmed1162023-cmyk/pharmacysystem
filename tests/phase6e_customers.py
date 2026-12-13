@@ -232,6 +232,9 @@ def guard_of(channel):
     m = re.search(r"requirePermission\('([^']+)'\)", block)
     if m:
         return ("permission", m.group(1))
+    m = re.search(r"requireAnyPermission\(\[\s*'([^']+)'", block)
+    if m:
+        return ("permission", m.group(1))
     if "requireLogin()" in block:
         return ("login", None)
     return (None, None)
@@ -1375,7 +1378,7 @@ for marker in [
     'id="printInvoiceCustomer"',
     'id="printInvoiceDeferred"',
     "customer_payment: 'دفعة عميل آجل'",
-    "data-perm=\"customers:view\"",
+    "data-perm-any=\"customers:view,customers:manage\"",
 ]:
     check(f"index.html contains {marker}", marker in INDEX_HTML)
 check(

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""المرحلة 45 (2.14.7): بحث سجل المشتريات بالمورد والرقم والتاريخ."""
+"""المرحلة 45 (2.14.8): بحث سجل المشتريات بالمورد والرقم والتاريخ."""
 import os
 import subprocess
 import sys
@@ -25,10 +25,10 @@ for el in ("purchaseHistorySearch", "purchaseHistoryFrom",
            "نتائج البحث", "لا توجد فواتير مطابقة للبحث",
            "مرتجع شراء"):
     check(f"ui has {el}", el in INDEX_HTML)
-check("version 2.14.7 badge", "الإصدار 2.14.7" in INDEX_HTML)
+check("version 2.14.8 badge", "الإصدار 2.14.8" in INDEX_HTML)
 handler = INDEX_JS[INDEX_JS.index("ipcMain.handle('purchases:getAll'"):
                    INDEX_JS.index("ipcMain.handle('purchases:getDetails'")]
-check("server permission kept", "requirePermission('purchases:view')" in handler)
+check("server permission kept", "purchases:view" in handler and "requireAnyPermission" in handler)
 check("server normalized search", "normalizeDirectoryName" in handler)
 check("server date bounds", "dateFrom" in handler and "dateTo" in handler)
 

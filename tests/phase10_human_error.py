@@ -374,29 +374,21 @@ def section_double_submit(checks):
          "items": [{"purchaseItemId": pitem["id"], "quantity": 16}]},
     )
 
-    # The same collection recorded twice = two real collections
-    # (the main process cannot tell a re-send from a second
-    # payment; the renderer guard is the shield, and the owner's
-    # deletePayment is the exact undo). Balances must stay exact
-    # through the whole chain.
+    # The same collection recorded twice: the second now exceeds
+    # the settled balance and is hard-rejected (owner decision
+    # 2.14.8), so no credit balance can be created by a re-send.
     do_sale(sim, model, [(med, 5)],
             customerId=cust, paidDeferred=200, paidCash=0, paidCard=0)
     sim.customers_record_payment({"customerId": cust, "amount": 200})
     model.customer_payment(cust, 200)
-    pay2 = sim.customers_record_payment(
-        {"customerId": cust, "amount": 200}
+    checks.raises(
+        "duplicate collection hard-rejected",
+        sim.customers_record_payment,
+        {"customerId": cust, "amount": 200},
     )
-    model.customer_payment(cust, 200)
     balances = {c["id"]: c["balance"] for c in sim.customers_get_all()}
     checks.money(
-        "double collection leaves an exact credit balance",
-        balances[cust], -200,
-    )
-    sim.customers_delete_payment({"paymentId": pay2["id"]})
-    model.customer_delete_payment(cust, 200)
-    balances = {c["id"]: c["balance"] for c in sim.customers_get_all()}
-    checks.money(
-        "owner undo of the duplicate restores the exact balance",
+        "duplicate collection leaves exact zero balance",
         balances[cust], 0,
     )
 
@@ -487,7 +479,7 @@ def section_impossible_values(checks):
         row["total"],
     )
     # Undo the deferred part's effect on the model-tracked customer
-    # by paying it off below in the overpayment chain.
+    # by paying it off below in the exact-settlement chain.
 
     # --- returns ----------------------------------------------------
     sale, _ = do_sale(sim, model, [(med, 4)])
@@ -599,22 +591,26 @@ def section_impossible_values(checks):
             f"payment refused: {label}", sim.customers_record_payment, data
         )
 
-    # Overpayment is legitimate: it becomes an exact credit
-    # balance, and a later deferred sale consumes it exactly.
+    # Overpayment is hard-rejected (owner decision 2.14.8):
+    # exact settlement passes, one piaster above balance fails.
     debt_before = {c["id"]: c["balance"]
                    for c in sim.customers_get_all()}[cust]
-    sim.customers_record_payment({"customerId": cust, "amount": 500})
-    model.customer_payment(cust, 500)
+    checks.raises(
+        "overpayment hard-rejected",
+        sim.customers_record_payment,
+        {"customerId": cust, "amount": debt_before + 0.01},
+    )
+    sim.customers_record_payment(
+        {"customerId": cust, "amount": debt_before})
+    model.customer_payment(cust, debt_before)
     bal = {c["id"]: c["balance"] for c in sim.customers_get_all()}[cust]
-    checks.money("overpayment becomes exact credit",
-                 bal, debt_before - 500)
+    checks.money("exact settlement zeroes balance", bal, 0)
     consume, _ = do_sale(
         sim, model, [(med, 1)], customerId=cust,
         paidDeferred=100, paidCash=0, paidCard=0,
     )
     bal = {c["id"]: c["balance"] for c in sim.customers_get_all()}[cust]
-    checks.money("deferred sale consumes credit exactly",
-                 bal, debt_before - 400)
+    checks.money("later deferred sale exact", bal, 100)
 
     # --- expenses / manual treasury / inventory ----------------------
     for label, data in [

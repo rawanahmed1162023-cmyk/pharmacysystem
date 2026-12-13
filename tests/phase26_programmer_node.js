@@ -87,6 +87,7 @@ const ownerUser = { id: 1, username: 'owner', display_name: 'المالك', role
 const shiftUser = { id: 2, username: 'shift', display_name: 'وردية', role: 'morning' };
 let currentUser = ownerUser;
 
+function requireAnyPermission() {}
 function requirePermission() {
   return ownerUser;
 }

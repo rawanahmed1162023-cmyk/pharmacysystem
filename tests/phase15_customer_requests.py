@@ -202,6 +202,9 @@ def guard_of(channel):
     m = re.search(r"requirePermission\('([^']+)'\)", block)
     if m:
         return ("permission", m.group(1))
+    m = re.search(r"requireAnyPermission\(\[\s*'([^']+)'", block)
+    if m:
+        return ("permission", m.group(1))
     if "requireLogin()" in block:
         return ("login", None)
     return (None, None)
@@ -1129,7 +1132,7 @@ check(
 )
 check(
     "home card carries the requests permission and pending badge",
-    'data-perm="requests:view"' in INDEX_HTML
+    'data-perm-any="requests:view,requests:manage"' in INDEX_HTML
     and 'id="homeRequestsBadge"' in INDEX_HTML,
 )
 check(

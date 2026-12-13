@@ -287,6 +287,7 @@ const app = electronStub.app;
 const dialog = electronStub.dialog;
 const ipcMain = electronStub.ipcMain;
 
+function requireAnyPermission() {}
 function requirePermission() {
   return ownerUser;
 }

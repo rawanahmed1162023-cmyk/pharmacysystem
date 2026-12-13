@@ -31,9 +31,9 @@ def check(name, cond, detail=""):
 
 
 print("== Version 2.13.2 ==")
-check("package.json version", PKG["version"] == "2.14.7")
-check("package-lock version", LOCK["version"] == "2.14.7")
-check("UI badge", "— الإصدار 2.14.7" in H)
+check("package.json version", PKG["version"] == "2.14.8")
+check("package-lock version", LOCK["version"] == "2.14.8")
+check("UI badge", "— الإصدار 2.14.8" in H)
 
 print("== High 1: batch edit ==")
 check("parseStrictExpiryDate defined",

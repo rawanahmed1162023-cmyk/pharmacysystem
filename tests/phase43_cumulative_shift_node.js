@@ -357,7 +357,7 @@ async function main() {
   asUser(shift1);
   const zeroSummary = await call('reports:shiftSummary', {
     from: dayAt(0, 0).toISOString(),
-    to: new Date(Date.now() + 3600e3).toISOString()
+    to: dayAt(1, 0).toISOString()
   });
   eq('after settlement opening zero', zeroSummary.opening_counted, 0);
   eq('after settlement expected drawer zero',
@@ -373,7 +373,7 @@ async function main() {
   sale50(shift1, new Date(Date.now() + 2000));
   const freshSummary = await call('reports:shiftSummary', {
     from: dayAt(0, 0).toISOString(),
-    to: new Date(Date.now() + 3600e3).toISOString()
+    to: dayAt(1, 0).toISOString()
   });
   eq('fresh shift expected 50', freshSummary.expected_drawer_total, 50);
   eq('fresh shift day cash 50', freshSummary.day_cash_total, 50);

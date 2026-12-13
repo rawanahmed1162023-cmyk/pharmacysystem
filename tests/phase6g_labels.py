@@ -397,7 +397,7 @@ check(
 check(
     "openInventory loads the labels panel",
     re.search(
-        r"function openInventory\(\) \{[^}]*loadLabelsPanel\(\);",
+        r"function openInventory\(\) \{[\s\S]*?loadLabelsPanel\(\);",
         INDEX_HTML,
     ) is not None,
 )

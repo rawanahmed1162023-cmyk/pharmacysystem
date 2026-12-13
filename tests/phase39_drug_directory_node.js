@@ -33,6 +33,7 @@ const db = require(path.join(REPO, 'database.js'));
 let permissionGranted = true;
 let auditShouldThrow = false;
 const auditLog = [];
+function requireAnyPermission() {}
 function requirePermission() {
   if (!permissionGranted) throw new Error('ليس لديك صلاحية');
 }
