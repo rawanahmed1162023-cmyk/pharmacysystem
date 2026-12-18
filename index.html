@@ -662,6 +662,18 @@ main section:not(.hidden) {
 /* الكارت كله قابل للدوس، بلا حركة ظهور */
 .grid .card { cursor: pointer; }
 
+/* تنقل الأسهم (2.16.0): الكارت الواقف عليه بالكيبورد باين
+   بإطار واضح حوالين الكارت كله، والزر نفسه بإطار تركيز. */
+.grid .card:focus-within {
+  outline: 3px solid var(--ph-primary);
+  outline-offset: 2px;
+  box-shadow: 0 6px 16px rgba(11, 83, 64, 0.18);
+}
+button:focus-visible, summary:focus-visible, a:focus-visible {
+  outline: 3px solid var(--ph-primary);
+  outline-offset: 2px;
+}
+
 /* إحساس ضغطة وانتقالات ناعمة لعناصر التحكم */
 button {
   transition: background-color 0.12s ease, border-color 0.12s ease,
@@ -758,7 +770,7 @@ body, input, select, textarea, table { font-variant-numeric: tabular-nums; }
 button { min-height: 40px; }
 input, select { min-height: 42px; }
 button:focus-visible, a:focus-visible, summary:focus-visible {
-  outline: 3px solid rgba(14, 122, 95, 0.45); outline-offset: 2px;
+  outline: 3px solid var(--ph-primary); outline-offset: 2px;
 }
 .table-wrap { max-height: 560px; overflow: auto; }
 .table-wrap thead th { position: sticky; top: 0; z-index: 2; }
@@ -1064,7 +1076,7 @@ hr { margin: 14px 0; }
 </div>
 <header>
   <h1><img src="icon.png" alt="برشامة" style="width: 42px; height: 42px; border-radius: 10px; vertical-align: -10px; margin-inline-end: 10px;">برشامة Bershama</h1>
-  <p>نظام إدارة الصيدلية والمخزون — الإصدار 2.15.0</p>
+  <p>نظام إدارة الصيدلية والمخزون — الإصدار 2.16.0</p>
   <div id="userBar" class="hidden">
     <span id="currentUserLabel"></span>
     <span id="licenseStatusLabel"></span>
@@ -2412,6 +2424,14 @@ function showSection(id) {
 
   const target = document.getElementById(id);
   if (target) target.classList.remove('hidden');
+
+  // تنقل الأسهم (2.16.0): التركيز يبدأ من أول خانة في القسم
+  // حتى تتحرك الأسهم فورًا؛ دوال فتح بعينها قد تنقله بعدها
+  // لمكانها المعتاد (بحث البيع مثلًا) فيبقى سلوكها هو الغالب.
+  if (target && id !== 'home' &&
+      typeof kbFocusSectionStart === 'function') {
+    kbFocusSectionStart(target);
+  }
 }
 
 function openInventory() {
@@ -4106,7 +4126,9 @@ document.addEventListener('keydown', function (event) {
   }
 
   // Alt+U: تبديل وحدة البيع دوريًا (الإصدار 2.6.0 — ع-6).
-  if (event.altKey && (event.key === 'u' || event.key === 'U')) {
+  // الفحص بمكان المفتاح الفيزيائي (2.16.0) حتى يعمل الاختصار
+  // والتخطيط عربي، لا يموت لأن المفتاح ينتج «ع» بدل U.
+  if (event.altKey && event.code === 'KeyU') {
     event.preventDefault();
 
     const unitSelect = document.getElementById('salesUnit');
@@ -4149,7 +4171,7 @@ document.addEventListener('keydown', function (event) {
 // الكيبورد أصلًا. ولو في سلة بيع مفتوحة يظهر نفس تحذير
 // المغادرة القائم قبل الرجوع. لا يشتغل قبل الدخول.
 document.addEventListener('keydown', async function (event) {
-  if (event.key !== 'Escape' || event.repeat ||
+  if (event.key !== 'Escape' || event.repeat || event.defaultPrevented ||
       event.ctrlKey || event.altKey || event.metaKey) {
     return;
   }
@@ -4185,6 +4207,262 @@ document.addEventListener('keydown', async function (event) {
   }
 
   showHome();
+});
+
+// ---------------------------------------------------------------------------
+// تنقل الأسهم + Enter (الإصدار 2.16.0 — طلب المالك: «اتنقل على
+// أيقونة القسم بالأسهم وانتر تدخلني القسم»): الأسهم الأربعة تنقل
+// التركيز مكانيًا بين الخانات والأزرار الظاهرة في الشاشة الحالية
+// (في الرئيسية: بين كروت الأقسام، وEnter يفتح القسم الواقف عليه
+// لأنه زر حقيقي)، وEnter في خانة ينقل للخانة التالية في النماذج.
+// قاعدة الكتابة: فوق/تحت ينقلان بين الخانات دائمًا، ويمين/شمال
+// يحرّكان مؤشر النص جوه الخانة، ولا ينقلان لخانة مجاورة إلا لو
+// المؤشر عند طرف النص في اتجاه السهم (أو الخانة فارغة) — فكتابة
+// عربي أو باركود لا تنكسر. القوائم المنسدلة: فوق/تحت يغيّران
+// الاختيار كالمعتاد ويمين/شمال ينقلان بين الخانات. خانات الرقم
+// والكمية والتاريخ: فوق/تحت لا يغيّران القيمة بالغلط ولا ينقلان
+// أثناء التعديل (Enter أو يمين/شمال عند الطرف للخروج منها)،
+// ونصوص textarea أسهمها أصلية، وEnter ينقل منها للتالية
+// (عدا textarea). المخفي بالصلاحيات والمعطّل يُتخطى دائمًا لأن
+// المرشحين هم الظاهرون فعليًا على الشاشة فقط. Enter المكرر
+// بالضغط المطول لا يفعّل زرًا مرتين، والتركيز محبوس داخل
+// نافذة تأكيد مفتوحة حتى تُقفل.
+// ---------------------------------------------------------------------------
+const KB_FOCUSABLE =
+  'button, input, select, textarea, summary, a[href], [tabindex]';
+let kbLastHomeButton = null;
+
+document.addEventListener('focusin', event => {
+  const home = document.getElementById('home');
+  if (home && !home.classList.contains('hidden') &&
+      event.target.closest && event.target.closest('#home .card')) {
+    kbLastHomeButton = event.target;
+  }
+});
+
+function kbIsVisible(el) {
+  if (!el || el.disabled || el.type === 'hidden' || el.tabIndex < 0) {
+    return false;
+  }
+  const rect = el.getBoundingClientRect();
+  if (rect.width === 0 || rect.height === 0) return false;
+  const style = getComputedStyle(el);
+  return style.display !== 'none' && style.visibility !== 'hidden';
+}
+
+function kbScope() {
+  for (const id of ['exitConfirmOverlay', 'editExpenseModal']) {
+    const el = document.getElementById(id);
+    if (el && !el.classList.contains('hidden')) return el;
+  }
+  // أقسام كثيرة خارج <main> في بنية الصفحة الحالية، فالنطاق
+  // من قائمة الأقسام المعروفة لا من أبناء main فقط.
+  for (const id of ALL_SECTION_IDS) {
+    const section = document.getElementById(id);
+    if (section && !section.classList.contains('hidden')) {
+      return section;
+    }
+  }
+  return null;
+}
+
+function kbCandidates(scope) {
+  return Array.from(scope.querySelectorAll(KB_FOCUSABLE))
+    .filter(kbIsVisible);
+}
+
+// نقل مكاني: أقرب مرشح في اتجاه السهم، مع عقوبة للانحراف عن
+// نفس الصف/العمود حتى يمشي التنقل على شبكة الكروت والحقول
+// كما تراها العين (RTL أو غيره — المواضع الفعلية تحكم).
+function kbMove(direction) {
+  const scope = kbScope();
+  if (!scope) return false;
+  const list = kbCandidates(scope);
+  if (!list.length) return false;
+
+  const current = document.activeElement;
+  if (!list.includes(current)) {
+    list[0].focus();
+    return true;
+  }
+
+  const cr = current.getBoundingClientRect();
+  const cx = cr.left + cr.width / 2;
+  const cy = cr.top + cr.height / 2;
+  let best = null;
+  let bestScore = Infinity;
+
+  for (const el of list) {
+    if (el === current) continue;
+    const r = el.getBoundingClientRect();
+    const dx = (r.left + r.width / 2) - cx;
+    const dy = (r.top + r.height / 2) - cy;
+    let primary;
+    let perpendicular;
+    if (direction === 'ArrowDown') {
+      primary = dy; perpendicular = Math.abs(dx);
+    } else if (direction === 'ArrowUp') {
+      primary = -dy; perpendicular = Math.abs(dx);
+    } else if (direction === 'ArrowRight') {
+      primary = dx; perpendicular = Math.abs(dy);
+    } else {
+      primary = -dx; perpendicular = Math.abs(dy);
+    }
+    if (primary <= 4) continue;
+    const score = primary + perpendicular * 3;
+    if (score < bestScore) {
+      bestScore = score;
+      best = el;
+    }
+  }
+
+  if (!best) return false;
+  best.focus();
+  if (best.scrollIntoView) {
+    best.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }
+  return true;
+}
+
+function kbMoveNext() {
+  const scope = kbScope();
+  if (!scope) return false;
+  const list = kbCandidates(scope);
+  const index = list.indexOf(document.activeElement);
+  if (index < 0 || index + 1 >= list.length) return false;
+  list[index + 1].focus();
+  if (list[index + 1].scrollIntoView) {
+    list[index + 1].scrollIntoView({ block: 'nearest' });
+  }
+  return true;
+}
+
+// تركيز أول خانة إدخال في القسم عند فتحه (أو أول زر غير زر
+// الرجوع)، حتى تبدأ الأسهم من مكان منطقي فور الدخول بالقسم.
+function kbFocusSectionStart(section) {
+  if (!section) return;
+  const list = kbCandidates(section);
+  const field = list.find(el =>
+    el.tagName === 'INPUT' || el.tagName === 'SELECT' ||
+    el.tagName === 'TEXTAREA');
+  const target = field ||
+    list.find(el => !el.classList.contains('back-btn')) || list[0];
+  if (target) target.focus();
+}
+
+function kbFocusHome() {
+  const home = document.getElementById('home');
+  if (!home) return;
+  if (kbLastHomeButton && kbIsVisible(kbLastHomeButton) &&
+      home.contains(kbLastHomeButton)) {
+    kbLastHomeButton.focus();
+    return;
+  }
+  const firstCardButton = Array.from(
+    home.querySelectorAll('.card button')).find(kbIsVisible);
+  if (firstCardButton) firstCardButton.focus();
+}
+
+document.addEventListener('keydown', function (event) {
+  if (event.defaultPrevented || event.ctrlKey || event.altKey ||
+      event.metaKey) {
+    return;
+  }
+
+  const arrows = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'];
+  const active = document.activeElement;
+  const tag = active ? active.tagName : '';
+  const type = active && active.type ? active.type.toLowerCase() : '';
+
+  // ضغط Enter مطولًا لا يفعّل الزر مرتين (غلطة بشر شائعة).
+  if (event.key === 'Enter' && event.repeat) {
+    event.preventDefault();
+    return;
+  }
+
+  // نافذة تأكيد مفتوحة: Tab محبوس جواها حتى تُقفل، فلا يهرب
+  // التركيز لخلفها ويُفعَّل شيء بالغلط.
+  if (event.key === 'Tab') {
+    const scope = kbScope();
+    if (scope && (scope.id === 'exitConfirmOverlay' ||
+                  scope.id === 'editExpenseModal')) {
+      const list = kbCandidates(scope);
+      if (list.length) {
+        const index = list.indexOf(active);
+        const next = event.shiftKey
+          ? list[(index - 1 + list.length) % list.length]
+          : list[(index + 1) % list.length];
+        event.preventDefault();
+        next.focus();
+      }
+    }
+    return;
+  }
+
+  if (arrows.includes(event.key)) {
+    // نص متعدد الأسطر: الأسهم أصلية.
+    if (tag === 'TEXTAREA') {
+      return;
+    }
+    // رقم/كمية/تاريخ/وقت: فوق/تحت لا يغيّران القيمة بالغلط
+    // ولا ينقلان أثناء التعديل؛ الخروج بـ Enter أو يمين/شمال.
+    if (['number', 'date', 'time', 'month', 'week',
+         'datetime-local'].includes(type) &&
+        (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
+      event.preventDefault();
+      return;
+    }
+    if (['date', 'time', 'month', 'week', 'datetime-local']
+          .includes(type)) {
+      return; // يمين/شمال بين أجزاء التاريخ كالمعتاد
+    }
+    // قائمة منسدلة: فوق/تحت للاختيار، يمين/شمال للتنقل.
+    if (tag === 'SELECT' &&
+        (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
+      return;
+    }
+    // خانة نصية: يمين/شمال لمؤشر النص إلا عند طرفه.
+    if (tag === 'INPUT' &&
+        (event.key === 'ArrowLeft' || event.key === 'ArrowRight') &&
+        ['text', 'search', 'number', 'password', 'email', 'tel',
+         'url', ''].includes(type)) {
+      const value = active.value || '';
+      const start = active.selectionStart;
+      const end = active.selectionEnd;
+      if (value.length > 0 && start !== null && start !== end) {
+        return; // تحديد نص جارٍ: السهم يطويه كالمعتاد
+      }
+      const rtl = getComputedStyle(active).direction === 'rtl';
+      // في RTL سهم الشمال يتقدم في النص (نحو آخره منطقيًا)
+      // وسهم اليمين يرجع نحو أوله، والعكس في LTR.
+      const atEdge = value.length === 0 || start === null ||
+        (event.key === 'ArrowLeft'
+          ? (rtl ? start >= value.length : start <= 0)
+          : (rtl ? start <= 0 : start >= value.length));
+      if (!atEdge) return;
+    }
+    if (kbMove(event.key)) {
+      event.preventDefault();
+    }
+    return;
+  }
+
+  if (event.key === 'Enter' && !event.repeat) {
+    // زر/عنوان مطوي/رابط: Enter الأصلي يفعّله (فتح قسم، حفظ...).
+    // خانة: Enter ينقل للتالية، إلا معالجات قائمة منعت الحدث
+    // قبلنا (إضافة صنف بيع، إتمام من المستلم، إرسال نموذج...).
+    if (tag === 'INPUT' || tag === 'SELECT') {
+      if (kbMoveNext()) {
+        event.preventDefault();
+      }
+    } else if (!active || active === document.body) {
+      const scope = kbScope();
+      if (scope && scope.id === 'home') {
+        event.preventDefault();
+        kbFocusHome();
+      }
+    }
+  }
 });
 
 // حماية الإرسال المكرر (دفعة إصلاحات المراجعة): علم عام واحد
@@ -5190,6 +5468,10 @@ function showHome() {
   showSection('home');
   loadHomeBadges();
   refreshFirstRunGuide();
+  // تنقل الأسهم (2.16.0): التركيز على آخر كارت وقف عليه
+  // المستخدم أو أول كارت ظاهر بصلاحياته، فالأسهم تكمل من هناك
+  // وEnter يفتح القسم. Esc الراجع للرئيسية يمر من هنا أيضًا.
+  if (typeof kbFocusHome === 'function') kbFocusHome();
 }
 
 // شارات الرئيسية: عدد النواقص والأصناف المنتهية أو القاربة على

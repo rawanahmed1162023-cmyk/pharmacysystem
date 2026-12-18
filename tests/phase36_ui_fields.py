@@ -182,7 +182,7 @@ check("cart warning says cart is kept",
       "السلة هتفضل محفوظة لو رجعت للبيع" in H)
 check("sale shortcuts intact",
       "event.key === 'F2'" in H and "event.key === 'F9'" in H and
-      "event.altKey && (event.key === 'u'" in H)
+      "event.altKey && event.code === 'KeyU'" in H)
 
 print(f"\nphase36: {checks - failures}/{checks} checks passed")
 raise SystemExit(1 if failures else 0)

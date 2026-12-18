@@ -63,7 +63,7 @@ print("== Sale speed: same presses, shortcuts intact ==")
 # بيعة عادية قبل: Enter في البحث يضيف + F9 يتمم = ضغطتان.
 # بعد: نفسها، أو Enter في المستلم يتمم = ضغطتان. لا زيادة.
 for marker in ["event.key === 'F2'", "event.key === 'F9'",
-               "event.altKey && (event.key === 'u'",
+               "event.altKey && event.code === 'KeyU'",
                "event.key !== 'Escape'",
                "selectFirstSalesMatch()",
                "document.getElementById('saleReceived')"]:
