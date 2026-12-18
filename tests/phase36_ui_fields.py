@@ -133,7 +133,8 @@ ids = re.findall(r'\bid="([^"]+)"', H)
 # 2.14.0: +8 ids drug directory; 2.14.13: +22 ids supplier
 # credit; +12 ids customer-statement A4 print (2.14.13);
 # 2.15.0: +8 ids (settlement/refund-method/warning fields)
-check("499 ids", len(ids) == 499, str(len(ids)))
+# 504 منذ 2.17.0: ورقة اختصارات F1 أضافت 5 معرّفات
+check("504 ids", len(ids) == 504, str(len(ids)))
 check("ids unique", len(ids) == len(set(ids)))
 
 
@@ -164,7 +165,8 @@ check("card button size rule for all cards",
 
 print("== Esc home shortcut (2.12.1, owner choice) ==")
 check("Esc handler present", "event.key !== 'Escape'" in H)
-check("no F1 shortcut left", "'F1'" not in H)
+# F1 أصبح ورقة اختصارات معتمدة من المالك في 2.17.0
+check("F1 shortcuts sheet", "'F1'" in H and "shortcutsOverlay" in H)
 check("Esc goes home via showHome", "  showHome();\n});" in H)
 check("Esc plain key only (no modifiers/repeat)",
       all(x in H for x in ["event.repeat", "event.ctrlKey",

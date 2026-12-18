@@ -320,6 +320,22 @@ body.print-thermal .invoice-print .invoice-total {
   box-shadow: 0 12px 40px rgba(0, 0, 0, 0.35);
 }
 
+/* ورقة اختصارات F1 (الإصدار 2.17.0) */
+#shortcutsOverlay {
+  position: fixed; inset: 0; background: rgba(0,0,0,.45);
+  display: flex; align-items: center; justify-content: center;
+  z-index: 9998;
+}
+#shortcutsBox {
+  background: #fff; border-radius: 10px; padding: 20px 24px;
+  max-width: 440px; width: calc(100% - 48px);
+  box-shadow: 0 12px 40px rgba(0,0,0,.35);
+}
+#shortcutsBox table { width: 100%; border-collapse: collapse; }
+#shortcutsBox td { padding: 6px 4px; border-bottom: 1px solid #eee; }
+#shortcutsBox td:first-child { font-weight: bold; white-space: nowrap; direction: ltr; text-align: left; }
+.kb-hint { color: #666; font-size: .78em; font-weight: normal; direction: ltr; unicode-bidi: embed; }
+
 #exitConfirmBox .exit-confirm-actions {
   display: flex;
   gap: 12px;
@@ -1076,7 +1092,7 @@ hr { margin: 14px 0; }
 </div>
 <header>
   <h1><img src="icon.png" alt="برشامة" style="width: 42px; height: 42px; border-radius: 10px; vertical-align: -10px; margin-inline-end: 10px;">برشامة Bershama</h1>
-  <p>نظام إدارة الصيدلية والمخزون — الإصدار 2.16.0</p>
+  <p>نظام إدارة الصيدلية والمخزون — الإصدار 2.17.0</p>
   <div id="userBar" class="hidden">
     <span id="currentUserLabel"></span>
     <span id="licenseStatusLabel"></span>
@@ -1256,7 +1272,7 @@ hr { margin: 14px 0; }
     <div class="sale-main">
     <div class="sale-find">
     <div>
-    <label for="salesSearch">ابحث عن الدواء بالاسم أو الباركود</label>
+    <label for="salesSearch">ابحث عن الدواء بالاسم أو الباركود <small class="kb-hint">F2</small></label>
     <input id="salesSearch" placeholder="اكتب اسم الدواء أو الباركود" autocomplete="off">
     </div>
     <div>
@@ -1279,7 +1295,7 @@ hr { margin: 14px 0; }
     <input id="salesQty" type="number" min="1" step="1" value="1" inputmode="numeric">
     </div>
     <div>
-    <label for="salesUnit">وحدة البيع</label>
+    <label for="salesUnit">وحدة البيع <small class="kb-hint">Alt+U</small></label>
     <select id="salesUnit">
       <option value="box">علبة</option>
       <option value="strip">شريط</option>
@@ -1288,7 +1304,7 @@ hr { margin: 14px 0; }
     </div>
     <button type="button" onclick="addSaleItemAndRefocus()">إضافة للفاتورة</button>
     </div>
-    <p class="hint">F2 للرجوع للبحث · F9 لإتمام البيع · Alt+U لتبديل الوحدة · Esc للرئيسية</p>
+    <p class="hint">F1 اختصارات الشاشة · F2 بحث · F4 عميل · F6 خصم · F7 مستلم · F9 إتمام · Esc للرئيسية</p>
 
     <h3 id="salesCartTitle">تفاصيل الفاتورة</h3>
 
@@ -1313,7 +1329,7 @@ hr { margin: 14px 0; }
 
     <div class="form-grid">
     <div>
-    <label for="saleDiscountValue">خصم على الفاتورة</label>
+    <label for="saleDiscountValue">خصم على الفاتورة <small class="kb-hint">F6</small></label>
     <input id="saleDiscountValue" type="number" min="0" step="0.01" value="0" inputmode="decimal" placeholder="0">
     </div>
     <div>
@@ -1330,7 +1346,7 @@ hr { margin: 14px 0; }
 
     <p id="saleSplitWarning" class="hidden" style="color: #b00020; font-weight: bold;"></p>
 
-    <label for="saleCustomer">العميل</label>
+    <label for="saleCustomer">العميل <small class="kb-hint">F4</small></label>
     <select id="saleCustomer">
       <option value="">عميل نقدي (بدون حساب)</option>
     </select>
@@ -1339,22 +1355,22 @@ hr { margin: 14px 0; }
     <h3>الدفع</h3>
     <div class="pay-grid">
     <div>
-    <label for="salePaidCash">المدفوع كاش</label>
+    <label for="salePaidCash">المدفوع كاش <small class="kb-hint">Alt+K</small></label>
     <input id="salePaidCash" type="number" min="0" step="0.01" inputmode="decimal" placeholder="0.00">
     </div>
 
     <div>
-    <label for="salePaidCard">المدفوع فيزا</label>
+    <label for="salePaidCard">المدفوع فيزا <small class="kb-hint">Alt+V</small></label>
     <input id="salePaidCard" type="number" min="0" step="0.01" inputmode="decimal" placeholder="0.00">
     </div>
 
     <div>
-    <label for="salePaidWallet">المدفوع محفظة إلكترونية</label>
+    <label for="salePaidWallet">المدفوع محفظة إلكترونية <small class="kb-hint">Alt+W</small></label>
     <input id="salePaidWallet" type="number" min="0" step="0.01" inputmode="decimal" placeholder="0.00">
     </div>
 
     <div>
-    <label for="salePaidInstapay">المدفوع إنستا باي</label>
+    <label for="salePaidInstapay">المدفوع إنستا باي <small class="kb-hint">Alt+I</small></label>
     <input id="salePaidInstapay" type="number" min="0" step="0.01" inputmode="decimal" placeholder="0.00">
     </div>
 
@@ -1364,7 +1380,7 @@ hr { margin: 14px 0; }
     </div>
 
     <div>
-    <label for="saleReceived">المستلم من العميل</label>
+    <label for="saleReceived">المستلم من العميل <small class="kb-hint">F7</small></label>
     <input id="saleReceived" type="number" min="0" step="0.01" inputmode="decimal" placeholder="مثال: 200">
     </div>
     </div>
@@ -1376,7 +1392,7 @@ hr { margin: 14px 0; }
 <button type="button" id="completeSaleBtn" class="btn-big" onclick="completeSale()">إتمام البيع (F9)</button>
 <button type="button" id="cancelSaleBtn" class="btn-secondary" onclick="cancelCurrentSale()">إلغاء الفاتورة</button>
 <button type="button" id="startNewSaleBtn" class="hidden" onclick="startNewSale()">بدء فاتورة جديدة</button>
-<button type="button" id="printLastSaleBtn" class="hidden btn-secondary" onclick="printLastSale()">🖨 طباعة الفاتورة</button>
+<button type="button" id="printLastSaleBtn" class="hidden btn-secondary" onclick="printLastSale()">🖨 طباعة الفاتورة (Alt+R)</button>
 </div>
     <p id="lastSaleInfo" class="hidden" style="color: #137333; font-weight: bold;"></p>
     </div>
@@ -2094,6 +2110,16 @@ hr { margin: 14px 0; }
 </section>
 
 </main>
+
+<div id="shortcutsOverlay" class="hidden" role="dialog" aria-modal="true" aria-labelledby="shortcutsTitle">
+  <div id="shortcutsBox">
+    <h3 id="shortcutsTitle">اختصارات الشاشة</h3>
+    <table><tbody id="shortcutsRows"></tbody></table>
+    <div class="btn-row" style="margin-top:14px;">
+      <button type="button" id="shortcutsCloseBtn" class="btn-secondary">قفل (Esc)</button>
+    </div>
+  </div>
+</div>
 
 <script>
 const api = window.pharmacyAPI;
@@ -4113,16 +4139,90 @@ document.getElementById('salesQty').addEventListener('keydown', function (event)
   }
 });
 
+// اختصارات الكاونتر المباشرة (الإصدار 2.17.0 — اعتماد المالك):
+// F4 عميل، F6 خصم، F7 مستلم، وسائل الدفع Alt+K/V/I/W،
+// وإعادة طباعة آخر فاتورة Alt+R. كلها بمكان المفتاح الفيزيائي
+// حتى تعمل والتخطيط عربي، ولا تعمل ونافذة تأكيد أو ورقة
+// اختصارات مفتوحة فوق البيع.
+function kbDialogOpen() {
+  return ['exitConfirmOverlay', 'editExpenseModal', 'shortcutsOverlay']
+    .some(id => {
+      const el = document.getElementById(id);
+      return el && !el.classList.contains('hidden');
+    });
+}
+
+function focusSaleField(id) {
+  const el = document.getElementById(id);
+  if (!el || el.disabled) return;
+  el.focus();
+  if (el.select) el.select();
+}
+
+// وسيلة دفع بضغطة: لو التقسيم لسه ما اتلمسش، الصافي كله يروح
+// للوسيلة المختارة والتركيز يقف في خانتها. لو الكاشير بدأ
+// تقسيم بنفسه، الاختصار ينقل التركيز بس ولا يمس مبلغ كتبه —
+// ضغطة بالغلط ما تمسحش تقسيم جاهز.
+function setSalePaymentMethod(fieldId) {
+  if (typeof submitting !== 'undefined' && submitting) return;
+  if (!paidSplitTouched) {
+    const { net } = saleMoneySummary();
+    if (net > 0) {
+      SPLIT_FIELD_IDS.forEach(id => {
+        document.getElementById(id).value =
+          id === fieldId ? net.toFixed(2) : '';
+      });
+      paidSplitTouched = true;
+      splitRemainderField = fieldId === 'salePaidCash'
+        ? 'salePaidCard'
+        : fieldId === 'salePaidCard'
+          ? 'salePaidCash'
+          : 'salePaidCard';
+      applySplitRemainder();
+      updateSaleSummary();
+    }
+  }
+  focusSaleField(fieldId);
+}
+
 document.addEventListener('keydown', function (event) {
   const salesSection = document.getElementById('sales');
 
-  if (!salesSection || salesSection.classList.contains('hidden')) {
+  if (!salesSection || salesSection.classList.contains('hidden') ||
+      kbDialogOpen()) {
     return;
   }
 
   if (event.key === 'F2') {
     event.preventDefault();
     document.getElementById('salesSearch').focus();
+  }
+
+  if (['F4', 'F6', 'F7'].includes(event.key)) {
+    event.preventDefault();
+    if (event.repeat) return;
+    focusSaleField(event.key === 'F4' ? 'saleCustomer'
+      : event.key === 'F6' ? 'saleDiscountValue' : 'saleReceived');
+  }
+
+  if (event.altKey && !event.ctrlKey && !event.metaKey) {
+    const payFields = {
+      KeyK: 'salePaidCash', KeyV: 'salePaidCard',
+      KeyI: 'salePaidInstapay', KeyW: 'salePaidWallet'
+    };
+    if (payFields[event.code]) {
+      event.preventDefault();
+      if (!event.repeat) setSalePaymentMethod(payFields[event.code]);
+    }
+    if (event.code === 'KeyR') {
+      event.preventDefault();
+      // إعادة طباعة نسخة ورق بس بنفس مسار زر الطباعة؛ أثناء
+      // إتمام شغال أو طباعة جارية أو من غير فاتورة: ساكت.
+      if (!event.repeat &&
+          !(typeof submitting !== 'undefined' && submitting)) {
+        printLastSale();
+      }
+    }
   }
 
   // Alt+U: تبديل وحدة البيع دوريًا (الإصدار 2.6.0 — ع-6).
@@ -4186,8 +4286,10 @@ document.addEventListener('keydown', async function (event) {
   const home = document.getElementById('home');
   const sales = document.getElementById('sales');
 
+  const shortcutsOverlay = document.getElementById('shortcutsOverlay');
   if (blocked ||
       (exitOverlay && !exitOverlay.classList.contains('hidden')) ||
+      (shortcutsOverlay && !shortcutsOverlay.classList.contains('hidden')) ||
       (home && !home.classList.contains('hidden'))) {
     return;
   }
@@ -4251,7 +4353,7 @@ function kbIsVisible(el) {
 }
 
 function kbScope() {
-  for (const id of ['exitConfirmOverlay', 'editExpenseModal']) {
+  for (const id of ['shortcutsOverlay', 'exitConfirmOverlay', 'editExpenseModal']) {
     const el = document.getElementById(id);
     if (el && !el.classList.contains('hidden')) return el;
   }
@@ -4384,7 +4486,8 @@ document.addEventListener('keydown', function (event) {
   // التركيز لخلفها ويُفعَّل شيء بالغلط.
   if (event.key === 'Tab') {
     const scope = kbScope();
-    if (scope && (scope.id === 'exitConfirmOverlay' ||
+    if (scope && (scope.id === 'shortcutsOverlay' ||
+                  scope.id === 'exitConfirmOverlay' ||
                   scope.id === 'editExpenseModal')) {
       const list = kbCandidates(scope);
       if (list.length) {
@@ -4464,6 +4567,131 @@ document.addEventListener('keydown', function (event) {
     }
   }
 });
+
+// ورقة اختصارات الشاشة الحالية (الإصدار 2.17.0): F1 في أي
+// شاشة يعرض اختصاراتها هي بس، وEsc أو F1 تاني أو زر القفل
+// يقفلها ويرجع التركيز لمكانه بالظبط. أثناء نافذة تأكيد
+// مفتوحة F1 ما يعملش حاجة حتى لا يكسر الحوار.
+const KB_SCREEN_TITLES = {
+  home: 'الرئيسية', sales: 'المبيعات والفواتير',
+  salesHistory: 'سجل الفواتير', inventory: 'الأدوية والمخزون',
+  suppliers: 'الموردون', purchases: 'المشتريات',
+  returns: 'المرتجعات', pharmacySettings: 'إعدادات الصيدلية',
+  reports: 'التقارير', expenses: 'المصروفات', treasury: 'الخزينة',
+  users: 'المستخدمون والصلاحيات', audit: 'سجل العمليات',
+  backup: 'النسخ الاحتياطي', customers: 'العملاء والآجل',
+  requests: 'طلبات العملاء', notes: 'الملاحظات',
+  loginScreen: 'تسجيل الدخول', setupScreen: 'الإعداد الأول',
+  activationScreen: 'التفعيل'
+};
+
+function kbShortcutsFor(sectionId) {
+  const general = [
+    ['الأسهم الأربعة', 'التنقل بين الخانات والأزرار'],
+    ['Enter', 'فتح القسم أو تفعيل الزر أو الخانة التالية'],
+    ['F1', 'ورقة اختصارات الشاشة دي']
+  ];
+  if (sectionId === 'sales') {
+    return [
+      ['F2', 'البحث عن دواء'],
+      ['F4', 'اختيار العميل'],
+      ['F6', 'خانة الخصم'],
+      ['F7', 'المستلم من العميل'],
+      ['F9', 'إتمام البيع'],
+      ['Alt+U', 'تبديل وحدة البيع (علبة/شريط/برشامة)'],
+      ['Alt+K', 'الدفع كاش'],
+      ['Alt+V', 'الدفع فيزا'],
+      ['Alt+I', 'الدفع إنستا باي'],
+      ['Alt+W', 'الدفع محفظة إلكترونية'],
+      ['Alt+R', 'إعادة طباعة آخر فاتورة'],
+      ['Enter في البحث', 'إضافة الصنف للفاتورة'],
+      ['Enter في المستلم', 'إتمام البيع'],
+      ...general,
+      ['Esc', 'الرجوع للرئيسية (بسلة مفتوحة هيحذرك الأول)']
+    ];
+  }
+  if (sectionId === 'home') {
+    return [
+      ['الأسهم الأربعة', 'التنقل بين كروت الأقسام'],
+      ['Enter', 'فتح القسم الواقف عليه'],
+      ['F1', 'ورقة اختصارات الشاشة دي']
+    ];
+  }
+  return [...general, ['Esc', 'الرجوع للرئيسية']];
+}
+
+let kbShortcutsReturnFocus = null;
+
+function closeShortcutsSheet() {
+  const overlay = document.getElementById('shortcutsOverlay');
+  if (!overlay || overlay.classList.contains('hidden')) return;
+  overlay.classList.add('hidden');
+  const back = kbShortcutsReturnFocus;
+  kbShortcutsReturnFocus = null;
+  if (back && document.contains(back) && kbIsVisible(back)) {
+    back.focus();
+  }
+}
+
+function openShortcutsSheet() {
+  const overlay = document.getElementById('shortcutsOverlay');
+  const rows = document.getElementById('shortcutsRows');
+  const title = document.getElementById('shortcutsTitle');
+  if (!overlay || !rows || !title) return;
+  const scope = kbScope();
+  const sectionId = scope ? scope.id : 'home';
+  title.textContent = 'اختصارات: ' +
+    (KB_SCREEN_TITLES[sectionId] || 'الشاشة الحالية');
+  rows.replaceChildren();
+  kbShortcutsFor(sectionId).forEach(([key, meaning]) => {
+    const tr = document.createElement('tr');
+    const tdKey = document.createElement('td');
+    tdKey.textContent = key;
+    const tdMeaning = document.createElement('td');
+    tdMeaning.textContent = meaning;
+    tr.appendChild(tdKey);
+    tr.appendChild(tdMeaning);
+    rows.appendChild(tr);
+  });
+  kbShortcutsReturnFocus = document.activeElement;
+  overlay.classList.remove('hidden');
+  document.getElementById('shortcutsCloseBtn').focus();
+}
+
+document.addEventListener('keydown', function (event) {
+  const overlay = document.getElementById('shortcutsOverlay');
+  const sheetOpen = overlay && !overlay.classList.contains('hidden');
+
+  if (event.key === 'F1' && !event.ctrlKey && !event.altKey &&
+      !event.metaKey) {
+    event.preventDefault();
+    if (event.repeat) return;
+    if (sheetOpen) {
+      closeShortcutsSheet();
+      return;
+    }
+    // نافذة تأكيد أو تعديل مفتوحة: F1 ساكت حتى لا يكسرها.
+    const scope = kbScope();
+    if (scope && (scope.id === 'exitConfirmOverlay' ||
+                  scope.id === 'editExpenseModal')) {
+      return;
+    }
+    openShortcutsSheet();
+    return;
+  }
+
+  if (sheetOpen && event.key === 'Escape' && !event.repeat) {
+    event.preventDefault();
+    closeShortcutsSheet();
+  }
+}, true);
+
+document.getElementById('shortcutsCloseBtn')
+  .addEventListener('click', closeShortcutsSheet);
+document.getElementById('shortcutsOverlay')
+  .addEventListener('click', function (event) {
+    if (event.target === this) closeShortcutsSheet();
+  });
 
 // حماية الإرسال المكرر (دفعة إصلاحات المراجعة): علم عام واحد
 // لكل عمليات الإتمام/الحفظ المالية (بيع، شراء، مرتجع بيع، دفعة
@@ -10489,8 +10717,11 @@ async function printSaleById(saleId) {
   await showPrintableInvoice(saleId, details);
 }
 
+let printLastSaleInFlight = false;
+
 async function printLastSale() {
-  if (!window.lastCompletedSaleId) return;
+  if (!window.lastCompletedSaleId || printLastSaleInFlight) return;
+  printLastSaleInFlight = true;
 
   try {
     // الطبعة الأولى للفاتورة المكتملة توًا لا تُسجَّل كإعادة
@@ -10518,6 +10749,8 @@ async function printLastSale() {
     }
   } catch (error) {
     alert('تعذر عرض الفاتورة للطباعة: ' + error.message);
+  } finally {
+    printLastSaleInFlight = false;
   }
 }
 
