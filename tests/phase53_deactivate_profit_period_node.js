@@ -467,7 +467,7 @@ check('deactivated labelled in shift/audit user pickers',
   (INDEX_HTML.match(/— معطّل/g) || []).length >= 2);
 check('login_disabled has an Arabic audit label',
   INDEX_HTML.includes("login_disabled: 'محاولة دخول بحساب معطّل'"));
-check('version bumped in UI', INDEX_HTML.includes('الإصدار 2.14.13'));
+check('version bumped in UI', INDEX_HTML.includes('الإصدار 2.15.0'));
 
 console.log('phase53 node: ' + (checks - failures) + '/' + checks);
 process.exit(failures ? 1 : 0);

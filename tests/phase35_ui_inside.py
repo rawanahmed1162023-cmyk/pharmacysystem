@@ -31,11 +31,11 @@ def check(name, cond, detail=""):
         print("FAIL:", name, detail)
 
 print("== Version 2.13.0 ==")
-check("package.json version", PKG["version"] == "2.14.13")
-check("package-lock version", LOCK["version"] == "2.14.13")
+check("package.json version", PKG["version"] == "2.15.0")
+check("package-lock version", LOCK["version"] == "2.15.0")
 check("package-lock root version",
-      LOCK["packages"][""]["version"] == "2.14.13")
-check("UI badge", "— الإصدار 2.14.13" in H)
+      LOCK["packages"][""]["version"] == "2.15.0")
+check("UI badge", "— الإصدار 2.15.0" in H)
 
 print("== Outer sections shape kept (2.9.0, no tabs/new sections) ==")
 for g in ["شغل اليوم", "المخزون والمشتريات", "الفلوس والمراجعة",
@@ -67,15 +67,15 @@ for txt in ["عدد الموردين:", "عدد فواتير الشراء الم
     check("summary wording: " + txt[:28], txt in H)
 
 print("== Guiding empty states ==")
-for txt in ["أضف أول مورد من النموذج اللي فوق",
-            "أول فاتورة تستلمها هتظهر هنا",
-            "أول مصروف تحفظه هيظهر هنا",
-            "أضف أول عميل من النموذج اللي فوق",
-            "مفيش حاجة مستنية اللي هيستلم",
+for txt in ["لا موردين بعد — أضف أول مورد من فوق.",
+            "لا فواتير شراء بعد — أول فاتورة تستلمها تظهر هنا.",
+            "لا مصروفات بعد — أول مصروف يظهر هنا.",
+            "لا عملاء بعد — أضف أول عميل من فوق.",
+            "لا ملاحظات مفتوحة — اكتب ملاحظة لمن بعدك من فوق.",
             "وسّع الفترة أو امسح فلترًا",
-            "اعمل نسخة يدوية على فلاشة من الزر اللي فوق",
-            "أول تقفيل بالمبلغ المعدود هيظهر هنا",
-            "راجع الاسم أو الباركود، أو امسح البحث لعرض الكل"]:
+            "لا نسخ محفوظة بعد — اعمل نسخة يدوية على فلاشة من فوق.",
+            "لا تقفيلات بعد — أول تقفيل يظهر هنا بفرقه.",
+            "لا أدوية مطابقة — راجع الاسم أو الباركود."]:
     check("empty guidance: " + txt[:28], txt in H)
 
 print("== Field examples / input modes / required marks ==")

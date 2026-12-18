@@ -186,7 +186,7 @@ checks.check(
 checks.check(
     "home screen has the training entry card",
     'onclick="enterTrainingMode()"' in INDEX_HTML
-    and "درّب الموظفين وجرّب براحتك" in INDEX_HTML,
+    and "تدريب الموظفين بعيدًا عن بياناتك" in INDEX_HTML,
 )
 checks.check(
     "login screen shows the demo credentials hint in training",
@@ -199,7 +199,7 @@ checks.check(
 )
 checks.check(
     "package version is 2.13.2",
-    '"version": "2.14.13"' in PACKAGE_JSON,
+    '"version": "2.15.0"' in PACKAGE_JSON,
 )
 
 # ---------------------------------------------------------------------------

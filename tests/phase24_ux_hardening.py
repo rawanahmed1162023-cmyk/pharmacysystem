@@ -60,8 +60,8 @@ def region(source, start, end):
 
 
 print("== Version ==")
-check("package.json version 2.12.1", PACKAGE_JSON["version"] == "2.14.13")
-check("UI version badge is 2.12.1", "— الإصدار 2.14.13" in INDEX_HTML)
+check("package.json version 2.12.1", PACKAGE_JSON["version"] == "2.15.0")
+check("UI version badge is 2.12.1", "— الإصدار 2.15.0" in INDEX_HTML)
 
 print("== #1 Sales Enter adds the first match ==")
 enter_region = region(

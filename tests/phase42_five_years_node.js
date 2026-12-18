@@ -237,6 +237,7 @@ function expectThrow(name, fn) {
 }
 
 // --- Stats -------------------------------------------------------
+let shiftDiscountCapPercent = 20;
 const stats = {
   months: 0, days: 0, medicinesImported: 0, medicinesAdded: 0,
   sales: 0, saleItems: 0, saleReturns: 0, purchases: 0,
@@ -1042,6 +1043,14 @@ function doSale(actorKey) {
       : 0.03 + rand() * 0.12;
     discountC = Math.min(subtotalC - 1,
       Math.round(subtotalC * pct));
+    // النموذج يتبع سقف خصم الوردية الحالي (يُشدَّد إلى
+    // 15٪ سنة كاملة): خصم مولّد قرب الحد مع تقريب لأعلى
+    // كان يتجاوز السقف فيرفضه الإنتاج بحق وتنهار المحاكاة
+    // حسب البذرة. القص عند أرضية النسبة يبقيه داخل السقف.
+    if (actorKey !== 'owner') {
+      discountC = Math.min(discountC,
+        Math.floor(subtotalC * shiftDiscountCapPercent / 100));
+    }
     stats.discountedSales++;
   }
   const netC = subtotalC - discountC;
@@ -1704,9 +1713,11 @@ async function yearlyEvents(year) {
     });
     // Discount cap tightened for a year.
     callSync('settings:update', { shift_discount_cap_percent: '15' });
+    shiftDiscountCapPercent = 15;
   }
   if (year === 2029) {
     callSync('settings:update', { shift_discount_cap_percent: '20' });
+    shiftDiscountCapPercent = 20;
     // Old evening account deactivated; its live session dies.
     callSync('users:setActive', { id: users.evening.id, isActive: false });
     setSession(users.evening, 16);

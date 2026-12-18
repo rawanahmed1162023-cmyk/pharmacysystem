@@ -98,7 +98,7 @@ checks.check(
 )
 checks.check(
     "package version is 2.13.0",
-    PACKAGE["version"] == "2.14.13",
+    PACKAGE["version"] == "2.15.0",
 )
 
 sys.exit(checks.finish())

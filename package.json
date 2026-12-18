@@ -56,5 +56,5 @@
     "start": "electron ."
   },
   "type": "commonjs",
-  "version": "2.14.13"
+  "version": "2.15.0"
 }

@@ -7,20 +7,20 @@ const fs = require('fs');
 const os = require('os');
 const zlib = require('zlib');
 const { execFileSync } = require('child_process');
-// وحدة Excel النقية (المسار 4): بناء/قراءة xlsx بمكتبات Node فقط.
+// وحدة Excel النقية بناء/قراءة xlsx بمكتبات Node فقط.
 const { buildXlsx, parseXlsx } = require('./xlsx');
 
 let db;
 let mainWindow = null;
 let dbClosed = false;
 
-// تأكيد الخروج (الإصدار 2.7.0 — قرار المالك 2026-12-10):
+// تأكيد الخروج:
 // إغلاق نافذة البرنامج يسأل «متأكد إنك هتغادر؟» بدل
 // الإغلاق الفوري، ولو فيه سلة بيع مفتوحة تقول الرسالة ذلك
 // صراحة وتدي خيارين: الرجوع للسلة أو إكمال الإغلاق. السلة
 // تعيش في الواجهة، فهي تُبلّغ العملية الرئيسية بعدد
 // أصنافها عند كل تغيير فيها (app:cartState من renderSaleItems
-// — نقطة المرور الواحدة لكل تعديلات السلة)، والعدد يُصفَّر
+// نقطة المرور الواحدة لكل تعديلات السلة)، والعدد يُصفَّر
 // عند كل تحميل جديد للصفحة حتى لا يبقى علم قديم يحبس
 // الخروج أو يفوّت سلة مفتوحة. التأكيد يسبق مسار الإغلاق
 // الطبيعي كله فلا يمس نسخة الإغلاق الاحتياطية: الإلغاء
@@ -40,7 +40,7 @@ ipcMain.on('app:cartState', (event, count) => {
     Number.isInteger(parsed) && parsed > 0 ? parsed : 0;
 });
 
-// معالج طلب إغلاق النافذة (الإصدار 2.7.0): يمنع الإغلاق
+// معالج طلب إغلاق النافذة: يمنع الإغلاق
 // الفوري ويعرض التأكيد؛ «الرجوع للسلة» (الافتراضي الآمن)
 // يبقي كل شيء كما هو، و«إكمال الإغلاق» يعلم التأكيد ثم
 // يعيد الإغلاق فيمر في مساره الطبيعي (باك أب الإغلاق في
@@ -78,7 +78,7 @@ function handleWindowCloseRequest(win, event) {
   });
 }
 
-// نسخة واحدة فقط من البرنامج (المرحلة 3ب): نسختان على نفس قاعدة
+// نسخة واحدة فقط من البرنامج: نسختان على نفس قاعدة
 // البيانات المحلية تعرضان الحركات المتزامنة والنسخ الاحتياطي
 // للخطر. إن لم نحصل على القفل نخرج فورًا قبل إنشاء أي نافذة أو
 // فتح القاعدة، وعند محاولة تشغيل نسخة ثانية نركّز النافذة القائمة.
@@ -89,7 +89,7 @@ if (!gotSingleInstanceLock) {
 }
 
 // تثبيت مسار بيانات المستخدم على الاسم الأصلي «pharmacysystem»
-// مهما تغيّر الاسم التجاري للمنتج (من الإصدار 2.3.0 الاسم
+// مهما تغيّر الاسم التجاري للمنتج (الاسم
 // التجاري هو «برشامة Bershama» بقرار المالك): قاعدة بيانات
 // العميل وتفعيله يعيشان في هذا المجلد، وأي نقل للمسار يعني
 // بداية فارغة عند العميل. التثبيت هنا قبل أي قراءة للمسار.
@@ -99,7 +99,7 @@ app.setPath(
 );
 
 // ---------------------------------------------------------------------------
-// وضع العرض والتدريب (الإصدار 2.1.0): علامة ملف في مجلد بيانات
+// وضع العرض والتدريب: علامة ملف في مجلد بيانات
 // النسخة الحقيقية. عند وجودها يبدأ البرنامج على مجلد بيانات مستقل
 // تمامًا (قاعدة تجريبية منفصلة) تُزرع فيها بيانات وهمية، فلا تُفتح
 // قاعدة البيانات الحقيقية ولا تُمس بأي شكل أثناء العرض أو التدريب.
@@ -112,7 +112,7 @@ const TRAINING_FLAG_PATH = path.join(
   'training-mode.flag'
 );
 // ملف جانبي صغير يحمل اسم الصيدلية الحقيقية إلى وضع التدريب
-// (طلب المالك 2026-12-08): يُكتب لحظة الدخول من الإعدادات
+// يُكتب لحظة الدخول من الإعدادات
 // الحقيقية، فيظهر اسم صيدلية المالك نفسه داخل وضع التدريب بدل
 // أي اسم تجريبي — من غير فتح قاعدة البيانات الحقيقية إطلاقًا.
 const TRAINING_NAME_PATH = path.join(
@@ -138,7 +138,7 @@ app.on('second-instance', () => {
   }
 });
 
-// قائمة تحرير عربية فقط (2.13.1): لا View ولا Reload ولا
+// قائمة تحرير عربية فقط: لا View ولا Reload ولا
 // DevTools في نسخة العميل، واختصارات النسخ واللصق باقية.
 Menu.setApplicationMenu(Menu.buildFromTemplate([{
   label: 'تحرير',
@@ -172,7 +172,7 @@ function createWindow() {
 
   mainWindow = win;
 
-  // تأكيد الخروج (الإصدار 2.7.0): اعتراض الإغلاق قبل أي
+  // تأكيد الخروج: اعتراض الإغلاق قبل أي
   // شيء، وتصفير عدد السلة المبلَّغ عند كل تحميل صفحة جديد
   // (واجهة جديدة = سلة فارغة؛ استعادة سلة قفل الخمول بعد
   // الدخول تعيد الإبلاغ من renderSaleItems).
@@ -202,8 +202,8 @@ app.whenReady().then(() => {
 
   db = require('./database');
 
-  // استكمال العمود المطبّع لأرقام العملاء القدامى (الإصدار
-  // 2.6.0 — س-ب12): عمود phone_normalized يُكتب عند الإضافة
+  // استكمال العمود المطبّع لأرقام العملاء القدامى
+  // عمود phone_normalized يُكتب عند الإضافة
   // والتعديل، والصفوف السابقة لهذا الإصدار تُستكمل هنا مرة
   // واحدة عند أول تشغيل (استعلام رخيص مفهرس بعدها).
   try {
@@ -247,7 +247,7 @@ function recordCashbox(direction, source, referenceId, amount, notes, createdByU
 
   const rowId = Number(result.lastInsertRowid);
 
-  // ختم زمني صريح (الإصدار 2.5.0): مصروف مؤرّخ بيوم سابق
+  // ختم زمني صريح: مصروف مؤرّخ بيوم سابق
   // تقع حركة خزينته في يومه هو لا في يوم إدخاله، حتى تتسق
   // ملخصات الورديات والخزينة مع سجل المصروفات — بنفس نمط
   // الختم الصريح بمنفذ آخر أدناه.
@@ -257,8 +257,8 @@ function recordCashbox(direction, source, referenceId, amount, notes, createdByU
     ).run(createdAtText, rowId);
   }
 
-  // ختم صريح بمستخدم آخر غير صاحب الجلسة (دفعة الإصلاحات
-  // النهائية): عند عكس عملية سابقة (حذف دفعة عميل) تُنسب حركة
+  // ختم صريح بمستخدم آخر غير صاحب الجلسة
+  // عند عكس عملية سابقة (حذف دفعة عميل) تُنسب حركة
   // العكس لمن نفّذ العملية الأصلية لا لمن يعكسها الآن، فيبقى
   // ملخص وردية المنفّذ الأصلي متسقًا بعد العكس.
   if (createdByUserId !== undefined && createdByUserId !== null) {
@@ -269,7 +269,7 @@ function recordCashbox(direction, source, referenceId, amount, notes, createdByU
     return;
   }
 
-  // المرحلة 6و: ختم الحركة بمنفذ العملية حتى تُنسب حركات الدرج
+  // ختم الحركة بمنفذ العملية حتى تُنسب حركات الدرج
   // التلقائية (بيع/مرتجع/مصروف/مشتريات/دفعة عميل) لصاحبها في
   // ملخص تقفيل الوردية؛ الحركات اليدوية كانت تُختم من قبل في
   // treasury:addManual نفسه، وهذا يوحد السلوك لكل المصادر.
@@ -313,8 +313,8 @@ function verifyPassword(password, stored) {
 // لا توجد جلسة بعد إعادة تشغيل البرنامج حتى يسجل المستخدم دخوله.
 let currentUser = null;
 
-// وضع القراءة بعد انتهاء ترخيص زمني (الإصدار 2.6.0 — مراجعة
-// «أربع عيون» و-م11): حتى هذا الإصدار كان انتهاء الترخيص يقفل
+// وضع القراءة بعد انتهاء ترخيص زمني
+// حتى هذا الإصدار كان انتهاء الترخيص يقفل
 // البرنامج كليًا وبيانات المالك (ديون عملائه!) محبوسة لو تعذّر
 // الوصول للبائع. الآن يُسمح بالدخول بوضع قراءة وتصدير فقط:
 // تُرفض كل عملية كاتبة عبر assertWritable في معالجاتها، وتبقى
@@ -325,7 +325,7 @@ let sessionReadOnly = false;
 let sessionLicenseTracked = false;
 
 function assertWritable() {
-  // الترخيص يتبع الجلسة (2.13.1): إعادة حساب عند كل كتابة،
+  // الترخيص يتبع الجلسة: إعادة حساب عند كل كتابة،
   // فانتهاء أثناء جلسة مفتوحة يوقف الكتابة، وتفعيل جديد
   // أثناء وضع القراءة يعيدها دون إعادة دخول.
   try {
@@ -347,7 +347,7 @@ function assertWritable() {
 // حد محاولات تسجيل الدخول: بعد 5 محاولات فاشلة متتالية لنفس اسم
 // المستخدم يُقفل الدخول لهذا الاسم 5 دقائق. حالة القفل محفوظة في
 // جدول settings بمفاتيح login_lock:<username> وقيمة JSON
-// { failures, lockedUntil } (دفعة إصلاحات المراجعة) — كانت في
+// { failures, lockedUntil } — كانت في
 // ذاكرة العملية فقط فتُصفَّر بإعادة تشغيل البرنامج، فيستطيع
 // المهاجم تجاوز القفل بإعادة التشغيل؛ الآن تصمد الحالة عبر
 // إعادة التشغيل، وتُمسح بنجاح الدخول. مفاتيح login_lock:* ليست
@@ -363,7 +363,7 @@ const DUMMY_PASSWORD_HASH =
   'scrypt:' + '00'.repeat(16) + ':' + '00'.repeat(64);
 
 // ===== سؤال أمان استعادة كلمة مرور المالك (الإصدار 2.8.0) =====
-// قرار المالك 2026-12-11: الاستعادة اليومية بسؤال أمان يضبطه
+// قرار المالك: الاستعادة اليومية بسؤال أمان يضبطه
 // المالك بنفسه عند إعداد الحساب أو من الإعدادات، وكود البائع
 // الموقّع (auth:recoverOwnerPassword أدناه) يبقى الحل الأخير لو
 // نسي الإجابة أيضًا أو قُفلت المحاولات نهائيًا. الإجابة تُطبَّع
@@ -401,7 +401,7 @@ function normalizeSecurityAnswerLegacy(answer) {
     .toLowerCase();
 }
 
-// تطبيع عربي كامل (2.13.1) بنفس قواعد بحث الواجهة: تشكيل
+// تطبيع عربي كامل بنفس قواعد بحث الواجهة: تشكيل
 // وتطويل، إأآ←ا، ة←ه، ى←ي، ؤ←و، ئ←ي، أرقام مشرقية.
 // الهاشات القديمة بالتطبيع الخفيف تُتحقق بالاثنين وتُرقّى.
 function normalizeSecurityAnswer(answer) {
@@ -478,7 +478,7 @@ function securityRecoveryNow(owner) {
   const floor = Number(owner.security_recovery_clock_floor) || 0;
   const realNow = Date.now();
 
-  // شفاء أرضية مسمومة (2.13.1): ساعة قُدّمت سنوات ثم
+  // شفاء أرضية مسمومة: ساعة قُدّمت سنوات ثم
   // صُححت كانت تقفل الاستعادة لسنوات. أرضية أبعد من 30
   // يومًا عن الساعة تُشفى مع حفظ زمن القفل المتبقي مقصوصًا
   // بساعة — لا محاولات إضافية ولا تعطيل أبدي.
@@ -518,7 +518,7 @@ function touchSecurityRecoveryClock(owner, now) {
 // تبقى): عند إجابة صحيحة أو دخول ناجح بكلمة المرور أو ضبط
 // سؤال جديد أو استعادة بكود البائع.
 function resetSecurityRecoveryState(userId) {
-  // إثبات هوية يشفي أرضية الساعة أيضًا (2.13.1).
+  // إثبات هوية يشفي أرضية الساعة أيضًا .
   db.prepare(`
     UPDATE users
     SET security_recovery_failures = 0,
@@ -624,8 +624,8 @@ const SHIFT_PERMISSIONS = [
   'expenses:view',
   'customers:view',
   'requests:view',
-  // حركة درج يدوية ببيان إلزامي (الإصدار 2.6.0 — مراجعة
-  // «أربع عيون» و-ك8): أجرة توصيل أو أي نقد خرج/دخل عند
+  // حركة درج يدوية ببيان إلزامي
+  // أجرة توصيل أو أي نقد خرج/دخل عند
   // الكاونتر كان يظهر عند التقفيل عجزًا بلا سبب موثّق حتى
   // يأتي المالك؛ الآن توثّقه الوردية نفسها وقت حدوثه بحركة
   // يدوية منسوبة لها وبيانها إلزامي في المعالج نفسه.
@@ -660,10 +660,44 @@ const ALL_PERMISSIONS = [
   'customers:manage',
   'requests:view',
   'requests:manage',
-  // دخول وضع التدريب (2.14.6): صلاحية مستقلة يمنحها المالك
+  // دخول وضع التدريب: صلاحية مستقلة يمنحها المالك
   // لمن يشاء من شاشة الصلاحيات؛ ليست في قالب الوردية افتراضيًا.
   'training:enter'
 ];
+
+// تسميات الصلاحيات كما يفعلها الخادم فعلًا: صلاحية العرض
+// للعملاء تشمل الإضافة والدفعات، وإنشاء الشراء يشمل سداد
+// الموردين، والإضافة للأدوية/الموردين تشمل التعديل.
+const PERMISSION_LABELS = {
+  'medicines:view': 'عرض الأدوية والمخزون',
+  'medicines:add': 'إضافة وتعديل الأدوية',
+  'medicines:delete': 'حذف الأدوية',
+  'medicines:archive': 'أرشفة الأدوية وإلغاء أرشفتها',
+  'sales:create': 'إنشاء فواتير البيع',
+  'sales:view': 'عرض فواتير البيع',
+  'sales:return': 'مرتجعات البيع',
+  'suppliers:view': 'عرض الموردين وكشوفهم',
+  'suppliers:add': 'إضافة وتعديل الموردين',
+  'purchases:create': 'إنشاء فواتير الشراء وسداد الموردين',
+  'purchases:view': 'عرض فواتير الشراء',
+  'purchases:return': 'مرتجعات الشراء',
+  'expenses:view': 'عرض المصروفات',
+  'expenses:add': 'إضافة المصروفات',
+  'expenses:manage': 'تعديل وحذف المصروفات',
+  'reports:view': 'عرض التقارير',
+  'treasury:view': 'عرض الخزينة',
+  'treasury:manual': 'حركات خزينة يدوية',
+  'inventory:adjust': 'الجرد وتعديل التشغيلات',
+  'users:manage': 'إدارة المستخدمين',
+  'audit:view': 'عرض سجل العمليات',
+  'backup:manage': 'النسخ الاحتياطي والتصدير الشامل',
+  'settings:manage': 'تعديل الإعدادات',
+  'customers:view': 'عرض العملاء وإضافتهم وتسجيل دفعاتهم',
+  'customers:manage': 'تعديل وحذف العملاء ودفعاتهم',
+  'requests:view': 'عرض طلبات العملاء وإضافتها وإتمامها أو إلغاؤها',
+  'requests:manage': 'حذف طلبات العملاء',
+  'training:enter': 'دخول وضع التدريب'
+};
 
 const ROLE_PERMISSIONS = {
   owner: ALL_PERMISSIONS,
@@ -675,8 +709,8 @@ function permissionsForRole(role) {
   return (ROLE_PERMISSIONS[role] || []).slice();
 }
 
-// تجاوزات صلاحيات فردية (الإصدار 2.6.0 — مراجعة «أربع عيون»
-// و-م4): حتى هذا الإصدار كان owner = الكل وmorning/evening =
+// تجاوزات صلاحيات فردية
+// حتى هذا الإصدار كان owner = الكل وmorning/evening =
 // نفس القائمة حرفيًا، فلا موظف موثوق بصلاحية أوسع ولا مقيّد
 // بأضيق. الآن يستطيع المالك تبديل صلاحيات بعينها لكل مستخدم
 // فوق قالب دوره، وتُحفظ في users.permissions_override بصيغة
@@ -728,7 +762,7 @@ function permissionsForUser(user) {
     }
   }
 
-  // إدارة المستخدمين للمالك وحده (2.13.1): منحها لوردية كان
+  // إدارة المستخدمين للمالك وحده: منحها لوردية كان
   // تصعيدًا لكل الصلاحيات، والمنح القائمة تُلغى هنا فورًا.
   effective.delete('users:manage');
 
@@ -754,24 +788,58 @@ function publicUser(user) {
     display_name: user.display_name,
     role: user.role,
     permissions: permissionsForUser(user),
-    // صلاحيات الدور الأساسية قبل أي تجاوز فردي (الإصدار
-    // 2.6.0 — و-م4): محرر الصلاحيات في الواجهة يحتاجها ليحسب
+    permission_labels: PERMISSION_LABELS,
+    // صلاحيات الدور الأساسية قبل أي تجاوز فردي
+    // محرر الصلاحيات في الواجهة يحتاجها ليحسب
     // الإضافات والإزالات مقابل الأساس لا مقابل الفعّال.
     role_permissions: user.role === 'owner'
       ? ALL_PERMISSIONS.slice()
       : SHIFT_PERMISSIONS.slice(),
-    // تجاوزات الصلاحيات الفردية كما هي محفوظة (الإصدار
-    // 2.6.0) حتى تعرضها شاشة إدارة المستخدمين للمالك كما هي.
+    // تجاوزات الصلاحيات الفردية كما هي محفوظة
+    // حتى تعرضها شاشة إدارة المستخدمين للمالك كما هي.
     permissions_override: parsePermissionOverride(
       user.permissions_override
     ),
-    // وضع القراءة بعد انتهاء الترخيص (الإصدار 2.6.0 —
-    // و-م11): تعرض الواجهة شريط تنبيه دائمًا به.
+    // وضع القراءة بعد انتهاء الترخيص
+    // تعرض الواجهة شريط تنبيه دائمًا به.
     license_read_only: Boolean(sessionReadOnly),
-    // المرحلة 6و: بداية الجلسة الحالية (ISO) إن وُجدت، حتى
+    // بداية الجلسة الحالية (ISO) إن وُجدت، حتى
     // تستخدمها الواجهة كبداية افتراضية لفترة تقفيل الوردية.
     started_at: user.startedAt || null
   };
+}
+
+// الصلاحيات تُقرأ طازجة من قاعدة البيانات عند كل عملية:
+// سحب صلاحية أو تغيير دور يسري على الجلسة المفتوحة فورًا،
+// والتعطيل ينهيها. بداية الجلسة وحدها تبقى كما هي.
+function refreshSessionUser() {
+  if (!currentUser) {
+    return null;
+  }
+
+  const activeRow = db.prepare(
+    'SELECT is_active FROM users WHERE id = ?'
+  ).get(currentUser.id);
+
+  if (!activeRow || activeRow.is_active !== 1) {
+    currentUser = null;
+    sessionReadOnly = false;
+    sessionLicenseTracked = false;
+    return null;
+  }
+
+  const row = db.prepare(
+    'SELECT username, display_name, role, ' +
+    'permissions_override FROM users WHERE id = ?'
+  ).get(currentUser.id);
+
+  currentUser.username = row.username;
+  currentUser.display_name = row.display_name;
+  currentUser.role = row.role;
+  currentUser.permissions_override =
+    row.permissions_override || null;
+
+  return currentUser;
 }
 
 function requireLogin() {
@@ -779,43 +847,17 @@ function requireLogin() {
     throw new Error('يجب تسجيل الدخول أولًا');
   }
 
-  // إعادة التحقق من حالة الحساب عند كل عملية: تعطيل الحساب أو
-  // حذفه (بأي مسار) يبطل جلسته الحية فورًا لا عند الدخول التالي.
-  const row = db.prepare(
-    'SELECT is_active FROM users WHERE id = ?'
-  ).get(currentUser.id);
+  const user = refreshSessionUser();
 
-  if (!row || row.is_active !== 1) {
-    currentUser = null;
-
+  if (!user) {
     throw new Error('انتهت الجلسة لأن الحساب لم يعد نشطًا، سجل الدخول من جديد');
   }
 
-  return currentUser;
+  return user;
 }
 
-// جلسة حية فعلًا (2.14.12 — تعطيل الموظفين السابقين): قناتا
-// auth:status وauth:getCurrentUser كانتا ترجعان كائن الجلسة
-// كما هو، فحساب عُطّل أثناء جلسته يظهر للواجهة مسجلًا حتى
-// أول عملية محروسة. الآن يُعاد التحقق من is_active هنا أيضًا
-// وتُنهى الجلسة فورًا إن لم يعد الحساب نشطًا.
 function liveSessionUser() {
-  if (!currentUser) {
-    return null;
-  }
-
-  const row = db.prepare(
-    'SELECT is_active FROM users WHERE id = ?'
-  ).get(currentUser.id);
-
-  if (!row || row.is_active !== 1) {
-    currentUser = null;
-    sessionReadOnly = false;
-    sessionLicenseTracked = false;
-    return null;
-  }
-
-  return currentUser;
+  return refreshSessionUser();
 }
 
 function requireOwner() {
@@ -826,7 +868,7 @@ function requireOwner() {
   return user;
 }
 
-// صلاحية فعل تفتح قراءاته المساعدة (2.14.8): من مُنح فعلًا
+// صلاحية فعل تفتح قراءاته المساعدة: من مُنح فعلًا
 // كحذف دواء أو مرتجع شراء أو حركة خزينة يدوية لازم يقدر
 // يوصل لقائمته وينفذه، لا صلاحية شكلية بلا باب. الفعل نفسه
 // يبقى محروسًا بصلاحيته وحدها في معالجه.
@@ -873,6 +915,228 @@ function logAudit(action, entity, entityId, details, user) {
   );
 }
 
+// تسميات عربية لأكواد سجل العمليات ومصادر الخزينة حتى
+// لا يظهر كود إنجليزي خام في أي شاشة تقرأ من الخادم.
+const AUDIT_ACTION_LABELS = {
+  setup_owner: 'إعداد حساب المالك',
+  login: 'تسجيل دخول',
+  logout: 'تسجيل خروج',
+  login_failed: 'محاولة دخول فاشلة',
+  login_locked: 'محاولة دخول أثناء القفل',
+  login_disabled: 'محاولة دخول بحساب معطّل',
+  license_activate: 'تفعيل البرنامج',
+  owner_password_recovery: 'استعادة كلمة مرور المالك',
+  owner_password_recovery_question: 'استعادة كلمة مرور المالك بسؤال الأمان',
+  owner_password_recovery_question_failed: 'محاولة استعادة فاشلة بسؤال الأمان',
+  security_question_set: 'ضبط سؤال أمان الاستعادة',
+  change_password: 'تغيير كلمة المرور',
+  password_verify_failed: 'محاولة تحقق فاشلة من كلمة المرور',
+  user_create: 'إنشاء مستخدم',
+  user_update: 'تعديل مستخدم',
+  user_activate: 'تفعيل مستخدم',
+  user_deactivate: 'تعطيل مستخدم',
+  user_reset_password: 'إعادة تعيين كلمة مرور مستخدم',
+  user_permissions_update: 'تعديل صلاحيات مستخدم',
+  settings_update: 'تحديث الإعدادات',
+  medicine_add: 'إضافة دواء',
+  medicine_update: 'تعديل دواء',
+  medicine_delete: 'حذف دواء',
+  medicine_archive: 'أرشفة دواء',
+  medicine_unarchive: 'إلغاء أرشفة دواء',
+  medicine_import: 'استيراد أدوية',
+  medicine_price_change: 'تغيير سعر بيع دواء',
+  medicine_purchase_price_change: 'تغيير سعر شراء دواء',
+  sale_create: 'فاتورة بيع',
+  sale_return: 'مرتجع بيع',
+  sale_reprint: 'إعادة طباعة فاتورة بيع',
+  purchase_create: 'فاتورة شراء',
+  purchase_return: 'مرتجع شراء',
+  supplier_add: 'إضافة مورد',
+  supplier_update: 'تعديل مورد',
+  supplier_payment: 'سداد مستحق مورد',
+  expense_add: 'إضافة مصروف',
+  expense_update: 'تعديل مصروف',
+  expense_delete: 'حذف مصروف',
+  inventory_adjust: 'جرد وتسوية مخزون',
+  batch_update: 'تعديل تشغيلة',
+  treasury_manual: 'حركة خزينة يدوية',
+  customer_add: 'إضافة عميل',
+  customer_update: 'تعديل عميل',
+  customer_delete: 'حذف عميل',
+  customer_payment: 'دفعة سداد من عميل',
+  customer_payment_delete: 'حذف دفعة عميل',
+  customer_request_add: 'إضافة طلب عميل',
+  customer_request_fulfill: 'إتمام طلب عميل',
+  customer_request_cancel: 'إلغاء طلب عميل',
+  customer_request_delete: 'حذف طلب عميل',
+  shift_note_add: 'إضافة ملاحظة وردية',
+  shift_note_done: 'إنجاز ملاحظة وردية',
+  shift_note_delete: 'حذف ملاحظة وردية',
+  shift_close: 'تقفيل وردية',
+  owner_settlement: 'تسوية المالك واستلام الدرج',
+  data_export: 'تصدير شامل للبيانات',
+  backup_create: 'إنشاء نسخة احتياطية',
+  backup_auto: 'نسخة احتياطية تلقائية',
+  backup_restore: 'استعادة نسخة احتياطية'
+};
+
+const AUDIT_ENTITY_LABELS = {
+  users: 'المستخدمون',
+  license: 'الترخيص',
+  settings: 'الإعدادات',
+  medicines: 'الأدوية',
+  sales: 'فواتير البيع',
+  sale_returns: 'مرتجعات البيع',
+  purchases: 'فواتير الشراء',
+  purchase_returns: 'مرتجعات الشراء',
+  suppliers: 'الموردون',
+  supplier_payments: 'دفعات الموردين',
+  expenses: 'المصروفات',
+  inventory_counts: 'الجرد',
+  batches: 'التشغيلات',
+  cashbox_transactions: 'حركات الخزينة',
+  customers: 'العملاء',
+  customer_payments: 'دفعات العملاء',
+  customer_requests: 'طلبات العملاء',
+  shift_notes: 'ملاحظات الورديات',
+  shift_closings: 'تقفيلات الورديات',
+  owner_settlements: 'تسويات المالك',
+  data: 'البيانات',
+  backup: 'النسخ الاحتياطي'
+};
+
+const CASHBOX_SOURCE_LABELS = {
+  sale: 'بيع نقدي',
+  sale_return: 'مرتجع بيع نقدي',
+  purchase: 'شراء نقدي',
+  purchase_return: 'مرتجع شراء نقدي',
+  supplier_payment: 'سداد مورد نقدي',
+  customer_payment: 'سداد عميل نقدي',
+  expense: 'مصروف',
+  expense_reversal: 'عكس مصروف',
+  expense_adjustment: 'تسوية مصروف',
+  manual: 'حركة يدوية',
+  owner_settlement: 'تسوية المالك واستلام الدرج'
+};
+
+function auditActionLabel(action) {
+  return AUDIT_ACTION_LABELS[action] || action;
+}
+
+function auditEntityLabel(entity) {
+  return AUDIT_ENTITY_LABELS[entity] || entity;
+}
+
+function cashboxSourceLabel(source) {
+  return CASHBOX_SOURCE_LABELS[source] || source;
+}
+
+// منع تكرار الإرسال بمفتاح محاولة (attempt_key، ويُقبل
+// attemptKey/requestKey بنفس المعنى): إعادة نفس المفتاح
+// بنفس الطلب ترجع نتيجة النجاح الأول بلا حركة ثانية،
+// ونفس المفتاح بطلب مختلف يُرفض، والفشل لا يحرق المفتاح
+// لأن الحفظ بعد النجاح فقط. بلا مفتاح السلوك كما كان.
+// الذاكرة قصيرة العمر ومحدودة الحجم كنظيرتها في المرتجعات.
+const completedAttemptRequests = new Map();
+
+function attemptKeyOf(data) {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) {
+    return null;
+  }
+
+  const raw = data.attempt_key !== undefined
+    ? data.attempt_key
+    : data.attemptKey !== undefined
+      ? data.attemptKey
+      : data.requestKey;
+
+  if (raw === undefined || raw === null || raw === '') {
+    return null;
+  }
+
+  if (typeof raw !== 'string' || !raw.trim()) {
+    throw new Error('مفتاح محاولة العملية غير صحيح');
+  }
+
+  return raw.trim().slice(0, 128);
+}
+
+function attemptFingerprint(scope, actorId, data) {
+  const copy = { ...(data || {}) };
+  delete copy.attempt_key;
+  delete copy.attemptKey;
+  delete copy.requestKey;
+  return JSON.stringify({ scope, actorId, payload: copy });
+}
+
+function beginAttempt(scope, actor, data) {
+  const key = attemptKeyOf(data);
+
+  if (!key) {
+    return null;
+  }
+
+  const fingerprint = attemptFingerprint(
+    scope, actor ? actor.id : null, data
+  );
+  const now = Date.now();
+
+  for (const [oldKey, entry] of completedAttemptRequests) {
+    if (now - entry.at > 10 * 60 * 1000) {
+      completedAttemptRequests.delete(oldKey);
+    }
+  }
+
+  const previous = completedAttemptRequests.get(key);
+
+  if (previous) {
+    if (previous.fingerprint !== fingerprint) {
+      throw new Error(
+        'مفتاح محاولة العملية مستخدم لطلب مختلف؛ ' +
+        'أعد فتح العملية وحاول من جديد'
+      );
+    }
+    return {
+      key,
+      fingerprint,
+      previousResult:
+        JSON.parse(JSON.stringify(previous.result))
+    };
+  }
+
+  return { key, fingerprint, previousResult: null };
+}
+
+function rememberAttempt(attempt, result) {
+  if (!attempt || attempt.previousResult) {
+    return;
+  }
+
+  completedAttemptRequests.set(attempt.key, {
+    at: Date.now(),
+    fingerprint: attempt.fingerprint,
+    result: JSON.parse(JSON.stringify(result))
+  });
+
+  while (completedAttemptRequests.size > 500) {
+    completedAttemptRequests.delete(
+      completedAttemptRequests.keys().next().value
+    );
+  }
+}
+
+function runWithAttemptKey(scope, actor, data, execute) {
+  const attempt = beginAttempt(scope, actor, data);
+
+  if (attempt && attempt.previousResult) {
+    return attempt.previousResult;
+  }
+
+  const result = execute();
+  rememberAttempt(attempt, result);
+  return result;
+}
+
 // ختم صف منشأ حديثًا بمعرف المستخدم الحالي في عمود created_by.
 // يتم بـ UPDATE داخل نفس معاملة الإنشاء (لا يغيّر عبارات INSERT
 // القائمة)، واسم الجدول قيمة داخلية ثابتة من الكود فقط.
@@ -906,7 +1170,7 @@ function validateUserFields(data) {
     );
   }
 
-  // حدود طول للمدخلات (دفعة إصلاحات المراجعة): مدخلات بلا سقف
+  // حدود طول للمدخلات : مدخلات بلا سقف
   // تسمح بقيم ضخمة عبثية في قاعدة البيانات والواجهة معًا.
   if (
     username.length > 50 ||
@@ -924,7 +1188,7 @@ function validateUserFields(data) {
 
 
 // ---------------------------------------------------------------------------
-// قنوات وضع العرض والتدريب (2.1.0): الدخول يكتب علامة الوضع ثم يعيد
+// قنوات وضع العرض والتدريب: الدخول يكتب علامة الوضع ثم يعيد
 // تشغيل البرنامج ليبدأ على القاعدة التجريبية، والخروج يحذف العلامة
 // ويعيد التشغيل ليعود للقاعدة الحقيقية. getMode بلا حارس حتى ترسم
 // الواجهة شريط التنبيه قبل تسجيل الدخول.
@@ -937,8 +1201,8 @@ ipcMain.handle('training:enter', () => {
   const actor = requireLogin();
   assertWritable();
 
-  // الدخول لوضع التدريب بصلاحية مستقلة (2.14.6، أمر المالك):
-  // كان للمالك فقط منذ 2.6.0 حتى لا توقف وردية الكاونتر
+  // الدخول لوضع التدريب بصلاحية مستقلة:
+  // كان للمالك فقط حتى لا توقف وردية الكاونتر
   // الحقيقي بإعادة تشغيل على قاعدة التدريب؛ الآن يستطيع المالك
   // منح «دخول وضع التدريب» لمستخدم بعينه من شاشة الصلاحيات.
   // التحقق خادمي وبقراءة طازجة من قاعدة البيانات حتى يسري
@@ -1132,7 +1396,7 @@ function seedTrainingData() {
     `);
 
     // [الاسم، الباركود، الشراء، البيع، الحد الأدنى، شرائط/علبة،
-    //  [[كمية الدفعة، شهور حتى الانتهاء], ...]]
+    // [[كمية الدفعة، شهور حتى الانتهاء], ...]]
     const catalog = [
       ['بانادول ٥٠٠ مجم', '622100000001', 32, 45, 10, 2, [[60, 14], [40, 5]]],
       ['أموكسيسيلين ٥٠٠ مجم', '622100000002', 68, 95, 6, 3, [[36, 8]]],
@@ -1240,7 +1504,7 @@ function seedTrainingData() {
     `);
 
     // [قبل كم يوم، الساعة، [[رقم الدواء، الكمية], ...]، الخصم،
-    //  طريقة الدفع، رقم العميل أو null]
+    // طريقة الدفع، رقم العميل أو null]
     const salesPlan = [
       [6, 11, [[0, 2], [5, 1]], 0, 'cash', null],
       [6, 12, [[6, 3]], 0, 'card', null],
@@ -1408,10 +1672,10 @@ ipcMain.handle('auth:status', () => {
   return {
     hasUsers: count > 0,
     currentUser: publicUser(liveSessionUser()),
-    // الإصدار 1.3.0: حالة التفعيل حتى تقرر الواجهة بين شاشة
+    // حالة التفعيل حتى تقرر الواجهة بين شاشة
     // التفعيل وشاشتي الإعداد/الدخول قبل أي شيء آخر.
     licensed: licenseStatus.licensed,
-    // الإصدار 2.6.0 (و-م11): حالة الترخيص كاملة حتى تعرض
+    // الإصدار 2.6.0 : حالة الترخيص كاملة حتى تعرض
     // شاشة التفعيل سبب «منتهٍ» وتتيح الدخول بوضع القراءة.
     license: licenseStatus
   };
@@ -1422,7 +1686,7 @@ ipcMain.handle('auth:getCurrentUser', () => {
 });
 
 ipcMain.handle('auth:setupOwner', (event, data) => {
-  // بوابة الترخيص (1.3.0): لا إعداد مالك قبل تفعيل البرنامج.
+  // بوابة الترخيص: لا إعداد مالك قبل تفعيل البرنامج.
   requireValidLicense();
 
   const count = db.prepare(
@@ -1435,7 +1699,7 @@ ipcMain.handle('auth:setupOwner', (event, data) => {
 
   const fields = validateUserFields(data);
 
-  // سؤال أمان الاستعادة (الإصدار 2.8.0): يُضبط هنا عند إعداد
+  // سؤال أمان الاستعادة: يُضبط هنا عند إعداد
   // الحساب إن كتبه المالك، أو لاحقًا من الإعدادات؛ تركه فارغًا
   // هنا لا يمنع الإعداد، والاستعادة بالسؤال تبقى غير متاحة
   // حتى يضبطه، وكود البائع هو الحل حتى ذلك الحين.
@@ -1462,6 +1726,18 @@ ipcMain.handle('auth:setupOwner', (event, data) => {
       ON CONFLICT(key) DO UPDATE SET value = excluded.value
     `).run();
 
+    logAudit(
+      'setup_owner',
+      'users',
+      Number(result.lastInsertRowid),
+      'إعداد حساب المالك لأول مرة' +
+        (security ? ' مع ضبط سؤال أمان الاستعادة' : ''),
+      {
+        id: Number(result.lastInsertRowid),
+        username: fields.username
+      }
+    );
+
     return result;
   });
 
@@ -1472,27 +1748,18 @@ ipcMain.handle('auth:setupOwner', (event, data) => {
     username: fields.username,
     display_name: fields.displayName,
     role: 'owner',
-    // المرحلة 6و: ختم بداية الجلسة بنفس صيغة كائن الجلسة في
+    // ختم بداية الجلسة بنفس صيغة كائن الجلسة في
     // auth:login (الإعداد نفسه لا يفتح جلسة، انظر التعليق أدناه).
     startedAt: new Date().toISOString()
   };
-
-  logAudit(
-    'setup_owner',
-    'users',
-    owner.id,
-    'إعداد حساب المالك لأول مرة' +
-      (security ? ' مع ضبط سؤال أمان الاستعادة' : ''),
-    owner
-  );
 
   // الإعداد لا يسجل الدخول تلقائيًا؛ يسجل المالك دخوله بنفسه أول مرة.
   return { success: true, user: publicUser(owner) };
 });
 
 ipcMain.handle('auth:login', (event, data) => {
-  // بوابة الترخيص (1.3.0): لا دخول قبل تفعيل البرنامج.
-  // استثناء الإصدار 2.6.0 (و-م11): ترخيص زمني انتهت مدته
+  // بوابة الترخيص: لا دخول قبل تفعيل البرنامج.
+  // استثناء الإصدار 2.6.0 : ترخيص زمني انتهت مدته
   // (توقيعه وجهازه سليمان) يسمح بالدخول في وضع القراءة
   // والتصدير فقط بدل حبس بيانات المالك كليًا؛ تُضبط راية
   // الجلسة بعد نجاح الدخول أدناه وتُفرض بـ assertWritable.
@@ -1547,7 +1814,7 @@ ipcMain.handle('auth:login', (event, data) => {
     );
   }
 
-  // قفل سابق انتهت مدته (دفعة الإصلاحات النهائية): يُصفَّر عدّاد
+  // قفل سابق انتهت مدته : يُصفَّر عدّاد
   // الفشل قبل عدّ المحاولة الجديدة، فلا تُقفل أول محاولة خاطئة
   // بعد انتهاء القفل مباشرة كأنها المحاولة السادسة.
   if (attempt.lockedUntil > 0) {
@@ -1587,7 +1854,7 @@ ipcMain.handle('auth:login', (event, data) => {
 
   writeLoginLock(username, null);
 
-  // حساب معطّل (2.14.12): يُرفض الدخول ويُدقَّق الرفض نفسه
+  // حساب معطّل: يُرفض الدخول ويُدقَّق الرفض نفسه
   // حتى يرى المالك محاولات دخول موظف سابق، وقبل أي تصفير
   // لعدّادات الاستعادة — الدخول لم ينجح أصلًا.
   if (user.is_active !== 1) {
@@ -1603,7 +1870,7 @@ ipcMain.handle('auth:login', (event, data) => {
   }
 
   // دخول ناجح بكلمة المرور يصفّر عدّاد محاولات استعادة سؤال
-  // الأمان ودرجات قفله (الإصدار 2.8.0) ويحدّث أرضية الساعة.
+  // الأمان ودرجات قفله ويحدّث أرضية الساعة.
   if (user.role === 'owner') {
     resetSecurityRecoveryState(user.id);
     touchSecurityRecoveryClock(user, securityRecoveryNow(user));
@@ -1614,15 +1881,15 @@ ipcMain.handle('auth:login', (event, data) => {
     username: user.username,
     display_name: user.display_name,
     role: user.role,
-    // تجاوزات الصلاحيات الفردية (الإصدار 2.6.0 — و-م4)
+    // تجاوزات الصلاحيات الفردية
     // تُحمل مع الجلسة حتى تفرضها hasPermission طوالها.
     permissions_override: user.permissions_override || null,
-    // المرحلة 6و: بداية هذه الجلسة بصيغة ISO؛ هي البداية
+    // بداية هذه الجلسة بصيغة ISO؛ هي البداية
     // الافتراضية لفترة ملخص تقفيل وردية صاحب الجلسة نفسه.
     startedAt: new Date().toISOString()
   };
 
-  // وضع القراءة بعد انتهاء الترخيص (الإصدار 2.6.0 — و-م11).
+  // وضع القراءة بعد انتهاء الترخيص .
   sessionReadOnly =
     !loginLicenseStatus.licensed &&
     loginLicenseStatus.reason === 'expired';
@@ -1653,7 +1920,7 @@ ipcMain.handle('auth:logout', () => {
 });
 
 // ---------------------------------------------------------------------------
-// الترخيص ضد النسخ (الإصدار 1.3.0): البرنامج لا يعمل إلا بمفتاح
+// الترخيص ضد النسخ: البرنامج لا يعمل إلا بمفتاح
 // تفعيل موقّع رقميًا (Ed25519) ومرتبط ببصمة هذا الجهاز تحديدًا،
 // فلا تنفع نسخة مفعّلة على جهاز آخر. المفتاح العام أدناه للتحقق
 // فقط؛ المفتاح الخاص عند البائع وحده ولا يدخل هذا المستودع
@@ -1674,8 +1941,8 @@ const LICENSE_SETTING_KEY = 'license_key';
 
 let cachedMachineCode = null;
 
-// قيمة MachineGuid الخام إن وُجدت (الإصدار 2.6.0 — مراجعة
-// «أربع عيون» و-ب3): تُخزَّن أثناء بناء البصمة المركّبة حتى
+// قيمة MachineGuid الخام إن وُجدت
+// تُخزَّن أثناء بناء البصمة المركّبة حتى
 // تُبنى منها البصمة الأساسية الجديدة أدناه.
 let machineGuidValue = null;
 let cachedGuidMachineCode = null;
@@ -1765,7 +2032,7 @@ function getMachineCode() {
   return cachedMachineCode;
 }
 
-// البصمة الأساسية والبديلة (الإصدار 2.6.0 — و-ب3): حتى هذا
+// البصمة الأساسية والبديلة: حتى هذا
 // الإصدار كانت البصمة مركّبة من أول MAC ضمن عواملها، فتعطيل
 // كارت شبكة أو استبداله أو تغيّر ترتيب الواجهات (VPN/دونجل)
 // كان يغيّر البصمة فيُرفض ترخيص سليم وتقف الصيدلية على شاشة
@@ -1773,7 +2040,7 @@ function getMachineCode() {
 // الثابت) فالبصمة الأساسية منه وحده، وبقية العوامل احتياطية
 // عند غيابه فقط. والبصمة المركّبة القديمة تبقى مقبولة عند
 // التحقق كبديل حتى لا ينكسر أي ترخيص قائم صدر بها —
-// getMachineCode() نفسه لم يتغير (هو المركّبة التاريخية)،
+// getMachineCode نفسه لم يتغير (هو المركّبة التاريخية)،
 // والجديد هو ترتيب الأفضلية والقبول المزدوج.
 function getGuidMachineCode() {
   // يستدعي getMachineCode أولًا حتى تُملأ machineGuidValue.
@@ -1964,7 +2231,7 @@ function computeLicenseStatus() {
   );
 
   if (!result.valid) {
-    // انتهاء ترخيص زمني (الإصدار 2.6.0 — و-م11): التوقيع
+    // انتهاء ترخيص زمني: التوقيع
     // والجهاز سليمان والمدة وحدها انتهت، فنمرّر بيانات
     // الترخيص حتى تعرض الواجهة سبب القفل الحقيقي وتتيح
     // الدخول بوضع القراءة والتصدير بدل القفل الكامل.
@@ -2034,8 +2301,8 @@ ipcMain.handle('license:activate', (event, data) => {
     throw new Error(messages[result.reason] || 'مفتاح التفعيل غير صحيح');
   }
 
-  // كود استعادة كلمة المرور ليس مفتاح تفعيل (الإصدار 2.6.0 —
-  // و-م12): له مساره الخاص أدناه، وقبوله هنا كان سيحوّله
+  // كود استعادة كلمة المرور ليس مفتاح تفعيل
+  // له مساره الخاص أدناه، وقبوله هنا كان سيحوّله
   // لترخيص قصير بلا معنى.
   if (result.payload && result.payload.kind === 'owner-reset') {
     throw new Error(
@@ -2044,26 +2311,29 @@ ipcMain.handle('license:activate', (event, data) => {
     );
   }
 
-  db.prepare(`
-    INSERT INTO settings (key, value)
-    VALUES (?, ?)
-    ON CONFLICT(key) DO UPDATE SET value = excluded.value
-  `).run(LICENSE_SETTING_KEY, key);
+  // الحفظ والتدقيق ذريان؛ التدقيق باسم العميل فقط —
+  // المفتاح نفسه سر لا يُسجَّل أبدًا.
+  db.transaction(() => {
+    db.prepare(`
+      INSERT INTO settings (key, value)
+      VALUES (?, ?)
+      ON CONFLICT(key) DO UPDATE SET value = excluded.value
+    `).run(LICENSE_SETTING_KEY, key);
 
-  // التدقيق باسم العميل فقط — المفتاح نفسه سر لا يُسجَّل أبدًا.
-  logAudit(
-    'license_activate',
-    'license',
-    null,
-    'تفعيل البرنامج للعميل: ' + result.payload.name
-  );
+    logAudit(
+      'license_activate',
+      'license',
+      null,
+      'تفعيل البرنامج للعميل: ' + result.payload.name
+    );
+  })();
 
   return computeLicenseStatus();
 });
 
 // ---------------------------------------------------------------------------
-// استعادة كلمة مرور المالك (الإصدار 2.6.0 — مراجعة «أربع عيون»
-// و-م12): حتى هذا الإصدار كان نسيان كلمة مرور المالك قفلًا
+// استعادة كلمة مرور المالك
+// حتى هذا الإصدار كان نسيان كلمة مرور المالك قفلًا
 // تامًا لا يحلّه إلا تدخل خارجي على ملف القاعدة، لأن تغيير
 // الكلمة كان يتطلب جلسة حية وإنشاء مالك ثانٍ ممنوع. المسار
 // الموثّق الآن: المالك يرسل بصمة جهازه للبائع، والبائع يصدر
@@ -2214,7 +2484,7 @@ ipcMain.handle('auth:recoverOwnerPassword', (event, data) => {
 
   const recover = db.transaction(() => {
     // الاستعادة الموثقة تعيد تفعيل حساب المالك أيضًا
-    // (2.14.12): المالك لا يُعطَّل من النظام أصلًا، فلو وُجد
+    // المالك لا يُعطَّل من النظام أصلًا، فلو وُجد
     // معطّلًا بأي مسار خارجي لا يُقفل النظام عليه نهائيًا بعد
     // إثبات هويته بكود البائع/سؤال الأمان.
     db.prepare(
@@ -2223,7 +2493,7 @@ ipcMain.handle('auth:recoverOwnerPassword', (event, data) => {
     ).run(hashPassword(newPassword), owner.id);
 
     // كود البائع هو الحل الأخير بعد القفل النهائي لمحاولات
-    // سؤال الأمان (الإصدار 2.8.0): نجاحه يصفّر العدّاد
+    // سؤال الأمان: نجاحه يصفّر العدّاد
     // والدرجات والقفل النهائي معًا حتى تعود الاستعادة
     // بالسؤال متاحة من جديد.
     resetSecurityRecoveryState(owner.id);
@@ -2250,8 +2520,8 @@ ipcMain.handle('auth:recoverOwnerPassword', (event, data) => {
   return { success: true };
 });
 
-// سؤال أمان الاستعادة كما يظهر في شاشة الدخول (الإصدار
-// 2.8.0): قناة قبل الدخول كباقي قنوات الاستعادة، محروسة
+// سؤال أمان الاستعادة كما يظهر في شاشة الدخول
+// قناة قبل الدخول كباقي قنوات الاستعادة، محروسة
 // ببوابة الترخيص نفسها وبحد المحاولات المتصاعد في قناة
 // التنفيذ أدناه. تُرجع السؤال وحالة القفل فقط — لا الإجابة
 // ولا هاشها يغادران العملية الرئيسية أبدًا.
@@ -2269,7 +2539,7 @@ ipcMain.handle('auth:getSecurityQuestion', () => {
   }
 
   const now = securityRecoveryNow(owner);
-  // عرض السؤال لا يكتب الأرضية (2.13.1).
+  // عرض السؤال لا يكتب الأرضية .
   const lock = securityRecoveryLockState(owner, now);
 
   return {
@@ -2283,7 +2553,7 @@ ipcMain.handle('auth:getSecurityQuestion', () => {
   };
 });
 
-// تنفيذ الاستعادة بسؤال الأمان (الإصدار 2.8.0): إجابة صحيحة
+// تنفيذ الاستعادة بسؤال الأمان: إجابة صحيحة
 // تضبط كلمة مرور جديدة وتصفّر العدّاد؛ وكل محاولة — ناجحة أو
 // خاطئة أو أثناء قفل — تُدوَّن في سجل العمليات باسم المالك
 // (الإجابة نفسها لا تُدوَّن أبدًا). المحاولة أثناء قفل قائم لا
@@ -2425,7 +2695,7 @@ ipcMain.handle('auth:recoverWithSecurityAnswer', (event, data) => {
 
   const recover = db.transaction(() => {
     // الاستعادة الموثقة تعيد تفعيل حساب المالك أيضًا
-    // (2.14.12): المالك لا يُعطَّل من النظام أصلًا، فلو وُجد
+    // المالك لا يُعطَّل من النظام أصلًا، فلو وُجد
     // معطّلًا بأي مسار خارجي لا يُقفل النظام عليه نهائيًا بعد
     // إثبات هويته بكود البائع/سؤال الأمان.
     db.prepare(
@@ -2455,7 +2725,7 @@ ipcMain.handle('auth:recoverWithSecurityAnswer', (event, data) => {
   return { success: true };
 });
 
-// حالة سؤال الأمان لشاشة الإعدادات (الإصدار 2.8.0): للمالك
+// حالة سؤال الأمان لشاشة الإعدادات: للمالك
 // المسجل وحده، حتى يعرف هل ضبطه أم لا ويرى سؤاله الحالي.
 // الإجابة وهاشها لا يخرجان من العملية الرئيسية.
 ipcMain.handle('auth:getSecurityQuestionStatus', () => {
@@ -2480,12 +2750,12 @@ ipcMain.handle('auth:getSecurityQuestionStatus', () => {
   };
 });
 
-// ضبط سؤال الأمان أو تغييره من الإعدادات (الإصدار 2.8.0):
+// ضبط سؤال الأمان أو تغييره من الإعدادات:
 // للمالك المسجل وحده وبكلمة مروره الحالية، فلا يبدّل موظف
 // سؤال مالكه أثناء جلسة مفتوحة. الضبط يصفّر عدّاد المحاولات
 // والدرجات، ويُدوَّن في سجل العمليات دون نص السؤال أو
 // الإجابة.
-// حد تخمين كلمة المرور الحالية داخل جلسة مفتوحة (2.13.1):
+// حد تخمين كلمة المرور الحالية داخل جلسة مفتوحة:
 // نفس آلية قفل الدخول بمفتاح مستقل لكل مستخدم.
 function verifyCurrentPasswordWithLimit(user, password) {
   const key = 'pw_verify:' + user.id;
@@ -2594,22 +2864,26 @@ ipcMain.handle('auth:changePassword', (event, data) => {
     throw new Error('كلمة المرور الحالية غير صحيحة');
   }
 
-  db.prepare(
-    'UPDATE users SET password_hash = ? WHERE id = ?'
-  ).run(hashPassword(data.newPassword), user.id);
+  const newPasswordHash = hashPassword(data.newPassword);
 
-  // إثبات معرفة كلمة المرور الحالية يصفّر عدّاد محاولات
-  // استعادة سؤال الأمان كالدخول الناجح (الإصدار 2.8.0).
-  if (user.role === 'owner') {
-    resetSecurityRecoveryState(user.id);
-  }
+  db.transaction(() => {
+    db.prepare(
+      'UPDATE users SET password_hash = ? WHERE id = ?'
+    ).run(newPasswordHash, user.id);
 
-  logAudit(
-    'change_password',
-    'users',
-    user.id,
-    'تغيير كلمة المرور الخاصة'
-  );
+    // إثبات معرفة كلمة المرور الحالية يصفّر عدّاد محاولات
+    // استعادة سؤال الأمان كالدخول الناجح.
+    if (user.role === 'owner') {
+      resetSecurityRecoveryState(user.id);
+    }
+
+    logAudit(
+      'change_password',
+      'users',
+      user.id,
+      'تغيير كلمة المرور الخاصة'
+    );
+  })();
 
   return { success: true };
 });
@@ -2624,6 +2898,7 @@ ipcMain.handle('users:list', () => {
       permissions_override
     FROM users
     ORDER BY id ASC
+    LIMIT 1000
   `).all().map((row) => ({
     id: row.id,
     username: row.username,
@@ -2653,18 +2928,32 @@ ipcMain.handle('users:create', (event, data) => {
     );
   }
 
-  let result;
+  let newId;
 
   try {
-    result = db.prepare(`
-      INSERT INTO users (username, display_name, password_hash, role)
-      VALUES (?, ?, ?, ?)
-    `).run(
-      fields.username,
-      fields.displayName,
-      hashPassword(fields.password),
-      data.role
-    );
+    newId = db.transaction(() => {
+      const result = db.prepare(`
+        INSERT INTO users (username, display_name, password_hash, role)
+        VALUES (?, ?, ?, ?)
+      `).run(
+        fields.username,
+        fields.displayName,
+        hashPassword(fields.password),
+        data.role
+      );
+
+      const createdId = Number(result.lastInsertRowid);
+
+      logAudit(
+        'user_create',
+        'users',
+        createdId,
+        'إنشاء مستخدم وردية: ' + fields.username +
+          ' (' + data.role + ')'
+      );
+
+      return createdId;
+    })();
   } catch (error) {
     if (String(error.message).includes('UNIQUE')) {
       throw new Error('اسم المستخدم مستخدم من قبل');
@@ -2672,15 +2961,6 @@ ipcMain.handle('users:create', (event, data) => {
 
     throw error;
   }
-
-  const newId = Number(result.lastInsertRowid);
-
-  logAudit(
-    'user_create',
-    'users',
-    newId,
-    'إنشاء مستخدم وردية: ' + fields.username + ' (' + data.role + ')'
-  );
 
   return { success: true, id: newId };
 });
@@ -2714,7 +2994,7 @@ ipcMain.handle('users:setActive', (event, data) => {
     throw new Error('لا يمكن تعطيل حساب المالك');
   }
 
-  // طلب الحالة القائمة نفسها (2.14.12) ليس تعطيلًا/تفعيلًا
+  // طلب الحالة القائمة نفسها ليس تعطيلًا/تفعيلًا
   // جديدًا: ينجح بلا كتابة ولا سطر تدقيق مكرر يوهم بحدث لم
   // يقع. والتعطيل/التفعيل الحقيقي وسطر تدقيقه في معاملة
   // واحدة فلا توجد حالة بلا تدقيق ولا تدقيق بلا حالة.
@@ -2765,11 +3045,11 @@ ipcMain.handle('users:resetPassword', (event, data) => {
     );
   }
 
-  // حدود إعادة الضبط (الإصدار 2.6.0 — مراجعة «أربع عيون»
-  // و-ب5): كلمة مرور حسابك أنت تُغيَّر من «تغيير كلمة
+  // حدود إعادة الضبط
+  // كلمة مرور حسابك أنت تُغيَّر من «تغيير كلمة
   // المرور» بكلمتك الحالية (فلا تُعاد كتابتها من هذا المسار
   // بلا إثبات)، وكلمة مرور المالك لا يمسها هذا المسار أصلًا
-  // (نسيانها له مسار الاستعادة الموقّع — و-م12).
+  // (نسيانها له مسار الاستعادة الموقّع — ).
   if (data.id === actor.id) {
     throw new Error(
       'لتغيير كلمة مرور حسابك أنت استخدم «تغيير كلمة المرور» ' +
@@ -2787,25 +3067,29 @@ ipcMain.handle('users:resetPassword', (event, data) => {
     );
   }
 
-  const result = db.prepare(
-    'UPDATE users SET password_hash = ? WHERE id = ?'
-  ).run(hashPassword(data.newPassword), data.id);
+  const resetPasswordHash = hashPassword(data.newPassword);
 
-  if (result.changes !== 1) {
-    throw new Error('المستخدم غير موجود');
-  }
+  db.transaction(() => {
+    const result = db.prepare(
+      'UPDATE users SET password_hash = ? WHERE id = ?'
+    ).run(resetPasswordHash, data.id);
 
-  logAudit(
-    'user_reset_password',
-    'users',
-    data.id,
-    'إعادة تعيين كلمة مرور مستخدم'
-  );
+    if (result.changes !== 1) {
+      throw new Error('المستخدم غير موجود');
+    }
+
+    logAudit(
+      'user_reset_password',
+      'users',
+      data.id,
+      'إعادة تعيين كلمة مرور مستخدم'
+    );
+  })();
 
   return { success: true };
 });
 
-// تعديل مستخدم وردية (دفعة الإصلاحات النهائية): الاسم المعروض
+// تعديل مستخدم وردية : الاسم المعروض
 // والدور بين الورديتين فقط. حساب المالك لا يُعدَّل من هنا (دوره
 // ثابت)، ولا يمكن تحويل أي حساب إلى مالك — يوجد مالك واحد.
 ipcMain.handle('users:update', (event, data) => {
@@ -2842,26 +3126,29 @@ ipcMain.handle('users:update', (event, data) => {
     throw new Error('لا يمكن تعديل حساب المالك من إدارة المستخدمين');
   }
 
-  db.prepare(`
-    UPDATE users
-    SET display_name = ?, role = ?
-    WHERE id = ?
-  `).run(displayName, data.role, data.id);
+  db.transaction(() => {
+    db.prepare(`
+      UPDATE users
+      SET display_name = ?, role = ?
+      WHERE id = ?
+    `).run(displayName, data.role, data.id);
 
-  logAudit(
-    'user_update',
-    'users',
-    data.id,
-    'تعديل مستخدم ' + target.username +
-      ': الاسم المعروض «' + target.display_name + '» ← «' +
-      displayName + '»، الدور ' + target.role + ' ← ' + data.role
-  );
+    logAudit(
+      'user_update',
+      'users',
+      data.id,
+      'تعديل مستخدم ' + target.username +
+        ': الاسم المعروض «' + target.display_name + '» ← «' +
+        displayName + '»، الدور ' + target.role +
+        ' ← ' + data.role
+    );
+  })();
 
   return { success: true };
 });
 
-// تعديل صلاحيات مستخدم بعينه (الإصدار 2.6.0 — مراجعة
-// «أربع عيون» و-م4): كانت الصلاحيات حزمة واحدة لكل دور،
+// تعديل صلاحيات مستخدم بعينه
+// كانت الصلاحيات حزمة واحدة لكل دور،
 // فمن يحتاج استثناءً واحدًا (كاشير أمين يُسمح له بالجرد
 // مثلًا) يُدفَع المالك لمنحه حسابه. الآن لكل مستخدم وردية
 // تعديل فردي {add, remove} فوق حزمة دوره يُحفظ في
@@ -2914,40 +3201,48 @@ ipcMain.handle('users:setPermissions', (event, data) => {
     ? null
     : JSON.stringify({ add, remove });
 
-  db.prepare(
-    'UPDATE users SET permissions_override = ? WHERE id = ?'
-  ).run(overrideValue, data.id);
+  db.transaction(() => {
+    db.prepare(
+      'UPDATE users SET permissions_override = ? WHERE id = ?'
+    ).run(overrideValue, data.id);
 
-  logAudit(
-    'user_permissions_update',
-    'users',
-    data.id,
-    'تعديل صلاحيات ' + target.username +
-      ': إضافة [' + (add.join('، ') || 'لا شيء') +
-      ']، سحب [' + (remove.join('، ') || 'لا شيء') + ']'
-  );
+    logAudit(
+      'user_permissions_update',
+      'users',
+      data.id,
+      'تعديل صلاحيات ' + target.username +
+        ': إضافة [' + (add.join('، ') || 'لا شيء') +
+        ']، سحب [' + (remove.join('، ') || 'لا شيء') + ']'
+    );
+  })();
 
   return { success: true };
 });
 
 ipcMain.handle('audit:filterOptions', () => {
   requirePermission('audit:view');
+  const actions = db.prepare(`
+    SELECT DISTINCT action FROM audit_log ORDER BY action ASC
+  `).all().map((row) => row.action);
+  const actionLabels = {};
+  for (const action of actions) {
+    actionLabels[action] = auditActionLabel(action);
+  }
   return {
     users: db.prepare(`
       SELECT id, username, display_name, is_active
       FROM users ORDER BY id ASC
     `).all(),
-    actions: db.prepare(`
-      SELECT DISTINCT action FROM audit_log ORDER BY action ASC
-    `).all().map((row) => row.action)
+    actions,
+    action_labels: actionLabels
   };
 });
 
 ipcMain.handle('audit:getLog', (event, options) => {
   requirePermission('audit:view');
 
-  // فلاتر اختيارية (الإصدار 2.6.0 — مراجعة «أربع عيون»
-  // و-م7): كان السجل آخر 100 عملية بلا أي فلتر، فأي بحث عن
+  // فلاتر اختيارية
+  // كان السجل آخر 100 عملية بلا أي فلتر، فأي بحث عن
   // «من فعل كذا ومتى» يغرق بعد أيام. الآن يقبل المعالج
   // {limit, userId, action, from, to} — والوسيطة الرقمية
   // القديمة (limit فقط) تبقى مقبولة كما هي.
@@ -3005,16 +3300,21 @@ ipcMain.handle('audit:getLog', (event, options) => {
     params.push(toDate.toISOString());
   }
 
-  // بلا فلاتر: الاستعلام التاريخي الحرفي كما هو.
+  const withLabels = (rows) => rows.map((row) => ({
+    ...row,
+    action_label: auditActionLabel(row.action),
+    entity_label: auditEntityLabel(row.entity)
+  }));
+
   if (where.length === 0) {
-    return db.prepare(`
+    return withLabels(db.prepare(`
       SELECT
         id, user_id, username, action, entity, entity_id, details,
         created_at
       FROM audit_log
       ORDER BY id DESC
       LIMIT ?
-    `).all(effectiveLimit);
+    `).all(effectiveLimit));
   }
 
   const sql =
@@ -3025,11 +3325,11 @@ ipcMain.handle('audit:getLog', (event, options) => {
 
   params.push(effectiveLimit);
 
-  return db.prepare(sql).all(...params);
+  return withLabels(db.prepare(sql).all(...params));
 });
 
 // ---------------------------------------------------------------------------
-// الإعدادات (المرحلة 4أ): تُحفظ في جدول settings في قاعدة البيانات
+// الإعدادات: تُحفظ في جدول settings في قاعدة البيانات
 // (لا في localStorage كما كان قديمًا)، ولا تُقبل إلا المفاتيح في
 // القائمة البيضاء التالية. القراءة لأي مستخدم مسجل دخوله (تحتاجها
 // الواجهة لعرض بيانات الصيدلية في الطباعة وحساب تنبيهات الصلاحية)،
@@ -3046,18 +3346,18 @@ const SETTINGS_KEYS = [
   'backup_reminder',
   'receipt_printer',
   'whatsapp_number',
-  // رقابة المالك على الكاونتر (الإصدار 2.6.0 — مراجعة
-  // «أربع عيون» ع-3): سقف خصم حسابات الوردية كنسبة من إجمالي
+  // رقابة المالك على الكاونتر
+  // سقف خصم حسابات الوردية كنسبة من إجمالي
   // الفاتورة، يضبطه المالك من شاشة الإعدادات والمالك نفسه غير
   // مقيد به أبدًا. أما مفتاح حد المرتجع (shift_return_limit،
-  // من ع-4) فيبقى مخزونًا بقيمته الافتراضية للتوافق مع
-  // القيم المحفوظة فقط منذ الإصدار 2.6.2: ألغى المالك حد مبلغ
+  // من ) فيبقى مخزونًا بقيمته الافتراضية للتوافق مع
+  // القيم المحفوظة فقط : ألغى المالك حد مبلغ
   // المرتجع بقراره (البائع يرجّع بأي مبلغ، ورقابته مراجعة
   // لاحقة للفواتير) فلا يُعرض في الإعدادات ولا يُفرض في أي
   // مسار، ولا يُحذف المفتاح حتى تظل القيم القديمة مقروءة.
   'shift_discount_cap_percent',
   'shift_return_limit',
-  // بدء التشغيل الموجّه (2.13.0): pending عند إنشاء حساب
+  // بدء التشغيل الموجّه: pending عند إنشاء حساب
   // المالك أول مرة فقط، وdone افتراضيًا حتى لا تظهر القائمة
   // لأي منشأة قائمة عند التحديث.
   'first_run_guide_state'
@@ -3107,11 +3407,11 @@ function readAllSettings() {
   return result;
 }
 
-// سقف رقابة الوردية (الإصدار 2.6.0 — ع-3): يُقرأ طازجًا عند
+// سقف رقابة الوردية: يُقرأ طازجًا عند
 // كل عملية من الإعدادات، وأي قيمة فاسدة/غائبة ترجع للافتراضي
 // المحافظ (خصم 20٪) فلا تتعطل العمليات ولا تنفتح الرقابة
-// بصمت. (كان هنا أيضًا حد مرتجع الوردية من ع-4؛ أُلغي في
-// الإصدار 2.6.2 بقرار المالك — انظر مفتاح الإعدادات أعلاه.)
+// بصمت. (كان هنا أيضًا حد مرتجع الوردية من؛ أُلغي في
+// انظر مفتاح الإعدادات أعلاه.)
 function shiftControlSettings() {
   const settings = readAllSettings();
   const cap = Number(settings.shift_discount_cap_percent);
@@ -3123,7 +3423,7 @@ function shiftControlSettings() {
 }
 
 // ---------------------------------------------------------------------------
-// الطباعة المباشرة (v2.0.3): قائمة طابعات الجهاز وطباعة صامتة على
+// الطباعة المباشرة: قائمة طابعات الجهاز وطباعة صامتة على
 // طابعة مختارة بالاسم — لزرار «طباعة الفاتورة» الذي يطبع الإيصال
 // الحراري فورًا بلا نافذة طباعة. متاحة لأي مستخدم مسجل دخوله.
 // ---------------------------------------------------------------------------
@@ -3170,8 +3470,8 @@ ipcMain.handle('print:direct', async (event, data) => {
   });
 
   if (failure) {
-    // سبب Chromium الخام للتسجيل فقط (الإصدار 2.6.0 — مراجعة
-    // «أربع عيون» س-ب3): كان يصل المستخدم نصًا إنجليزيًا
+    // سبب Chromium الخام للتسجيل فقط
+    // كان يصل المستخدم نصًا إنجليزيًا
     // مثل «cancelled» أو خطأ تعريف؛ الرسالة المعروضة الآن
     // عربية ثابتة تقول التصرف.
     console.error('print:direct failed:', failure);
@@ -3204,6 +3504,20 @@ ipcMain.handle('settings:update', (event, data) => {
   if (entries.length === 0) {
     throw new Error('لا توجد إعدادات لحفظها');
   }
+
+  if (entries.length > SETTINGS_KEYS.length) {
+    throw new Error('بيانات الإعدادات غير صحيحة');
+  }
+
+  const SETTINGS_TEXT_CAPS = {
+    pharmacy_name: 200,
+    pharmacy_address: 500,
+    pharmacy_phone: 50,
+    pharmacy_logo_text: 100,
+    receipt_footer: 500,
+    receipt_printer: 200,
+    whatsapp_number: 50
+  };
 
   const upsert = db.prepare(`
     INSERT INTO settings (key, value)
@@ -3240,6 +3554,16 @@ ipcMain.handle('settings:update', (event, data) => {
       }
 
       if (
+        SETTINGS_TEXT_CAPS[key] &&
+        value.length > SETTINGS_TEXT_CAPS[key]
+      ) {
+        throw new Error(
+          'قيمة الإعداد أطول من اللازم (' +
+          SETTINGS_TEXT_CAPS[key] + ' حرفًا كحد أقصى): ' + key
+        );
+      }
+
+      if (
         value !== '' &&
         SETTINGS_INTEGER_KEYS.includes(key) &&
         (!/^\d+$/.test(value) || !Number.isSafeInteger(Number(value)))
@@ -3249,7 +3573,7 @@ ipcMain.handle('settings:update', (event, data) => {
         );
       }
 
-      // أسقف معقولة للإعدادات العددية (دفعة الإصلاحات النهائية):
+      // أسقف معقولة للإعدادات العددية :
       // نافذة تنبيه صلاحية بلا سقف أو حد نواقص عبثي يفسدان
       // التنبيهات والافتراضيات بصمت.
       if (
@@ -3272,7 +3596,7 @@ ipcMain.handle('settings:update', (event, data) => {
         );
       }
 
-      // أسقف إعدادات الرقابة (الإصدار 2.6.0): سقف الخصم نسبة
+      // أسقف إعدادات الرقابة: سقف الخصم نسبة
       // مئوية فلا يتجاوز 100 أبدًا، وحد المرتجع مبلغ بالجنيه
       // بسقف المليار العام نفسه.
       if (
@@ -3318,7 +3642,7 @@ ipcMain.handle('medicines:getAll', (event, options) => {
     'sales:create', 'requests:view', 'reports:view'
   ]);
 
-  // ملاحظة للإصدار 2.5.0: عمود purchase_price في نتيجة هذا
+  // ملاحظة عمود purchase_price في نتيجة هذا
   // الاستعلام هو آخر سعر شراء معروف للصنف (من أحدث بند شراء،
   // وإلا قيمة العمود المحفوظة) — قيمة عرض وتعبئة لشاشة
   // الشراء فقط، لا يقرأها أي حساب مالي أو تقرير. (التعليق
@@ -3329,7 +3653,7 @@ ipcMain.handle('medicines:getAll', (event, options) => {
     options && options.includeArchived === true
   );
 
-  // الإصدار 2.6.0 (مراجعة «أربع عيون» و-ب7): الاستعلام أعيدت
+  // الإصدار 2.6.0 (مراجعة ): الاستعلام أعيدت
   // كتابته من 7 استعلامات فرعية مرتبطة تُنفَّذ لكل صف إلى
   // تجميعات مسبقة واحدة لكل جدول تُربط بـ LEFT JOIN — نفس
   // الأعمدة بنفس الترتيب ونفس المعاني حرفيًا (تُتحقق منها
@@ -3419,18 +3743,18 @@ ipcMain.handle('medicines:getAll', (event, options) => {
 
     ${includeArchived ? '' : 'WHERE m.is_archived = 0'}
     ORDER BY m.id DESC
+    LIMIT 50000
   `).all();
 });
 
   
 
 // تعريف البيع بالشريط: عدد الشرائط في العلبة وحده هو التعريف
-// (الإصدار 2.0.1 — قاعدة المالك: سعر الشريط ليس سعرًا مستقلًا
 // أبدًا، بل يُشتق من سعر بيع العلبة — انظر derivedStripPriceCents
 // أدناه). غياب العدد (أو حضوره فارغًا في الإضافة) يعني دواءً
 // يباع بالعلبة فقط كما كان دائمًا. في التعديل: غياب المفتاح
 // يعني «لا تغيير»، وحضوره فارغًا يعني إلغاء التعريف. أي حقل
-// سعر شريط في الحمولة (بقايا واجهات 2.0.0) يُتجاهل تمامًا:
+// سعر شريط في الحمولة (بقايا واجهات قديمة) يُتجاهل تمامًا:
 // لا يُتحقق منه ولا يُحفظ ولا يُقرأ.
 function validateStripDefinition(data) {
   if (data.strips_per_box === undefined) {
@@ -3454,11 +3778,11 @@ function validateStripDefinition(data) {
   return { stripsPerBox: strips };
 }
 
-// سعر بيع الشريط المشتق (الإصدار 2.0.1 — قاعدة المالك): تمن
+// سعر بيع الشريط المشتق: تمن
 // العلبة ÷ عدد شرائطها، مقرّبًا لأعلى دائمًا إلى أقرب نصف جنيه
 // (50 قرشًا) لأنه لا توجد فكة أصغر من ذلك («مفيش ربع، خليها
 // نص») — البائع يقرّب لصالحه (مثال المالك: الحصة 3.33 تُباع
-// 3.50). الحساب بقروش صحيحة فقط: ceil(قروش سعر العلبة /
+// . الحساب بقروش صحيحة فقط: ceil(قروش سعر العلبة /
 // (عدد الشرائط × 50)) × 50 بصيغة عدّ صحيح، فالحصة الواقعة
 // على نصف جنيه تمامًا تبقى كما هي (30.00 على 3 شرائط =
 // 10.00، وعلى شريطين = 15.00، أما
@@ -3479,7 +3803,7 @@ function derivedStripPriceCents(sellingPrice, stripsPerBox) {
   return Math.floor((sellingCents + step - 1) / step) * 50;
 }
 
-// سعر بيع البرشامة المشتق (الإصدار 2.4.0 — قاعدة المالك ممتدة
+// سعر بيع البرشامة المشتق
 // بمستوى واحد): سعر الشريط المشتق نفسه ÷ برشامات الشريط،
 // مقرّبًا لأعلى دائمًا إلى أقرب نصف جنيه بقروش صحيحة — فالبرشامة
 // بنت الشريط كما الشريط ابن العلبة، وسلسلة الاشتقاق واحدة:
@@ -3497,7 +3821,7 @@ function derivedTabletPriceCents(stripPriceCents, tabletsPerStrip) {
   return Math.floor((stripPriceCents + step - 1) / step) * 50;
 }
 
-// تعريف البيع بالبرشامة (الإصدار 2.4.0): tablets_per_box هو
+// تعريف البيع بالبرشامة: tablets_per_box هو
 // إجمالي برشامات العلبة الكاملة — اختياري تمامًا بقرار المالك:
 // غيابه في الإضافة يعني «لا بيع بالبرشامة»، وغياب مفتاحه في
 // التعديل يعني «لا تغيير»، وحضوره فارغًا يعني إلغاء التعريف.
@@ -3545,7 +3869,7 @@ function validateTabletDefinition(data, effectiveStripsPerBox) {
   return { tabletsPerBox: tablets };
 }
 
-// حارس تغيير تعريف الشريط عند وجود رصيد مفتوح (الإصدار 2.0.0):
+// حارس تغيير تعريف الشريط عند وجود رصيد مفتوح:
 // دفعات الفرط القائمة تحمل عدد شرائط علبتها لقطةً منذ فتحها،
 // وتغيير عدد الشرائط أو إلغاء التعريف بينما شرائط مفتوحة متبقية
 // يجعل عرض الرصيد المتقسم ومرتجعات البنود القائمة بلا مرجع
@@ -3576,7 +3900,7 @@ function assertStripDefinitionChangeable(medicineId, existing, next) {
   }
 }
 
-// حارس تغيير تعريف التعبئة كاملًا (الإصدار 2.4.0): تغيير عدد
+// حارس تغيير تعريف التعبئة كاملًا: تغيير عدد
 // الشرائط أو إجمالي البرشامات أو إلغاء أيٍّ منهما بينما رصيد
 // مفتوح متبقٍّ يجعل دفعات الفرط القائمة (التي تحمل تعريفها
 // لقطةً منذ فتحها) بلا مرجع ثابت — يُرفض حتى يُستهلك الرصيد
@@ -3609,7 +3933,7 @@ function assertPackagingDefinitionChangeable(
     );
   }
 
-  // امتداد الحارس (الإصدار 2.4.0 — وجدته محاكاة الخمس سنوات):
+  // امتداد الحارس:
   // دفعة فرط فارغة ليست ميتة — مرتجع بيع قديم يعيد إليها
   // وحداتها بلقطة تعريفها الأصلي. فلو تغيّر التعريف وبقي بيع
   // فرط غير مُرجَع، أمكن أن يعود فيحيي دفعة بتعريف قديم وسط
@@ -3655,24 +3979,43 @@ ipcMain.handle('medicines:add', (event, medicine) => {
     throw new Error('بيانات الدواء غير صحيحة');
   }
 
-  // تقريب سعر البيع لخانتين وسقف معقول (دفعة الإصلاحات
-  // النهائية): أسعار بكسور أدق من القرش أو بأحجام عبثية تتسرب
+  // تقريب سعر البيع لخانتين وسقف معقول
+  // أسعار بكسور أدق من القرش أو بأحجام عبثية تتسرب
   // منها فروق تقريب لكل الدفاتر لاحقًا.
+  if (medicine.name.trim().length > 200) {
+    throw new Error('اسم الدواء أطول من اللازم (200 حرف كحد أقصى)');
+  }
+
   const sellingPrice = Math.round(medicine.selling_price * 100) / 100;
 
   if (sellingPrice > 1e9) {
     throw new Error('سعر البيع أكبر من الحد المعقول (مليار)');
   }
 
+  if (
+    medicine.barcode !== undefined &&
+    medicine.barcode !== null &&
+    typeof medicine.barcode !== 'string'
+  ) {
+    throw new Error('باركود الدواء يجب أن يكون نصًا');
+  }
+
   const barcode = typeof medicine.barcode === 'string'
     ? medicine.barcode.trim() || null
     : null;
+
+  if (barcode && barcode.length > 100) {
+    throw new Error('باركود الدواء أطول من اللازم (100 حرف كحد أقصى)');
+  }
 
   const minStock = medicine.min_stock === undefined
     ? 10
     : medicine.min_stock;
 
-  if (!Number.isInteger(minStock) || minStock < 0) {
+  if (
+    !Number.isInteger(minStock) || minStock < 0 ||
+    minStock > 1000000
+  ) {
     throw new Error('الحد الأدنى للمخزون غير صحيح');
   }
 
@@ -3681,14 +4024,14 @@ ipcMain.handle('medicines:add', (event, medicine) => {
   // التاريخية كما هي.
   const stripDefinition = validateStripDefinition(medicine);
 
-  // تعريف البيع بالبرشامة (الإصدار 2.4.0): اختياري، ويُبنى على
+  // تعريف البيع بالبرشامة: اختياري، ويُبنى على
   // تعريف الشرائط القادم في نفس الحمولة (لا شرائط = لا برشامات).
   const tabletDefinition = validateTabletDefinition(
     medicine,
     stripDefinition ? stripDefinition.stripsPerBox : null
   );
 
-  // فحص مسبق للباركود المكرر (دفعة إصلاحات المراجعة): رسالة
+  // فحص مسبق للباركود المكرر : رسالة
   // عربية واضحة للمستخدم بدل خطأ قيد SQLite الخام.
   if (barcode !== null) {
     const duplicate = db.prepare(
@@ -3702,8 +4045,8 @@ ipcMain.handle('medicines:add', (event, medicine) => {
     }
   }
 
-  // معاملة واحدة لكل كتابات الإضافة (الإصدار 2.6.0 — مراجعة
-  // «أربع عيون» و-ب1): الإدخال وتحديثا تعريف الشريط/البرشامة
+  // معاملة واحدة لكل كتابات الإضافة
+  // الإدخال وتحديثا تعريف الشريط/البرشامة
   // والتدقيق كانوا أربع كتابات متتابعة بلا معاملة؛ عطل بعد
   // الإدخال كان يترك دواءً بلا تعريفه المقصود ولا أثر تدقيقي.
   const addMedicine = db.transaction(() => {
@@ -3779,7 +4122,7 @@ ipcMain.handle('medicines:add', (event, medicine) => {
   return addMedicine();
 });
 
-// تعديل دواء قائم (دفعة الإصلاحات النهائية): الاسم والباركود
+// تعديل دواء قائم : الاسم والباركود
 // والحد الأدنى وسعر البيع — للمالك بصلاحية الإضافة نفسها. أسعار
 // التشغيلات والفواتير التاريخية لا تُمس؛ سعر البيع الجديد يسري
 // على البيع من لحظته. التدقيق يحفظ القديم والجديد معًا.
@@ -3801,15 +4144,35 @@ ipcMain.handle('medicines:update', (event, data) => {
     throw new Error('بيانات تعديل الدواء غير صحيحة');
   }
 
+  if (data.name.trim().length > 200) {
+    throw new Error('اسم الدواء أطول من اللازم (200 حرف كحد أقصى)');
+  }
+
+  if (data.min_stock > 1000000) {
+    throw new Error('الحد الأدنى للمخزون غير صحيح');
+  }
+
   const sellingPrice = Math.round(data.selling_price * 100) / 100;
 
   if (sellingPrice > 1e9) {
     throw new Error('سعر البيع أكبر من الحد المعقول (مليار)');
   }
 
+  if (
+    data.barcode !== undefined &&
+    data.barcode !== null &&
+    typeof data.barcode !== 'string'
+  ) {
+    throw new Error('باركود الدواء يجب أن يكون نصًا');
+  }
+
   const barcode = typeof data.barcode === 'string'
     ? data.barcode.trim() || null
     : null;
+
+  if (barcode && barcode.length > 100) {
+    throw new Error('باركود الدواء أطول من اللازم (100 حرف كحد أقصى)');
+  }
 
   const existing = db.prepare(
     'SELECT * FROM medicines WHERE id = ?'
@@ -3832,7 +4195,7 @@ ipcMain.handle('medicines:update', (event, data) => {
     );
   }
 
-  // تعريف البيع بالبرشامة (الإصدار 2.4.0): التعريف الفعال بعد
+  // تعريف البيع بالبرشامة: التعريف الفعال بعد
   // هذا التعديل هو المرجع — الشرائط الفعالة (جديدة إن حُملت،
   // وإلا الحالية)، والبرشامات الفعالة كذلك. برشامات بلا شرائط
   // فعالة مرفوضة، وشرائط جديدة لا تقسم البرشامات القائمة
@@ -3887,7 +4250,7 @@ ipcMain.handle('medicines:update', (event, data) => {
     }
   }
 
-  // معاملة واحدة لكل كتابات التعديل (الإصدار 2.6.0 — و-ب1)
+  // معاملة واحدة لكل كتابات التعديل
   // كما في الإضافة: التحديث الأساسي وتحديثا التعريف والتدقيق
   // ينجحون معًا أو يفشلون معًا.
   const updateMedicine = db.transaction(() => {
@@ -3973,7 +4336,7 @@ ipcMain.handle('medicines:update', (event, data) => {
   return updateMedicine();
 });
 
-// استيراد الأدوية من ملف CSV (المرحلة 6ب): الواجهة تحلّل الملف وترسل
+// استيراد الأدوية من ملف CSV: الواجهة تحلّل الملف وترسل
 // الصفوف مصفوفةً. كل صف يُتحقق منه على حدة: الصف غير الصالح لا يوقف
 // الاستيراد بل يُجمع في قائمة أخطاء برقم صفه في الملف (الترويسة هي
 // الصف 1، فأول صف بيانات رقمه 2). الباركود الموجود مسبقًا في قاعدة
@@ -3987,7 +4350,7 @@ ipcMain.handle('medicines:import', (event, rows) => {
   return importMedicineRows(rows, 'CSV');
 });
 
-// نواة استيراد الأدوية المشتركة (المسار 4 — حزمة العمر الطويل):
+// نواة استيراد الأدوية المشتركة
 // منطق التحقق/التخطي/التقرير الذي كان داخل قناة medicines:import
 // حرفيًا، مُستخرجًا إلى دالة واحدة حتى يمر عليه مسارا CSV (من
 // الواجهة) وExcel (medicines:importXlsx) معًا دون أي تكرار.
@@ -4013,7 +4376,7 @@ function importMedicineRows(rows, sourceLabel, options) {
   // بالاسم وحده إن حمل باركودًا يميّزه؛ التخطي للاسم
   // والباركود معًا، وللاسم وحده فقط حين لا باركود في الصف
   // يميّزه — وبذلك تبقى إعادة استيراد نفس الملف بلا باركود
-  // بلا توائم كما حمتها 2.14.8.
+  // بلا توائم كما حمتها القاعدة.
   const forcedDefaultMinStock =
     options && Number.isInteger(options.defaultMinStock) &&
     options.defaultMinStock >= 0
@@ -4021,6 +4384,12 @@ function importMedicineRows(rows, sourceLabel, options) {
       : null;
   if (!Array.isArray(rows)) {
     throw new Error('بيانات الاستيراد غير صحيحة');
+  }
+
+  if (rows.length > 100000) {
+    throw new Error(
+      'عدد صفوف الاستيراد أكبر من الحد المسموح (100000 صف)'
+    );
   }
 
   // الحد الأدنى الافتراضي عند غيابه في الصف: من إعداد low_stock_default
@@ -4101,6 +4470,26 @@ function importMedicineRows(rows, sourceLabel, options) {
         return;
       }
 
+      if (name.length > 200) {
+        errors.push({
+          row: rowNumber,
+          reason: 'اسم الدواء أطول من اللازم (200 حرف كحد أقصى)'
+        });
+        return;
+      }
+
+      if (
+        row.barcode !== undefined &&
+        row.barcode !== null &&
+        typeof row.barcode !== 'string' &&
+        typeof row.barcode !== 'number'
+      ) {
+        errors.push({
+          row: rowNumber, reason: 'باركود الدواء غير صحيح'
+        });
+        return;
+      }
+
       let sellingPrice = toNumber(row.selling_price);
 
       if (sellingPrice === null || sellingPrice < 0) {
@@ -4111,7 +4500,7 @@ function importMedicineRows(rows, sourceLabel, options) {
         return;
       }
 
-      // تقريب الأسعار لخانتين وسقف معقول (دفعة الإصلاحات
+      // تقريب الأسعار لخانتين وسقف معقول
       // النهائية) كما في medicines:add تمامًا.
       sellingPrice = Math.round(sellingPrice * 100) / 100;
 
@@ -4160,7 +4549,8 @@ function importMedicineRows(rows, sourceLabel, options) {
       ) {
         minStock = toNumber(row.min_stock);
 
-        if (minStock === null || !Number.isInteger(minStock) || minStock < 0) {
+        if (minStock === null || !Number.isInteger(minStock) ||
+            minStock < 0 || minStock > 1000000) {
           errors.push({
             row: rowNumber,
             reason: 'الحد الأدنى للمخزون غير صحيح'
@@ -4169,7 +4559,7 @@ function importMedicineRows(rows, sourceLabel, options) {
         }
       }
 
-      // تعريف شرائط/برشامات من الملف (2.13.1): كان يُفقد بصمت.
+      // تعريف شرائط/برشامات من الملف: كان يُفقد بصمت.
       // فارغ = بلا تعريف كما كان، وفاسد = خطأ صف لا إسقاط صامت.
       let stripsPerBox = null;
       let tabletsPerBox = null;
@@ -4198,7 +4588,17 @@ function importMedicineRows(rows, sourceLabel, options) {
       const nameKey = normalizeName(name);
       const barcode = typeof row.barcode === 'string'
         ? row.barcode.trim() || null
-        : null;
+        : typeof row.barcode === 'number'
+          ? String(row.barcode)
+          : null;
+
+      if (barcode && barcode.length > 100) {
+        errors.push({
+          row: rowNumber,
+          reason: 'باركود الدواء أطول من اللازم (100 حرف كحد أقصى)'
+        });
+        return;
+      }
       const pairKey = nameKey + '\u0000' + (barcode || '');
 
       // التخطي للاسم والباركود معًا: نفس الزوج مسجل أو
@@ -4324,6 +4724,16 @@ function medicineObjectsFromTableRows(rows) {
     throw new Error('الملف فارغ');
   }
 
+  if (rows.length > 100001) {
+    throw new Error(
+      'عدد صفوف الملف أكبر من الحد المسموح (100000 صف بيانات)'
+    );
+  }
+
+  if (!Array.isArray(rows[0]) || rows[0].length > 50) {
+    throw new Error('ترويسات الملف غير صحيحة');
+  }
+
   const normalizeHeader = (value) =>
     String(value || '').trim().toLowerCase().replace(/\s+/g, ' ');
 
@@ -4438,7 +4848,7 @@ ipcMain.handle('medicines:importXlsx', (event, base64) => {
 });
 
 
-// دليل الأدوية المدمج (2.14.0 — بطلب المالك): قائمة أدوية
+// دليل الأدوية المدمج: قائمة أدوية
 // مصرية جاهزة تتشحن مع التطبيق أوفلاين (drug-directory.json.gz)
 // حتى لا يدخّل العميل الجديد آلاف الأصناف بيده قبل أول بيعة.
 // البيانات من قاعدة أدوية مفتوحة مرخّصة CC BY 4.0 (النسبة في
@@ -4501,7 +4911,7 @@ ipcMain.handle('medicines:directorySearch', (event, query) => {
 
   const directory = loadDrugDirectory();
   const wanted = normalizeDirectoryName(
-    typeof query === 'string' ? query : ''
+    typeof query === 'string' ? query.slice(0, 200) : ''
   );
   const existingRows = db.prepare(
     'SELECT name, barcode FROM medicines'
@@ -4530,7 +4940,7 @@ ipcMain.handle('medicines:directorySearch', (event, query) => {
       selling_price: item.selling_price,
       strips_per_box: item.strips_per_box,
       tablets_per_box: item.tablets_per_box,
-      // «مسجل أصلًا» بنفس قاعدة الاستيراد (2.14.13): نفس
+      // «مسجل أصلًا» بنفس قاعدة الاستيراد: نفس
       // الاسم والباركود معًا، أو باركود مسجل لاسم مختلف،
       // أو اسم مسجل لصنف بلا باركود يميّزه؛ نفس الاسم
       // بباركود مختلف صنف جديد لا يُوسم موجودًا.
@@ -4561,6 +4971,9 @@ ipcMain.handle('medicines:directoryImport', (event, payload) => {
   if (payload && payload.all === true) {
     selected = directory;
   } else if (payload && Array.isArray(payload.ids)) {
+    if (payload.ids.length > 50000) {
+      throw new Error('عدد الأصناف المختارة أكبر من الحد المسموح');
+    }
     const seen = new Set();
     selected = [];
 
@@ -4586,7 +4999,7 @@ ipcMain.handle('medicines:directoryImport', (event, payload) => {
       name: item.name,
       barcode: item.barcode || undefined,
       selling_price: item.selling_price,
-      // أصناف الدليل تعريفات بداية بلا مخزون (2.14.8): حدها
+      // أصناف الدليل تعريفات بداية بلا مخزون: حدها
       // الأدنى صفر حتى لا تغرق شارة النواقص بآلاف الأصناف
       // التي لم تشتغل بعد؛ المالك يضبط حد ما يبيعه فعلًا.
       min_stock: 0,
@@ -4692,12 +5105,19 @@ ipcMain.handle('sales:complete', (event, payload) => {
     const saleActor = requirePermission('sales:create');
     assertWritable();
 
-    // المرحلة 6ج: الحمولة إما مصفوفة أصناف مباشرة (الشكل الأصلي)
+    const saleAttempt = beginAttempt(
+      'sale_create', saleActor, payload
+    );
+    if (saleAttempt && saleAttempt.previousResult) {
+      return saleAttempt.previousResult;
+    }
+
+    // الحمولة إما مصفوفة أصناف مباشرة (الشكل الأصلي)
     // أو كائن { items, discount, paidCash, paidCard }. الخصم
     // وتقسيم الدفع غيابهما يعني بلا خصم وكاشًا كاملًا.
-    // المرحلة 6هـ: يقبل الكائن أيضًا customerId وpaidDeferred
+    // يقبل الكائن أيضًا customerId وpaidDeferred
     // (جزء آجل على حساب عميل) — انظر قسم العملاء أدناه.
-    // الإصدار 2.7.0: paidWallet وpaidInstapay وسيلتا دفع
+    // paidWallet وpaidInstapay وسيلتا دفع
     // إضافيتان (محفظة إلكترونية وإنستا باي) بنفس قواعد الفيزا.
     let items = payload;
     let discountInput;
@@ -4725,6 +5145,12 @@ ipcMain.handle('sales:complete', (event, payload) => {
 
     if (!Array.isArray(items) || items.length === 0) {
       throw new Error('الفاتورة فارغة');
+    }
+
+    if (items.length > 1000) {
+      throw new Error(
+        'عدد أصناف الفاتورة أكبر من الحد المعقول (1000)'
+      );
     }
 
     if (
@@ -4766,7 +5192,7 @@ ipcMain.handle('sales:complete', (event, payload) => {
       throw new Error('بيانات الدفع غير صحيحة');
     }
 
-    // المرحلة 6هـ: رقم العميل إن حضر يجب أن يكون عددًا صحيحًا
+    // رقم العميل إن حضر يجب أن يكون عددًا صحيحًا
     // موجبًا؛ وجوده الفعلي في جدول العملاء يُتحقق منه داخل
     // المعاملة قبل الحفظ.
     if (
@@ -4782,7 +5208,7 @@ ipcMain.handle('sales:complete', (event, payload) => {
     // يجعل رسالة «الكمية غير كافية» مضللة عند تكرار الدواء نفسه
     // في بندين (كلٌّ منهما يكفي وحده ولا يكفيان معًا)؛ بعد الدمج
     // يُفحص التوفر على الكمية الإجمالية فتصح الرسالة دائمًا.
-    // البيع بالشريط (الإصدار 2.0.0): البند قد يحمل unit —
+    // البيع بالشريط: البند قد يحمل unit —
     // 'box' (الافتراضي عند غيابها، سلوك كل الحمولات التاريخية)
     // أو 'strip' — والدمج يتم على (الدواء، الوحدة) معًا فتبقى
     // بنود العلب وبنود الشرائط للدواء نفسه منفصلة كما ستُحفظ.
@@ -4795,7 +5221,8 @@ ipcMain.handle('sales:complete', (event, payload) => {
         !Number.isInteger(item.id) ||
         item.id < 1 ||
         !Number.isInteger(item.quantity) ||
-        item.quantity < 1
+        item.quantity < 1 ||
+        item.quantity > 1000000
       ) {
         throw new Error('بيانات الصنف أو الكمية غير صحيحة');
       }
@@ -4840,7 +5267,7 @@ ipcMain.handle('sales:complete', (event, payload) => {
        ORDER BY date(expiry_date) ASC, id ASC
   `);
 
-    // البيع بالشريط (الإصدار 2.0.0): دفعات الرصيد المفتوح
+    // البيع بالشريط: دفعات الرصيد المفتوح
     // الصالحة لهذا الدواء بترتيب FEFO نفسه، وعمليات فتح علبة
     // وخصم شرائط دفعة — تُنفَّذ داخل المعاملة نفسها فتفشل أو
     // تنجح مع البيع كله.
@@ -4932,7 +5359,7 @@ ipcMain.handle('sales:complete', (event, payload) => {
           throw new Error('الدواء غير موجود');
         }
 
-        // دواء مؤرشف لا يُباع (دفعة إصلاحات المراجعة): الأرشفة
+        // دواء مؤرشف لا يُباع : الأرشفة
         // تعني إخراجه من التداول، وقائمة الواجهة تخفيه أصلًا،
         // لكن الفرض هنا في العملية الرئيسية لأي حمولة تصل.
         if (medicine.is_archived) {
@@ -4967,8 +5394,8 @@ ipcMain.handle('sales:complete', (event, payload) => {
               0
           );
 
-          // الرسالة تذكر المتاح فقط (الإصدار 2.7.0 — قرار
-          // المالك 2026-12-10): «شيل رساله توضيح الناقص دي هي
+          // الرسالة تذكر المتاح فقط
+          // المالك ): «شيل رساله توضيح الناقص دي هي
           // غير مفيده خلي يظهر المتاح وخلاص» — اسم الدواء
           // والمتاح، بلا مطلوب ولا ناقص.
           if (available < group.boxQuantity) { throw new Error('المتاح من «' + medicine.name + '»: ' + available + ' علبة.'); }
@@ -4993,7 +5420,7 @@ ipcMain.handle('sales:complete', (event, payload) => {
           }
 
           const unitPrice = medicine.selling_price;
-          // إجمالي السطر مقرب لخانتين (دفعة الإصلاحات النهائية) حتى
+          // إجمالي السطر مقرب لخانتين حتى
           // لا تتسرب كسور أدق من القرش من ضرب سعر قديم غير مقرب.
           const lineTotal = Math.round(unitPrice * group.boxQuantity * 100) / 100;
 
@@ -5024,7 +5451,7 @@ ipcMain.handle('sales:complete', (event, payload) => {
           );
         }
 
-        // البيع بالبرشامة (الإصدار 2.4.0): تعريف البرشامات
+        // البيع بالبرشامة: تعريف البرشامات
         // الاختياري — إجمالي برشامات العلبة يقسم شرائطها
         // بالتساوي دائمًا (مفروض عند الإدخال)، فبرشامات الشريط
         // عدد صحيح ثابت للدواء.
@@ -5067,7 +5494,7 @@ ipcMain.handle('sales:complete', (event, payload) => {
           ? remainderUnits % tabletsPerStrip
           : 0;
 
-        // سعر الشريط المشتق (الإصدار 2.0.1 — قاعدة المالك):
+        // سعر الشريط المشتق:
         // يُحسب هنا لحظة البيع من سعر العلبة الحالي ويُختم على
         // بند الفاتورة لقطةً، فتغيّر سعر العلبة لاحقًا لا يمس
         // فواتير الماضي، ومرتجعاتها تُبنى على اللقطة كما
@@ -5090,7 +5517,7 @@ ipcMain.handle('sales:complete', (event, payload) => {
           );
         }
 
-        // سعر البرشامة المشتق (الإصدار 2.4.0): من لقطة سعر
+        // سعر البرشامة المشتق: من لقطة سعر
         // الشريط أعلاه ÷ برشاماته، مقرّبًا لأعلى لأقرب نصف
         // جنيه — ويُختم على بند الفاتورة كسعر الشريط تمامًا.
         const tabletUnitPriceCents = remainderTablets > 0
@@ -5122,7 +5549,7 @@ ipcMain.handle('sales:complete', (event, payload) => {
 
         // الكفاية تُفحص بالشرائط على المجموع الكلي (علب مقفلة
         // × شرائطها + رصيد مفتوح) مقابل الطلب الكلي بالشرائط.
-        // الرسالة تذكر المتاح فقط بأصغر وحدة (الإصدار 2.7.0 —
+        // الرسالة تذكر المتاح فقط بأصغر وحدة
         // قرار المالك: المتاح وخلاص، بلا مطلوب ولا ناقص).
         if (
           sealedAvailable() * unitsPerBox + openedAvailable() <
@@ -5386,11 +5813,17 @@ ipcMain.handle('sales:complete', (event, payload) => {
         }
  }
 
-      // المرحلة 6ج: الخصم وتقسيم الدفع. «total» حتى هنا هو مجموع
+      // الخصم وتقسيم الدفع. «total» حتى هنا هو مجموع
       // بنود الفاتورة قبل الخصم (subtotal)؛ ما يُحفظ في sales.total
       // هو الصافي بعده كما اعتادت تقارير الأرباح والخزينة دائمًا،
       // والخصم محفوظ في عموده لعرضه في التقارير والفاتورة.
       const subtotal = total;
+
+      if (Math.round(subtotal * 100) > 1e9 * 100) {
+        throw new Error(
+          'إجمالي فاتورة البيع أكبر من الحد المعقول (مليار جنيه)'
+        );
+      }
       const discount = discountInput == null
         ? 0
         : Math.round(discountInput * 100) / 100;
@@ -5399,8 +5832,8 @@ ipcMain.handle('sales:complete', (event, payload) => {
         throw new Error('الخصم أكبر من إجمالي الفاتورة');
       }
 
-      // سقف خصم الوردية (الإصدار 2.6.0 — مراجعة «أربع عيون»
-      // ع-3): حتى هذا الإصدار كان الخصم مفتوحًا حتى 100٪ لأي
+      // سقف خصم الوردية
+      // حتى هذا الإصدار كان الخصم مفتوحًا حتى 100٪ لأي
       // حساب بلا سقف ولا موافقة ولا أثر منسوب. الآن حسابات
       // الوردية مقيدة بنسبة يضبطها المالك من الإعدادات
       // (الافتراضي 20٪ من إجمالي الفاتورة قبل الخصم)، والمالك
@@ -5430,7 +5863,7 @@ ipcMain.handle('sales:complete', (event, payload) => {
 
       const netTotal = Math.round((subtotal - discount) * 100) / 100;
 
-      // المرحلة 6هـ: العميل والآجل. العميل المختار يجب أن يكون
+      // العميل والآجل. العميل المختار يجب أن يكون
       // موجودًا فعلًا، وأي مبلغ آجل يستلزم عميلًا — دين بلا صاحب
       // لا يُسجَّل أبدًا.
       const customerId = customerIdInput == null
@@ -5470,9 +5903,9 @@ ipcMain.handle('sales:complete', (event, payload) => {
           ? 0
           : Math.round(paidDeferredInput * 100) / 100;
 
-        // المقارنة بالقروش الصحيحة (الإصدار 2.7.0): مقارنة
+        // المقارنة بالقروش الصحيحة: مقارنة
         // الفاصلة العائمة كانت ترفض فرق قرش واحد مشروع
-        // (33.33×3) لأن غبار الفاصلة يجعل الفرق أكبر من
+        // لأن غبار الفاصلة يجعل الفرق أكبر من
         // 0.01 بشعرة.
         const splitCents =
           Math.round(paidCash * 100) +
@@ -5487,7 +5920,7 @@ ipcMain.handle('sales:complete', (event, payload) => {
           );
         }
 
-        // تثبيت المكونات على الصافي (دفعة الإصلاحات النهائية،
+        // تثبيت المكونات على الصافي (،
         // وموسّع في 2.7.0 للوسائل الخمس): السماحية ±0.01 كانت
         // تترك قرشًا وهميًا — مجموع المكونات المحفوظة يختلف عن
         // الصافي المحفوظ بقرش. الآن يُعدَّل الكاش بالفرق فيساوي
@@ -5542,7 +5975,7 @@ ipcMain.handle('sales:complete', (event, payload) => {
 
       stampCreatedBy('sales', saleId);
 
-      // لقطة اسم العميل وقت البيع (دفعة الإصلاحات النهائية):
+      // لقطة اسم العميل وقت البيع :
       // تُنسخ من جدول العملاء الآن حتى تبقى الفاتورة باسمها
       // التاريخي ولو تغيّر اسم العميل لاحقًا.
       if (customerId !== null) {
@@ -5579,7 +6012,7 @@ ipcMain.handle('sales:complete', (event, payload) => {
        VALUES (?, ?, ?, ?)
      `);
 
-      // البيع بالشريط (الإصدار 2.0.0): وحدة البند تُختم بتحديث
+      // البيع بالشريط: وحدة البند تُختم بتحديث
       // لاحق للإدخال (نمط ختم created_by نفسه) حتى تبقى عبارة
       // إدخال البنود التاريخية كما هي، وتخصيصات الفرط تُسجَّل
       // في جدولها الموازي.
@@ -5660,13 +6093,13 @@ ipcMain.handle('sales:complete', (event, payload) => {
 
       // الخزينة تسجل النقد الفعلي الداخل إلى الدرج فقط (paidCash)؛
       // مدفوعات الفيزا والمحفظة وإنستا باي ليست نقد درج فلا
-      // تُسجل كحركة خزينة أبدًا (الإصدار 2.7.0).
+      // تُسجل كحركة خزينة أبدًا .
       if (paidCash > 0) {
         recordCashbox('in', 'sale', saleId, paidCash);
       }
 
-      // تفاصيل التدقيق تذكر الخصم صراحة (الإصدار 2.6.0 —
-      // ع-3): كان سجل sale_create يكتب الصافي فقط فلا يبقى
+      // تفاصيل التدقيق تذكر الخصم صراحة
+      // كان سجل sale_create يكتب الصافي فقط فلا يبقى
       // للخصم أثر منسوب لشخص ووقت إلا مجمّعًا شهريًا في
       // تقرير الأرباح؛ الآن كل خصم موثّق في سجل فاتورته.
       logAudit(
@@ -5693,12 +6126,14 @@ ipcMain.handle('sales:complete', (event, payload) => {
       };
     });
 
-    // ترجمة خطأ امتلاء القرص (المرحلة 11): معاملة البيع ذرية
+    // ترجمة خطأ امتلاء القرص: معاملة البيع ذرية
     // فتفشل كلها ولا يُحفظ نصف بيع، لكن خطأ SQLite الخام
     // (SQLITE_FULL: database or disk is full) كان يصل إلى الواجهة
     // كما هو وتعرضه للمستخدم؛ هنا يُترجم لرسالة عربية واضحة.
     try {
-      return completeSale();
+      const saleResult = completeSale();
+      rememberAttempt(saleAttempt, saleResult);
+      return saleResult;
     } catch (error) {
       if (isDiskFullError(error)) {
         throw new Error(diskFullUserMessage());
@@ -5708,14 +6143,14 @@ ipcMain.handle('sales:complete', (event, payload) => {
     }
 });
 
-// منع تنفيذ مرتجع البيع نفسه مرتين (2.14.8): الواجهة ترسل
+// منع تنفيذ مرتجع البيع نفسه مرتين: الواجهة ترسل
 // مفتاح محاولة واحدًا لكل تأكيد، فإعادة إرسال الطلب نفسه
 // (نقرة مزدوجة/إعادة IPC) تعيد نتيجة المرتجع الأول ولا
 // تخرج فلوسًا ثانية. مرتجع جزئي جديد لاحقًا بمفتاح جديد
 // يبقى مسموحًا كالمعتاد. الذاكرة قصيرة العمر ومحدودة الحجم.
 
-// وسيلة رد المرتجع الافتراضية (موافقة المالك 2026-12-13،
-// 2.14.11): نفس وسيلة دفع الفاتورة الأصلية، والكاشير يقدر
+// وسيلة رد المرتجع الافتراضية (موافقة المالك،
+// نفس وسيلة دفع الفاتورة الأصلية، والكاشير يقدر
 // يغيرها لو الرد الفعلي بوسيلة تانية. المختلط: الوسيلة
 // الأكبر مبلغًا في الدفع الأصلي (وعند التساوي أولها بترتيب
 // كاش/فيزا/محفظة/إنستا باي). فاتورة آجلة بالكامل أو قديمة
@@ -5764,9 +6199,9 @@ function handleSaleReturn(data, previewOnly) {
     throw new Error('بيانات المرتجع غير صحيحة');
   }
 
-  // سبب المرتجع إلزامي عند خروج نقد من الدرج (الإصدار
-  // 2.6.0 — مراجعة «أربع عيون» و-م5): كان السبب يُحفظ
-  // فارغًا بصمت (trim() || null بلا رفض) فتخرج مرتجعات
+  // سبب المرتجع إلزامي عند خروج نقد من الدرج
+  // كان السبب يُحفظ
+  // فارغًا بصمت (trim || null بلا رفض) فتخرج مرتجعات
   // نقدية بلا أي تفسير، بعكس تسوية الجرد التي تشترط السبب
   // عند أي فرق. الفاتورة التي دُفعت كاشًا (أو بلا تقسيم
   // محفوظ = كاش كامل) مرتجعها نقدي فيُشترط سببه هنا قبل
@@ -5776,8 +6211,16 @@ function handleSaleReturn(data, previewOnly) {
     ? data.reason.trim()
     : '';
 
-  // وسيلة رد الفائض فوق الدين (قرار المالك 2026-12-13،
-  // 2.14.11): ما تجاوز دين العميل يُصرف له بوسيلة يختارها
+  if (returnReason.length > 500) {
+    throw new Error('سبب المرتجع أطول من اللازم (500 حرف كحد أقصى)');
+  }
+
+  if (data.items.length > 1000) {
+    throw new Error('عدد أصناف المرتجع أكبر من الحد المعقول (1000)');
+  }
+
+  // وسيلة رد الفائض فوق الدين (قرار المالك،
+  // ما تجاوز دين العميل يُصرف له بوسيلة يختارها
   // الكاشير — كاش/فيزا/محفظة/إنستا باي — فتتسجل وتدخل
   // تقفيل وسيلتها؛ الكاش وحده يمس الدرج. غيابها يعني كاش
   // (سلوك ما قبل هذا الإصدار)، وقيمة غريبة تُرفض.
@@ -5804,11 +6247,7 @@ function handleSaleReturn(data, previewOnly) {
     );
   }
 
-  const requestKey = !previewOnly &&
-    typeof data.requestKey === 'string' &&
-    data.requestKey.trim()
-    ? data.requestKey.trim().slice(0, 128)
-    : null;
+  const requestKey = previewOnly ? null : attemptKeyOf(data);
   const requestFingerprint = requestKey
     ? JSON.stringify({
         actorId: returnActor.id,
@@ -5864,7 +6303,7 @@ function handleSaleReturn(data, previewOnly) {
       throw new Error('فاتورة البيع غير موجودة');
     }
 
-    // المرحلة 6ج: الاسترداد النقدي يُحسب بمعامل خصم الفاتورة
+    // الاسترداد النقدي يُحسب بمعامل خصم الفاتورة
     // الأصلية — ما دفعه العميل فعلًا عن كل صنف هو قيمته مضروبة
     // في (صافي الفاتورة / مجموع بنودها) — فلا يُسترد أكثر مما
     // دُفع. الكميات والتكلفة تُعاد كما هي دون تغيير؛ المعامل
@@ -5931,7 +6370,7 @@ function handleSaleReturn(data, previewOnly) {
     let totalRefund = 0;
     // بنود المرتجع بقيمها المستردة الفعلية بندًا بندًا (بعد
     // معامل الخصم والسقف) لتُبنى منها مطبوعة المرتجع في الواجهة
-    // من بيانات الخادم لا من تقدير محلي (دفعة إصلاحات المراجعة).
+    // من بيانات الخادم لا من تقدير محلي .
     const returnedItems = [];
 
     const returnRecord = db.prepare(`
@@ -5971,7 +6410,7 @@ function handleSaleReturn(data, previewOnly) {
       ORDER BY sib.id ASC
     `);
 
-    // البيع بالشريط (الإصدار 2.0.0): تخصيصات الفرط لبند البيع
+    // البيع بالشريط: تخصيصات الفرط لبند البيع
     // مع متبقيها وتكلفة ما سبق إرجاعه منها، بموازاة تخصيصات
     // التشغيلات تمامًا — مرتجع بند الشريط يعيد شرائطه إلى
     // الدفعات نفسها التي خرجت منها.
@@ -6042,7 +6481,6 @@ function handleSaleReturn(data, previewOnly) {
     `);
 
     // استعادة دفعة الفرط بسقف على العدد والقيمة معًا
-    // (الإصدار 2.6.0 — مراجعة «أربع عيون» و-ب2، واكتملت
     // صياغة التسوية في 2.8.1 بقرار المالك): حتى 2.6.0 كانت
     // الاستعادة تضيف للمتبقي بلا قصر على إجمالي الدفعة
     // وتخصم من التكلفة الخارجة بلا حد أدنى؛ جرد يرفع رصيد
@@ -6096,8 +6534,8 @@ function handleSaleReturn(data, previewOnly) {
         newRemaining !== wantedRemaining ||
         newCostOut !== wantedCostOut
       ) {
-        // التسوية بالعدد ووحدته والقيمة بالجنيه (الإصدار
-        // 2.8.1): حتى هذا الإصدار كانت تُدوَّن كمية بلا وحدة
+        // التسوية بالعدد ووحدته والقيمة بالجنيه
+        // حتى هذا الإصدار كانت تُدوَّن كمية بلا وحدة
         // (شريط أم برشامة؟) وتكلفة بالقروش، فلا يقرأها المالك
         // بوضوح عند فتح سجل العمليات.
         const excessQuantity = wantedRemaining - newRemaining;
@@ -6145,7 +6583,7 @@ function handleSaleReturn(data, previewOnly) {
 
       const allocations = getAllocations.all(saleItem.id);
 
-      // البيع بالشريط (الإصدار 2.0.0): بند الشريط تخصيصاته
+      // البيع بالشريط: بند الشريط تخصيصاته
       // كلها على دفعات الفرط، وبند العلبة تخصيصاته على
       // التشغيلات وقد يكملها فرط (علب غُطيت بشرائط مفتوحة عند
       // نفاد المقفلة) — سلامة البند تُفحص بمجموع مصدريه معًا
@@ -6158,7 +6596,7 @@ function handleSaleReturn(data, previewOnly) {
       const batchAllocated = allocations.reduce(
         (sum, a) => sum + a.quantity, 0
       );
-      // البيع بالبرشامة (الإصدار 2.4.0): كميات التخصيصات
+      // البيع بالبرشامة: كميات التخصيصات
       // محفوظة بوحدة دفعتها الأصلية (شرائط لدفعات الشرائط،
       // برشامات لدفعات البرشامات). تخصيصات بند واحد متجانسة
       // دائمًا (بيع واحد في لحظة واحدة)، والفحص يكون على
@@ -6321,7 +6759,7 @@ function handleSaleReturn(data, previewOnly) {
       }
 
       // إعادة كميات الفرط إلى دفعاتها (الإصدار 2.0.0، وبوحدة
-      // الدفعة الأصلية منذ 2.4.0): بند البرشامة يُرجع برشاماته
+      // الدفعة الأصلية ): بند البرشامة يُرجع برشاماته
       // كما هي، وبند الشريط يُرجع شرائطه × برشامات الشريط،
       // وحصة بند العلبة الفرطية تُرجع × شرائط العلبة ×
       // برشامات الشريط — والتوزيع على التخصيصات بوحدة الدفعة
@@ -6397,19 +6835,19 @@ function handleSaleReturn(data, previewOnly) {
     // إجمالي الاسترداد يُقرَّب لخانتين قبل التقسيم والحفظ
     // (دفعة محاكاة منطق 3 سنوات): جمعه بالفاصلة العائمة من
     // بنود مقربة كان يخزن كسورًا أدق من القرش (مثل
-    // 1319.8600000000001) في 134 من 2905 مرتجعًا بالمحاكاة،
+    // في 134 من 2905 مرتجعًا بالمحاكاة،
     // فيختلف المخزون عن مجموع أجزائه المقربة ويتسرب الغبار
     // إلى مجاميع التقارير والخزينة.
     totalRefund = Math.round(totalRefund * 100) / 100;
 
-    // مرتجعات الوردية بلا حد مبلغ (الإصدار 2.6.2 — قرار
-    // المالك 2026-12-09، عكس حد ع-4 من 2.6.0): البائع يرجّع
+    // مرتجعات الوردية بلا حد مبلغ
+    // المالك، عكس حد من 2.6.0): البائع يرجّع
     // بأي مبلغ بلا سقف ولا خطوة موافقة حتى لا يتعطل الكاونتر،
     // ورقابة المالك مراجعة لاحقة: كل مرتجع منسوب لمنفّذه
     // (created_by) ومدقّق، ويظهر مجمّعًا في ملخص ورديته وفي
     // سجل الفواتير. فلا فحص مبلغ هنا إطلاقًا لأي دور.
 
-    // تقسيم الاسترداد على وسائل دفع الفاتورة الأصلية (دفعة
+    // تقسيم الاسترداد على وسائل دفع الفاتورة الأصلية
     // الإصلاحات النهائية، وموسّع في 2.7.0 للمحفظة وإنستا
     // باي): الاسترداد الكلي (totalRefund بمعامل الخصم وسقفه
     // كما هو) يُقسَّم تناسبيًا على نسب وسائل الدفع الخمس في
@@ -6647,8 +7085,8 @@ function handleSaleReturn(data, previewOnly) {
       }
     }
 
-    // لا رصيد دائن للعميل أبدًا (قرار المالك 2026-12-13،
-    // 2.14.11): نصيب الآجل يخفض الدين القائم فقط، وما تجاوزه
+    // لا رصيد دائن للعميل أبدًا (قرار المالك،
+    // نصيب الآجل يخفض الدين القائم فقط، وما تجاوزه
     // يُصرف كاشًا مسجلًا وقت المرتجع نفسه. فاتورة آجلة قديمة
     // بلا عميل لا صاحب لدينها، فنصيبها كله نقد خارج مسجل —
     // لا يختفي ولا يتكون به رصيد لأحد.
@@ -6660,7 +7098,7 @@ function handleSaleReturn(data, previewOnly) {
       (deferredGross - deferredCredit) * 100
     ) / 100;
 
-    // الفائض فوق الدين يُرد بوسيلة اختيار الكاشير (2.14.11)
+    // الفائض فوق الدين يُرد بوسيلة اختيار الكاشير
     // فيدخل عمود وسيلته وتسويتها وتقاريرها؛ الكاش وحده نقد
     // درج وحركة خزينة، وغير النقدي ينقص تسوية وسيلته.
     if (deferredExcess > 0) {
@@ -6681,7 +7119,7 @@ function handleSaleReturn(data, previewOnly) {
     ) / 100;
 
     // سبب إلزامي لأي مبلغ مصروف فعليًا (2.13.1، وموسع
-    // 2.14.11): فائض الآجل فوق الدين يُصرف للعميل بأي وسيلة
+    // فائض الآجل فوق الدين يُصرف للعميل بأي وسيلة
     // حتى لو الفاتورة بلا كاش أصلي، فسببه مكتوب دائمًا.
     if ((cashRefund > 0 || deferredExcess > 0) && !returnReason) {
       throw new Error(
@@ -6729,8 +7167,8 @@ function handleSaleReturn(data, previewOnly) {
       returnId,
       'مرتجع بيع لفاتورة ' + data.saleId +
         ' بمبلغ مسترد ' + totalRefund +
-        // تسويات فائض استعادة دفعات الفرط (الإصدار 2.6.0 —
-        // و-ب2) تُدوَّن صراحة هنا فلا تضيع بصمت.
+        // تسويات فائض استعادة دفعات الفرط
+        // ) تُدوَّن صراحة هنا فلا تضيع بصمت.
         ' — نقد خارج من الدرج ' + cashRefund +
         '، تخفيض دين العميل ' + deferredCredit +
         (deferredExcess > 0
@@ -6763,7 +7201,7 @@ function handleSaleReturn(data, previewOnly) {
       items: returnedItems
     };
 
-    // معاينة (2.13.1): نفس الحساب حرفيًا ثم تراجع كامل،
+    // معاينة: نفس الحساب حرفيًا ثم تراجع كامل،
     // فالرقم المؤكَّد هو الرقم المنفَّذ بالقرش وتقسيمه.
     if (previewOnly) {
       throw new Error('RETURN_PREVIEW:' + JSON.stringify(result));
@@ -6809,13 +7247,13 @@ ipcMain.handle('sales:returnPreview', (event, data) => {
 ipcMain.handle('sales:getAll', (event, options) => {
     requirePermission('sales:view');
 
-    // المرحلة 6هـ: اسم العميل والآجل يرافقان الفاتورة لعرضهما في
+    // اسم العميل والآجل يرافقان الفاتورة لعرضهما في
     // الفاتورة المطبوعة (LEFT JOIN: الفواتير النقدية بلا عميل).
-    // دفعة الإصلاحات النهائية: لقطة الاسم وقت البيع
+    // لقطة الاسم وقت البيع
     // (sales.customer_name) تُفضَّل على الاسم الحي؛ اللقطة فارغة
     // في فواتير ما قبلها فيسري الاسم الحي كما كان.
-    // حدّ وبحث اختياريان (الإصدار 2.6.0 — مراجعة «أربع عيون»
-    // و-ب6): حتى هذا الإصدار كان كل مستهلك يجلب كل الفواتير
+    // حدّ وبحث اختياريان
+    // حتى هذا الإصدار كان كل مستهلك يجلب كل الفواتير
     // (منتقي المرتجعات يعرض 20 منها، والطباعة تحتاج واحدة)؛
     // الآن يقبل المعالج limit (حتى 1000) وsearch (رقم فاتورة
     // أو اسم عميل) فيُدفعان إلى SQL نفسه. بلا خيارات يبقى
@@ -6835,7 +7273,7 @@ ipcMain.handle('sales:getAll', (event, options) => {
     }
 
     const search = typeof opts.search === 'string'
-      ? opts.search.trim()
+      ? opts.search.trim().slice(0, 200)
       : '';
 
     // بلا خيارات: الاستعلام التاريخي الحرفي كما هو.
@@ -6849,6 +7287,7 @@ ipcMain.handle('sales:getAll', (event, options) => {
         FROM sales s
         LEFT JOIN customers c ON c.id = s.customer_id
         ORDER BY s.id DESC
+        LIMIT 5000
       `).all();
     }
 
@@ -6882,15 +7321,13 @@ ipcMain.handle('sales:getAll', (event, options) => {
 
     sql += 'ORDER BY s.id DESC';
 
-    if (limit !== null) {
-      sql += ' LIMIT ?';
-      params.push(limit);
-    }
+    sql += ' LIMIT ?';
+    params.push(limit === null ? 5000 : limit);
 
     return db.prepare(sql).all(...params);
 });
 
-// فاتورة واحدة برأسها (الإصدار 2.6.0 — و-ب6 وس-ب6): الطباعة
+// فاتورة واحدة برأسها: الطباعة
 // وإعادة الطباعة كانتا تجلبان قائمة الفواتير كلها ثم تبحثان
 // فيها عن فاتورة واحدة، وقد تفشل المطبوعة برسالة «مش لاقي
 // بيانات الفاتورة» إن اختلفت لحظة الجلبين. الآن معالج واحد
@@ -6928,8 +7365,8 @@ ipcMain.handle('sales:getById', (event, saleId) => {
   return { ...sale, items };
 });
 
-// تدقيق إعادة طباعة فاتورة سابقة (الإصدار 2.6.0 — مراجعة
-// «أربع عيون» س-م4): الطباعة الأولى بعد الإتمام مباشرة لا
+// تدقيق إعادة طباعة فاتورة سابقة
+// الطباعة الأولى بعد الإتمام مباشرة لا
 // تُسجَّل (فعل روتيني متوقع)، وإعادة طباعة فاتورة قديمة من
 // السجل تُسجَّل في سجل العمليات باسم من أعادها — إيصال
 // مكرر قد يُستخدم اجتماعيًا دون علم المالك. الواجهة تنادي
@@ -6997,7 +7434,7 @@ ipcMain.handle('sales:getReturnDetails', (event, saleId) => {
     ORDER BY si.id ASC
   `).all(saleId);
 
-  // ما استُرد لهذه الفاتورة سابقًا (الإصدار 2.6.0 — ع-5):
+  // ما استُرد لهذه الفاتورة سابقًا:
   // تحتاجه الواجهة لحساب مبلغ تأكيد المرتجع بنفس حساب
   // الخادم بالضبط (معامل الخصم وسقف المتبقي) بدل تقدير خام.
   const previouslyRefunded = db.prepare(`
@@ -7020,8 +7457,8 @@ ipcMain.handle('expenses:add', (event, expense) => {
   const expenseActor = requirePermission('expenses:add');
   assertWritable();
 
-  // حارس حمولة ورفض مبلغ غير رقمي النوع (دفعة الإصلاحات
-  // النهائية) كسائر المسارات المالية: كان Number() يقبل مبلغًا
+  // حارس حمولة ورفض مبلغ غير رقمي النوع
+  // النهائية) كسائر المسارات المالية: كان Number يقبل مبلغًا
   // نصيًا بصمت، وكانت حمولة فارغة تنهار قبل أي رسالة واضحة.
   if (
     !expense ||
@@ -7034,7 +7471,7 @@ ipcMain.handle('expenses:add', (event, expense) => {
   }
 
   const title = String(expense.title || '').trim();
-  // تقريب المبلغ لخانتين عند الإدخال (دفعة إصلاحات المراجعة)
+  // تقريب المبلغ لخانتين عند الإدخال
   // كما في مسار البيع، حتى لا تتسرب كسور عائمة لدفاتر الخزينة.
   const amount = Math.round(expense.amount * 100) / 100;
   const category = String(expense.category || '').trim();
@@ -7046,6 +7483,16 @@ ipcMain.handle('expenses:add', (event, expense) => {
     );
   }
 
+  if (
+    title.length > 200 || category.length > 100 ||
+    notes.length > 500
+  ) {
+    throw new Error(
+      'بيانات المصروف أطول من اللازم: العنوان 200 حرف، ' +
+      'والتصنيف 100، والملاحظات 500 كحد أقصى'
+    );
+  }
+
   // سقف مبلغ معقول (دفعة محاكاة غلطات البشر) كما في سقف الأسعار
   // (مليار) تمامًا: مبلغ مباشر فوق ذلك لا معنى له في صيدلية،
   // وبأحجام الفاصلة العائمة الأكبر منه يفقد المبلغ تمثيله الدقيق
@@ -7054,7 +7501,7 @@ ipcMain.handle('expenses:add', (event, expense) => {
     throw new Error('المبلغ أكبر من الحد المعقول (مليار)');
   }
 
-  // قرار المالك (2.14.3): المصروف يتسجل بوقت كتابته ومين
+  // قرار المالك: المصروف يتسجل بوقت كتابته ومين
   // كتبه، بلا خانة اختيار تاريخ — أي تاريخ مرسل في الحمولة
   // يُتجاهل، ومن أراد تذكير نفسه بشيء كتبه في الملاحظات.
   // كده يستحيل مصروف مؤرخ يدخل فترة مقفلة بأثر رجعي.
@@ -7087,7 +7534,7 @@ ipcMain.handle('expenses:add', (event, expense) => {
 ipcMain.handle('expenses:getAll', (event, options) => {
   requireAnyPermission(['expenses:view', 'expenses:manage']);
 
-  // حدّ اختياري (الإصدار 2.6.0 — س-ب11): بلا خيارات يبقى
+  // حدّ اختياري: بلا خيارات يبقى
   // السلوك التاريخي الكامل كما هو.
   const limit = options &&
     Number.isInteger(options.limit) &&
@@ -7101,6 +7548,7 @@ ipcMain.handle('expenses:getAll', (event, options) => {
       FROM expenses e
       LEFT JOIN users u ON u.id = e.created_by
       ORDER BY datetime(e.created_at) DESC, e.id DESC
+      LIMIT 5000
     `).all();
   }
 
@@ -7171,7 +7619,7 @@ ipcMain.handle('expenses:update', (event, expense) => {
   requirePermission('expenses:manage');
   assertWritable();
 
-  // حارس حمولة ورفض مبلغ غير رقمي النوع (دفعة الإصلاحات
+  // حارس حمولة ورفض مبلغ غير رقمي النوع
   // النهائية) كبند الإضافة أعلاه.
   if (
     !expense ||
@@ -7190,6 +7638,16 @@ ipcMain.handle('expenses:update', (event, expense) => {
 
   if (!Number.isInteger(id) || id <= 0  || !title || !category || amount <= 0) {
     throw new Error('بيانات المصروف غير صحيحة');
+  }
+
+  if (
+    title.length > 200 || category.length > 100 ||
+    notes.length > 500
+  ) {
+    throw new Error(
+      'بيانات المصروف أطول من اللازم: العنوان 200 حرف، ' +
+      'والتصنيف 100، والملاحظات 500 كحد أقصى'
+    );
   }
 
   // سقف المبلغ المعقول نفسه كما في الإضافة أعلاه.
@@ -7339,7 +7797,7 @@ ipcMain.handle('reports:getProfit', (event, period) => {
           strftime('%Y-%m', 'now', 'localtime')
     `;
   } else if (period === 'year') {
-    // دفعة إصلاحات المراجعة: فترة «السنة الحالية» بنفس أسلوب
+    // فترة «السنة الحالية» بنفس أسلوب
     // periodFilter في التقارير الذكية، وكانت مفقودة هنا فيُعامل
     // طلبها سابقًا كأنه «كل الفترات» بصمت.
     dateFilter = `
@@ -7367,8 +7825,8 @@ ipcMain.handle('reports:getProfit', (event, period) => {
     typeof period.from === 'string' &&
     typeof period.to === 'string'
   ) {
-    // فترة مخصصة من/إلى (الإصدار 2.6.0 — مراجعة «أربع عيون»
-    // س-م5): المالك كان حبيس اليوم/الأسبوع/الشهر/السنة فقط
+    // فترة مخصصة من/إلى
+    // المالك كان حبيس اليوم/الأسبوع/الشهر/السنة فقط
     // بلا أي فترة حرة لمطابقة كشف بنك أو شهر سابق. التاريخان
     // يُتحقق منهما بصرامة (صيغة YYYY-MM-DD وتاريخ حقيقي)
     // قبل تضمينهما حرفيًا في الفلاتر — فلا يمر منهما إلا
@@ -7484,7 +7942,7 @@ ipcMain.handle('reports:getProfit', (event, period) => {
     ${dateFilter}
   `).get();
 
-  // المرحلة 6ج: خصومات الفترة ومدفوعات الفيزا، بنفس فلتر تاريخ
+  // خصومات الفترة ومدفوعات الفيزا، بنفس فلتر تاريخ
   // المبيعات. paid_card معلومة عرض فقط (ليست نقد درج)، أما الخصم
   // فيدخل حساب صافي المبيعات أدناه. الإصدار 2.7.0: المحفظة
   // وإنستا باي بنفس منطق العرض والتسوية.
@@ -7499,7 +7957,7 @@ ipcMain.handle('reports:getProfit', (event, period) => {
     ${dateFilter}
   `).get();
 
-  // مصروفات الفترة من حركات الخزينة (دفعة الإصلاحات النهائية)
+  // مصروفات الفترة من حركات الخزينة
   // بدل جدول expenses: تعديل مصروف قديم أو حذفه لا يغيّر حركة
   // إضافته التاريخية بل يسجل حركة تسوية/عكس بتاريخ التعديل
   // نفسه، فقراءة الجدول كانت تنسب أثر التعديل لفترة الإضافة
@@ -7518,10 +7976,10 @@ ipcMain.handle('reports:getProfit', (event, period) => {
     ${expenseDateFilter}
   `).get();
 
-  // قيمة تسويات الجرد في الفترة (دفعة الإصلاحات النهائية):
+  // قيمة تسويات الجرد في الفترة :
   // فرق الجرد الفعلي عن المسجل × سعر شراء تشغيلته — فائض يزيد
   // الربح وعجز ينقصه، ويدخل صافي الربح أدناه بسطر مستقل معروض.
-  // البيع بالشريط (الإصدار 2.0.0): صف جرد الرصيد المفتوح
+  // البيع بالشريط: صف جرد الرصيد المفتوح
   // (unit = 1) فرقه بالشرائط، فيُقيَّم بمتوسط تكلفة شريط دفعته
   // (تكلفة علبتها بالقروش / عدد شرائطها) لا بسعر العلبة كاملة؛
   // صفوف جرد التشغيلات (unit = 0) كما كانت حرفيًا.
@@ -7621,15 +8079,15 @@ ipcMain.handle('reports:getProfit', (event, period) => {
   // from the net figures while keeping uncosted sales excluded from
   // profit, exactly as before:
   // (net_sales - uncosted_sales) - net_cost
-  //   == old gross_profit - total_returns + total_return_cost
-  // المرحلة 6ج: total_sales محسوب من بنود الفواتير (قبل أي خصم)،
+  // == old gross_profit - total_returns + total_return_cost
+  // total_sales محسوب من بنود الفواتير (قبل أي خصم)،
   // لذلك يُطرح خصم الفترة هنا — وبدونه يُحتسب الخصم الممنوح
   // للعميل ربحًا وهميًا. لكل الفواتير السابقة لهذه المرحلة
   // discount = 0 فلا يتغير أي رقم تاريخي إطلاقًا.
   const netSales =
     salesReport.total_sales - salesMoney.total_discount - totalReturns;
   const netCost = salesReport.total_cost - totalReturnCost;
-  // بلا تكلفة صافيًا (2.13.1): إيراده بعد خصم فاتورته مطروحًا
+  // بلا تكلفة صافيًا: إيراده بعد خصم فاتورته مطروحًا
   // منه مرتجعاته، لا الخام — بيع بلا تكلفة بخصم كان يظهر
   // ربحًا سالبًا، ومرتجعه الكامل ربحًا سالبًا بقيمته كلها.
   const uncostedNet =
@@ -7659,7 +8117,7 @@ ipcMain.handle('reports:getProfit', (event, period) => {
   };
 });
 
-// المرحلة 6د: بانٍ موحّد لفلاتر الفترة للتقارير الذكية. الشروط
+// بانٍ موحّد لفلاتر الفترة للتقارير الذكية. الشروط
 // نفسها حرفيًا في reports:getProfit أعلاه (اليوم بالتاريخ المحلي،
 // آخر 7 أيام شاملة اليوم، الشهر الحالي، وكل الفترات بلا فلتر)،
 // مع إضافة «السنة الحالية» بنفس الأسلوب، ومُعمَّمة على أي اسم
@@ -7695,8 +8153,8 @@ function periodFilter(period, alias) {
     `;
   }
 
-  // مدى تاريخ مخصص (الإصدار 2.6.0 — مراجعة «أربع عيون»
-  // س-م5): period كائن {from, to} بصيغة YYYY-MM-DD بعد تحقق
+  // مدى تاريخ مخصص
+  // period كائن {from, to} بصيغة YYYY-MM-DD بعد تحقق
   // صارم من المعالج المستدعي؛ يُعاد التحقق هنا بالنمط نفسه
   // قبل أي إلصاق في SQL، وأي خلل يعني بلا قيد بدل SQL مكسور.
   // (الفرع أخيرًا عمدًا: بطاريات التقارير تقرأ قوالب الفترات
@@ -7717,6 +8175,50 @@ function periodFilter(period, alias) {
   return '';
 }
 
+// تاريخ حقيقي بصيغة YYYY-MM-DD: مرفوض لا
+// يُرحَّل لشهر آخر ولا يسقط التقرير لكل الفترات صامتًا.
+function isRealReportDate(value) {
+  if (typeof value !== 'string' ||
+      !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    return false;
+  }
+  const parts = value.split('-').map(Number);
+  const date = new Date(parts[0], parts[1] - 1, parts[2]);
+  return date.getFullYear() === parts[0] &&
+    date.getMonth() === parts[1] - 1 &&
+    date.getDate() === parts[2];
+}
+
+// فترة تقرير صالحة فقط: اسم معروف أو مدى من/إلى حقيقي.
+// الغياب وحده يعني كل الفترات؛ قيمة غريبة تُرفض صراحة.
+function validateReportPeriod(period) {
+  if (period === undefined || period === null || period === '') {
+    return 'all';
+  }
+
+  if (['all', 'today', 'week', 'month', 'year'].includes(period)) {
+    return period;
+  }
+
+  if (
+    period && typeof period === 'object' &&
+    !Array.isArray(period)
+  ) {
+    if (!isRealReportDate(period.from) ||
+        !isRealReportDate(period.to)) {
+      throw new Error(
+        'فترة التقرير غير صحيحة؛ اختر تاريخ بداية ونهاية حقيقيين'
+      );
+    }
+    if (period.from > period.to) {
+      throw new Error('تاريخ بداية الفترة بعد تاريخ نهايتها');
+    }
+    return { from: period.from, to: period.to };
+  }
+
+  throw new Error('فترة التقرير غير صحيحة');
+}
+
 ipcMain.handle('reports:topMedicines', (event, payload) => {
   requirePermission('reports:view');
 
@@ -7724,19 +8226,15 @@ ipcMain.handle('reports:topMedicines', (event, payload) => {
     ? { period: payload }
     : (payload || {});
 
-  // مدى تاريخ مخصص (الإصدار 2.6.0 — س-م5): «الأكثر مبيعًا»
+  // مدى تاريخ مخصص: «الأكثر مبيعًا»
   // كان بفترات جاهزة فقط كبقية التقارير؛ من/إلى صالحان
   // يحوّلان الفترة لكائن مدى يفهمه periodFilter، وأي صيغة
   // فاسدة تُرفض برسالة واضحة بدل تجاهل صامت.
   let period = options.period;
 
   if (options.from != null || options.to != null) {
-    const dateOk = v =>
-      typeof v === 'string' &&
-      /^\d{4}-\d{2}-\d{2}$/.test(v) &&
-      !Number.isNaN(Date.parse(v + 'T00:00:00Z'));
-
-    if (!dateOk(options.from) || !dateOk(options.to)) {
+    if (!isRealReportDate(options.from) ||
+        !isRealReportDate(options.to)) {
       throw new Error('راجع تاريخ بداية ونهاية المدى المطلوب');
     }
 
@@ -7745,6 +8243,16 @@ ipcMain.handle('reports:topMedicines', (event, payload) => {
     }
 
     period = { from: options.from, to: options.to };
+  }
+
+  period = validateReportPeriod(period);
+
+  if (
+    options.sort !== undefined && options.sort !== null &&
+    options.sort !== '' &&
+    !['quantity', 'profit', 'revenue'].includes(options.sort)
+  ) {
+    throw new Error('ترتيب تقرير الأكثر مبيعًا غير صحيح');
   }
 
   let limit = Number(options.limit);
@@ -7757,8 +8265,8 @@ ipcMain.handle('reports:topMedicines', (event, payload) => {
     limit = 100;
   }
 
-  // ترتيب النتائج (الإصدار 2.6.0 — مراجعة «أربع عيون»
-  // س-م6): كان الترتيب بالكمية فقط، والمالك يريد أحيانًا
+  // ترتيب النتائج
+  // كان الترتيب بالكمية فقط، والمالك يريد أحيانًا
   // «الأعلى ربحًا» أو «الأعلى إيرادًا»؛ الخيارات قائمة
   // بيضاء ثابتة فلا يصل أي نص حر إلى ORDER BY.
   const orderBy = options.sort === 'profit'
@@ -7771,12 +8279,12 @@ ipcMain.handle('reports:topMedicines', (event, payload) => {
   // المبيعات وإيراد من بنود الفواتير والمرتجعات، وتكلفة من
   // تشغيلات البيع مطروحًا منها تكلفة تشغيلات المرتجعات
   // المستردة، والربح هو الفرق.
-  // دفعة الإصلاحات النهائية — إيراد بعد الخصم: إيراد البيع
+  // إيراد بعد الخصم: إيراد البيع
   // هنا = مجموع (إجمالي كل بند × معامل فاتورته: صافيها ÷
   // مجموع بنودها) فيوزَّع خصم الفاتورة على بنودها تناسبيًا،
   // وقيمة المرتجعات مخزونة بعد الخصم أصلًا، فيتطابق ربح الصنف
   // مع تقرير الأرباح العام بدل أن يتضخم بالخصم الممنوح.
-  // البيع بالشريط (الإصدار 2.0.0): كميات الدواء المعرّف
+  // البيع بالشريط: كميات الدواء المعرّف
   // شرائطه تُعبَّر هنا بأصغر وحدة متعقبة له — الشريط — فبند
   // العلبة يُحتسب بعدد شرائطه وبند الشريط كما هو، وتُرجع
   // strips_per_box مع الصف حتى تعرض الواجهة الصافي متقسمًا
@@ -7913,7 +8421,20 @@ ipcMain.handle('reports:medicineMovement', (event, payload) => {
 
   const options = payload || {};
   const medicineId = Number(options.medicineId);
-  const period = options.period;
+  let period = options.period;
+
+  if (options.from != null || options.to != null) {
+    if (!isRealReportDate(options.from) ||
+        !isRealReportDate(options.to)) {
+      throw new Error('راجع تاريخ بداية ونهاية المدى المطلوب');
+    }
+    if (options.from > options.to) {
+      throw new Error('تاريخ البداية بعد تاريخ النهاية — راجع المدى');
+    }
+    period = { from: options.from, to: options.to };
+  }
+
+  period = validateReportPeriod(period);
 
   if (!Number.isInteger(medicineId) || medicineId < 1) {
     throw new Error('رقم الدواء غير صحيح');
@@ -8025,7 +8546,7 @@ ipcMain.handle('reports:medicineMovement', (event, payload) => {
     medicineId, medicineId, medicineId, medicineId, medicineId
   );
 
-  // البيع بالشريط (الإصدار 2.0.0): حقول إضافية للدواء المعرّف
+  // البيع بالشريط: حقول إضافية للدواء المعرّف
   // شرائطه — رصيده المفتوح الحالي (صالح/منتهٍ)، ومبيعاته
   // ومرتجعاته مقسمة علبًا وشرائط في الفترة نفسها، وتسويات جرد
   // شرائطه، ورصيده الكلي متقسمًا (علب + شرائط) كما في كل
@@ -8132,7 +8653,7 @@ ipcMain.handle('reports:medicineMovement', (event, payload) => {
     ? movement.current_stock * stripsPerBox + openedRow.opened_stock
     : null;
 
-  // مخزون دواء البرشامات الحالي بالبرشامات (الإصدار 2.4.0)
+  // مخزون دواء البرشامات الحالي بالبرشامات
   const totalTabletsNow = tabletsPerBox
     ? movement.current_stock * tabletsPerBox +
       openedRow.opened_tablets_stock
@@ -8192,64 +8713,113 @@ ipcMain.handle('reports:medicineMovement', (event, payload) => {
   };
 });
 
-// تقفيل تكاملي (2.14.4 — فكرة المالك 2026-12-12): الورديات
-// تكمل بعضها طول اليوم في كل وسائل الدفع، فلا خانة فكة ولا
-// ملاحظات. الدرج واحد مشترك: متوقع التقفيل = المعدود في آخر
-// تقفيل سابق انتهت فترته عند بداية الفترة الحالية أو قبلها
-// (أي مستخدم) + صافي كل حركات الدرج من نهاية فترة ذلك
-// التقفيل حتى نهاية الفترة الحالية، بكل المنفذين — فبيع كاش
-// وسداد كاش يدخلان، ومرتجع كاش ومصروف (ومنها سحب المالك
-// مسجلًا مصروفًا) ومشتريات وحركة يدوية تخرج، والفكة الباقية
-// من الوردية السابقة لا تصنع فرقًا وهميًا. أول تقفيل بلا
-// سابق يبدأ من صفر عند بداية فترته. تقفيل متأخر لفترة قديمة
-// يأخذ سابقه قبل بدايتها ولا يعيد كتابة أي تقفيل محفوظ بعده؛
-// والتقفيل التالي يتصل بأحدث فترة منتهية قبل بدايته. «اليوم»
-// للإجمالي التراكمي: اليوم المحلي الذي تقع فيه نهاية الفترة،
-// من منتصف ليله حتى نهايتها، لكل المستخدمين، وكل وسيلة صافية
-// (بيع + سداد آجل − مرتجع)، والكاش صافي حركات الدرج نفسها.
-function shiftChainContext(fromIso, toIso) {
+// سلسلة الدرج التكاملية: الورديات تكمل بعضها طول اليوم في
+// كل وسائل الدفع، فلا خانة فكة. المتوقع = معدود آخر تقفيل
+// سابق + صافي حركات الدرج بعده حتى نهاية الفترة، بكل
+// المنفذين، فالفكة الباقية لا تصنع فرقًا وهميًا. تسوية
+// المالك تقطع السلسلة وتبدأ الوردية التالية من صفر في كل
+// الوسائل. حد القطع بمعرّف آخر حركة كان موجودًا قبله
+// (cashbox_cutoff_id) لا بالثانية وحدها: حركة في بقية
+// ثانية القطع ختمها نفس الثانية لكن معرّفها بعده فتدخل
+// السلسلة التالية ولا تضيع. الصفوف القديمة بلا حد تعمل
+// بالحد الزمني كما كانت. تسوية بلا أي تقفيل سابق تحسب
+// الدرج كله من أول حركة، فلا تسجل صفرًا والفكة موجودة.
+// «اليوم» للإجمالي التراكمي: اليوم المحلي لنهاية الفترة،
+// وكل وسيلة صافية من بيع وسداد ومرتجع ومدفوعات موردين
+// ومرتجعات شراء بوسيلتها.
+function shiftChainContext(fromIso, toIso, options) {
+  const forSettlement = Boolean(options && options.forSettlement);
+  const previousBoundIso = forSettlement ? toIso : fromIso;
+
   const previous = db.prepare(`
-    SELECT id, period_to, counted_cents
+    SELECT id, period_to, counted_cents, created_at,
+           cashbox_cutoff_id
     FROM shift_closings
     WHERE datetime(period_to) <= datetime(?)
     ORDER BY datetime(period_to) DESC, id DESC
     LIMIT 1
-  `).get(fromIso);
+  `).get(previousBoundIso);
 
-  // تسوية المالك تقطع السلسلة (2.14.4): آخر تسوية قبل نهاية
-  // الفترة ولم يبتلعها تقفيل لاحق لها تجعل البداية صفرًا من
-  // لحظتها في الدرج وإجمالي اليوم معًا، فتستلم الوردية
-  // التالية كله صفرًا. تسوية الصبح عن امبارح تقطع من لحظتها
-  // بنفس القاعدة.
   const settlement = db.prepare(`
-    SELECT id, created_at
+    SELECT id, created_at, cashbox_cutoff_id,
+           sales_cutoff_id, customer_payments_cutoff_id,
+           sale_returns_cutoff_id, purchases_cutoff_id,
+           supplier_payments_cutoff_id,
+           purchase_returns_cutoff_id
     FROM owner_settlements
-    WHERE datetime(created_at) < datetime(?)
+    WHERE datetime(created_at) <= datetime(?)
     ORDER BY datetime(created_at) DESC, id DESC
     LIMIT 1
   `).get(toIso);
 
-  const settlementCuts = settlement && (
-    !previous ||
-    new Date(settlement.created_at).getTime() >=
-      new Date(previous.period_to).getTime()
-  );
+  // التسوية تقطع ما لم يبتلعها تقفيل لاحق لها: تقفيل عدّ
+  // الدرج بعد التسوية حدُّ حركاته بعد حدها فهو الأساس.
+  let settlementCuts = false;
+  if (settlement) {
+    if (!previous) {
+      settlementCuts = true;
+    } else if (
+      settlement.cashbox_cutoff_id !== null &&
+      settlement.cashbox_cutoff_id !== undefined &&
+      previous.cashbox_cutoff_id !== null &&
+      previous.cashbox_cutoff_id !== undefined
+    ) {
+      settlementCuts =
+        settlement.cashbox_cutoff_id >
+        previous.cashbox_cutoff_id;
+    } else {
+      settlementCuts =
+        new Date(settlement.created_at).getTime() >=
+          new Date(previous.period_to).getTime() &&
+        new Date(
+          String(previous.created_at).replace(' ', 'T') + 'Z'
+        ).getTime() <=
+          new Date(settlement.created_at).getTime();
+    }
+  }
 
   const openingCents = settlementCuts
     ? 0
     : previous ? previous.counted_cents : 0;
   const chainFromIso = settlementCuts
     ? settlement.created_at
-    : previous ? previous.period_to : fromIso;
+    : previous
+      ? previous.period_to
+      : forSettlement
+        ? '1970-01-01T00:00:00.000Z'
+        : fromIso;
+  const cutoffId = settlementCuts
+    ? settlement.cashbox_cutoff_id
+    : previous
+      ? previous.cashbox_cutoff_id
+      : null;
 
-  const chain = db.prepare(`
-    SELECT COALESCE(SUM(CASE
-      WHEN direction = 'in' THEN amount ELSE -amount END), 0) AS net
-    FROM cashbox_transactions
-    WHERE source <> 'owner_settlement'
-      AND datetime(created_at) >= datetime(?)
-      AND datetime(created_at) < datetime(?)
-  `).get(chainFromIso, toIso);
+  // حد المعرّف مقيد بنافذة ثانية القطع: حركة مؤرخة بأثر
+  // رجعي قبل فترة التقفيل السابق لا تدخل السلسلة من باب
+  // معرّفها الجديد، وحركة بقية ثانية القطع وحدها تنجو.
+  const cutoffFromIso = new Date(
+    new Date(chainFromIso).getTime() - 1000
+  ).toISOString();
+  const chain = cutoffId !== null && cutoffId !== undefined
+    ? db.prepare(`
+        SELECT COALESCE(SUM(CASE
+          WHEN direction = 'in' THEN amount ELSE -amount END), 0)
+          AS net
+        FROM cashbox_transactions
+        WHERE source <> 'owner_settlement'
+          AND id > ?
+          AND datetime(created_at) >= datetime(?)
+          AND datetime(created_at) < datetime(?)
+      `).get(cutoffId, cutoffFromIso, toIso)
+    : db.prepare(`
+        SELECT COALESCE(SUM(CASE
+          WHEN direction = 'in' THEN amount ELSE -amount END), 0)
+          AS net
+        FROM cashbox_transactions
+        WHERE source <> 'owner_settlement'
+          AND datetime(created_at) >= datetime(?)
+          AND datetime(created_at) < datetime(?)
+      `).get(chainFromIso, toIso);
 
   const chainNetCents = Math.round(chain.net * 100);
 
@@ -8267,16 +8837,50 @@ function shiftChainContext(fromIso, toIso) {
     ? settlement.created_at
     : dayStart.toISOString();
 
+  // نافذة اليوم بعد تسوية قاطعة بحدود معرّفاتها إن وُجدت،
+  // فحركة وسيلة غير نقدية في بقية ثانية التسوية تدخل
+  // إجمالي يومها الجديد ولا تضيع مع ختم الثانية.
+  const dayWindow = (cutoffColumn) => {
+    const cutoff = settlementCuts
+      ? settlement[cutoffColumn]
+      : null;
+    if (cutoff !== null && cutoff !== undefined &&
+        new Date(settlement.created_at).getTime() >
+          dayStart.getTime()) {
+      return {
+        clause:
+          'id > ? ' +
+          'AND datetime(created_at) >= datetime(?) ' +
+          'AND datetime(created_at) < datetime(?)',
+        params: [
+          cutoff,
+          new Date(
+            new Date(settlement.created_at).getTime() - 1000
+          ).toISOString(),
+          toIso
+        ]
+      };
+    }
+    return {
+      clause:
+        'datetime(created_at) >= datetime(?) ' +
+        'AND datetime(created_at) < datetime(?)',
+      params: [dayFromIso, toIso]
+    };
+  };
+
+  const salesWindow = dayWindow('sales_cutoff_id');
   const daySales = db.prepare(`
     SELECT
       COALESCE(SUM(paid_card), 0) AS card_total,
       COALESCE(SUM(paid_wallet), 0) AS wallet_total,
       COALESCE(SUM(paid_instapay), 0) AS instapay_total
     FROM sales
-    WHERE datetime(created_at) >= datetime(?)
-      AND datetime(created_at) < datetime(?)
-  `).get(dayFromIso, toIso);
+    WHERE ${salesWindow.clause}
+  `).get(...salesWindow.params);
 
+  const paymentsWindow =
+    dayWindow('customer_payments_cutoff_id');
   const dayPayments = db.prepare(`
     SELECT
       COALESCE(SUM(CASE WHEN payment_method = 'card'
@@ -8286,27 +8890,44 @@ function shiftChainContext(fromIso, toIso) {
       COALESCE(SUM(CASE WHEN payment_method = 'instapay'
         THEN amount ELSE 0 END), 0) AS instapay_total
     FROM customer_payments
-    WHERE datetime(created_at) >= datetime(?)
-      AND datetime(created_at) < datetime(?)
-  `).get(dayFromIso, toIso);
+    WHERE ${paymentsWindow.clause}
+  `).get(...paymentsWindow.params);
 
+  const returnsWindow = dayWindow('sale_returns_cutoff_id');
   const dayReturns = db.prepare(`
     SELECT
       COALESCE(SUM(card_refund), 0) AS card_total,
       COALESCE(SUM(wallet_refund), 0) AS wallet_total,
       COALESCE(SUM(instapay_refund), 0) AS instapay_total
     FROM sale_returns
-    WHERE datetime(created_at) >= datetime(?)
-      AND datetime(created_at) < datetime(?)
-  `).get(dayFromIso, toIso);
+    WHERE ${returnsWindow.clause}
+  `).get(...returnsWindow.params);
 
-  // مدفوعات الموردين غير النقدية (2.14.13): المدفوع الآن
-  // بفيزا/محفظة/إنستا باي عند الاستلام ودفعات السداد
-  // اللاحقة بنفس الوسائل تنقص تسوية وسيلتها في إجمالي
-  // اليوم التراكمي — مال خرج من حساب الوسيلة فعلًا، فصافي
-  // اليوم هو ما يطابق كشفها. الكاش منها داخل حركات الدرج
-  // أصلًا (dayCash) فلا يُخصم هنا ثانية.
-  const daySupplierOut = db.prepare(`
+  // مدفوعات الموردين غير النقدية تنقص تسوية وسيلتها،
+  // وفائض مرتجع شراء غير نقدي يرجع إليها فيزيدها: الصافي
+  // هو ما يطابق كشف الوسيلة. الكاش داخل حركات الدرج.
+  const purchasesWindow = dayWindow('purchases_cutoff_id');
+  const dayPurchaseOut = db.prepare(`
+    SELECT
+      COALESCE(SUM(CASE WHEN payment_method = 'card'
+        THEN paid ELSE 0 END), 0) AS card_total,
+      COALESCE(SUM(CASE WHEN payment_method = 'wallet'
+        THEN paid ELSE 0 END), 0) AS wallet_total,
+      COALESCE(SUM(CASE WHEN payment_method = 'instapay'
+        THEN paid ELSE 0 END), 0) AS instapay_total
+    FROM (
+      SELECT COALESCE(paid_now, total) AS paid,
+             COALESCE(payment_method, 'cash') AS payment_method,
+             id, created_at
+      FROM purchases
+    )
+    WHERE payment_method <> 'cash'
+      AND ${purchasesWindow.clause}
+  `).get(...purchasesWindow.params);
+
+  const supplierPaymentsWindow =
+    dayWindow('supplier_payments_cutoff_id');
+  const daySupplierPayments = db.prepare(`
     SELECT
       COALESCE(SUM(CASE WHEN payment_method = 'card'
         THEN amount ELSE 0 END), 0) AS card_total,
@@ -8314,30 +8935,36 @@ function shiftChainContext(fromIso, toIso) {
         THEN amount ELSE 0 END), 0) AS wallet_total,
       COALESCE(SUM(CASE WHEN payment_method = 'instapay'
         THEN amount ELSE 0 END), 0) AS instapay_total
-    FROM (
-      SELECT COALESCE(paid_now, total) AS amount,
-             COALESCE(payment_method, 'cash') AS payment_method,
-             created_at
-      FROM purchases
-      UNION ALL
-      SELECT amount, payment_method, created_at
-      FROM supplier_payments
-    )
+    FROM supplier_payments
     WHERE payment_method <> 'cash'
-      AND datetime(created_at) >= datetime(?)
-      AND datetime(created_at) < datetime(?)
-  `).get(dayFromIso, toIso);
+      AND ${supplierPaymentsWindow.clause}
+  `).get(...supplierPaymentsWindow.params);
 
+  const purchaseReturnsWindow =
+    dayWindow('purchase_returns_cutoff_id');
+  const dayPurchaseReturns = db.prepare(`
+    SELECT
+      COALESCE(SUM(card_refund), 0) AS card_total,
+      COALESCE(SUM(wallet_refund), 0) AS wallet_total,
+      COALESCE(SUM(instapay_refund), 0) AS instapay_total
+    FROM purchase_returns
+    WHERE ${purchaseReturnsWindow.clause}
+  `).get(...purchaseReturnsWindow.params);
+
+  const cashWindow = dayWindow('cashbox_cutoff_id');
   const dayCash = db.prepare(`
     SELECT COALESCE(SUM(CASE
       WHEN direction = 'in' THEN amount ELSE -amount END), 0) AS net
     FROM cashbox_transactions
     WHERE source <> 'owner_settlement'
-      AND datetime(created_at) >= datetime(?)
-      AND datetime(created_at) < datetime(?)
-  `).get(dayFromIso, toIso);
+      AND ${cashWindow.clause}
+  `).get(...cashWindow.params);
 
   const cents = (value) => Math.round(value * 100);
+  const supplierOutCents = (method) =>
+    cents(dayPurchaseOut[method]) +
+    cents(daySupplierPayments[method]) -
+    cents(dayPurchaseReturns[method]);
 
   return {
     previous_closing_id: previous ? previous.id : null,
@@ -8350,20 +8977,37 @@ function shiftChainContext(fromIso, toIso) {
     day_cash_cents: cents(dayCash.net),
     day_card_cents: cents(
       daySales.card_total + dayPayments.card_total -
-        dayReturns.card_total - daySupplierOut.card_total
-    ),
+        dayReturns.card_total
+    ) - supplierOutCents('card_total'),
     day_wallet_cents: cents(
       daySales.wallet_total + dayPayments.wallet_total -
-        dayReturns.wallet_total - daySupplierOut.wallet_total
-    ),
+        dayReturns.wallet_total
+    ) - supplierOutCents('wallet_total'),
     day_instapay_cents: cents(
       daySales.instapay_total + dayPayments.instapay_total -
-        dayReturns.instapay_total - daySupplierOut.instapay_total
-    )
+        dayReturns.instapay_total
+    ) - supplierOutCents('instapay_total')
   };
 }
 
-// المرحلة 6و: تقفيل الوردية — ملخص نشاط مستخدم واحد في فترة
+// أكبر معرّف صف كان موجودًا قبل لحظة قطع: حد السلسلة
+// التالية بلا اعتماد على دقة الثانية.
+function maxRowId(table) {
+  const row = db.prepare(
+    'SELECT COALESCE(MAX(id), 0) AS max_id FROM ' + table
+  ).get();
+  return row ? Number(row.max_id) || 0 : 0;
+}
+
+function cutoffIdBefore(table, boundIso) {
+  const row = db.prepare(
+    'SELECT COALESCE(MAX(id), 0) AS max_id FROM ' + table +
+    ' WHERE datetime(created_at) < datetime(?)'
+  ).get(boundIso);
+  return row ? Number(row.max_id) || 0 : 0;
+}
+
+// تقفيل الوردية — ملخص نشاط مستخدم واحد في فترة
 // (افتراضيًا جلسته الحالية) لتسليم الدرج بورقة لا بالكلام.
 // الحراسة: تسجيل الدخول فقط، فكل مستخدم يرى نفسه؛ والمالك
 // وحده قد يطلب مستخدمًا آخر بـ userId، وأي userId يرسله غير
@@ -8371,7 +9015,7 @@ function shiftChainContext(fromIso, toIso) {
 // الحركات نفسها بختم created_by: المبيعات والمرتجعات
 // والتحصيلات من جداولها، وحركات الدرج من cashbox_transactions
 // مجمعة بالمصدر والاتجاه، وصافي الدرج المتوقع = داخل حركاته
-// − خارجها في الفترة بالضبط. الفترات تُقارن بـ datetime()
+// − خارجها في الفترة بالضبط. الفترات تُقارن بـ datetime
 // لأن created_at مخزنة بتوقيت UTC وصيغة ISO المرسلة كذلك.
 ipcMain.handle('reports:shiftSummary', (event, payload) => {
   const actor = requireLogin();
@@ -8445,25 +9089,33 @@ ipcMain.handle('reports:shiftSummary', (event, payload) => {
   }
 
   if (fromDate.getTime() > toDate.getTime()) {
-    throw new Error('بداية الفترة بعد نهايتها');
+    // أول ثانية بعد الدخول: بداية الجلسة تُقرَّب لأعلى
+    // لثانية كاملة فقد تتجاوز «الآن» بأقل من ثانية؛
+    // الملخص فارغ لحظتها لا خطأ يرمي في وجه الكاشير.
+    if (!options.from &&
+        fromDate.getTime() - toDate.getTime() <= 1000) {
+      fromDate = toDate;
+    } else {
+      throw new Error('بداية الفترة بعد نهايتها');
+    }
   }
 
   const fromIso = fromDate.toISOString();
   const toIso = toDate.toISOString();
 
-  // حدود الفترة نصف مفتوحة (الإصدار 2.6.0 — مراجعة «أربع
-  // عيون» س-م1): كانت النهاية شاملة (<=) فتظهر عملية الثانية
+  // حدود الفترة نصف مفتوحة
+  // عيون» ): كانت النهاية شاملة (<=) فتظهر عملية الثانية
   // الحدّية في ملخصين متتاليين معًا؛ الآن [from, to) فلكل
   // عملية ملخص واحد فقط. الخصومات وإجمالي المرتجعات
-  // يُجمعان هنا أيضًا (ع-3 وو-م5) لعرضهما في شاشة الوردية
+  // يُجمعان هنا أيضًا ( وو-م5) لعرضهما في شاشة الوردية
   // وطباعتها — أرقام عرض من نفس الجداول، لا حساب جديد.
-  // مدفوع الفيزا/الكارت وحده (الإصدار 2.6.1 — بطلب المالك):
+  // مدفوع الفيزا/الكارت وحده:
   // الكاشير نفسه يراه عند التقفيل فيراجع مجموع الكارت مع
   // تسوية ماكينة الكارت ويبلّغ المالك بأي فرق. رقم عرض من
   // نفس الجدول ونفس النافذة: لا يُحفظ ولا يدخل أي حساب.
   // فواتير ما قبل تقسيم الدفع paid_cash فيها NULL وpaid_card
   // فيها صفر افتراضيًا فتسهم بصفر كما هو متوقع.
-  // الإصدار 2.7.0: المحفظة الإلكترونية وإنستا باي بنفس
+  // المحفظة الإلكترونية وإنستا باي بنفس
   // المنطق حرفيًا — صورة التقفيل كما أكدها المالك: العدّ
   // والفرق للكاش، وكل وسيلة غير نقدية تُراجَع بإجمالي
   // فواتيرها وعددها مع تسويتها.
@@ -8506,7 +9158,7 @@ ipcMain.handle('reports:shiftSummary', (event, payload) => {
       AND datetime(sr.created_at) < datetime(?)
   `).get(targetId, fromIso, toIso);
 
-  // تحصيلات الآجل مقسمة بالوسيلة (الإصدار 2.7.1): غير
+  // تحصيلات الآجل مقسمة بالوسيلة: غير
   // النقدي منها ينضم لسطر تسوية وسيلته مع مبيعاتها بالأسفل
   // حتى يطابق إجمالي الوسيلة كشف تسويتها فعلًا (سداد محفظة
   // يظهر في تسوية المحفظة لا في الدرج)، والنقدي يبقى وحده
@@ -8543,7 +9195,7 @@ ipcMain.handle('reports:shiftSummary', (event, payload) => {
       AND datetime(cp.created_at) < datetime(?)
   `).get(targetId, fromIso, toIso);
 
-  // مدفوعات الموردين في فترة المستهدف (2.14.13): المدفوع
+  // مدفوعات الموردين في فترة المستهدف: المدفوع
   // الآن عند الاستلام ودفعات السداد اللاحقة، مقسمة
   // بالوسيلة. غير النقدي ينقص سطر تسوية وسيلته بالأسفل
   // (مال خرج من حسابها)، والكاش وحده داخل حركات الدرج
@@ -8599,6 +9251,27 @@ ipcMain.handle('reports:shiftSummary', (event, payload) => {
       AND datetime(created_at) < datetime(?)
   `).get(targetId, fromIso, toIso);
 
+  // فائض مرتجعات شراء المستهدف بوسيلته: غير النقدي يرجع
+  // لحساب وسيلته فيزيد تسويتها، والكاش داخل الدرج أصلًا.
+  const purchaseReturnRefunds = db.prepare(`
+    SELECT
+      COUNT(*) AS returns_count,
+      COALESCE(SUM(cash_refund), 0) AS cash_total,
+      COALESCE(SUM(card_refund), 0) AS card_total,
+      COALESCE(SUM(wallet_refund), 0) AS wallet_total,
+      COALESCE(SUM(instapay_refund), 0) AS instapay_total,
+      COALESCE(SUM(CASE WHEN card_refund > 0
+        THEN 1 ELSE 0 END), 0) AS card_count,
+      COALESCE(SUM(CASE WHEN wallet_refund > 0
+        THEN 1 ELSE 0 END), 0) AS wallet_count,
+      COALESCE(SUM(CASE WHEN instapay_refund > 0
+        THEN 1 ELSE 0 END), 0) AS instapay_count
+    FROM purchase_returns
+    WHERE created_by = ?
+      AND datetime(created_at) >= datetime(?)
+      AND datetime(created_at) < datetime(?)
+  `).get(targetId, fromIso, toIso);
+
   // حركات درج المستهدف مجمعة بالمصدر والاتجاه؛ الاسترداد
   // النقدي للمرتجعات هو صف (out, sale_return) منها نفسه، فلا
   // مصدر ثانٍ قد يختلف عنه.
@@ -8640,7 +9313,7 @@ ipcMain.handle('reports:shiftSummary', (event, payload) => {
       AND datetime(al.created_at) < datetime(?)
   `).get(targetId, fromIso, toIso);
 
-  // حركات بلا منفّذ (دفعة الإصلاحات النهائية): حركات خزينة
+  // حركات بلا منفّذ : حركات خزينة
   // الفترة التي created_by فيها فارغ (حركات ما قبل ختم المنفذ)
   // لا تظهر في ملخص أي مستخدم، فتُنبَّه الوردية لوجودها حتى لا
   // يُفسر غيابها من الأرقام كفقدان نقد.
@@ -8652,18 +9325,19 @@ ipcMain.handle('reports:shiftSummary', (event, payload) => {
       AND datetime(ct.created_at) < datetime(?)
   `).get(fromIso, toIso);
 
-  // كل المخرجات المالية مقربة لخانتين (دفعة الإصلاحات
+  // كل المخرجات المالية مقربة لخانتين
   // النهائية) حتى لا تتسرب كسور عائمة لأرقام التقفيل.
   cashboxRows.forEach(row => {
     row.total = Math.round(row.total * 100) / 100;
+    row.source_label = cashboxSourceLabel(row.source);
   });
 
-  // التكامل (2.14.4): رصيد أول الفترة من معدود التقفيل
+  // التكامل: رصيد أول الفترة من معدود التقفيل
   // السابق ومتوقع الدرج الكلي وإجمالي اليوم التراكمي لكل
   // وسيلة — بجانب أرقام فترة المستخدم نفسه أعلاه كما هي.
   const chain = shiftChainContext(fromIso, toIso);
 
-  // التقفيل المسجل لهذه الفترة (2.14.8): الملخص والمطبوعة
+  // التقفيل المسجل لهذه الفترة: الملخص والمطبوعة
   // يعرضان متوقعه ومعدوده وفرقه كما حُفظت، فلا يضيع المعدود
   // والفرق عند إعادة تحميل الملخص قبل الطباعة ولا يلتصق
   // تقفيل جلسة بفترة أو مستخدم آخر.
@@ -8682,6 +9356,8 @@ ipcMain.handle('reports:shiftSummary', (event, payload) => {
     id: recordedClosingRow.id,
     from: recordedClosingRow.period_from,
     to: recordedClosingRow.period_to,
+    period_from: recordedClosingRow.period_from,
+    period_to: recordedClosingRow.period_to,
     opening: recordedClosingRow.opening_cents / 100,
     expected: recordedClosingRow.expected_cents / 100,
     counted: recordedClosingRow.counted_cents / 100,
@@ -8699,42 +9375,60 @@ ipcMain.handle('reports:shiftSummary', (event, payload) => {
     closing: recordedClosing,
     sales_count: sales.sales_count,
     sales_total: Math.round(sales.sales_total * 100) / 100,
-    // سطور تسوية الوسائل غير النقدية (الإصدار 2.7.1): مبيعات
+    // سطور تسوية الوسائل غير النقدية: مبيعات
     // الوسيلة + تحصيلات آجلها في الفترة، بالمبلغ وعدد
     // العمليات — فإجمالي كل وسيلة هو ما يجب أن يطابق كشف
     // تسويتها، لا مبيعاتها وحدها.
-    // التسوية صافية (2.13.1): مرتجع الوسيلة في الفترة ينقص
+    // التسوية صافية: مرتجع الوسيلة في الفترة ينقص
     // تسويتها — بيع فيزا 1000 ومرتجع 400 تسويته 600 لا 1000.
     // صافية أيضًا من مدفوعات الموردين غير النقدية
-    // (2.14.13): بيع فيزا 10000 وشراء دُفع منه 4000 فيزا
+    // بيع فيزا 10000 وشراء دُفع منه 4000 فيزا
     // تسويته 6000 — كشف ماكينة الكارت وحسابها يريان
     // الصافي فعلًا.
     card_total: Math.round(
       (sales.card_total + customerPayments.payments_card_total -
-        returns.card_refund_total - supplierOut.card_total)
+        returns.card_refund_total - supplierOut.card_total +
+        purchaseReturnRefunds.card_total)
         * 100
     ) / 100,
     card_count:
       sales.card_count + customerPayments.payments_card_count +
-      returns.card_refund_count + supplierOut.card_count,
+      returns.card_refund_count + supplierOut.card_count +
+      purchaseReturnRefunds.card_count,
     wallet_total: Math.round(
       (sales.wallet_total +
         customerPayments.payments_wallet_total -
-        returns.wallet_refund_total - supplierOut.wallet_total) * 100
+        returns.wallet_refund_total - supplierOut.wallet_total +
+        purchaseReturnRefunds.wallet_total) * 100
     ) / 100,
     wallet_count:
       sales.wallet_count + customerPayments.payments_wallet_count +
-      returns.wallet_refund_count + supplierOut.wallet_count,
+      returns.wallet_refund_count + supplierOut.wallet_count +
+      purchaseReturnRefunds.wallet_count,
     instapay_total: Math.round(
       (sales.instapay_total +
         customerPayments.payments_instapay_total -
         returns.instapay_refund_total -
-        supplierOut.instapay_total) * 100
+        supplierOut.instapay_total +
+        purchaseReturnRefunds.instapay_total) * 100
     ) / 100,
     instapay_count:
       sales.instapay_count +
         customerPayments.payments_instapay_count +
-        returns.instapay_refund_count + supplierOut.instapay_count,
+        returns.instapay_refund_count + supplierOut.instapay_count +
+        purchaseReturnRefunds.instapay_count,
+    purchase_return_refund_cash_total: Math.round(
+      purchaseReturnRefunds.cash_total * 100
+    ) / 100,
+    purchase_return_refund_card_total: Math.round(
+      purchaseReturnRefunds.card_total * 100
+    ) / 100,
+    purchase_return_refund_wallet_total: Math.round(
+      purchaseReturnRefunds.wallet_total * 100
+    ) / 100,
+    purchase_return_refund_instapay_total: Math.round(
+      purchaseReturnRefunds.instapay_total * 100
+    ) / 100,
     discounts_total: Math.round(sales.discounts_total * 100) / 100,
     returns_count: returns.returns_count,
     returns_total: Math.round(returns.returns_total * 100) / 100,
@@ -8742,7 +9436,7 @@ ipcMain.handle('reports:shiftSummary', (event, payload) => {
     customer_payments_count: customerPayments.payments_count,
     customer_payments_total:
       Math.round(customerPayments.payments_total * 100) / 100,
-    // تقسيم التحصيلات بالوسيلة لعرضه مع إجماليها (2.7.1):
+    // تقسيم التحصيلات بالوسيلة لعرضه مع إجماليها:
     // النقدي وحده داخل الدرج، والباقي في سطور تسوياته أعلاه.
     customer_payments_cash_total: Math.round(
       customerPayments.payments_cash_total * 100
@@ -8757,7 +9451,7 @@ ipcMain.handle('reports:shiftSummary', (event, payload) => {
       customerPayments.payments_instapay_total * 100
     ) / 100,
     // سداد مستحقات الموردين في الفترة مقسمًا بالوسيلة
-    // (2.14.13): الكاش منه داخل خارج الدرج أصلًا، وغير
+    // الكاش منه داخل خارج الدرج أصلًا، وغير
     // النقدي منقوص من سطور تسوياته أعلاه — فيبان للكاشير
     // ليه تسوية وسيلة أقل من مبيعاتها.
     supplier_payments_count: supplierPayments.payments_count,
@@ -8814,8 +9508,8 @@ ipcMain.handle('reports:shiftSummary', (event, payload) => {
   };
 });
 
-// تقفيل وردية بمبلغ معدود (الإصدار 2.6.0 — مراجعة «أربع
-// عيون» ع-1): أخطر فجوة رقابية في النظام — كان «إغلاق
+// تقفيل وردية بمبلغ معدود
+// عيون» ): أخطر فجوة رقابية في النظام — كان «إغلاق
 // الوردية» عرض ملخص وطباعته فقط، ولا يوجد في أي مكان مبلغ
 // معدود فعليًا ولا فرق محسوب، فالنقص يُكتشف بإحساس المالك
 // لا بسجل. الآن: الكاشير يعدّ الدرج ويدخل المعدود، والخادم
@@ -8823,9 +9517,8 @@ ipcMain.handle('reports:shiftSummary', (event, payload) => {
 // رقم يرسله العميل يُصدَّق)، ويُحفظ سجل دائم (متوقع/معدود/
 // فرق) في جدول shift_closings ويُدوَّن في التدقيق. السجل
 // رقابي كتابي فقط: لا يدخل في أي حساب ولا يغيّر أي رصيد.
-//
-// تقفيل فترة ماضية منسية (الإصدار 2.7.0 — قرار المالك
-// 2026-12-10): التقفيل يقبل فترة مقفولة من–إلى في الماضي
+// تقفيل فترة ماضية منسية
+// التقفيل يقبل فترة مقفولة من–إلى في الماضي
 // فيُحسب المتوقع على نافذتها بالضبط، حتى يقفّل البائع
 // وردية أمس التي نسيها. البائع يقفّل ورديته بنفسه (رفض
 // المالك قصرها على حسابه: «خلي البائع يقدر يعملها عادي
@@ -8841,9 +9534,12 @@ ipcMain.handle('reports:closeShift', (event, payload) => {
   assertWritable();
 
   const options = payload || {};
-  const counted = Number(options.counted);
+  // المعدود رقم صريح: غيابه أو null لا يعني صفرًا صامتًا،
+  // فالدرج الفارغ يُكتب صفرًا بقصد صاحبه.
+  const counted = options.counted;
 
   if (
+    typeof counted !== 'number' ||
     !Number.isFinite(counted) ||
     counted < 0 ||
     counted > 1e9
@@ -8906,7 +9602,7 @@ ipcMain.handle('reports:closeShift', (event, payload) => {
   // نهاية الفترة: المرسلة تُحترم إن كانت في الماضي (تقفيل
   // وردية منسية)، والمستقبلية تُقصّ عند «الآن» بسقف الثانية
   // التالية — لا تقفيل لزمن لم يأتِ بعد. وبلا نهاية مرسلة
-  // النهاية هي الآن بسقف الثانية كما كان دائمًا: datetime()
+  // النهاية هي الآن بسقف الثانية كما كان دائمًا: datetime
   // في SQLite يقتطع الكسور، فبقاء «الآن» كما هو كان سيُسقط
   // من المتوقع أي حركة حدثت في نفس ثانية التقفيل — في سجل
   // دائم لا في عرض عابر.
@@ -8934,25 +9630,38 @@ ipcMain.handle('reports:closeShift', (event, payload) => {
   const fromIso = fromDate.toISOString();
   const toIso = toDate.toISOString();
 
-  // رفض التداخل (الإصدار 2.7.0): فترة تتقاطع مع تقفيل
+  // رفض التداخل: فترة تتقاطع مع تقفيل
   // موجود لنفس صاحب الفترة تعني سجلين لنفس الفلوس وفرقين
   // لنفس الدرج. الفترات نصف مفتوحة [من، إلى) فتقفيل يبدأ
   // من حيث انتهى سابقه بالضبط لا يتداخل معه.
   const doClose = db.transaction(() => {
+  // الدرج واحد مشترك: التداخل ممنوع عالميًا لا لكل
+  // مستخدم وحده، فلا يقفّل مستخدمان الفترة نفسها بسجلين
+  // لنفس الفلوس. الفترة صفرية الطول لا تتقاطع مع شيء
+  // بنصف الفتحة، فتُمنع تكرارها بمطابقة حدّيها بالضبط.
   const overlapping = db.prepare(`
-    SELECT id, period_from, period_to
+    SELECT id, period_from, period_to, display_name, username
     FROM shift_closings
-    WHERE user_id = ?
-      AND datetime(period_from) < datetime(?)
-      AND datetime(period_to) > datetime(?)
+    WHERE (
+        datetime(period_from) < datetime(?)
+        AND datetime(period_to) > datetime(?)
+      )
+      OR (
+        datetime(period_from) = datetime(?)
+        AND datetime(period_to) = datetime(?)
+      )
     ORDER BY id ASC
     LIMIT 1
-  `).get(targetId, toIso, fromIso);
+  `).get(toIso, fromIso, fromIso, toIso);
 
   if (overlapping) {
     throw new Error(
-      'الفترة دي متداخلة مع تقفيل مسجل قبل كده لنفس ' +
-      'المستخدم (تقفيل رقم ' + overlapping.id + ' من ' +
+      'الفترة دي متداخلة مع تقفيل مسجل قبل كده' +
+      (overlapping.display_name || overlapping.username
+        ? ' لحساب ' +
+          (overlapping.display_name || overlapping.username)
+        : '') +
+      ' (تقفيل رقم ' + overlapping.id + ' من ' +
       overlapping.period_from + ' إلى ' +
       overlapping.period_to + ') — نفس الفلوس ما تتقفلش ' +
       'مرتين. لو قصدك تقفل اللي بعدها، خلّي بداية الفترة ' +
@@ -8960,7 +9669,7 @@ ipcMain.handle('reports:closeShift', (event, payload) => {
     );
   }
 
-  // المتوقع تكاملي (2.14.4): معدود آخر تقفيل سابق متصل +
+  // المتوقع تكاملي: معدود آخر تقفيل سابق متصل +
   // صافي كل حركات الدرج منذ نهاية فترته — لا صافي فترة
   // صاحب التقفيل وحده، فالفكة الباقية وسحب المالك المسجل
   // مصروفًا بيد غير الكاشير يدخلان الحساب كما وقعا فعلًا.
@@ -8970,14 +9679,23 @@ ipcMain.handle('reports:closeShift', (event, payload) => {
   const countedCents = Math.round(counted * 100);
   const varianceCents = countedCents - expectedCents;
 
+  // حد القطع: تقفيل لحظته يقطع عند آخر حركة موجودة الآن،
+  // وتقفيل متأخر لفترة ماضية يقطع عند آخر حركة قبل نهاية
+  // فترته حتى لا يبتلع حركات ما بعدها من السلسلة.
+  const cashboxCutoffId =
+    now.getTime() - toDate.getTime() <= 2000
+      ? maxRowId('cashbox_transactions')
+      : cutoffIdBefore('cashbox_transactions', toIso);
+
   const result = db.prepare(`
     INSERT INTO shift_closings (
       user_id, username, display_name,
       period_from, period_to,
       opening_cents,
-      expected_cents, counted_cents, variance_cents
+      expected_cents, counted_cents, variance_cents,
+      cashbox_cutoff_id
     )
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     target.id,
     target.username,
@@ -8987,7 +9705,8 @@ ipcMain.handle('reports:closeShift', (event, payload) => {
     openingCents,
     expectedCents,
     countedCents,
-    varianceCents
+    varianceCents,
+    cashboxCutoffId
   );
 
   const closingId = Number(result.lastInsertRowid);
@@ -9024,6 +9743,8 @@ ipcMain.handle('reports:closeShift', (event, payload) => {
     display_name: target.display_name || target.username,
     from: fromIso,
     to: toIso,
+    period_from: fromIso,
+    period_to: toIso,
     opening: openingCents / 100,
     previous_closing_id: chain.previous_closing_id,
     expected: expectedCents / 100,
@@ -9039,7 +9760,7 @@ ipcMain.handle('reports:closeShift', (event, payload) => {
   return doClose();
 });
 
-// سجل تقفيلات الورديات للمالك (الإصدار 2.6.0 — ع-1): يرى
+// سجل تقفيلات الورديات للمالك: يرى
 // المالك كل تقفيل بمتوقعه ومعدوده وفرقه ومن قفّل ومتى.
 ipcMain.handle('reports:getShiftClosings', (event, options) => {
   // بوابة الدخول فقط كبوابة ملخص الوردية نفسه (حسابات الوردية
@@ -9080,14 +9801,14 @@ ipcMain.handle('reports:getShiftClosings', (event, options) => {
   `).all(actor.id, limit);
 });
 
-// تسوية/تصفية المالك (2.14.4 — تصميم المالك): المالك ييجي
+// تسوية/تصفية المالك: المالك ييجي
 // آخر اليوم أو الصبح يسوّي بتاع امبارح، يستلم نقد الدرج
 // فتبدأ الوردية التالية كله صفرًا. الخادم يحسب متوقع الدرج
 // لحظتها بنفس سلسلة التقفيل، ويسجل الاستلام حركة خزينة
 // خارجة بمصدر owner_settlement (إن كان المبلغ موجبًا) وسجل
 // تسوية دائمًا بكاتبه ووقته حتى لو صفرًا، وسجل عمليات. قطع
 // التراكم في shiftChainContext من لحظة التسوية.
-ipcMain.handle('reports:ownerSettlement', () => {
+ipcMain.handle('reports:ownerSettlement', (event, payload) => {
   const actor = requireLogin();
   assertWritable();
 
@@ -9095,81 +9816,129 @@ ipcMain.handle('reports:ownerSettlement', () => {
     throw new Error('تسوية المالك للمالك فقط');
   }
 
-  const now = new Date();
-  const nowCeil = new Date(
-    Math.ceil(now.getTime() / 1000) * 1000
-  );
-  const settledAtIso = nowCeil.toISOString();
-
-  const doSettle = db.transaction(() => {
-    const chain = shiftChainContext(settledAtIso, settledAtIso);
-    const expectedCents = chain.expected_cents;
-    const amountCents = Math.max(expectedCents, 0);
-
-    const result = db.prepare(`
-      INSERT INTO owner_settlements (
-        amount_cents, expected_cents,
-        created_by, username, created_at
-      )
-      VALUES (?, ?, ?, ?, ?)
-    `).run(
-      amountCents,
-      expectedCents,
-      actor.id,
-      actor.username,
-      settledAtIso
-    );
-
-    const settlementId = Number(result.lastInsertRowid);
-
-    if (amountCents > 0) {
-      recordCashbox(
-        'out',
-        'owner_settlement',
-        settlementId,
-        amountCents / 100,
-        'تسوية المالك واستلام الدرج'
+  return runWithAttemptKey(
+    'owner_settlement', actor, payload || {}, () => {
+      const now = new Date();
+      const nowCeil = new Date(
+        Math.ceil(now.getTime() / 1000) * 1000
       );
-      // حركة الخزينة بنفس لحظة التسوية حتى لا تنزلق لثانية
-      // أخرى فتدخل سلسلة ما بعد القطع.
-      db.prepare(`
-        UPDATE cashbox_transactions
-        SET created_at = ?
-        WHERE source = 'owner_settlement' AND reference_id = ?
-      `).run(
-        settledAtIso.slice(0, 19).replace('T', ' '),
-        settlementId
-      );
+      const settledAtIso = nowCeil.toISOString();
+
+      const doSettle = db.transaction(() => {
+        // حارس التسوية المزدوجة في نفس الثانية: تسوية
+        // مسجلة بلحظة القطع نفسها هي هذه التسوية، تُرجع
+        // نتيجتها ولا يُخصم الدرج مرتين.
+        const sameSecond = db.prepare(`
+          SELECT id, amount_cents, expected_cents, created_at
+          FROM owner_settlements
+          WHERE datetime(created_at) >= datetime(?)
+          ORDER BY id DESC
+          LIMIT 1
+        `).get(settledAtIso);
+
+        if (sameSecond) {
+          return {
+            id: sameSecond.id,
+            amount: sameSecond.amount_cents / 100,
+            expected: sameSecond.expected_cents / 100,
+            created_at: sameSecond.created_at,
+            duplicate: true
+          };
+        }
+
+        const chain = shiftChainContext(
+          settledAtIso, settledAtIso, { forSettlement: true }
+        );
+        const expectedCents = chain.expected_cents;
+        const amountCents = Math.max(expectedCents, 0);
+
+        const cutoffs = {
+          cashbox: maxRowId('cashbox_transactions'),
+          sales: maxRowId('sales'),
+          customerPayments: maxRowId('customer_payments'),
+          saleReturns: maxRowId('sale_returns'),
+          purchases: maxRowId('purchases'),
+          supplierPayments: maxRowId('supplier_payments'),
+          purchaseReturns: maxRowId('purchase_returns')
+        };
+
+        const result = db.prepare(`
+          INSERT INTO owner_settlements (
+            amount_cents, expected_cents,
+            created_by, username, created_at,
+            cashbox_cutoff_id, sales_cutoff_id,
+            customer_payments_cutoff_id,
+            sale_returns_cutoff_id, purchases_cutoff_id,
+            supplier_payments_cutoff_id,
+            purchase_returns_cutoff_id
+          )
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `).run(
+          amountCents,
+          expectedCents,
+          actor.id,
+          actor.username,
+          settledAtIso,
+          cutoffs.cashbox,
+          cutoffs.sales,
+          cutoffs.customerPayments,
+          cutoffs.saleReturns,
+          cutoffs.purchases,
+          cutoffs.supplierPayments,
+          cutoffs.purchaseReturns
+        );
+
+        const settlementId = Number(result.lastInsertRowid);
+
+        if (amountCents > 0) {
+          recordCashbox(
+            'out',
+            'owner_settlement',
+            settlementId,
+            amountCents / 100,
+            'تسوية المالك واستلام الدرج'
+          );
+          db.prepare(`
+            UPDATE cashbox_transactions
+            SET created_at = ?
+            WHERE source = 'owner_settlement'
+              AND reference_id = ?
+          `).run(
+            settledAtIso.slice(0, 19).replace('T', ' '),
+            settlementId
+          );
+        }
+
+        logAudit(
+          'owner_settlement',
+          'owner_settlements',
+          settlementId,
+          'تسوية المالك واستلام الدرج: ' +
+            (amountCents / 100) +
+            ' جنيه (متوقع الدرج ' + (expectedCents / 100) +
+            ' جنيه) — الوردية التالية تبدأ من صفر'
+        );
+
+        return {
+          id: settlementId,
+          amount: amountCents / 100,
+          expected: expectedCents / 100,
+          created_at: settledAtIso
+        };
+      });
+
+      return doSettle();
     }
-
-    logAudit(
-      'owner_settlement',
-      'owner_settlements',
-      settlementId,
-      'تسوية المالك واستلام الدرج: ' + (amountCents / 100) +
-        ' جنيه (متوقع الدرج ' + (expectedCents / 100) +
-        ' جنيه) — الوردية التالية تبدأ من صفر'
-    );
-
-    return {
-      id: settlementId,
-      amount: amountCents / 100,
-      expected: expectedCents / 100,
-      created_at: settledAtIso
-    };
-  });
-
-  return doSettle();
+  );
 });
-
 // لوحة قيمة المخزون المنتهي والقريب من الانتهاء بسعر الشراء
 // (و-م8 في 2.6.0) أُزيلت من التقارير في الإصدار 2.8.0 بقرار
 // المالك («الغي النقطه دي ملهاش لازمه»): الرقم المالي معلومة
 // بلا قرار وراءها، وتنبيهات قرب الانتهاء في الرئيسية وشاشة
 // الأدوية — وهي ما يحرّك التصرف — باقية كما هي تمامًا.
 
-// أرقام اليوم في الرئيسية (الإصدار 2.6.0 — مراجعة «أربع
-// عيون» و-م1 وو-م3): الشاشة الرئيسية لم تكن تحمل أي رقم
+// أرقام اليوم في الرئيسية
+// عيون» وو-م3): الشاشة الرئيسية لم تكن تحمل أي رقم
 // مالي، والمالك يفتح أربع شاشات ليعرف مبيعات اليوم ورصيد
 // الدرج والمستحق على العملاء ومشتريات اليوم. مشتريات اليوم
 // ظاهرة هنا خصوصًا لأن حسابات الوردية تملك إنشاء فواتير
@@ -9179,7 +9948,7 @@ ipcMain.handle('reports:getHomeSummary', () => {
   requireLogin();
   const round2 = (value) => Math.round(Number(value) * 100) / 100;
   // أرقام الرئيسية ظاهرة لكل المستخدمين بقرار المالك
-  // (2.13.2): «رصيد الدرج والكاش والفيزا وكله كل المستخدمين
+  // «رصيد الدرج والكاش والفيزا وكله كل المستخدمين
   // يشوفهم عادي عشان لو غلطة يقول للمالك علطول» — عكس
   // تقييد 2.13.1. صلاحيات الأقسام نفسها كما هي.
 
@@ -9337,6 +10106,12 @@ function supplierInvoiceStates(supplierId) {
              AS offset_cents,
            COALESCE(SUM(ROUND(cash_refund * 100)), 0)
              AS cash_refund_cents,
+           COALESCE(SUM(ROUND(card_refund * 100)), 0)
+             AS card_refund_cents,
+           COALESCE(SUM(ROUND(wallet_refund * 100)), 0)
+             AS wallet_refund_cents,
+           COALESCE(SUM(ROUND(instapay_refund * 100)), 0)
+             AS instapay_refund_cents,
            COALESCE(SUM(ROUND(total_refund * 100)), 0)
              AS refund_cents
     FROM purchase_returns
@@ -9389,6 +10164,16 @@ function supplierInvoiceStates(supplierId) {
       cash_refund_cents: Math.max(
         0, Math.round(Number(returns.cash_refund_cents) || 0)
       ),
+      card_refund_cents: Math.max(
+        0, Math.round(Number(returns.card_refund_cents) || 0)
+      ),
+      wallet_refund_cents: Math.max(
+        0, Math.round(Number(returns.wallet_refund_cents) || 0)
+      ),
+      instapay_refund_cents: Math.max(
+        0,
+        Math.round(Number(returns.instapay_refund_cents) || 0)
+      ),
       refund_cents: Math.max(
         0, Math.round(Number(returns.refund_cents) || 0)
       ),
@@ -9417,6 +10202,13 @@ function purchaseStateFields(state) {
     paid_total: state.paid_total_cents / 100,
     due_offset: state.due_offset_cents / 100,
     cash_refund: state.cash_refund_cents / 100,
+    card_refund: state.card_refund_cents / 100,
+    wallet_refund: state.wallet_refund_cents / 100,
+    instapay_refund: state.instapay_refund_cents / 100,
+    // سطر مطبوعة الشراء المفسر: إجمالي المرتجعات وما
+    // خُصم منها من مستحق المورد وما رُد بكل وسيلة.
+    returns_total: state.refund_cents / 100,
+    return_deduction_from_due: state.due_offset_cents / 100,
     due_amount: state.due_cents / 100
   };
 }
@@ -9435,9 +10227,10 @@ ipcMain.handle('suppliers:getAll', () => {
     SELECT *
     FROM suppliers
     ORDER BY name ASC
+    LIMIT 10000
   `).all();
 
-  // رصيد كل مورد المستحق (2.14.13) من حالات فواتيره
+  // رصيد كل مورد المستحق من حالات فواتيره
   // نفسها بتخصيص FIFO، فلا رقم ثانٍ قد يختلف عن كشفه.
   const states = supplierInvoiceStates();
   const bySupplier = new Map();
@@ -9503,8 +10296,8 @@ ipcMain.handle('suppliers:add', (event, supplier) => {
   requirePermission('suppliers:add');
   assertWritable();
 
-  // تحقق نوع/طول على نمط requests:add (الإصدار 2.6.0 —
-  // مراجعة «أربع عيون» س-ب7): الاسم كان يُفحص بـtrim()
+  // تحقق نوع/طول على نمط requests:add
+  // الاسم كان يُفحص بـtrim
   // مباشرة فينهار اسم رقمي بخطأ خام يصل للمستخدم، وبقية
   // الحقول بلا أي سقف طول.
   if (
@@ -9562,7 +10355,7 @@ ipcMain.handle('suppliers:add', (event, supplier) => {
   };
 });
 
-// تعديل مورد (دفعة الإصلاحات النهائية): الاسم والهاتف
+// تعديل مورد : الاسم والهاتف
 // والملاحظات بصلاحية إضافة المورد نفسها (المالك)، مع تدقيق
 // يحفظ القيم القديمة والجديدة.
 ipcMain.handle('suppliers:update', (event, data) => {
@@ -9579,7 +10372,7 @@ ipcMain.handle('suppliers:update', (event, data) => {
     throw new Error('بيانات تعديل المورد غير صحيحة: الاسم مطلوب');
   }
 
-  // أسقف طول عند التعديل أيضًا (الإصدار 2.6.0 — س-ب7).
+  // أسقف طول عند التعديل أيضًا .
   if (data.name.trim().length > 200) {
     throw new Error('اسم المورد أطول من اللازم (200 حرف كحد أقصى)');
   }
@@ -9627,7 +10420,7 @@ ipcMain.handle('suppliers:update', (event, data) => {
   return { success: true };
 });
 
-// كشف حساب مورد (الإصدار 2.14.13): خط زمني واحد برصيد
+// كشف حساب مورد: خط زمني واحد برصيد
 // جارٍ — الفاتورة ترفع المستحق بباقيها بعد المدفوع الآن
 // فقط، والدفعة اللاحقة تخفضه، ومرتجع الشراء يخفضه بإزاحته
 // (due_offset) وحدها بينما فائضه النقدي معلومة مرافقة لا
@@ -9675,7 +10468,9 @@ ipcMain.handle('suppliers:getStatement', (event, data) => {
 
   const returns = db.prepare(`
     SELECT pr.id, pr.purchase_id, pr.total_refund,
-           pr.due_offset, pr.cash_refund, pr.reason,
+           pr.due_offset, pr.cash_refund, pr.card_refund,
+           pr.wallet_refund, pr.instapay_refund,
+           pr.refund_method, pr.reason,
            pr.created_at, pr.created_by
     FROM purchase_returns pr
     JOIN purchases p ON p.id = pr.purchase_id
@@ -9714,6 +10509,10 @@ ipcMain.handle('suppliers:getStatement', (event, data) => {
       total_refund: purchaseReturn.total_refund,
       due_offset: purchaseReturn.due_offset || 0,
       cash_refund: purchaseReturn.cash_refund || 0,
+      card_refund: purchaseReturn.card_refund || 0,
+      wallet_refund: purchaseReturn.wallet_refund || 0,
+      instapay_refund: purchaseReturn.instapay_refund || 0,
+      refund_method: purchaseReturn.refund_method || 'cash',
       amount: purchaseReturn.due_offset || 0,
       reason: purchaseReturn.reason,
       created_by: purchaseReturn.created_by
@@ -9808,12 +10607,20 @@ ipcMain.handle('suppliers:getStatement', (event, data) => {
       total_due_offset:
         sumCents(returns, r => r.due_offset || 0) / 100,
       total_cash_refund:
-        sumCents(returns, r => r.cash_refund || 0) / 100
+        sumCents(returns, r => r.cash_refund || 0) / 100,
+      total_card_refund:
+        sumCents(returns, r => r.card_refund || 0) / 100,
+      total_wallet_refund:
+        sumCents(returns, r => r.wallet_refund || 0) / 100,
+      total_instapay_refund:
+        sumCents(returns, r => r.instapay_refund || 0) / 100,
+      total_returns:
+        sumCents(returns, r => r.total_refund || 0) / 100
     }
   };
 });
 
-// سداد مستحق مورد (الإصدار 2.14.13) بصلاحية إنشاء
+// سداد مستحق مورد بصلاحية إنشاء
 // المشتريات نفسها: من يستلم الفواتير يسدد مستحقاتها،
 // وكل دفعة منسوبة لمنفّذها ومدققة. دفعة أكبر من إجمالي
 // المستحق تُرفض كاملة — لا رصيد دائن للمورد عند الصيدلية
@@ -9822,8 +10629,17 @@ ipcMain.handle('suppliers:getStatement', (event, data) => {
 // وحده حركة خزينة خارجة؛ غير النقدي ينقص تسوية وسيلته
 // في ملخص الوردية ولا يلمس الدرج.
 ipcMain.handle('suppliers:pay', (event, data) => {
-  requirePermission('purchases:create');
+  const supplierPayActor =
+    requirePermission('purchases:create');
   assertWritable();
+
+  const supplierPayAttempt = beginAttempt(
+    'supplier_payment', supplierPayActor, data
+  );
+  if (supplierPayAttempt &&
+      supplierPayAttempt.previousResult) {
+    return supplierPayAttempt.previousResult;
+  }
 
   if (
     !data ||
@@ -9962,7 +10778,9 @@ ipcMain.handle('suppliers:pay', (event, data) => {
     };
   });
 
-  return recordPayment();
+  const supplierPaymentResult = recordPayment();
+  rememberAttempt(supplierPayAttempt, supplierPaymentResult);
+  return supplierPaymentResult;
 });
 
 // تاريخ صلاحية صالح للتشغيلات: صيغة YYYY-MM-DD حقيقية (شهر/يوم
@@ -9994,7 +10812,7 @@ function isValidFutureExpiryDate(value) {
   return value >= today;
 }
 
-// تصحيح صلاحية تشغيلة قائمة (2.13.1): صيغة حقيقية فقط، ويُسمح
+// تصحيح صلاحية تشغيلة قائمة: صيغة حقيقية فقط، ويُسمح
 // بتاريخ ماضٍ لأن التصحيح قد يثبت أن التشغيلة منتهية أصلًا
 // فتُحجر من البيع بدل بقاء تاريخ مستقبلي خاطئ يبيع منتهيًا.
 function parseStrictExpiryDate(value) {
@@ -10013,7 +10831,7 @@ function parseStrictExpiryDate(value) {
   return value;
 }
 
-// تنبيه وصول صنف مطلوب (الإصدار 1.6.0): بعد إتمام فاتورة شراء،
+// تنبيه وصول صنف مطلوب: بعد إتمام فاتورة شراء،
 // تُجمَّع الطلبات المعلّقة المرتبطة بالأصناف المشتراة للتو
 // (medicine_id مطابق وحالة pending فقط؛ الطلبات المتمّمة أو
 // الملغاة لا تُنبَّه، والطلبات باسم حر بلا medicine_id لا
@@ -10073,20 +10891,39 @@ function pendingRequestAlerts(medicineIds) {
 }
 
 ipcMain.handle('purchases:complete', (event, purchase) => {
-  requirePermission('purchases:create');
+  const purchaseActor = requirePermission('purchases:create');
   assertWritable();
+
+  const purchaseAttempt = beginAttempt(
+    'purchase_create', purchaseActor, purchase
+  );
+  if (purchaseAttempt && purchaseAttempt.previousResult) {
+    return purchaseAttempt.previousResult;
+  }
 
   if (
     !purchase ||
     !Number.isInteger(purchase.supplierId) ||
     !Array.isArray(purchase.items) ||
-    purchase.items.length === 0
+    purchase.items.length === 0 ||
+    purchase.items.length > 1000
   ) {
     throw new Error('بيانات فاتورة الشراء غير صحيحة');
   }
 
-  // دمج البنود المكررة (الإصدار 2.6.0 — مراجعة «أربع عيون»
-  // س-ب1): نفس الدواء بنفس التشغيلة والصلاحية وسعري الشراء
+  if (
+    purchase.notes !== undefined &&
+    purchase.notes !== null &&
+    (typeof purchase.notes !== 'string' ||
+      purchase.notes.trim().length > 500)
+  ) {
+    throw new Error(
+      'ملاحظات فاتورة الشراء أطول من اللازم (500 حرف كحد أقصى)'
+    );
+  }
+
+  // دمج البنود المكررة
+  // نفس الدواء بنفس التشغيلة والصلاحية وسعري الشراء
   // والبيع في بندين كان ينتج تشغيلتين منفصلتين بنفس الرقم
   // (تدخلان FEFO والجرد كدفعتين)؛ الآن يُدمجان في بند واحد
   // بمجموع الكمية قبل بدء المعاملة، بنفس منطق البيع.
@@ -10120,7 +10957,7 @@ ipcMain.handle('purchases:complete', (event, purchase) => {
     purchase.items = mergedItems;
   }
 
-  // رقم فاتورة المورد (دفعة إصلاحات المراجعة): اختياري، كان
+  // رقم فاتورة المورد : اختياري، كان
   // العمود purchases.invoice_number موجودًا ويُعرض في السجل
   // لكن لا مسار يكتب فيه أبدًا. يُقصّ ويُحفظ كما أرسله المورد
   // بحد أقصى 50 حرفًا.
@@ -10153,13 +10990,13 @@ ipcMain.handle('purchases:complete', (event, purchase) => {
       throw new Error('المورد غير موجود');
     }
 
-    // سقوف معقولة (2.13.1): صفر زائد في الكمية كان يضاعف
+    // سقوف معقولة: صفر زائد في الكمية كان يضاعف
     // المخزون وحركة الخزينة على الورق بلا أي حارس.
     if (purchase.items.length > 1000) {
       throw new Error('عدد أصناف الفاتورة أكبر من الحد المعقول (1000)');
     }
 
-    // تحذير تكرار فاتورة مورد (2.13.1): نفس المورد ونفس الرقم
+    // تحذير تكرار فاتورة مورد: نفس المورد ونفس الرقم
     // المسجل — تحذير لا منع، والتجاوز يُدوَّن في التدقيق.
     let duplicateInvoice = null;
     if (invoiceNumber) {
@@ -10211,7 +11048,7 @@ ipcMain.handle('purchases:complete', (event, purchase) => {
         throw new Error('أحد الأدوية غير موجود');
       }
 
-      // دواء مؤرشف لا يُشترى (دفعة إصلاحات المراجعة): الشراء
+      // دواء مؤرشف لا يُشترى : الشراء
       // يعيد إحياء صنف أُخرج من التداول؛ ألغِ أرشفته أولًا.
       if (medicine.is_archived) {
         throw new Error(
@@ -10227,7 +11064,7 @@ ipcMain.handle('purchases:complete', (event, purchase) => {
       item.sellingPrice =
         Math.round(item.sellingPrice * 100) / 100;
 
-      // سقف أسعار معقول (دفعة الإصلاحات النهائية) كما في
+      // سقف أسعار معقول كما في
       // إضافة الأدوية واستيرادها.
       if (item.purchasePrice > 1e9 || item.sellingPrice > 1e9) {
         throw new Error('أسعار أحد الأصناف أكبر من الحد المعقول (مليار)');
@@ -10242,7 +11079,7 @@ ipcMain.handle('purchases:complete', (event, purchase) => {
       throw new Error('إجمالي الفاتورة أكبر من الحد المعقول (مليار)');
     }
 
-    // المدفوع الآن ووسيلته (الإصدار 2.14.13): غياب الحقلين
+    // المدفوع الآن ووسيلته: غياب الحقلين
     // يعني مدفوعًا كاملًا كاش كما كان قبل الشراء الآجل
     // حرفيًا، فلا ينكسر أي مسار قديم. المدفوع بين صفر
     // والإجمالي بالقروش الصحيحة؛ أكبر من الإجمالي يُرفض
@@ -10283,7 +11120,7 @@ ipcMain.handle('purchases:complete', (event, purchase) => {
     const dueNow = (totalCents - paidNowCents) / 100;
 
     // لقطة آخر سعر شراء معروف لكل صنف قبل إدخال هذه الفاتورة
-    // (الإصدار 2.7.1 — قرار المالك 2026-12-10): سعر الشراء
+    // سعر الشراء
     // هو باب الفلوس الخارجة — تضخيمه على الورق (الصنف بـ2.5
     // يُكتب 3) يطلع الفرق من الخزينة لجيب الموظف، وكان هذا
     // التغيير صامتًا تمامًا بينما سعر البيع وحده متدقَّق.
@@ -10373,8 +11210,8 @@ ipcMain.handle('purchases:complete', (event, purchase) => {
         item.expiryDate
       );
 
-      // تدقيق تغيير سعر البيع (الإصدار 2.6.0 — مراجعة
-      // «أربع عيون» ع-2): كان هذا التحديث أخطر تغيير صامت في
+      // تدقيق تغيير سعر البيع
+      // كان هذا التحديث أخطر تغيير صامت في
       // النظام — خطأ إصبع في «سعر البيع» بفاتورة شراء يعيد
       // تسعير المخزون كله بلا أي أثر. الآن يُقرأ السعر الحالي
       // قبل التحديث، وإن تغيّر يُسجَّل في التدقيق (اسم الدواء
@@ -10405,7 +11242,7 @@ ipcMain.handle('purchases:complete', (event, purchase) => {
         );
       }
 
-      // تدقيق تغيير سعر الشراء (الإصدار 2.7.1): أي سطر سعر
+      // تدقيق تغيير سعر الشراء: أي سطر سعر
       // شراؤه يختلف — بالقروش الصحيحة، فلا فروق كسور وهمية —
       // عن آخر سعر شراء مسجل لنفس الدواء قبل هذه الفاتورة
       // يُدوَّن هنا داخل نفس المعاملة باسم الدواء والقديم
@@ -10436,7 +11273,7 @@ ipcMain.handle('purchases:complete', (event, purchase) => {
     }
 
     // الكاش وحده يخرج من الدرج وبقدر المدفوع الآن فقط
-    // (الإصدار 2.14.13): فاتورة 10000 دُفع منها 4000 كاش
+    // فاتورة 10000 دُفع منها 4000 كاش
     // تنقص الدرج 4000 لا 10000، والباقي مستحق للمورد لا
     // نقد خرج. غير النقدي لا يلمس الدرج وينقص تسوية
     // وسيلته في ملخص الوردية، والآجل الكامل بلا حركة.
@@ -10472,19 +11309,21 @@ ipcMain.handle('purchases:complete', (event, purchase) => {
 
   const result = completePurchase();
 
-  // تنبيه طلبات العملاء (الإصدار 1.6.0): هل وصل صنف كان مطلوبًا؟
-  return {
+  // تنبيه طلبات العملاء: هل وصل صنف كان مطلوبًا؟
+  const purchaseResult = {
     ...result,
     requestAlerts: pendingRequestAlerts(
       purchase.items.map((item) => item.medicineId)
     )
   };
+  rememberAttempt(purchaseAttempt, purchaseResult);
+  return purchaseResult;
 });
 
 ipcMain.handle('purchases:getAll', (event, options) => {
   requireAnyPermission(['purchases:view', 'purchases:return']);
 
-  // حدّ اختياري (الإصدار 2.6.0 — و-ب6): بلا خيارات يبقى
+  // حدّ اختياري: بلا خيارات يبقى
   // السلوك التاريخي الكامل كما هو.
   const limit = options &&
     Number.isInteger(options.limit) &&
@@ -10492,10 +11331,10 @@ ipcMain.handle('purchases:getAll', (event, options) => {
     ? Math.min(options.limit, 1000)
     : null;
 
-  // بحث سجل المشتريات (الإصدار 2.14.7): مورد/رقم فاتورة
+  // بحث سجل المشتريات: مورد/رقم فاتورة
   // بتوحيد حروف عربية، وتاريخ من/إلى بحدود اليوم المحلي.
   const search = options && typeof options.search === 'string'
-    ? normalizeDirectoryName(options.search)
+    ? normalizeDirectoryName(options.search.slice(0, 200))
     : '';
   const dayBound = (value, addDays) => {
     if (typeof value !== 'string' ||
@@ -10533,7 +11372,7 @@ ipcMain.handle('purchases:getAll', (event, options) => {
     ORDER BY p.id DESC
   `).all(...params);
 
-  // المدفوع والمستحق الحاليان لكل فاتورة (2.14.13) من
+  // المدفوع والمستحق الحاليان لكل فاتورة من
   // حالات FIFO نفسها، فالسجل يطابق كشف المورد دائمًا.
   const statesByPurchase = new Map(
     supplierInvoiceStates().map(state => [
@@ -10554,7 +11393,7 @@ ipcMain.handle('purchases:getAll', (event, options) => {
       String(row.id) === search
     );
   }
-  return limit === null ? rows : rows.slice(0, limit);
+  return rows.slice(0, limit === null ? 5000 : limit);
 });
 
 ipcMain.handle('purchases:getDetails', (event, purchaseId) => {
@@ -10577,7 +11416,7 @@ ipcMain.handle('purchases:getDetails', (event, purchaseId) => {
     throw new Error('الفاتورة غير موجودة');
   }
 
-  // المدفوع والمستحق الحاليان (2.14.13) لشاشة التفاصيل
+  // المدفوع والمستحق الحاليان لشاشة التفاصيل
   // ومطبوعة فاتورة الشراء من حالة FIFO نفسها.
   Object.assign(purchase, purchaseStateFields(
     purchaseStateById(purchaseId, purchase.supplier_id)
@@ -10597,7 +11436,7 @@ ipcMain.handle('purchases:getDetails', (event, purchaseId) => {
   return { purchase, items };
 });
 
-// منع تنفيذ مرتجع الشراء نفسه مرتين (2.14.9): نفس نمط
+// منع تنفيذ مرتجع الشراء نفسه مرتين: نفس نمط
 // مرتجع البيع — الواجهة ترسل مفتاح محاولة واحدًا لكل تأكيد،
 // فإعادة إرسال الطلب نفسه (نقرة مزدوجة/إعادة IPC) تعيد
 // نتيجة المرتجع الأول ولا تخصم مخزونًا ولا تدخل فلوسًا
@@ -10614,7 +11453,8 @@ ipcMain.handle('purchases:return', (event, data) => {
     !Number.isInteger(data.purchaseId) ||
     data.purchaseId < 1 ||
     !Array.isArray(data.items) ||
-    data.items.length === 0
+    data.items.length === 0 ||
+    data.items.length > 1000
   ) {
     throw new Error('بيانات مرتجع الشراء غير صحيحة');
   }
@@ -10623,17 +11463,45 @@ ipcMain.handle('purchases:return', (event, data) => {
     ? data.reason.trim()
     : '';
 
-  const requestKey =
-    typeof data.requestKey === 'string' &&
-    data.requestKey.trim()
-    ? data.requestKey.trim().slice(0, 128)
-    : null;
+  if (returnReason.length > 500) {
+    throw new Error('سبب المرتجع أطول من اللازم (500 حرف كحد أقصى)');
+  }
+
+  // وسيلة رد الفائض فوق المستحق: اختيارية، وافتراضيها
+  // وسيلة دفع الشراء الأصلية. تُقبل visa مرادفًا لفيزا
+  // (card داخليًا كسائر الوسائل).
+  const purchaseMethodRow = db.prepare(
+    'SELECT payment_method FROM purchases WHERE id = ?'
+  ).get(data.purchaseId);
+  const rawRefundMethod =
+    data.refund_method !== undefined
+      ? data.refund_method
+      : data.refundMethod;
+  let refundMethod =
+    rawRefundMethod === undefined ||
+    rawRefundMethod === null ||
+    rawRefundMethod === ''
+      ? (purchaseMethodRow &&
+          purchaseMethodRow.payment_method) || 'cash'
+      : rawRefundMethod;
+  if (refundMethod === 'visa') {
+    refundMethod = 'card';
+  }
+  if (!SUPPLIER_PAYMENT_METHOD_LABELS[refundMethod]) {
+    throw new Error(
+      'وسيلة رد مرتجع الشراء غير صحيحة؛ اختر كاش أو ' +
+      'فيزا/كارت أو محفظة إلكترونية أو إنستا باي'
+    );
+  }
+
+  const requestKey = attemptKeyOf(data);
   const requestFingerprint = requestKey
     ? JSON.stringify({
         actorId: returnActor.id,
         purchaseId: data.purchaseId,
         items: data.items,
-        reason: returnReason
+        reason: returnReason,
+        refundMethod
       })
     : null;
 
@@ -10774,7 +11642,7 @@ ipcMain.handle('purchases:return', (event, data) => {
         throw new Error('تعذر خصم الكمية من التشغيلة');
       }
 
-      // تقريب كل سطر لخانتين (دفعة الإصلاحات النهائية):
+      // تقريب كل سطر لخانتين :
       // أسعار قديمة غير مقربة كانت تترك كسورًا أدق من القرش
       // في إجمالي المرتجع وحركة الخزينة.
       const lineTotal = Math.round(
@@ -10795,7 +11663,7 @@ ipcMain.handle('purchases:return', (event, data) => {
 
     totalRefund = Math.round(totalRefund * 100) / 100;
 
-    // تقسيم المرتجع (الإصدار 2.14.13): يخصم مستحق
+    // تقسيم المرتجع: يخصم مستحق
     // فاتورته الحالي أولًا (due_offset) فلا نقد يتحرك عن
     // دين لم يُدفع أصلًا، والفائض فوق المستحق وحده نقد
     // داخل الدرج (cash_refund). مرتجع قبل أي سداد لفاتورة
@@ -10815,7 +11683,14 @@ ipcMain.handle('purchases:return', (event, data) => {
     const cashRefundCents =
       totalRefundCents - dueOffsetCents;
     const dueOffset = dueOffsetCents / 100;
-    const cashRefund = cashRefundCents / 100;
+    // الفائض وحده يتحرك بالوسيلة المختارة: الكاش يدخل
+    // الدرج، وغير النقدي يرجع لحساب وسيلته فينقص
+    // تسويتها ولا يصنع نقدًا وهميًا في الدرج.
+    const refundByMethod = {
+      cash: 0, card: 0, wallet: 0, instapay: 0
+    };
+    refundByMethod[refundMethod] = cashRefundCents;
+    const cashRefund = refundByMethod.cash / 100;
 
     db.prepare(`
       UPDATE purchase_returns
@@ -10823,9 +11698,21 @@ ipcMain.handle('purchases:return', (event, data) => {
       WHERE id = ?
     `).run(totalRefund, dueOffset, cashRefund, returnId);
 
+    db.prepare(`
+      UPDATE purchase_returns
+      SET card_refund = ?, wallet_refund = ?,
+          instapay_refund = ?, refund_method = ?
+      WHERE id = ?
+    `).run(
+      refundByMethod.card / 100,
+      refundByMethod.wallet / 100,
+      refundByMethod.instapay / 100,
+      refundMethod, returnId
+    );
+
     stampCreatedBy('purchase_returns', returnId);
 
-    if (cashRefundCents > 0) {
+    if (refundByMethod.cash > 0) {
       recordCashbox(
         'in', 'purchase_return', returnId, cashRefund
       );
@@ -10838,7 +11725,12 @@ ipcMain.handle('purchases:return', (event, data) => {
       'مرتجع شراء لفاتورة ' + data.purchaseId +
         ' بقيمة ' + totalRefund +
         ' — خُصم من مستحق الفاتورة ' + dueOffset +
-        '، ونقد داخل الدرج ' + cashRefund +
+        '، والفائض ' + (cashRefundCents / 100) +
+        ' رُد بوسيلة: ' +
+        SUPPLIER_PAYMENT_METHOD_LABELS[refundMethod] +
+        (refundMethod === 'cash'
+          ? ' داخل الدرج'
+          : ' خارج الدرج') +
         '، والمستحق المتبقي للفاتورة ' +
         ((dueBeforeCents - dueOffsetCents) / 100)
     );
@@ -10849,6 +11741,12 @@ ipcMain.handle('purchases:return', (event, data) => {
       totalRefund,
       dueOffset,
       cashRefund,
+      cardRefund: refundByMethod.card / 100,
+      walletRefund: refundByMethod.wallet / 100,
+      instapayRefund: refundByMethod.instapay / 100,
+      refundAmount: cashRefundCents / 100,
+      refund_method: refundMethod,
+      refundMethod,
       dueAfter: (dueBeforeCents - dueOffsetCents) / 100
     };
   });
@@ -10940,7 +11838,7 @@ ipcMain.handle('purchases:getReturnDetails', (event, purchaseId) => {
   return { purchase, items };
 });
 
-// جرد الرصيد المفتوح (الإصدار 2.0.0): عدّ شرائط دفعة فرط
+// جرد الرصيد المفتوح: عدّ شرائط دفعة فرط
 // واحدة وتسوية رصيدها، بموازاة جرد التشغيلات تمامًا — صف جرد
 // بوحدة الشريط (unit = 1) وbatch_id هو تشغيلة مصدر الدفعة،
 // وتكلفة الدفعة الخارجة تُعاد مزامنتها على العدد الفعلي
@@ -11064,7 +11962,7 @@ ipcMain.handle('inventory:adjust', (event, data) => {
   requirePermission('inventory:adjust');
   assertWritable();
 
-  // البيع بالشريط (الإصدار 2.0.0): حمولة تحمل openedId تعني
+  // البيع بالشريط: حمولة تحمل openedId تعني
   // جرد دفعة رصيد مفتوح (كمياتها بالشرائط) لا جرد تشغيلة.
   if (data && data.openedId !== undefined && data.openedId !== null) {
     if (
@@ -11109,7 +12007,7 @@ ipcMain.handle('inventory:adjust', (event, data) => {
 
     const systemQuantity = batch.quantity;
 
-    // سقف جرد (2.13.1) مع استثناء النزول من رصيد قديم فوقه.
+    // سقف جرد مع استثناء النزول من رصيد قديم فوقه.
     if (data.countedQuantity > 1000000 &&
         data.countedQuantity > systemQuantity) {
       throw new Error('كمية الجرد أكبر من الحد المعقول');
@@ -11209,7 +12107,7 @@ ipcMain.handle('inventory:getCounts', () => {
 ipcMain.handle('inventory:getBatches', (event, options) => {
   requirePermission('inventory:adjust');
 
-  // حدّ اختياري (الإصدار 2.6.0 — س-ب11): بلا خيارات يبقى
+  // حدّ اختياري: بلا خيارات يبقى
   // السلوك التاريخي الكامل كما هو.
   const limit = options &&
     Number.isInteger(options.limit) &&
@@ -11229,6 +12127,7 @@ ipcMain.handle('inventory:getBatches', (event, options) => {
       FROM batches b
       JOIN medicines m ON m.id = b.medicine_id
       ORDER BY m.name ASC, date(b.expiry_date) ASC, b.id ASC
+      LIMIT 20000
     `).all();
   }
 
@@ -11247,14 +12146,14 @@ ipcMain.handle('inventory:getBatches', (event, options) => {
   `).all(limit);
 });
 
-// دفعات الرصيد المفتوح (الإصدار 2.0.0): قائمة جرد الشرائط —
+// دفعات الرصيد المفتوح: قائمة جرد الشرائط —
 // كل دفعة فرط بمصدرها وصلاحيتها وشرائطها الكلية والمتبقية،
 // بصلاحية الجرد نفسها (للمالك). الدفعات الفارغة تبقى ظاهرة
 // حتى يمكن جردها إن وُجدت شرائطها فعليًا في الدرج.
 ipcMain.handle('inventory:getOpened', (event, options) => {
   requirePermission('inventory:adjust');
 
-  // حدّ اختياري (الإصدار 2.6.0 — س-ب11) كما في getBatches.
+  // حدّ اختياري كما في getBatches.
   const limit = options &&
     Number.isInteger(options.limit) &&
     options.limit >= 1
@@ -11279,6 +12178,7 @@ ipcMain.handle('inventory:getOpened', (event, options) => {
       JOIN medicines m ON m.id = o.medicine_id
       JOIN batches b ON b.id = o.source_batch_id
       ORDER BY m.name ASC, date(o.expiry_date) ASC, o.id ASC
+      LIMIT 20000
     `).all();
   }
 
@@ -11303,7 +12203,7 @@ ipcMain.handle('inventory:getOpened', (event, options) => {
   `).all(limit);
 });
 
-// تعديل تشغيلة (دفعة الإصلاحات النهائية): رقم التشغيلة وتاريخ
+// تعديل تشغيلة : رقم التشغيلة وتاريخ
 // الصلاحية فقط — لا أسعار ولا كميات (الأسعار تاريخية في بنود
 // الشراء، والكمية تُصحح بالجرد فقط). بصلاحية الجرد (المالك)،
 // وبتحقق الصلاحية الصارم نفسه المستخدم في الشراء، وتدقيق
@@ -11421,7 +12321,7 @@ ipcMain.handle('treasury:getSummary', () => {
           date('now', 'localtime')
   `).get();
 
-  // كل المخرجات مقربة لخانتين (دفعة الإصلاحات النهائية).
+  // كل المخرجات مقربة لخانتين .
   const round2 = (value) => Math.round(value * 100) / 100;
 
   return {
@@ -11448,8 +12348,8 @@ ipcMain.handle('treasury:getTransactions', (event, limit) => {
     effectiveLimit = Math.min(limit, 200);
   }
 
-  // اسم المنفّذ يرافق كل حركة (الإصدار 2.6.0 — مراجعة
-  // «أربع عيون» و-م6): كانت حركات الدرج بلا اسم من نفّذها
+  // اسم المنفّذ يرافق كل حركة
+  // كانت حركات الدرج بلا اسم من نفّذها
   // فلا تُنسب حركة لمسؤولها؛ created_by مختوم أصلًا على كل
   // صف، والآن يُربط باسم صاحبه للعرض (حركات ما قبل الختم
   // تبقى بلا اسم كما هي).
@@ -11468,14 +12368,17 @@ ipcMain.handle('treasury:getTransactions', (event, limit) => {
     LEFT JOIN users u ON u.id = ct.created_by
     ORDER BY ct.id DESC
     LIMIT ?
-  `).all(effectiveLimit);
+  `).all(effectiveLimit).map((row) => ({
+    ...row,
+    source_label: cashboxSourceLabel(row.source)
+  }));
 });
 
 ipcMain.handle('treasury:addManual', (event, data) => {
   requirePermission('treasury:manual');
   assertWritable();
 
-  // تقريب المبلغ لخانتين عند الإدخال (دفعة إصلاحات المراجعة).
+  // تقريب المبلغ لخانتين عند الإدخال .
   const amount = data && Number.isFinite(data.amount)
     ? Math.round(data.amount * 100) / 100
     : NaN;
@@ -11494,6 +12397,10 @@ ipcMain.handle('treasury:addManual', (event, data) => {
   // سقف المبلغ المعقول نفسه كما في المصروفات والأسعار.
   if (amount > 1e9) {
     throw new Error('المبلغ أكبر من الحد المعقول (مليار)');
+  }
+
+  if (data.notes.trim().length > 500) {
+    throw new Error('بيان حركة الخزينة أطول من اللازم (500 حرف كحد أقصى)');
   }
 
   const transactionId = db.transaction(() => {
@@ -11516,22 +12423,22 @@ ipcMain.handle('treasury:addManual', (event, data) => {
 
 // ===== المرحلة 6هـ: العملاء والبيع الآجل وكشوف الحساب =====
 // رصيد العميل المستحق يُشتق دائمًا ولا يُخزَّن في أي عمود:
-//   مجموع deferred_amount لفواتيره
-//   − مجموع مدفوعاته (customer_payments)
-//   − أرصدة مرتجعاته: نصيب الآجل من مرتجعات كل فاتورة يُحسب
-//     تراكميًا على مستوى الفاتورة (دفعة إصلاحات المراجعة):
-//     ROUND(إجمالي total_refund لمرتجعات الفاتورة ×
-//     deferred_amount / صافي الفاتورة) — فإرجاع الفاتورة كاملة
-//     يخصم آجلها كله بالضبط دون كسور تقريب متراكمة، وsales:return
-//     يقسم استرداد كل مرتجع بنفس الصيغة التراكمية بين نقد الدرج
-//     وتخفيض الدين، فتتطابق كل الأرقام من مصدر واحد دون جدول
-//     وسيط.
+// مجموع deferred_amount لفواتيره
+// − مجموع مدفوعاته (customer_payments)
+// − أرصدة مرتجعاته: نصيب الآجل من مرتجعات كل فاتورة يُحسب
+// تراكميًا على مستوى الفاتورة :
+// ROUND(إجمالي total_refund لمرتجعات الفاتورة ×
+// deferred_amount / صافي الفاتورة) — فإرجاع الفاتورة كاملة
+// يخصم آجلها كله بالضبط دون كسور تقريب متراكمة، وsales:return
+// يقسم استرداد كل مرتجع بنفس الصيغة التراكمية بين نقد الدرج
+// وتخفيض الدين، فتتطابق كل الأرقام من مصدر واحد دون جدول
+// وسيط.
 // الصلاحيات: customers:view للمالك والورديات (العرض والإضافة
 // وتسجيل الدفعات — التحصيل عمل كاونتر)، وcustomers:manage
 // للمالك فقط (التعديل والحذف).
 
-// أعمار الديون لكل دين على حدة (الإصدار 2.7.0 — اقتراح
-// المالك 2026-12-10: «نخليه يظهر كل دين من امتي لنفس
+// أعمار الديون لكل دين على حدة
+// المالك: «نخليه يظهر كل دين من امتي لنفس
 // العميل، يبقا كله ميبقاش على أول دين»): كان رصيد العميل
 // كله يُصنَّف بعمر أقدم فاتورة آجلة عنده، فدين جديد فوق
 // دين قديم يظهر كله قديمًا. الآن كل دين غير مسدد يُصنَّف
@@ -11626,7 +12533,7 @@ ipcMain.handle('customers:getAll', () => {
     'customers:view', 'customers:manage', 'sales:create'
   ]);
 
-  // الإصدار 2.6.0 (و-م2): العمود الأخير oldest_debt_at هو
+  // الإصدار 2.6.0 : العمود الأخير oldest_debt_at هو
   // تاريخ أقدم فاتورة آجلة للعميل. (التعليق هنا لا داخل نص
   // الاستعلام: بطاريات الاختبار تستخرج نص الاستعلام حرفيًا
   // بعد طيّ المسافات.) الإصدار 2.7.0: خانات أعمار الديون
@@ -11684,9 +12591,10 @@ ipcMain.handle('customers:getAll', () => {
     ) credits ON credits.customer_id = c.id
 
     ORDER BY c.name ASC
+    LIMIT 20000
   `).all();
 
-  // خانات أعمار الديون لكل عميل (الإصدار 2.7.0): ثلاث
+  // خانات أعمار الديون لكل عميل: ثلاث
   // قراءات مجمعة واحدة لكل العملاء (فواتير آجلة، دفعات،
   // تخفيضات مرتجعات لكل فاتورة) ثم تخصيص FIFO في الذاكرة
   // بقروش صحيحة — لا استعلام لكل عميل على حدة.
@@ -11771,7 +12679,7 @@ ipcMain.handle('customers:getAll', () => {
 // لصيغة دولية واحدة حتى لا يفلت التكرار بتغيير طريقة الكتابة.
 function normalizePhoneForCompare(rawPhone) {
   // الأرقام العربية المشرقية والمغربية تُحوَّل للاتينية أولًا
-  // (الإصدار 2.6.0 — مراجعة «أربع عيون» و-ب5): رقم مكتوب
+  // رقم مكتوب
   // بلوحة عربية (٠١٠…) كان يُفرَّغ كله بحارس \D فيضيع كشف
   // التكرار والمطابقة.
   const digits = String(rawPhone || '')
@@ -11790,7 +12698,7 @@ function normalizeCustomerNameForCompare(rawName) {
   return String(rawName || '').trim().replace(/\s+/g, ' ');
 }
 
-// منع تسجيل نفس العميل مرتين (طلب المالك 2026-12-08): نفس رقم
+// منع تسجيل نفس العميل مرتين: نفس رقم
 // التليفون بأي صيغة كتابة يعني نفس العميل، ونفس الاسم من غير
 // تليفون على الجانبين يعني نفس البيانات حرفيًا. التكرار بيشقّ
 // حساب الآجل على سجلين ويلخبط كشوف الحساب والمطالبات، فيُرفض
@@ -11800,8 +12708,8 @@ function findDuplicateCustomer(name, phone, excludeId) {
   const wantedName = normalizeCustomerNameForCompare(name);
   const wantedPhone = normalizePhoneForCompare(phone);
 
-  // ترشيح SQL أولًا (الإصدار 2.6.0 — مراجعة «أربع عيون»
-  // س-ب12): حتى هذا الإصدار كانت الدالة تحمل جدول العملاء
+  // ترشيح SQL أولًا
+  // حتى هذا الإصدار كانت الدالة تحمل جدول العملاء
   // كله في الذاكرة وتطبّع كل رقم في كل إضافة/تعديل عميل —
   // عمل ينمو مع قاعدة العملاء في عملية كاونتر متكررة.
   // الآن يُرشَّح المرشحون بعمود phone_normalized المفهرس
@@ -11862,7 +12770,7 @@ ipcMain.handle('customers:add', (event, data) => {
     throw new Error('اسم العميل مطلوب');
   }
 
-  // أسقف أطوال الحقول النصية (الإصدار 2.6.0 — س-ب8).
+  // أسقف أطوال الحقول النصية .
   if (name.length > 200 || (phone && phone.length > 50) ||
       (notes && notes.length > 500)) {
     throw new Error(
@@ -11876,27 +12784,29 @@ ipcMain.handle('customers:add', (event, data) => {
     throw new Error(duplicateCustomerError(duplicateOnAdd, phone));
   }
 
-  const result = db.prepare(`
-    INSERT INTO customers (name, phone, notes)
-    VALUES (?, ?, ?)
-  `).run(name, phone, notes);
+  const customerId = db.transaction(() => {
+    const result = db.prepare(`
+      INSERT INTO customers (name, phone, notes)
+      VALUES (?, ?, ?)
+    `).run(name, phone, notes);
 
-  const customerId = Number(result.lastInsertRowid);
+    const createdId = Number(result.lastInsertRowid);
 
-  // ختم الرقم المطبّع (الإصدار 2.6.0 — س-ب12) بنمط ختم
-  // created_by نفسه: عبارة الإدخال التاريخية تبقى كما هي.
-  db.prepare(
-    'UPDATE customers SET phone_normalized = ? WHERE id = ?'
-  ).run(normalizePhoneForCompare(phone) || null, customerId);
+    db.prepare(
+      'UPDATE customers SET phone_normalized = ? WHERE id = ?'
+    ).run(normalizePhoneForCompare(phone) || null, createdId);
 
-  stampCreatedBy('customers', customerId);
+    stampCreatedBy('customers', createdId);
 
-  logAudit(
-    'customer_add',
-    'customers',
-    customerId,
-    'إضافة عميل: ' + name
-  );
+    logAudit(
+      'customer_add',
+      'customers',
+      createdId,
+      'إضافة عميل: ' + name
+    );
+
+    return createdId;
+  })();
 
   return { success: true, id: customerId };
 });
@@ -11924,7 +12834,7 @@ ipcMain.handle('customers:update', (event, data) => {
     throw new Error('بيانات العميل غير صحيحة: الاسم مطلوب');
   }
 
-  // أسقف أطوال الحقول النصية (الإصدار 2.6.0 — س-ب8).
+  // أسقف أطوال الحقول النصية .
   if (name.length > 200 || (phone && phone.length > 50) ||
       (notes && notes.length > 500)) {
     throw new Error(
@@ -11946,23 +12856,24 @@ ipcMain.handle('customers:update', (event, data) => {
     throw new Error(duplicateCustomerError(duplicateOnUpdate, phone));
   }
 
-  db.prepare(`
-    UPDATE customers
-    SET name = ?, phone = ?, notes = ?
-    WHERE id = ?
-  `).run(name, phone, notes, data.id);
+  db.transaction(() => {
+    db.prepare(`
+      UPDATE customers
+      SET name = ?, phone = ?, notes = ?
+      WHERE id = ?
+    `).run(name, phone, notes, data.id);
 
-  // ختم الرقم المطبّع بعد التعديل (الإصدار 2.6.0 — س-ب12).
-  db.prepare(
-    'UPDATE customers SET phone_normalized = ? WHERE id = ?'
-  ).run(normalizePhoneForCompare(phone) || null, data.id);
+    db.prepare(
+      'UPDATE customers SET phone_normalized = ? WHERE id = ?'
+    ).run(normalizePhoneForCompare(phone) || null, data.id);
 
-  logAudit(
-    'customer_update',
-    'customers',
-    data.id,
-    'تعديل بيانات عميل: ' + name
-  );
+    logAudit(
+      'customer_update',
+      'customers',
+      data.id,
+      'تعديل بيانات عميل: ' + name
+    );
+  })();
 
   return { success: true };
 });
@@ -11999,14 +12910,16 @@ ipcMain.handle('customers:delete', (event, id) => {
     );
   }
 
-  db.prepare('DELETE FROM customers WHERE id = ?').run(id);
+  db.transaction(() => {
+    db.prepare('DELETE FROM customers WHERE id = ?').run(id);
 
-  logAudit(
-    'customer_delete',
-    'customers',
-    id,
-    'حذف عميل: ' + customer.name
-  );
+    logAudit(
+      'customer_delete',
+      'customers',
+      id,
+      'حذف عميل: ' + customer.name
+    );
+  })();
 
   return { success: true };
 });
@@ -12065,7 +12978,7 @@ ipcMain.handle('customers:getStatement', (event, data) => {
   `).all(customerId);
 
   // نصيب الآجل من كل مرتجع مقروء من عمود deferred_credit
-  // المخزون وقت الإرجاع نفسه (دفعة الإصلاحات النهائية): كان
+  // المخزون وقت الإرجاع نفسه : كان
   // يُشتق هنا بصيغة تراكمية، فأي اختلاف بين الاشتقاق وما حدث
   // فعلًا وقت المرتجع (كسداد الدين قبله وتحويل الفائض نقدًا)
   // كان يحرّف الكشف. الترحيل الرجعي في database.js ملأ الصفوف
@@ -12108,7 +13021,7 @@ ipcMain.handle('customers:getStatement', (event, data) => {
       amount: payment.amount,
       notes: payment.notes,
       created_by: payment.created_by,
-      // وسيلة السداد في الكشف (الإصدار 2.7.1)؛ القديم كاش.
+      // وسيلة السداد في الكشف؛ القديم كاش.
       payment_method: payment.payment_method || 'cash'
     });
   }
@@ -12134,7 +13047,7 @@ ipcMain.handle('customers:getStatement', (event, data) => {
       ? entry.amount
       : -entry.amount;
 
-    // الرصيد المعروض لا ينزل تحت الصفر أبدًا (2.14.11):
+    // الرصيد المعروض لا ينزل تحت الصفر أبدًا:
     // العميل لا يكون له رصيد عند الصيدلية. القصّ للعرض
     // فقط، والحساب الجاري بلا قصّ حتى لا يأكل القصّ جزءًا
     // من تخفيض دين أو دفعة في ترتيب زمني متداخل فيختلف
@@ -12153,8 +13066,8 @@ ipcMain.handle('customers:getStatement', (event, data) => {
     (sum, saleReturn) => sum + saleReturn.deferred_credit, 0
   );
 
-  // حد عرض الكشف (الإصدار 2.6.0 — مراجعة «أربع عيون»
-  // س-ب10): كشف عميل قديم كان يُبنى ويُرسل كاملًا عند كل
+  // حد عرض الكشف
+  // كشف عميل قديم كان يُبنى ويُرسل كاملًا عند كل
   // عرض/طباعة مهما كبر. الأرصدة والإجماليات بالأعلى محسوبة
   // من التاريخ الكامل دائمًا، والمعروض هو أحدث entriesLimit
   // حركة فقط (رصيد كل حركة مختوم عليها قبل القص فلا يتغير
@@ -12174,7 +13087,7 @@ ipcMain.handle('customers:getStatement', (event, data) => {
     ? entries.slice(entriesTotal - entriesLimit)
     : entries;
 
-  // الديون المفتوحة واحدًا واحدًا (الإصدار 2.7.0): كل دين
+  // الديون المفتوحة واحدًا واحدًا: كل دين
   // غير مسدد برقم فاتورته وتاريخها ومتبقيه وعمره، بتخصيص
   // FIFO نفسه الذي يبني خانات أعمار شاشة العملاء — فمجموع
   // المتبقي هنا يساوي رصيد الكشف متى كان موجبًا.
@@ -12224,7 +13137,7 @@ ipcMain.handle('customers:getStatement', (event, data) => {
   };
 });
 
-// وسائل دفع سداد الآجل (الإصدار 2.7.1): نفس وسائل فاتورة
+// وسائل دفع سداد الآجل: نفس وسائل فاتورة
 // البيع. غياب الوسيلة من الطلب يعني كاش (سلوك ما قبل هذا
 // الإصدار حرفيًا)، وقيمة غريبة تُرفض بدل أن تُفسَّر بصمت
 // فتروح الفلوس لمكان غلط.
@@ -12236,8 +13149,15 @@ const CUSTOMER_PAYMENT_METHOD_LABELS = {
 };
 
 ipcMain.handle('customers:recordPayment', (event, data) => {
-  requirePermission('customers:view');
+  const paymentActor = requirePermission('customers:view');
   assertWritable();
+
+  const paymentAttempt = beginAttempt(
+    'customer_payment', paymentActor, data
+  );
+  if (paymentAttempt && paymentAttempt.previousResult) {
+    return paymentAttempt.previousResult;
+  }
 
   if (
     !data ||
@@ -12265,9 +13185,20 @@ ipcMain.handle('customers:recordPayment', (event, data) => {
     throw new Error('المبلغ أكبر من الحد المعقول (مليار)');
   }
 
+  if (
+    data.notes !== undefined && data.notes !== null &&
+    typeof data.notes !== 'string'
+  ) {
+    throw new Error('ملاحظات الدفعة يجب أن تكون نصًا');
+  }
+
   const notes = typeof data.notes === 'string'
     ? data.notes.trim() || null
     : null;
+
+  if (notes && notes.length > 500) {
+    throw new Error('ملاحظات الدفعة أطول من اللازم (500 حرف كحد أقصى)');
+  }
 
   const paymentMethod =
     data.paymentMethod === undefined ||
@@ -12293,7 +13224,7 @@ ipcMain.handle('customers:recordPayment', (event, data) => {
     }
 
     // رفض كامل لسداد يتجاوز رصيد العميل (قرار المالك
-    // 2026-12-13): صفر زيادة لا يمر بتأكيد ولا يصنع رصيدًا
+    // صفر زيادة لا يمر بتأكيد ولا يصنع رصيدًا
     // دائنًا؛ السداد لا يزيد أبدًا عما على العميل فعلًا.
     // الرصيد = آجل الفواتير − الدفعات − أرصدة مرتجعات
     // الآجل، بالقروش الصحيحة داخل نفس المعاملة.
@@ -12341,7 +13272,7 @@ ipcMain.handle('customers:recordPayment', (event, data) => {
     // الكاش وحده نقد يدخل الدرج فعليًا فيُسجَّل واردًا في
     // الخزينة داخل نفس المعاملة، بنوع مستقل يميزه عن نقد
     // المبيعات. غير النقدي (فيزا/محفظة/إنستا باي) لا يلمس
-    // الدرج أبدًا (الإصدار 2.7.1): سداد العميل من بيته
+    // الدرج أبدًا: سداد العميل من بيته
     // بمحفظة كان يرفع الدرج المتوقع بمبلغ لم يدخله فيصنع
     // عجزًا وهميًا عند التقفيل؛ مكانه الصحيح سطر تسوية
     // وسيلته في ملخص الوردية. رصيد العميل ينقص بالمبلغ
@@ -12363,17 +13294,19 @@ ipcMain.handle('customers:recordPayment', (event, data) => {
     return { success: true, id: paymentId, paymentMethod };
   });
 
-  return recordPayment();
+  const paymentResult = recordPayment();
+  rememberAttempt(paymentAttempt, paymentResult);
+  return paymentResult;
 });
 
-// حذف دفعة عميل (دفعة إصلاحات المراجعة): للمالك فقط. حذف صف
+// حذف دفعة عميل : للمالك فقط. حذف صف
 // الدفعة وحده كان سيترك نقدها داخل رصيد الخزينة كأنه ما زال
 // موجودًا، لذلك يُعكَس التحصيل بحركة خزينة خارجة بنفس النوع
 // والمبلغ داخل نفس المعاملة، ويُسجَّل الحذف في سجل التدقيق —
 // فيعود رصيد العميل ورصيد الدرج معًا إلى ما قبل الدفعة بالضبط.
 ipcMain.handle('customers:deletePayment', (event, data) => {
-  // صلاحية الحذف (الإصدار 2.6.0 — مراجعة «أربع عيون»
-  // و-ك8): صاحب صلاحية إدارة العملاء يحذف أي دفعة (بقيد
+  // صلاحية الحذف
+  // صاحب صلاحية إدارة العملاء يحذف أي دفعة (بقيد
   // سبب الأيام السابقة بالأسفل)، وحساب الوردية يستطيع حذف
   // دفعته هو المسجلة اليوم فقط — تصحيح خطأ إدخال لحظي في
   // ورديته دون انتظار المالك، ودفعات غيره أو الأيام
@@ -12409,8 +13342,8 @@ ipcMain.handle('customers:deletePayment', (event, data) => {
       throw new Error('الدفعة غير موجودة');
     }
 
-    // قيد زمني/سببي على حذف الدفعات (الإصدار 2.6.0 — مراجعة
-    // «أربع عيون» و-ك4): كان الحذف متاحًا لأي دفعة مهما
+    // قيد زمني/سببي على حذف الدفعات
+    // كان الحذف متاحًا لأي دفعة مهما
     // قَدُمت وبلا سبب يفسّر عكس تحصيل قديم. الآن دفعة اليوم
     // تُحذف كما هي (خطأ إدخال لحظي)، ودفعة يوم سابق لا
     // تُحذف إلا بسبب مكتوب يُحفظ في تدقيق الحذف.
@@ -12420,7 +13353,7 @@ ipcMain.handle('customers:deletePayment', (event, data) => {
         date(?, 'localtime') AS payment_day
     `).get(payment.created_at);
 
-    // حد الوردية (الإصدار 2.6.0 — و-ك8): بلا صلاحية إدارة
+    // حد الوردية: بلا صلاحية إدارة
     // العملاء، الحذف مسموح لدفعة سجّلها الحاذف نفسه اليوم
     // فقط؛ أي دفعة أخرى تُرفض مهما كان السبب المكتوب.
     if (!hasPermission(actor, 'customers:manage')) {
@@ -12453,11 +13386,11 @@ ipcMain.handle('customers:deletePayment', (event, data) => {
       'DELETE FROM customer_payments WHERE id = ?'
     ).run(payment.id);
 
-    // حركة العكس تُختم بجامع الدفعة الأصلي (دفعة الإصلاحات
+    // حركة العكس تُختم بجامع الدفعة الأصلي
     // النهائية) لا بالحاذف: ملخص وردية الجامع كان يبقى موجبًا
     // بمبلغ لم يعد في الدرج بعد الحذف. سجل التدقيق يبقى باسم
     // الحاذف (المالك) لأنه فعله هو. والعكس للكاش وحده
-    // (الإصدار 2.7.1) بنفس قاعدة الإنشاء: دفعة غير نقدية لم
+    // بنفس قاعدة الإنشاء: دفعة غير نقدية لم
     // تدخل الخزينة أصلًا فحذفها لا يخرج منها شيئًا، وغيابها
     // من سطر تسوية وسيلتها بعد الحذف تلقائي لأن السطر يُجمع
     // من صفوف الدفعات نفسها.
@@ -12516,7 +13449,7 @@ ipcMain.handle('requests:list', (event, data) => {
   }
 
   const search = data && typeof data.search === 'string'
-    ? data.search.trim()
+    ? data.search.trim().slice(0, 200)
     : '';
 
   const conditions = [];
@@ -12574,12 +13507,12 @@ ipcMain.handle('requests:list', (event, data) => {
       cr.id DESC
     LIMIT 500
   `).all(...params);
-  // سقف 500 طلب في العرض (الإصدار 2.6.0 — س-ب11): القائمة
+  // سقف 500 طلب في العرض: القائمة
   // كانت بلا حد فتنمو بلا سقف مع تراكم الطلبات المتممة
   // والملغاة؛ الأحدث والمعلّقة أولًا بالترتيب نفسه فلا يضيع
   // عمليًا شيء من شاشة العمل اليومي.
 
-  // البيع بالشريط (الإصدار 2.0.0): لدواء معرّف الشرائط يُقاس
+  // البيع بالشريط: لدواء معرّف الشرائط يُقاس
   // التوفر بالشرائط — علب صالحة × شرائطها + رصيد مفتوح صالح —
   // ويُرفق strips_per_box بالصف حتى تعرض الواجهة العدد
   // متقسمًا (علب + شرائط)؛ لغيره يبقى available_quantity عدد
@@ -12632,7 +13565,7 @@ ipcMain.handle('requests:list', (event, data) => {
       row.tablets_per_box = info ? info.tablets_per_box : null;
 
       if (info && info.tablets_per_box) {
-        // توفر دواء البرشامات يُقاس بالبرشامات (الإصدار 2.4.0)
+        // توفر دواء البرشامات يُقاس بالبرشامات
         row.available_quantity =
           row.available_quantity * info.tablets_per_box +
           info.opened_tablets_quantity;
@@ -12726,27 +13659,32 @@ ipcMain.handle('requests:add', (event, data) => {
     }
   }
 
-  const result = db.prepare(`
-    INSERT INTO customer_requests (
-      customer_name, phone, medicine_id, medicine_name,
-      quantity, notes, status
-    )
-    VALUES (?, ?, ?, ?, ?, ?, 'pending')
-  `).run(
-    customerName, phone, medicineId, medicineName, quantity, notes
-  );
+  const requestId = db.transaction(() => {
+    const result = db.prepare(`
+      INSERT INTO customer_requests (
+        customer_name, phone, medicine_id, medicine_name,
+        quantity, notes, status
+      )
+      VALUES (?, ?, ?, ?, ?, ?, 'pending')
+    `).run(
+      customerName, phone, medicineId, medicineName,
+      quantity, notes
+    );
 
-  const requestId = Number(result.lastInsertRowid);
+    const createdId = Number(result.lastInsertRowid);
 
-  stampCreatedBy('customer_requests', requestId);
+    stampCreatedBy('customer_requests', createdId);
 
-  logAudit(
-    'customer_request_add',
-    'customer_requests',
-    requestId,
-    'طلب عميل: ' + customerName + ' — ' + medicineName +
-      ' (كمية ' + quantity + ')'
-  );
+    logAudit(
+      'customer_request_add',
+      'customer_requests',
+      createdId,
+      'طلب عميل: ' + customerName + ' — ' + medicineName +
+        ' (كمية ' + quantity + ')'
+    );
+
+    return createdId;
+  })();
 
   return { success: true, id: requestId };
 });
@@ -12779,31 +13717,35 @@ ipcMain.handle('requests:setStatus', (event, data) => {
     throw new Error('هذا الطلب منتهٍ بالفعل ولا يمكن تغيير حالته');
   }
 
-  if (data.status === 'fulfilled') {
-    db.prepare(`
-      UPDATE customer_requests
-      SET status = 'fulfilled',
-          fulfilled_by = ?,
-          fulfilled_at = CURRENT_TIMESTAMP
-      WHERE id = ?
-    `).run(user.id, data.id);
-  } else {
-    db.prepare(`
-      UPDATE customer_requests
-      SET status = 'cancelled'
-      WHERE id = ?
-    `).run(data.id);
-  }
+  db.transaction(() => {
+    if (data.status === 'fulfilled') {
+      db.prepare(`
+        UPDATE customer_requests
+        SET status = 'fulfilled',
+            fulfilled_by = ?,
+            fulfilled_at = CURRENT_TIMESTAMP
+        WHERE id = ?
+      `).run(user.id, data.id);
+    } else {
+      db.prepare(`
+        UPDATE customer_requests
+        SET status = 'cancelled'
+        WHERE id = ?
+      `).run(data.id);
+    }
 
-  logAudit(
-    data.status === 'fulfilled'
-      ? 'customer_request_fulfill'
-      : 'customer_request_cancel',
-    'customer_requests',
-    data.id,
-    (data.status === 'fulfilled' ? 'إتمام طلب عميل: ' : 'إلغاء طلب عميل: ') +
-      request.customer_name + ' — ' + request.medicine_name
-  );
+    logAudit(
+      data.status === 'fulfilled'
+        ? 'customer_request_fulfill'
+        : 'customer_request_cancel',
+      'customer_requests',
+      data.id,
+      (data.status === 'fulfilled'
+        ? 'إتمام طلب عميل: '
+        : 'إلغاء طلب عميل: ') +
+        request.customer_name + ' — ' + request.medicine_name
+    );
+  })();
 
   return { success: true };
 });
@@ -12825,21 +13767,25 @@ ipcMain.handle('requests:delete', (event, id) => {
     throw new Error('الطلب غير موجود');
   }
 
-  db.prepare('DELETE FROM customer_requests WHERE id = ?').run(id);
+  db.transaction(() => {
+    db.prepare(
+      'DELETE FROM customer_requests WHERE id = ?'
+    ).run(id);
 
-  logAudit(
-    'customer_request_delete',
-    'customer_requests',
-    id,
-    'حذف طلب عميل: ' + request.customer_name +
-      ' — ' + request.medicine_name
-  );
+    logAudit(
+      'customer_request_delete',
+      'customer_requests',
+      id,
+      'حذف طلب عميل: ' + request.customer_name +
+        ' — ' + request.medicine_name
+    );
+  })();
 
   return { success: true };
 });
 
 // ===== دفتر ملاحظات الورديات (الإصدار 2.7.0) =====
-// نوته حرة لتسليم الورديات بقرار المالك 2026-12-10: الكل
+// نوته حرة لتسليم الورديات بقرار المالك: الكل
 // يكتب ويقرأ، و«تم» تخفي الملاحظة من القائمة المفتوحة
 // وتبقيها محفوظة باسم من أنجزها ووقته (المالك يعرض
 // المنجزة متى شاء)، والحذف متاح في أي وقت. الإنجاز
@@ -12895,23 +13841,27 @@ ipcMain.handle('notes:add', (event, data) => {
     throw new Error('الملاحظة أطول من اللازم (1000 حرف كحد أقصى)');
   }
 
-  const result = db.prepare(`
-    INSERT INTO shift_notes (text, created_by, author_name)
-    VALUES (?, ?, ?)
-  `).run(
-    text,
-    actor.id,
-    actor.display_name || actor.username
-  );
+  const noteId = db.transaction(() => {
+    const result = db.prepare(`
+      INSERT INTO shift_notes (text, created_by, author_name)
+      VALUES (?, ?, ?)
+    `).run(
+      text,
+      actor.id,
+      actor.display_name || actor.username
+    );
 
-  const noteId = Number(result.lastInsertRowid);
+    const createdId = Number(result.lastInsertRowid);
 
-  logAudit(
-    'shift_note_add',
-    'shift_notes',
-    noteId,
-    'ملاحظة وردية جديدة: ' + text
-  );
+    logAudit(
+      'shift_note_add',
+      'shift_notes',
+      createdId,
+      'ملاحظة وردية جديدة: ' + text
+    );
+
+    return createdId;
+  })();
 
   return { success: true, id: noteId };
 });
@@ -12946,24 +13896,26 @@ ipcMain.handle('notes:setDone', (event, data) => {
     );
   }
 
-  db.prepare(`
-    UPDATE shift_notes
-    SET done_by = ?, done_by_name = ?,
-        done_at = CURRENT_TIMESTAMP
-    WHERE id = ?
-  `).run(
-    actor.id,
-    actor.display_name || actor.username,
-    data.id
-  );
+  db.transaction(() => {
+    db.prepare(`
+      UPDATE shift_notes
+      SET done_by = ?, done_by_name = ?,
+          done_at = CURRENT_TIMESTAMP
+      WHERE id = ?
+    `).run(
+      actor.id,
+      actor.display_name || actor.username,
+      data.id
+    );
 
-  logAudit(
-    'shift_note_done',
-    'shift_notes',
-    data.id,
-    'إنجاز ملاحظة وردية لصاحبها ' +
-      (note.author_name || 'غير معروف') + ': ' + note.text
-  );
+    logAudit(
+      'shift_note_done',
+      'shift_notes',
+      data.id,
+      'إنجاز ملاحظة وردية لصاحبها ' +
+        (note.author_name || 'غير معروف') + ': ' + note.text
+    );
+  })();
 
   return { success: true };
 });
@@ -12994,10 +13946,11 @@ ipcMain.handle('notes:delete', (event, id) => {
     );
   }
 
+  db.transaction(() => {
   db.prepare('DELETE FROM shift_notes WHERE id = ?').run(id);
 
   // الحذف مُدوَّن بنص الملاحظة وصاحبها (طلب المالك
-  // 2026-12-10): الحذف متاح في أي وقت، لكن لا شيء يختفي
+  // الحذف متاح في أي وقت، لكن لا شيء يختفي
   // من غير أثر يقرأه المالك في سجل العمليات.
   logAudit(
     'shift_note_delete',
@@ -13006,6 +13959,7 @@ ipcMain.handle('notes:delete', (event, id) => {
     'حذف ملاحظة وردية لصاحبها ' +
       (note.author_name || 'غير معروف') + ': ' + note.text
   );
+  })();
 
   return { success: true };
 });
@@ -13019,7 +13973,7 @@ const Database = require('better-sqlite3');
 
 // الجداول الأساسية التي يجب أن توجد في أي نسخة صالحة للاستعادة،
 // وتُقارن أعداد صفوفها بين الأصل والنسخة عند إنشاء نسخة يدوية.
-// دفعة إصلاحات المراجعة: وُسّعت القائمة لتشمل كل جداول النظام
+// وُسّعت القائمة لتشمل كل جداول النظام
 // الحالية (كانت تقتصر على جداول المراحل الأولى، فتقبل الاستعادة
 // ملفًا تنقصه جداول الخزينة والعملاء والإعدادات مثلًا).
 const BACKUP_CORE_TABLES = [
@@ -13050,22 +14004,23 @@ const BACKUP_CORE_TABLES = [
   'sale_item_opened',
   'sale_return_item_opened',
   'shift_closings',
-  'supplier_payments'
+  'supplier_payments',
+  'owner_settlements'
 ];
 
-// جداول الاستعادة الإلزامية (دفعة الإصلاحات النهائية): النسخ
+// جداول الاستعادة الإلزامية : النسخ
 // الأقدم القابلة للترحيل عند بدء التشغيل تُقبل — وهي كل النسخ
-// منذ ما قبل إضافة جدولي العملاء (المرحلة 6هـ)، لأن غيابهما
+// منذ ما قبل إضافة جدولي العملاء، لأن غيابهما
 // يعالجه ترحيل بدء التشغيل. جدولا العملاء إذن ليسا شرطًا
 // للاستعادة، بينما يبقى جدول users شرطًا: نسخة ما قبله لا
 // حسابات فيها ولا مالك، فتُرفض برسالة خاصة في مسار الاستعادة.
-// وبنفس المنطق جدول طلبات العملاء (الإصدار 1.6.0) ليس شرطًا:
+// وبنفس المنطق جدول طلبات العملاء ليس شرطًا:
 // نسخة ما قبله تُستعاد ثم يُنشأ الجدول عند بدء التشغيل.
-// وجدول الرصيد المفتوح (الإصدار 2.0.0) ليس شرطًا للأسباب
+// وجدول الرصيد المفتوح ليس شرطًا للأسباب
 // نفسها: نسخة ما قبله تُستعاد ثم يُنشأ عند بدء التشغيل.
-// ودفتر ملاحظات الورديات (الإصدار 2.7.0) كذلك: نسخة ما
+// ودفتر ملاحظات الورديات كذلك: نسخة ما
 // قبله تُستعاد ثم يُنشأ الجدول عند بدء التشغيل.
-// ودفعات الموردين (الإصدار 2.14.13) كذلك: نسخة ما قبل
+// ودفعات الموردين كذلك: نسخة ما قبل
 // الشراء الآجل تُستعاد، ويُنشأ الجدول وتُرحَّل فواتيرها
 // مدفوعة كاملة كاش عند بدء التشغيل فلا مستحق وهمي.
 const RESTORE_REQUIRED_TABLES = BACKUP_CORE_TABLES.filter(
@@ -13075,12 +14030,13 @@ const RESTORE_REQUIRED_TABLES = BACKUP_CORE_TABLES.filter(
     && table !== 'sale_return_item_opened'
     && table !== 'shift_closings'
     && table !== 'supplier_payments'
+    && table !== 'owner_settlements'
 );
 
 // أعمدة حرجة يجب وجودها في ملف الاستعادة: أعمدة لا ينشئها أي
 // ترحيل بدء تشغيل، فغيابها يعني ملفًا من خارج تطور النظام.
 // أعمدة sales الجديدة (الخصم وتقسيم الدفع والآجل واسم العميل)
-// ليست هنا عمدًا (دفعة الإصلاحات النهائية): غيابها يعني نسخة
+// ليست هنا عمدًا : غيابها يعني نسخة
 // أقدم قابلة للترحيل، ويضيفها بدء التشغيل تلقائيًا.
 const BACKUP_REQUIRED_COLUMNS = {
   users: ['password_hash'],
@@ -13161,7 +14117,7 @@ function inspectDatabaseFile(filePath) {
       }
     }
 
-    // فحوص إضافية (دفعة إصلاحات المراجعة): أعمدة حرجة، وسلامة
+    // فحوص إضافية : أعمدة حرجة، وسلامة
     // العلاقات الخارجية، ووجود مالك نشط واحد على الأقل — قاعدة
     // بلا مالك نشط لا يمكن تسجيل الدخول إليها بعد الاستعادة
     // فتصبح البيانات محبوسة، لذلك تُرفض من هنا.
@@ -13211,7 +14167,7 @@ function inspectDatabaseFile(filePath) {
       }
     }
 
-    // هوية ملف الاستعادة لعرضها قبل الاستبدال (2.14.8):
+    // هوية ملف الاستعادة لعرضها قبل الاستبدال:
     // اسم الصيدلية وآخر نشاط مسجل، حتى لا تُستعاد نسخة
     // قديمة أو نسخة صيدلية أخرى بالغلط.
     let pharmacyName = '';
@@ -13284,7 +14240,7 @@ function currentCoreCounts() {
   return counts;
 }
 
-// أخطاء امتلاء القرص (المرحلة 11): عندما يمتلئ القرص تصل أخطاء
+// أخطاء امتلاء القرص: عندما يمتلئ القرص تصل أخطاء
 // تقنية خام من طبقتين — ENOSPC من نظام الملفات عبر fs، و
 // SQLITE_FULL من SQLite عبر better-sqlite3 (رسالته الإنجليزية
 // "database or disk is full"). الواجهة تعرض error.message كما هو،
@@ -13315,8 +14271,8 @@ function diskFullUserMessage() {
   );
 }
 
-// مترجم الأخطاء المركزي (الإصدار 2.6.0 — مراجعة «أربع عيون»
-// و-ب4): حتى هذا الإصدار كانت ترجمة امتلاء القرص موجودة في
+// مترجم الأخطاء المركزي
+// حتى هذا الإصدار كانت ترجمة امتلاء القرص موجودة في
 // البيع والنسخ فقط، وأي خطأ SQLite آخر (database is locked،
 // SQLITE_IOERR…) يصل المستخدم نصًا إنجليزيًا تقنيًا بلا تصرّف
 // مقترح. هذه الدالة هي البوابة الواحدة: الأخطاء العربية من
@@ -13365,7 +14321,7 @@ function userFacingError(error) {
 
 // حذف ملف قاعدة مؤقت مع ملفيه الجانبيين (-wal/-shm) إن وُجدا:
 // فتح ملف نسخة للفحص قد يترك هذين الملفين بجانبه، فحذف الملف
-// الرئيسي وحده كان يترك بقايا يتيمة بجانب النسخ (المرحلة 11).
+// الرئيسي وحده كان يترك بقايا يتيمة بجانب النسخ .
 // تُستخدم للملفات المؤقتة (نسخة تلقائية .tmp، لقطة استعادة، ملف
 // استبدال) ولنسخة فاشلة تُحذف في createVerifiedBackup — لا تُستخدم
 // أبدًا على ملف نسخة صالحة قائمة بذاتها.
@@ -13385,7 +14341,7 @@ function removeTempDbFile(filePath) {
 // API ثم فتح النسخة والتحقق من سلامتها ومن تطابق أعداد صفوف
 // الجداول الأساسية مع القاعدة الحالية. عند أي فشل تُحذف النسخة
 // الناقصة ويُرمى خطأ، فلا تبقى نسخة فاسدة توهم بأنها سليمة.
-// تعافي استعادة منقطعة (2.13.1): علامة restore-pending
+// تعافي استعادة منقطعة: علامة restore-pending
 // موجودة تعني انقطاعًا أثناء الاستبدال. إن كانت القاعدة
 // الحالية سليمة (الاستبدال تم أو لم يبدأ) تُحذف العلامة
 // فقط؛ وإن كانت تالفة تُستبدل بنسخة الأمان بإعادة تسمية.
@@ -13461,7 +14417,7 @@ function fsyncDirBestEffort(dirPath) {
   }
 }
 
-// كتابة ذرية (2.13.1): مؤقت في نفس المجلد + fsync + إعادة
+// كتابة ذرية: مؤقت في نفس المجلد + fsync + إعادة
 // تسمية، فلا ملف ناقص باسم نهائي ولا تدمير سابق قبل بديله.
 function writeFileAtomic(destPath, data) {
   const tmpPath = destPath + '.tmp-' + process.pid + '-' +
@@ -13477,7 +14433,7 @@ function writeFileAtomic(destPath, data) {
   }
 }
 
-// حارس التدريب (2.13.1): نسخة يدوية من التدريب باسم لا
+// حارس التدريب: نسخة يدوية من التدريب باسم لا
 // يميزها قد تحل محل الحقيقية أو تُستعاد فوقها، واستعادة
 // حقيقية داخل التدريب تُدخل بيانات حقيقية لبيئة التدريب.
 function assertNotTraining(actionLabel) {
@@ -13489,7 +14445,7 @@ function assertNotTraining(actionLabel) {
   }
 }
 
-// قفل تزامن واحد للنسخ والاستعادة والتصدير (2.13.1).
+// قفل تزامن واحد للنسخ والاستعادة والتصدير .
 let backupChain = Promise.resolve();
 function withBackupLock(fn) {
   const run = backupChain.then(fn, fn);
@@ -13516,7 +14472,7 @@ async function createVerifiedBackup(destPath) {
     if (info.foreignKeyIssues > 0) {
       throw new Error('النسخة الاحتياطية فيها علاقات خارجية مكسورة');
     }
-    // لا مقارنة أعداد مع القاعدة الحية بعد النسخ (2.13.1):
+    // لا مقارنة أعداد مع القاعدة الحية بعد النسخ:
     // بيع أثناء النسخ كان يُفشل نسخة سليمة، والكتابة مباشرة
     // للوجهة كانت تدمر نسخة سابقة عند أي فشل.
     fsyncFile(tmpPath);
@@ -13573,23 +14529,23 @@ function pruneAutoBackups(dir) {
 
 // النسخ التلقائية بثلاثة مشغّلات:
 // - عند بدء التشغيل (startup): تُنشأ فقط إن لم توجد نسخة سليمة
-//   بتاريخ اليوم.
+// بتاريخ اليوم.
 // - دوريًا أثناء التشغيل (interval — الإصدار 2.4.1 بطلب المالك):
-//   كل 12 ساعة من لحظة بدء التشغيل تُنشأ نسخة جديدة إضافية
-//   باسم لحظتها، دون حذف أو استبدال أي نسخة قائمة.
+// كل 12 ساعة من لحظة بدء التشغيل تُنشأ نسخة جديدة إضافية
+// باسم لحظتها، دون حذف أو استبدال أي نسخة قائمة.
 // - عند الإغلاق النظيف (shutdown): تُستبدل نسخ اليوم بنسخة
-//   واحدة أحدث تعكس بيانات نهاية اليوم.
+// واحدة أحدث تعكس بيانات نهاية اليوم.
 // أي فشل هنا لا يمنع تشغيل التطبيق أو إغلاقه أبدًا؛ يُسجَّل في
 // وحدة التحكم، وفي سجل العمليات عند وجود جلسة مسجلة فقط.
 async function runAutoBackupInner(reason) {
   // بعد إغلاق القاعدة (أو قبل إنشائها) لا نسخ إطلاقًا: إطلاق
   // المؤقّت الدوري المتأخر بعد بدء الإغلاق يمر من هنا بصمت
-  // ولا يلمس اتصالًا مغلقًا (الإصدار 2.4.1).
+  // ولا يلمس اتصالًا مغلقًا .
   if (!db || dbClosed) {
     return false;
   }
 
-  // مسار الملف المؤقت محفوظ خارج كتلة المحاولة (المرحلة 11) حتى
+  // مسار الملف المؤقت محفوظ خارج كتلة المحاولة حتى
   // تستطيع كتلة الخطأ تنظيفه: فشل db.backup عند امتلاء القرص كان
   // يترك الملف المؤقت الناقص (وملفّيه الجانبيين) على القرص.
   let autoTmpPath = null;
@@ -13603,7 +14559,7 @@ async function runAutoBackupInner(reason) {
 
     if (reason === 'startup' && todaysFiles.length > 0) {
       // توجد نسخة باسم اليوم: لا تُعتبر نسخة اليوم إلا إن كانت
-      // سليمة فعلًا (دفعة إصلاحات المراجعة) — ملف ناقص خلّفه
+      // سليمة فعلًا — ملف ناقص خلّفه
       // انقطاع أثناء كتابة نسخة سابقة كان سيمنع إعادة المحاولة
       // طوال اليوم ويترك اليوم بلا نسخة صالحة.
       let newestValid = false;
@@ -13623,9 +14579,9 @@ async function runAutoBackupInner(reason) {
     }
 
     // البناء باسم مؤقت أولًا ثم التحقق ثم الاستبدال الذري
-    // بإعادة التسمية (دفعة إصلاحات المراجعة): انقطاع أثناء
+    // بإعادة التسمية : انقطاع أثناء
     // الكتابة يترك ملفًا مؤقتًا ناقصًا لا نسخة يوم فاسدة.
-    // الاسم النهائي فريد دائمًا (الإصدار 2.4.1): الطابع بدقة
+    // الاسم النهائي فريد دائمًا: الطابع بدقة
     // الثانية الواحدة، ونسختان في الثانية نفسها (دورية لحظة
     // الإغلاق مثلًا، أو استدعاءان متتاليان) كانتا ستصطدمان على
     // الاسم نفسه فتستبدل إحداهما الأخرى؛ يُزاح الطابع ثانية
@@ -13669,7 +14625,7 @@ async function runAutoBackupInner(reason) {
     fsyncDirBestEffort(dir);
     autoTmpPath = null;
 
-    // بعد نجاح البديل فقط (2.13.1): الإغلاق يستبدل نسخ اليوم
+    // بعد نجاح البديل فقط: الإغلاق يستبدل نسخ اليوم
     // بنسخة واحدة، وبدء التشغيل يحذف نسخ اليوم الناقصة.
     if (reason === 'shutdown' || reason === 'startup') {
       for (const file of todaysFiles) {
@@ -13685,7 +14641,7 @@ async function runAutoBackupInner(reason) {
     }
 
     // حذف بقايا الملف المؤقت الجانبية (-wal/-shm) التي تركها فحص
-    // السلامة بجانب الاسم المؤقت قبل إعادة التسمية (المرحلة 11):
+    // السلامة بجانب الاسم المؤقت قبل إعادة التسمية:
     // الملف الرئيسي انتقل لاسمه النهائي وبقيت البقايا يتيمة.
     removeTempDbFile(tmpPath);
 
@@ -13717,7 +14673,7 @@ async function runAutoBackupInner(reason) {
   } catch (error) {
     console.error('فشل النسخ الاحتياطي التلقائي:', error);
 
-    // تنظيف الملف المؤقت الناقص عند أي فشل (المرحلة 11) — ومنه
+    // تنظيف الملف المؤقت الناقص عند أي فشل — ومنه
     // امتلاء القرص أثناء db.backup — فلا يبقى أثر نصف مكتوب.
     if (autoTmpPath) {
       removeTempDbFile(autoTmpPath);
@@ -13734,7 +14690,7 @@ function runAutoBackup(reason) {
   return withBackupLock(() => runAutoBackupInner(reason));
 }
 
-// تقليم نسخ الأمان قبل الاستعادة (دفعة إصلاحات المراجعة):
+// تقليم نسخ الأمان قبل الاستعادة :
 // الاحتفاظ بآخر 3 فقط، فلا تتراكم نسخة كاملة من القاعدة مع كل
 // استعادة حتى يمتلئ القرص. الترتيب بالاسم زمني كالنسخ التلقائية.
 function prunePreRestoreBackups(dir) {
@@ -13810,6 +14766,7 @@ const EXPORT_TABLES = [
   'sale_return_item_opened',
   'shift_closings',
   'supplier_payments',
+  'owner_settlements',
   'audit_log',
   'settings'
 ];
@@ -13818,7 +14775,7 @@ const EXPORT_TABLES = [
 // وصفوفه مرتبة بـ rowid، والقيم كما هي في القاعدة (رقم/نص/null).
 // تأخذ اتصال القاعدة معاملًا حتى تعمل في الاختبارات على قاعدة
 // حقيقية من database.js دون Electron.
-// إعدادات التصدير للمحاسب قائمة بيضاء فقط (2.14.8): مفتاح
+// إعدادات التصدير للمحاسب قائمة بيضاء فقط: مفتاح
 // الترخيص وأكواد الاستعادة المستعملة وأقفال الدخول وأي مفتاح
 // داخلي مستقبلي لا تخرج في ملف التصدير الشامل. النسخة
 // الاحتياطية نفسها لا تُمس، فالاستعادة المشروعة كما هي.
@@ -13879,8 +14836,8 @@ function collectExportTables(database) {
   });
 }
 
-// نسخة مجزأة من الجمع للتصدير الشامل (الإصدار 2.6.0 — مراجعة
-// «أربع عيون» و-ب8): النسخة المتزامنة تجمّد العملية الرئيسية
+// نسخة مجزأة من الجمع للتصدير الشامل
+// النسخة المتزامنة تجمّد العملية الرئيسية
 // (والواجهة معها) طوال قراءة كل الجداول في قواعد كبيرة؛ هذه
 // النسخة تسلّم التحكم لدورة الأحداث بين كل جدولين فتبقى
 // الواجهة حية، ومخرجاتها مطابقة للأصلية جدولًا بجدول.
@@ -13893,7 +14850,26 @@ async function collectExportTablesChunked(database) {
       .all()
       .map((column) => column.name);
 
-    const rows = exportTableRows(database, name, columns);
+    const rows = [];
+    let sinceYield = 0;
+
+    for (const row of database
+      .prepare('SELECT * FROM ' + name + ' ORDER BY rowid')
+      .iterate()) {
+      if (name === 'settings' &&
+          !EXPORT_SETTINGS_KEYS.includes(row.key)) {
+        continue;
+      }
+      rows.push(columns.map(
+        (column) =>
+          (row[column] === undefined ? null : row[column])
+      ));
+      sinceYield += 1;
+      if (sinceYield >= 5000) {
+        sinceYield = 0;
+        await new Promise((resolve) => setImmediate(resolve));
+      }
+    }
 
     tables.push({ name, columns, rows });
 
@@ -13914,7 +14890,7 @@ function buildCsvText(table) {
 
     let text = String(value);
 
-    // حقن صيغ CSV (2.13.1): خلية نصية تبدأ بـ = + - @ تُفتح
+    // حقن صيغ CSV: خلية نصية تبدأ بـ = + - @ تُفتح
     // في Excel كصيغة؛ تُسبق بفاصلة عليا. الأرقام لا تُمس.
     if (
       typeof value === 'string' &&
@@ -13937,27 +14913,54 @@ function buildCsvText(table) {
   return '﻿' + lines.join('\r\n') + '\r\n';
 }
 
-// كتابة مجلد CSV: ملف لكل جدول باسم الجدول.
-function writeExportCsvFolder(dirPath, tables) {
+// كتابة مجلد CSV: ملف لكل جدول باسم الجدول، بتسليم
+// التحكم لدورة الأحداث بين الجداول حتى لا تجمد الواجهة.
+function writeExportCsvFolder(dirPath, tables, options) {
   const tmpDir = dirPath + '.tmp-' + process.pid;
-  fs.mkdirSync(tmpDir, { recursive: true });
-
-  try {
-    for (const table of tables) {
-      writeFileAtomic(
-        path.join(tmpDir, table.name + '.csv'),
-        buildCsvText(table)
-      );
-    }
+  const writeTable = (table) => writeFileAtomic(
+    path.join(tmpDir, table.name + '.csv'),
+    buildCsvText(table)
+  );
+  const finish = () => {
     fs.renameSync(tmpDir, dirPath);
-  } catch (error) {
+    return tables.length;
+  };
+  const cleanup = () => {
     try {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     } catch (e) { /* لا شيء */ }
+  };
+  fs.mkdirSync(tmpDir, { recursive: true });
+  // المسار المجزأ يعيد وعدًا ويسلّم التحكم بين الجداول حتى
+  // لا تجمد الواجهة؛ والمسار المتزامن يبقى كما هو لمن
+  // يستدعيه مباشرة.
+  if (options && options.chunked) {
+    return (async () => {
+      try {
+        for (const table of tables) {
+          writeTable(table);
+          await new Promise((resolve) => setImmediate(resolve));
+        }
+        return finish();
+      } catch (error) {
+        cleanup();
+        throw error;
+      }
+    })();
+  }
+  try {
+    for (const table of tables) writeTable(table);
+    return finish();
+  } catch (error) {
+    cleanup();
     throw error;
   }
+}
 
-  return tables.length;
+// اسم صريح للمسار المجزأ الذي تستخدمه قناة data:exportAll
+// مع collectExportTablesChunked.
+function writeExportCsvFolderChunked(dirPath, tables) {
+  return writeExportCsvFolder(dirPath, tables, { chunked: true });
 }
 // ===== نهاية نواة التصدير الشامل =====
 
@@ -13965,12 +14968,12 @@ function writeExportCsvFolder(dirPath, tables) {
 // backup:manage): صيغة Excel ‏(ملف xlsx واحد متعدد الأوراق عبر
 // buildXlsx) أو صيغة CSV ‏(مجلد فيه ملف لكل جدول). العملية
 // تُدقَّق في سجل العمليات بـ data_export.
-ipcMain.handle('data:exportAll', async (event, format) => {
+async function handleExportAll(event, format) {
   requirePermission('backup:manage');
   assertNotTraining('التصدير الشامل');
   return withBackupLock(async () => {
 
-  const tables = collectExportTables(db);
+  const tables = await collectExportTablesChunked(db);
   const totalRows = tables.reduce((sum, t) => sum + t.rows.length, 0);
 
   if (format === 'csv') {
@@ -13989,11 +14992,11 @@ ipcMain.handle('data:exportAll', async (event, format) => {
     );
 
     try {
-      writeExportCsvFolder(dirPath, tables);
+      await writeExportCsvFolder(dirPath, tables, { chunked: true });
     } catch (error) {
       console.error('فشل التصدير الشامل بصيغة CSV:', error);
 
-      // رسالة مترجمة للمستخدم (الإصدار 2.6.0 — س-ب2): نص
+      // رسالة مترجمة للمستخدم: نص
       // الخطأ الخام كان يصل إنجليزيًا تقنيًا.
       throw new Error(
         'فشل تصدير البيانات إلى CSV: ' +
@@ -14066,7 +15069,9 @@ ipcMain.handle('data:exportAll', async (event, format) => {
     rows: totalRows
   };
   });
-});
+}
+ipcMain.handle('data:exportAll', handleExportAll);
+ipcMain.handle('export:chunked', handleExportAll);
 
 ipcMain.handle('backup:createManual', async () => {
   requirePermission('backup:manage');
@@ -14137,8 +15142,8 @@ ipcMain.handle('backup:listAuto', () => {
     .sort((a, b) => b.name.localeCompare(a.name));
 });
 
-// حالة النسخ الاحتياطي للمالك (الإصدار 2.6.0 — مراجعة
-// «أربع عيون» و-م10): صحة النسخ كانت غير مرئية تمامًا —
+// حالة النسخ الاحتياطي للمالك
+// صحة النسخ كانت غير مرئية تمامًا —
 // آخر نسخة يدوية (الأهم، لأنها نسخة الفلاشة) لا يعرف المالك
 // متى أخذها حتى يفوت الأوان. الآن: آخر نسخة تلقائية من
 // ملفات مجلد النسخ، وآخر نسخة يدوية من سجل التدقيق
@@ -14255,7 +15260,7 @@ ipcMain.handle('backup:restore', async () => {
     );
   }
 
-  // نسخة ما قبل حسابات المستخدمين (دفعة الإصلاحات النهائية):
+  // نسخة ما قبل حسابات المستخدمين :
   // لا مالك فيها ولا دخول ممكن بعدها، فتُرفض برسالة تشرح السبب
   // بدل رسالة «جداول مفقودة» العامة.
   if (!info.hasUsersTable) {
@@ -14266,8 +15271,8 @@ ipcMain.handle('backup:restore', async () => {
     );
   }
 
-  // الجداول الإلزامية للاستعادة فقط (دفعة الإصلاحات
-  // النهائية): غياب جدولي العملاء مقبول لأنهما يُنشآن عند بدء
+  // الجداول الإلزامية للاستعادة فقط
+  // غياب جدولي العملاء مقبول لأنهما يُنشآن عند بدء
   // التشغيل، وغياب أعمدة sales الجديدة مقبول للسبب نفسه.
   if (info.missingForRestore.length > 0) {
     throw new Error(
@@ -14284,7 +15289,7 @@ ipcMain.handle('backup:restore', async () => {
     );
   }
 
-  // فحوص دفعة إصلاحات المراجعة: أعمدة حرجة مفقودة، أو علاقات
+  // فحوص: أعمدة حرجة مفقودة، أو علاقات
   // خارجية مكسورة، أو غياب مالك نشط — كلها تجعل القاعدة
   // المستعادة غير صالحة للعمل فتُرفض قبل لمس البيانات الحالية.
   if (info.missingColumns.length > 0) {
@@ -14317,7 +15322,7 @@ ipcMain.handle('backup:restore', async () => {
     );
   }
 
-  // تأكيد أخير بهوية الملف قبل أي استبدال (2.14.8): اسم
+  // تأكيد أخير بهوية الملف قبل أي استبدال: اسم
   // الصيدلية وتاريخ الملف وحجمه وآخر نشاط وأعداد أساسية.
   // الإلغاء هنا لا يمس البيانات الحالية ولا يصنع نسخة أمان.
   const sourceStat = fs.statSync(sourcePath);
@@ -14377,7 +15382,7 @@ ipcMain.handle('backup:restore', async () => {
     );
   }
 
-  // الاستعادة عبر لقطة (دفعة إصلاحات المراجعة): بدل نسخ ملف
+  // الاستعادة عبر لقطة : بدل نسخ ملف
   // المصدر خامًا — وهو ما قد يفقد بيانات ما زالت في ملف -wal
   // ملاصق له أو ينسخ ملفًا يُكتب لحظتها — نفتح المصدر ونأخذ
   // منه نسخة عبر backup API إلى ملف لقطة موثّق داخل مجلد
@@ -14403,12 +15408,12 @@ ipcMain.handle('backup:restore', async () => {
   } catch (error) {
     console.error('فشل إنشاء لقطة الاستعادة:', error);
 
-    // حذف اللقطة الناقصة وملفيها الجانبيين (المرحلة 11): بقاؤها
+    // حذف اللقطة الناقصة وملفيها الجانبيين: بقاؤها
     // باسم restore-snapshot-*.db كان سيجعلها تظهر في قائمة النسخ
     // وكأنها نسخة صالحة.
     removeTempDbFile(snapshotPath);
 
-    // ترجمة خطأ الامتلاء (المرحلة 11) بدل الرسالة العامة.
+    // ترجمة خطأ الامتلاء بدل الرسالة العامة.
     if (isDiskFullError(error)) {
       throw new Error(diskFullUserMessage());
     }
@@ -14430,7 +15435,7 @@ ipcMain.handle('backup:restore', async () => {
       throw new Error('فشل فحص سلامة لقطة الاستعادة');
     }
   } catch (error) {
-    // حذف اللقطة الناقصة وملفيها الجانبيين (المرحلة 11).
+    // حذف اللقطة الناقصة وملفيها الجانبيين .
     removeTempDbFile(snapshotPath);
 
     if (isDiskFullError(error)) {
@@ -14458,13 +15463,13 @@ ipcMain.handle('backup:restore', async () => {
 
   closeDatabase();
 
-  // مسار ملف الاستبدال المؤقت محفوظ خارج كتلة المحاولة (المرحلة
+  // مسار ملف الاستبدال المؤقت محفوظ خارج كتلة المحاولة
   // 11) حتى تستطيع كتلة الخطأ حذفه إن فشل النسخ في منتصفه.
   const restoreTmpPath = dbFilePath + '.restore-tmp';
   const restoreMarkerPath = path.join(dir, 'restore-pending.json');
 
   try {
-    // علامة استعادة جارية (2.13.1) تُكتب وتُزامَن قبل
+    // علامة استعادة جارية تُكتب وتُزامَن قبل
     // الاستبدال: انقطاع كهرباء في المنتصف يجدها بدء التشغيل
     // التالي فيرجع لنسخة الأمان بدل قاعدة ممزقة لا تفتح.
     writeFileAtomic(restoreMarkerPath, JSON.stringify({
@@ -14485,7 +15490,7 @@ ipcMain.handle('backup:restore', async () => {
     }
 
     // إعادة تسمية فقط — لا نسخ فوق القاعدة الحية أبدًا
-    // (2.13.1): فشلها يبقي القديمة سليمة كما هي.
+    // فشلها يبقي القديمة سليمة كما هي.
     fs.renameSync(restoreTmpPath, dbFilePath);
     fsyncDirBestEffort(path.dirname(dbFilePath));
 
@@ -14516,7 +15521,7 @@ ipcMain.handle('backup:restore', async () => {
     );
   }
 
-  // سجل استعادة دائم في ملف نصي (دفعة إصلاحات المراجعة): سجل
+  // سجل استعادة دائم في ملف نصي : سجل
   // التدقيق داخل القاعدة يُستبدل نفسه مع الاستعادة، فهذا الملف
   // هو الأثر الذي يبقى بعدها: التاريخ والملف ومن استعاد.
   try {
@@ -14532,8 +15537,8 @@ ipcMain.handle('backup:restore', async () => {
     console.error('تعذر كتابة سجل الاستعادة الدائم:', logError);
   }
 
-  // أثر الاستعادة داخل القاعدة المستعادة نفسها (الإصدار
-  // 2.6.0 — مراجعة «أربع عيون» و-م9): سجل backup_restore
+  // أثر الاستعادة داخل القاعدة المستعادة نفسها
+  // سجل backup_restore
   // أعلاه كُتب في القاعدة القديمة واستُبدل ملفها كله، فمن
   // يفتح القاعدة المستعادة لاحقًا لا يرى أي علامة أن بياناته
   // راجعة من نسخة. الآن بعد تثبيت الاستبدال نفتح القاعدة
@@ -14565,14 +15570,14 @@ ipcMain.handle('backup:restore', async () => {
     );
   }
 
-  // حذف لقطة الاستعادة وملفيها الجانبيين بعد تثبيتها (المرحلة
+  // حذف لقطة الاستعادة وملفيها الجانبيين بعد تثبيتها
   // 11): فحص اللقطة كان يترك -wal/-shm يتيمين بجانب النسخ.
   removeTempDbFile(snapshotPath);
 
   prunePreRestoreBackups(dir);
 
-  // إغلاق داخلي لإعادة التشغيل بعد الاستعادة (الإصدار
-  // 2.7.0): يتجاوز تأكيد الخروج كما في مسار التراجع أعلاه.
+  // إغلاق داخلي لإعادة التشغيل بعد الاستعادة
+  // يتجاوز تأكيد الخروج كما في مسار التراجع أعلاه.
   internalQuit = true;
   app.relaunch();
   app.quit();
@@ -14585,8 +15590,8 @@ ipcMain.handle('backup:restore', async () => {
 // ولا تمنع ظهور النافذة، وفشلها لا يمنع التشغيل.
 runAutoBackup('startup');
 
-// نسخة تلقائية دورية كل 12 ساعة أثناء التشغيل (الإصدار 2.4.1
-// — بطلب المالك): المؤقّت يبدأ من لحظة بدء التشغيل نفسه،
+// نسخة تلقائية دورية كل 12 ساعة أثناء التشغيل
+// بطلب المالك): المؤقّت يبدأ من لحظة بدء التشغيل نفسه،
 // فالفاصل يُقاس بزمن تشغيل البرنامج لا بساعات الحائط (لا منتصف
 // ليل ولا ظهيرة في الجدولة): صيدلية تعمل 09:00–02:00 تأخذ
 // نسخة الفتح 09:00 ونسخة دورية نحو 21:00 ونسخة الإغلاق 02:00،
@@ -14611,7 +15616,7 @@ if (typeof autoBackupTimer.unref === 'function') {
 let quitInProgress = false;
 
 app.on('before-quit', (event) => {
-  // إيقاف المؤقّت الدوري أولًا (الإصدار 2.4.1): لا نسخ دورية
+  // إيقاف المؤقّت الدوري أولًا: لا نسخ دورية
   // بعد بدء الإغلاق، حتى في مسارات الخروج المبكر أدناه.
   clearInterval(autoBackupTimer);
 

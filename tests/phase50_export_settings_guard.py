@@ -20,7 +20,7 @@ def check(name, cond, detail=""):
         print("FAIL:", name, detail)
 
 
-check("version 2.14.11 badge", "الإصدار 2.14.13" in INDEX_HTML)
+check("version 2.14.11 badge", "الإصدار 2.15.0" in INDEX_HTML)
 check("non-export classification present",
       "NON_EXPORT_SETTINGS_KEYS" in INDEX_JS and
       "NON_EXPORT_SETTINGS_KEY_PREFIXES" in INDEX_JS)

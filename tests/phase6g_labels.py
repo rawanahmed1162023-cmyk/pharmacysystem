@@ -303,7 +303,7 @@ check(
 check(
     "panel renamed to price labels with the new description",
     "🏷️ ملصقات الأسعار</summary>" in INDEX_HTML
-    and "ملصق رف: اسم الصيدلية وسعر البيع." in INDEX_HTML
+    and "اسم الصيدلية وسعر البيع." in INDEX_HTML
     and "ملصقات الأسعار والباركود" not in INDEX_HTML,
 )
 check(

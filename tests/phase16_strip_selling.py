@@ -103,15 +103,15 @@ check("cart decomposes entries into boxes/strips/tablets (2.4.0 generalized)",
 check("decomposed stock label helper exists", "function decomposedLabel" in INDEX_HTML)
 check("opened counts button exists", 'id="applyOpenedCountBtn"' in INDEX_HTML)
 check("sale payload carries the unit", "unit: item.unit || 'box'" in INDEX_HTML)
-check("UI version badge is 2.12.1", "— الإصدار 2.14.13" in INDEX_HTML)
+check("UI version badge is 2.12.1", "— الإصدار 2.15.0" in INDEX_HTML)
 
 print("== E) Docs and version ==")
-check("package.json version 2.12.1", PACKAGE_JSON["version"] == "2.14.13")
-check("package-lock version 2.12.1", PACKAGE_LOCK["version"] == "2.14.13")
+check("package.json version 2.12.1", PACKAGE_JSON["version"] == "2.15.0")
+check("package-lock version 2.12.1", PACKAGE_LOCK["version"] == "2.15.0")
 check("user guide documents strip selling", "البيع بالشريط" in USER_GUIDE)
 check("user guide documents the derived strip price (2.0.1)",
       "مقرّبًا **لأعلى** إلى أقرب نصف جنيه" in USER_GUIDE)
-check("system report documents 2.0.1", "2.0.1" in SYSTEM_REPORT and "البيع بالشريط" in SYSTEM_REPORT)
+check("system report documents current version + strip selling", "2.15.0" in SYSTEM_REPORT and "البيع بالشريط" in SYSTEM_REPORT)
 
 print("== F) Node batteries (real handlers) ==")
 for script in ["phase16_strip_selling_node.js", "phase16_pre2_backup_node.js"]:

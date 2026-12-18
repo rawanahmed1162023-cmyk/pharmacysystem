@@ -882,7 +882,8 @@ checks.check(
 )
 checks.check(
     "return printout shows the card refund + discount note",
-    "المسترد على الفيزا" in INDEX_HTML
+    "المسترد فيزا/كارت" in INDEX_HTML
+    and "printReturnCard" in INDEX_HTML
     and "printReturnDiscountNote" in INDEX_HTML,
 )
 checks.check(

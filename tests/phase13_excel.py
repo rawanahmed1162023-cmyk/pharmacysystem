@@ -86,7 +86,12 @@ def handler_block(src, channel):
     return src[start:nxt if nxt >= 0 else len(src)]
 
 
-export_block = handler_block(INDEX_JS, "data:exportAll")
+# v2.15.0 (8b): the export handler is the named handleExportAll,
+# registered on both data:exportAll and export:chunked.
+_eb_start = INDEX_JS.index("async function handleExportAll")
+_eb_end = INDEX_JS.index(
+    "ipcMain.handle('export:chunked', handleExportAll);")
+export_block = INDEX_JS[_eb_start:_eb_end]
 check(
     "data:exportAll guarded by backup:manage (owner-only, like backup)",
     "requirePermission('backup:manage')" in export_block,
@@ -236,8 +241,8 @@ else:
             # set the same way, so the count became 20.
             # v2.7.0 adaptation: shift_notes joined the same
             # way, so the count is now 21.
-            "export covers all operational tables (27)",
-            len(tables) == 27 and tables[0] == "medicines",
+            "export covers all operational tables (28)",
+            len(tables) == 28 and tables[0] == "medicines",
             f"(got {tables})",
         )
         check(

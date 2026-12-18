@@ -609,9 +609,9 @@ check('legacy migration creates supplier_payments',
   migrated.table === true);
 
 // ---------- واجهة وإصدار ----------
-check('version 2.14.13', PACKAGE.version === '2.14.13');
+check('version 2.14.13', PACKAGE.version === '2.15.0');
 check('ui version 2.14.13',
-  INDEX_HTML.includes('الإصدار 2.14.13'));
+  INDEX_HTML.includes('الإصدار 2.15.0'));
 check('misleading on-account placeholder removed',
   !INDEX_HTML.includes('دفعة على الحساب'));
 check('purchase form paid now and live due present',

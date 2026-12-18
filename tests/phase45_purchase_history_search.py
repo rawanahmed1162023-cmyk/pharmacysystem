@@ -25,7 +25,7 @@ for el in ("purchaseHistorySearch", "purchaseHistoryFrom",
            "نتائج البحث", "لا توجد فواتير مطابقة للبحث",
            "مرتجع شراء"):
     check(f"ui has {el}", el in INDEX_HTML)
-check("version 2.14.8 badge", "الإصدار 2.14.13" in INDEX_HTML)
+check("version 2.14.8 badge", "الإصدار 2.15.0" in INDEX_HTML)
 handler = INDEX_JS[INDEX_JS.index("ipcMain.handle('purchases:getAll'"):
                    INDEX_JS.index("ipcMain.handle('purchases:getDetails'")]
 check("server permission kept", "purchases:view" in handler and "requireAnyPermission" in handler)

@@ -31,11 +31,11 @@ def check(name, cond, detail=""):
         print("FAIL:", name, detail)
 
 print("== Version 2.13.0 ==")
-check("package.json version", PKG["version"] == "2.14.13")
-check("package-lock version", LOCK["version"] == "2.14.13")
+check("package.json version", PKG["version"] == "2.15.0")
+check("package-lock version", LOCK["version"] == "2.15.0")
 check("package-lock root version",
-      LOCK["packages"][""]["version"] == "2.14.13")
-check("UI badge", "— الإصدار 2.14.13" in H)
+      LOCK["packages"][""]["version"] == "2.15.0")
+check("UI badge", "— الإصدار 2.15.0" in H)
 
 print("== Outer sections shape kept (no tabs/new sections) ==")
 for g in ["شغل اليوم", "المخزون والمشتريات", "الفلوس والمراجعة",
@@ -131,8 +131,9 @@ for section, a, b in [
 print("== IDs intact and unique ==")
 ids = re.findall(r'\bid="([^"]+)"', H)
 # 2.14.0: +8 ids drug directory; 2.14.13: +22 ids supplier
-# credit; +12 ids customer-statement A4 print (2.14.13)
-check("491 ids", len(ids) == 491, str(len(ids)))
+# credit; +12 ids customer-statement A4 print (2.14.13);
+# 2.15.0: +8 ids (settlement/refund-method/warning fields)
+check("499 ids", len(ids) == 499, str(len(ids)))
 check("ids unique", len(ids) == len(set(ids)))
 
 

@@ -25,6 +25,9 @@ contextBridge.exposeInMainWorld('pharmacyAPI', {
   exportAllData: (format) =>
     ipcRenderer.invoke('data:exportAll', format),
 
+  exportChunked: (format) =>
+    ipcRenderer.invoke('export:chunked', format),
+
   addExpense: (expense) => 
     ipcRenderer.invoke('expenses:add', expense),
 

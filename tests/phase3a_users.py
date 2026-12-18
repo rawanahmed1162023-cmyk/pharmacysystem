@@ -159,6 +159,15 @@ def handler_blocks(src):
 BLOCKS = handler_blocks(INDEX_JS)
 BLOCKS["sales:returnPreview"] = BLOCKS.get("sales:returnPreview", "") + INDEX_JS[INDEX_JS.index("function handleSaleReturn"):INDEX_JS.index("ipcMain.handle('sales:getAll'")]
 BLOCKS["sales:return"] += INDEX_JS[INDEX_JS.index("function handleSaleReturn"):INDEX_JS.index("ipcMain.handle('sales:getAll'")]
+# v2.15.0 (8b): data:exportAll and export:chunked both register
+# the named handleExportAll; its body carries the guard.
+_export_body = INDEX_JS[INDEX_JS.index("async function handleExportAll"):INDEX_JS.index("ipcMain.handle('data:exportAll', handleExportAll);")]
+BLOCKS["data:exportAll"] += _export_body
+BLOCKS["export:chunked"] += _export_body
+# v2.15.0 (5b/8b restructure): backup/export helpers now sit
+# between notes:delete and the next handler, so bound its block
+# at the handler's own closing brace.
+BLOCKS["notes:delete"] = BLOCKS["notes:delete"].split("\n});\n")[0]
 
 
 def guard_of(channel):
@@ -253,6 +262,9 @@ EXPECTED_GUARDS = {
     # Added in phase 13 / track 4 (full data export): owner-only,
     # guarded exactly like the backup channels it sits beside.
     "data:exportAll": ("permission", "backup:manage"),
+    # v2.15.0 (8b): chunked export channel, same named handler
+    # and same owner-only guard as data:exportAll.
+    "export:chunked": ("permission", "backup:manage"),
     # Added in phase 4A (settings in the database): reading the
     # settings needs any logged-in user (the UI needs pharmacy info
     # for printing and the expiry-alert window); updating them is

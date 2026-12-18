@@ -918,8 +918,8 @@ check(
     # same way (counted/verified, not restore-required), so the
     # count became 23. v2.7.0 adaptation: shift_notes joined
     # the same way, so the current table count is 24.
-    "parsed BACKUP_CORE_TABLES has all 28 current tables",
-    len(CORE_TABLES) == 28,
+    "parsed BACKUP_CORE_TABLES has all 29 current tables",
+    len(CORE_TABLES) == 29,
     str(len(CORE_TABLES)),
 )
 check(

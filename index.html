@@ -659,22 +659,8 @@ main section:not(.hidden) {
   animation: phFadeSlide 0.18s ease-out;
 }
 
-/* كروت القائمة الرئيسية تظهر بتتابع سريع */
-.grid .card {
-  animation: phFadeSlide 0.25s ease-out both;
-}
-
-.grid .card:nth-child(2) { animation-delay: 0.03s; }
-.grid .card:nth-child(3) { animation-delay: 0.06s; }
-.grid .card:nth-child(4) { animation-delay: 0.09s; }
-.grid .card:nth-child(5) { animation-delay: 0.12s; }
-.grid .card:nth-child(6) { animation-delay: 0.15s; }
-.grid .card:nth-child(7) { animation-delay: 0.18s; }
-.grid .card:nth-child(8) { animation-delay: 0.21s; }
-.grid .card:nth-child(9) { animation-delay: 0.24s; }
-.grid .card:nth-child(10) { animation-delay: 0.27s; }
-.grid .card:nth-child(11) { animation-delay: 0.30s; }
-.grid .card:nth-child(12) { animation-delay: 0.33s; }
+/* الكارت كله قابل للدوس، بلا حركة ظهور */
+.grid .card { cursor: pointer; }
 
 /* إحساس ضغطة وانتقالات ناعمة لعناصر التحكم */
 button {
@@ -1078,7 +1064,7 @@ hr { margin: 14px 0; }
 </div>
 <header>
   <h1><img src="icon.png" alt="برشامة" style="width: 42px; height: 42px; border-radius: 10px; vertical-align: -10px; margin-inline-end: 10px;">برشامة Bershama</h1>
-  <p>نظام إدارة الصيدلية والمخزون — الإصدار 2.14.13</p>
+  <p>نظام إدارة الصيدلية والمخزون — الإصدار 2.15.0</p>
   <div id="userBar" class="hidden">
     <span id="currentUserLabel"></span>
     <span id="licenseStatusLabel"></span>
@@ -1180,7 +1166,7 @@ hr { margin: 14px 0; }
       <input id="setupSecurityQuestion" type="text" placeholder="مثال: اسم أول صيدلية اشتغلت فيها؟">
       <label for="setupSecurityAnswer">إجابة سؤال الأمان</label>
       <input id="setupSecurityAnswer" type="password" autocomplete="off" placeholder="عبارة 8 أحرف على الأقل تعرفها أنت وحدك">
-      <p class="hint">لو نسيت كلمة المرور هتجاوب على السؤال ده من شاشة الدخول. تقدر تسيبه فارغ دلوقتي وتضبطه بعدين من الإعدادات.</p>
+      <p class="hint">تقدر تسيبه فارغ دلوقتي وتضبطه بعدين من الإعدادات.</p>
 
       <button type="button" id="setupOwnerBtn">إنشاء حساب المالك</button>
       <div id="setupMessage"></div>
@@ -1214,38 +1200,38 @@ hr { margin: 14px 0; }
     <div class="home-group">
       <h3 class="home-group-title">شغل اليوم</h3>
       <div class="grid">
-      <div class="card card-primary" data-perm="sales:create"><h3>🛒 المبيعات</h3><p>بيع الأدوية والفواتير</p><button onclick="openSales()">فتح القسم</button></div>
-      <div class="card card-primary"><h3>🔒 تقفيل الوردية</h3><p>ملخص ورديتك ومتوقع الدرج عند التسليم</p><button onclick="openShiftClosing()">فتح القسم</button></div>
-      <div class="card" data-perm="sales:return"><h3>↩️ مرتجعات المبيعات</h3><p>إرجاع أصناف من فواتير البيع</p><button onclick="openReturns()">فتح القسم</button></div>
-      <div class="card" data-perm-any="customers:view,customers:manage"><h3>📒 العملاء والآجل</h3><p>حسابات العملاء والبيع الآجل وكشوف الحساب</p><button onclick="openCustomers()">فتح القسم</button></div>
-      <div class="card"><h3>🗒️ دفتر الملاحظات</h3><p>نوته تسليم الورديات — اكتب ملاحظة للي بعدك وعلّم على المنجز منها</p><p id="homeNotesBadge" class="home-stock-alerts"></p><button onclick="openShiftNotes()">فتح القسم</button></div>
-      <div class="card" data-perm-any="requests:view,requests:manage"><h3>📝 طلبات العملاء</h3><p>أدوية طلبها عملاء وهي ناقصة — وتنبيه عند وصولها</p><p id="homeRequestsBadge" class="home-stock-alerts"></p><button onclick="openRequests()">فتح القسم</button></div>
+      <div class="card card-primary" data-perm="sales:create"><h3>🛒 المبيعات</h3><p>بيع الأدوية وإصدار الفواتير</p><button onclick="openSales()">فتح القسم</button></div>
+      <div class="card card-primary"><h3>🔒 تقفيل الوردية</h3><p>ملخص الوردية ومتوقع الدرج</p><button onclick="openShiftClosing()">فتح القسم</button></div>
+      <div class="card" data-perm="sales:return"><h3>↩️ مرتجعات المبيعات</h3><p>إرجاع أصناف فواتير البيع</p><button onclick="openReturns()">فتح القسم</button></div>
+      <div class="card" data-perm-any="customers:view,customers:manage"><h3>📒 العملاء والآجل</h3><p>حسابات الآجل وكشوف العملاء</p><button onclick="openCustomers()">فتح القسم</button></div>
+      <div class="card"><h3>🗒️ دفتر الملاحظات</h3><p>اكتب ملاحظة لمن بعدك</p><p id="homeNotesBadge" class="home-stock-alerts"></p><button onclick="openShiftNotes()">فتح القسم</button></div>
+      <div class="card" data-perm-any="requests:view,requests:manage"><h3>📝 طلبات العملاء</h3><p>أدوية ناقصة طلبها عملاء</p><p id="homeRequestsBadge" class="home-stock-alerts"></p><button onclick="openRequests()">فتح القسم</button></div>
       </div>
     </div>
     <div class="home-group">
       <h3 class="home-group-title">المخزون والمشتريات</h3>
       <div class="grid">
-      <div class="card" data-perm-any="medicines:view,medicines:add,medicines:delete,medicines:archive,inventory:adjust"><h3>💊 الأدوية والمخزون</h3><p>إضافة الأدوية ومتابعة الكميات والجرد</p><p id="homeStockAlerts" class="home-stock-alerts"></p><button onclick="openInventory()">فتح القسم</button></div>
-      <div class="card" data-perm-any="suppliers:view,suppliers:add,purchases:create,purchases:view,purchases:return"><h3>📦 المشتريات والموردون</h3><p>استلام فواتير الشراء وإدخال الكميات للمخزون</p><button onclick="openPurchases()">المشتريات</button> <button onclick="openSuppliers()">الموردون</button></div>
-      <div class="card" data-perm="sales:view"><h3>📋 سجل الفواتير</h3><p>عرض الفواتير السابقة وتفاصيلها وإعادة طباعتها</p><button onclick="openSalesHistory()">فتح القسم</button></div>
+      <div class="card" data-perm-any="medicines:view,medicines:add,medicines:delete,medicines:archive,inventory:adjust"><h3>💊 الأدوية والمخزون</h3><p>الكميات والجرد ومتابعة الصلاحية</p><p id="homeStockAlerts" class="home-stock-alerts"></p><button onclick="openInventory()">فتح القسم</button></div>
+      <div class="card" data-perm-any="suppliers:view,suppliers:add,purchases:create,purchases:view,purchases:return"><h3>📦 المشتريات والموردون</h3><p>استلام الفواتير ودفع الموردين</p><button onclick="openPurchases()">المشتريات</button> <button onclick="openSuppliers()">الموردون</button></div>
+      <div class="card" data-perm="sales:view"><h3>📋 سجل الفواتير</h3><p>فواتير سابقة وإعادة طباعتها</p><button onclick="openSalesHistory()">فتح القسم</button></div>
       </div>
     </div>
     <div class="home-group">
       <h3 class="home-group-title">الفلوس والمراجعة</h3>
       <div class="grid">
-      <div class="card" data-perm="reports:view"><h3>📊 التقارير والأرباح</h3><p>أرباح الصيدلية والأكثر مبيعًا وحركة الأصناف</p><button onclick="openReports()">فتح القسم</button></div>
-      <div class="card" data-perm-any="expenses:view,expenses:add,expenses:manage"><h3>💰 مصروفات الصيدلية</h3><p>تسجيل ومتابعة المصروفات</p><button onclick="openExpenses()">فتح القسم</button></div>
-      <div class="card" data-perm-any="treasury:view,treasury:manual"><h3>🏦 الخزينة</h3><p>رصيد الخزينة وحركات القبض والصرف</p><button onclick="openTreasury()">فتح القسم</button></div>
+      <div class="card" data-perm="reports:view"><h3>📊 التقارير والأرباح</h3><p>الأرباح والأكثر مبيعًا وحركة الأصناف</p><button onclick="openReports()">فتح القسم</button></div>
+      <div class="card" data-perm-any="expenses:view,expenses:add,expenses:manage"><h3>💰 مصروفات الصيدلية</h3><p>تسجيل مصروفات الصيدلية ومتابعتها</p><button onclick="openExpenses()">فتح القسم</button></div>
+      <div class="card" data-perm-any="treasury:view,treasury:manual"><h3>🏦 الخزينة</h3><p>الرصيد وحركات القبض والصرف</p><button onclick="openTreasury()">فتح القسم</button></div>
       <div class="card" data-perm="audit:view"><h3>📜 سجل العمليات</h3><p>من فعل ماذا ومتى</p><button onclick="openAudit()">فتح القسم</button></div>
       </div>
     </div>
     <div class="home-group">
       <h3 class="home-group-title">إدارة النظام</h3>
       <div class="grid">
-      <div class="card" data-perm="users:manage"><h3>👥 المستخدمون والصلاحيات</h3><p>حسابات الورديات وصلاحيات كل حساب</p><button onclick="openUsers()">فتح القسم</button></div>
-      <div class="card" id="backupCard" data-perm="backup:manage"><h3>💾 النسخ الاحتياطي</h3><p>حماية البيانات والنسخ الاحتياطي والاستعادة</p><p id="homeBackupBadge" class="home-stock-alerts"></p><button onclick="openBackup()">فتح القسم</button></div>
+      <div class="card" data-perm="users:manage"><h3>👥 المستخدمون والصلاحيات</h3><p>حسابات الموظفين وصلاحيات كل حساب</p><button onclick="openUsers()">فتح القسم</button></div>
+      <div class="card" id="backupCard" data-perm="backup:manage"><h3>💾 النسخ الاحتياطي</h3><p>النسخ الاحتياطي واستعادة البيانات</p><p id="homeBackupBadge" class="home-stock-alerts"></p><button onclick="openBackup()">فتح القسم</button></div>
       <div class="card" data-perm="settings:manage"><h3>⚙️ إعدادات الصيدلية</h3><p>بيانات الصيدلية والطباعة والتنبيهات</p><button onclick="openSettings()">فتح القسم</button></div>
-      <div class="card" id="trainingCard"><h3>🎓 وضع التدريب</h3><p>مساحة تدريب منفصلة عن بياناتك الحقيقية — درّب الموظفين وجرّب براحتك</p><button onclick="enterTrainingMode()">الدخول إلى وضع التدريب</button></div>
+      <div class="card" id="trainingCard"><h3>🎓 وضع التدريب</h3><p>تدريب الموظفين بعيدًا عن بياناتك</p><button onclick="enterTrainingMode()">الدخول إلى وضع التدريب</button></div>
       </div>
     </div>
   </section>
@@ -1581,10 +1567,10 @@ hr { margin: 14px 0; }
  </div>
  </details>
 
- <details class="fold">
+ <details class="fold" data-perm="medicines:view">
   <summary>🏷️ ملصقات الأسعار</summary>
  <div class="panel" id="medicineLabelsPanel">
-  <p>ملصق رف: اسم الصيدلية وسعر البيع.</p>
+  <p>اسم الصيدلية وسعر البيع.</p>
 
   <div class="field-grid">
 <div class="field field-wide">
@@ -1798,7 +1784,7 @@ hr { margin: 14px 0; }
     <p id="supplierStatementTruncationNote" class="hint" style="display: none;"></p>
 
     <div id="supplierStatementOpenInvoices" class="hidden">
-      <h3>الفواتير المستحقة — كل فاتورة بمتبقيها</h3>
+      <h3>الفواتير المستحقة</h3>
       <p class="hint">الدفعات تسدد أقدم فاتورة مستحقة أولًا.</p>
       <div class="table-wrap">
       <table>
@@ -1933,7 +1919,7 @@ hr { margin: 14px 0; }
   <p id="purchaseDueLive" class="summary-line">0.00 جنيه</p>
 </div>
 </div>
-  <p class="hint">اكتب ما دفعته فعلًا وقت الاستلام؛ الباقي يبقى مستحقًا للمورد في كشف حسابه وتسدده لاحقًا من شاشة الموردين. صفر يعني الفاتورة آجلة كلها.</p>
+  <p class="hint">الباقي يبقى مستحقًا للمورد وتسدده من شاشة الموردين. صفر يعني الفاتورة آجلة كلها.</p>
 
   <h3>ملاحظات الفاتورة</h3>
   <textarea id="purchaseNotes" placeholder="ملاحظات على الفاتورة"></textarea>
@@ -2009,6 +1995,16 @@ hr { margin: 14px 0; }
   </select>
 
   <div id="purchaseReturnDetails"></div>
+
+  <label>وسيلة رد ما زاد عن المستحق</label>
+  <select id="purchaseReturnRefundMethod"
+    onchange="updatePurchaseReturnRefundHint()">
+    <option value="cash">كاش</option>
+    <option value="visa">فيزا/كارت</option>
+    <option value="wallet">محفظة إلكترونية</option>
+    <option value="instapay">إنستا باي</option>
+  </select>
+  <p id="purchaseReturnRefundHint" class="hint"></p>
 
   <h3>سبب المرتجع</h3>
   <textarea
@@ -2390,7 +2386,7 @@ async function loadMedicines() {
     medicines = await api.getMedicines({ includeArchived });
     renderMedicines();
   } catch (error) {
-    alert('حصل خطأ أثناء تحميل الأدوية: ' + error.message);
+    alert('تعذر تحميل الأدوية: ' + error.message);
   }
 }
 
@@ -2435,7 +2431,10 @@ function openInventory() {
 
 function openSuppliers() {
   showSection('suppliers');
-  if (hasPerm('suppliers:view') || hasPerm('suppliers:add')) {
+  // صاحب صلاحية المشتريات يدفع للموردين من هنا، فالقائمة
+  // والكشف والدفع يتحملوا له حتى بلا صلاحية عرض الموردين.
+  if (hasPerm('suppliers:view') || hasPerm('suppliers:add') ||
+      hasPerm('purchases:create')) {
     loadSuppliers();
   }
 }
@@ -2718,7 +2717,7 @@ async function loadPurchaseHistory() {
       purchaseHistoryCount.textContent = purchases.length === 0
         ? (filtering
           ? 'لا توجد فواتير مطابقة للبحث.'
-          : 'لا توجد فواتير شراء محفوظة بعد — أول فاتورة تستلمها هتظهر هنا.')
+          : 'لا فواتير شراء بعد — أول فاتورة تستلمها تظهر هنا.')
         : (filtering ? 'نتائج البحث: ' : 'عدد فواتير الشراء المعروضة: ') +
           purchases.length +
           ' — إجماليها: ' + purchasesTotal.toFixed(2) + ' جنيه';
@@ -2729,7 +2728,7 @@ async function loadPurchaseHistory() {
       cell.colSpan = 8;
       cell.textContent = filtering
         ? 'لا توجد فواتير مطابقة للبحث.'
-        : 'لا توجد فواتير شراء بعد — سجّل أول فاتورة من النموذج اللي فوق.';
+        : 'لا فواتير شراء بعد — سجّل أول فاتورة من فوق.';
       row.appendChild(cell);
       rows.appendChild(row);
     }
@@ -2885,7 +2884,17 @@ async function showPurchaseDetails(purchaseId) {
         result.purchase.total).toFixed(2) + ' جنيه' +
       ' — المستحق للمورد: ' +
       Number(result.purchase.due_amount || 0).toFixed(2) +
-      ' جنيه';
+      ' جنيه' +
+      (Number(result.purchase.due_offset || 0) > 0
+        ? ' — منها مرتجعات خُصمت من المستحق: ' +
+          Number(result.purchase.due_offset).toFixed(2) +
+          ' جنيه'
+        : '') +
+      (Number(result.purchase.cash_refund || 0) > 0
+        ? ' — ومرتجعات رُدت للمورد: ' +
+          Number(result.purchase.cash_refund).toFixed(2) +
+          ' جنيه'
+        : '');
     container.appendChild(paidDue);
 
     const printButton = document.createElement('button');
@@ -2902,6 +2911,21 @@ async function showPurchaseDetails(purchaseId) {
 }
 
 let purchaseCart = [];
+
+// تنبيه فقط: سعر بيع علبة أقل من جنيه غالبًا علامة عشرية
+// في مكان غلط؛ المستخدم يراجع ويقدر يكمل كما هو.
+function confirmLowBoxSalePrice(price, medicineName) {
+  const value = Number(price);
+  if (!Number.isFinite(value) || value <= 0 || value >= 1) {
+    return true;
+  }
+  return confirm(
+    'تنبيه: سعر بيع علبة ' + (medicineName || 'الدواء') +
+    ' ' + value.toFixed(2) + ' جنيه — أقل من جنيه.\n' +
+    'راجع السعر، يمكن العلامة العشرية في مكان غلط.\n' +
+    'تكمل بالسعر ده؟'
+  );
+}
 
 // تنبيه سعر الشراء فقط (قرار المالك 2026-12-13): إذا كان
 // الشراء أغلى من البيع أو مساويًا له ننبّه مسجل الفاتورة
@@ -3007,6 +3031,11 @@ function addPurchaseItem() {
 
   if (!item.expiryDate) {
     alert('اختر تاريخ انتهاء الصلاحية من خانة التاريخ.');
+    return;
+  }
+
+  if (!confirmLowBoxSalePrice(item.sellingPrice, item.medicineName)) {
+    document.getElementById('purchaseSellingPrice').focus();
     return;
   }
 
@@ -3208,6 +3237,8 @@ async function completePurchase() {
     return;
   }
 
+  purchase.attempt_key = attemptKeyFor('purchase', purchase);
+
   submitting = true;
 
   const completePurchaseBtn =
@@ -3216,6 +3247,7 @@ async function completePurchase() {
 
   try {
     const result = await api.completePurchase(purchase);
+    clearAttemptKey('purchase');
 
     alert(
       'تم حفظ فاتورة الشراء بنجاح\nرقم الفاتورة: ' +
@@ -3252,10 +3284,12 @@ async function completePurchase() {
       submitting = false;
       if (completePurchaseBtn) completePurchaseBtn.disabled = false;
       purchase.confirmDuplicateInvoice = true;
+      purchase.attempt_key = attemptKeyFor('purchase', purchase);
       submitting = true;
       if (completePurchaseBtn) completePurchaseBtn.disabled = true;
       try {
         const result = await api.completePurchase(purchase);
+        clearAttemptKey('purchase');
         alert('تم حفظ فاتورة الشراء بنجاح\nرقم الفاتورة: ' +
           result.purchaseId + '\nالإجمالي: ' +
           result.total.toFixed(2) + ' جنيه' +
@@ -3302,7 +3336,9 @@ async function loadSuppliers() {
         (sum, supplier) => sum + (Number(supplier.balance_due) || 0), 0
       );
       suppliersCount.textContent = suppliers.length === 0
-        ? 'لا يوجد موردون بعد — أضف أول مورد من النموذج اللي فوق عشان تستلم منه فواتير شراء.'
+        ? (hasPerm('suppliers:add')
+          ? 'لا موردين بعد — أضف أول مورد من فوق.'
+          : 'لا موردين بعد.')
         : 'عدد الموردين: ' + suppliers.length + ' مورد' +
           ' — إجمالي المستحق للموردين: ' +
           totalDue.toFixed(2) + ' جنيه';
@@ -3472,8 +3508,7 @@ async function showSupplierStatement(supplierId) {
       const cell = document.createElement('td');
       cell.colSpan = 5;
       cell.textContent =
-        'لا توجد حركات على حساب هذا المورد حتى الآن — ' +
-        'أول فاتورة شراء منه هتظهر هنا.';
+        'لا حركات على حساب المورد بعد — أول فاتورة شراء تظهر هنا.';
       row.appendChild(cell);
       rows.appendChild(row);
       return;
@@ -3503,7 +3538,12 @@ async function showSupplierStatement(supplierId) {
           ' — قيمته ' + Number(entry.total_refund).toFixed(2) +
           ' جنيه، خُصم من المستحق ' +
           Number(entry.due_offset).toFixed(2) +
-          ' جنيه، ونقد دخل الدرج ' +
+          ' جنيه، ورُدّ (' +
+          (PURCHASE_RETURN_REFUND_LABELS[
+            normalizeRefundMethod(
+              entry.refund_method || entry.refundMethod
+            )
+          ] || 'كاش') + ') ' +
           Number(entry.cash_refund).toFixed(2) + ' جنيه' +
           (entry.reason ? ' — ' + entry.reason : '');
       } else {
@@ -3576,13 +3616,18 @@ async function recordSupplierPaymentFromForm() {
     'recordSupplierPaymentBtn');
   if (payBtn) payBtn.disabled = true;
 
+  const paymentPayload = {
+    supplierId: selectedSupplierId,
+    amount,
+    paymentMethod,
+    notes
+  };
+  paymentPayload.attempt_key =
+    attemptKeyFor('supplier-payment', paymentPayload);
+
   try {
-    const result = await api.paySupplier({
-      supplierId: selectedSupplierId,
-      amount,
-      paymentMethod,
-      notes
-    });
+    const result = await api.paySupplier(paymentPayload);
+    clearAttemptKey('supplier-payment');
 
     if (message) {
       message.textContent =
@@ -3639,7 +3684,7 @@ async function saveSupplierEdit() {
       notes: document.getElementById('supplierEditNotes').value
     });
 
-    alert('تم حفظ تعديل المورد');
+    alert('تم حفظ تعديل المورد.');
     cancelSupplierEdit();
     loadSuppliers();
   } catch (error) {
@@ -3658,7 +3703,7 @@ async function addSupplier() {
   try {
     await api.addSupplier(supplier);
 
-    alert('تمت إضافة المورد بنجاح');
+    alert('تمت إضافة المورد.');
 
     document.getElementById('supplierName').value = '';
     document.getElementById('supplierPhone').value = '';
@@ -3777,7 +3822,7 @@ async function openSales() {
 
     refreshSaleUnitOptions();
   } catch (error) {
-    alert('حصل خطأ أثناء تحميل الأدوية: ' + error.message);
+    alert('تعذر تحميل الأدوية: ' + error.message);
   }
 
   // كمية البيع تعود لـ 1 عند كل فتح لشاشة البيع (دفعة إصلاحات
@@ -4147,6 +4192,31 @@ document.addEventListener('keydown', async function (event) {
 // عميل) — أثناء أي عملية جارية تُتجاهل أي محاولة ثانية تمامًا
 // ويُعطَّل زرها، فلا تتكرر فاتورة بضغطة مزدوجة أو اهتزاز قارئ.
 let submitting = false;
+
+// مفتاح محاولة لكل عملية مالية: إعادة إرسال الطلب نفسه
+// (نقرة مكررة أو إعادة بعد انقطاع) ترجع بنفس المفتاح فلا
+// تتكرر العملية خادميًا، وأي تعديل في البيانات أو نجاح
+// العملية يبدأ مفتاحًا جديدًا للمحاولة التالية.
+const pendingAttemptKeys = {};
+
+function attemptKeyFor(kind, payload) {
+  const fingerprint = JSON.stringify(payload);
+  const pending = pendingAttemptKeys[kind];
+  if (pending && pending.fingerprint === fingerprint) {
+    return pending.key;
+  }
+  const key = kind + '-' + Date.now() + '-' +
+    (window.crypto && crypto.randomUUID
+      ? crypto.randomUUID()
+      : Math.random().toString(36).slice(2) +
+        Math.random().toString(36).slice(2));
+  pendingAttemptKeys[kind] = { fingerprint, key };
+  return key;
+}
+
+function clearAttemptKey(kind) {
+  delete pendingAttemptKeys[kind];
+}
 
 let saleItems = [];
 
@@ -5533,8 +5603,10 @@ function applyRoleVisibility() {
     ['treasurySummaryPanel', 'treasury:view'],
     ['treasuryHistoryPanel', 'treasury:view'],
     ['purchaseCreatePanel', 'purchases:create'],
-    ['purchaseHistoryPanel', 'purchases:view'],
+    ['purchaseHistoryPanel', ['purchases:view', 'purchases:return']],
     ['customerAddPanel', 'customers:view'],
+    ['customerPaymentPanel', 'customers:view'],
+    ['requestAddPanel', 'requests:view'],
     // المرحلة 6و: لوحات تقارير المالك تُخفى عن الورديات داخل
     // قسم التقارير نفسه، حتى تصل الوردية للوحة تقفيل ورديتها
     // فقط دون رؤية الأرباح أو التقارير الذكية.
@@ -5545,7 +5617,10 @@ function applyRoleVisibility() {
 
   panelPermissions.forEach(([id, permission]) => {
     const el = document.getElementById(id);
-    if (el) el.classList.toggle('hidden', !hasPerm(permission));
+    const allowed = Array.isArray(permission)
+      ? permission.some(name => hasPerm(name))
+      : hasPerm(permission);
+    if (el) el.classList.toggle('hidden', !allowed);
   });
 
   const trainingCard = document.getElementById('trainingCard');
@@ -6354,7 +6429,7 @@ async function saveUserPasswordReset() {
       id: resetPasswordUserId,
       newPassword
     });
-    message.textContent = 'تمت إعادة تعيين كلمة المرور بنجاح';
+    message.textContent = 'تمت إعادة تعيين كلمة المرور.';
     document.getElementById('resetPasswordInput').value = '';
   } catch (error) {
     message.textContent = friendlyErrorMessage(error);
@@ -6366,31 +6441,31 @@ async function saveUserPasswordReset() {
 // الإضافات والإزالات مقابل صلاحيات الدور الأساسية.
 const PERMISSION_LABELS = {
   'medicines:view': 'عرض الأدوية',
-  'medicines:add': 'إضافة/تعديل الأدوية',
+  'medicines:add': 'إضافة/تعديل/استيراد الأدوية',
   'medicines:delete': 'حذف الأدوية',
   'medicines:archive': 'أرشفة الأدوية',
   'sales:create': 'إتمام البيع',
-  'sales:view': 'عرض سجل الفواتير',
+  'sales:view': 'عرض سجل الفواتير وإعادة طباعتها',
   'sales:return': 'مرتجعات البيع',
-  'suppliers:view': 'عرض الموردين',
+  'suppliers:view': 'عرض الموردين وكشوف حساباتهم',
   'suppliers:add': 'إضافة/تعديل الموردين',
-  'purchases:create': 'تسجيل المشتريات',
+  'purchases:create': 'تسجيل المشتريات ودفع مستحقات الموردين',
   'purchases:view': 'عرض سجل المشتريات',
   'purchases:return': 'مرتجعات المشتريات',
   'expenses:view': 'عرض المصروفات',
   'expenses:add': 'إضافة المصروفات',
-  'expenses:manage': 'تعديل/حذف المصروفات',
-  'reports:view': 'عرض التقارير وتقفيل الوردية',
+  'expenses:manage': 'عرض/تعديل/حذف المصروفات',
+  'reports:view': 'عرض التقارير والأرباح',
   'treasury:view': 'عرض الخزينة',
   'treasury:manual': 'حركات خزينة يدوية',
   'inventory:adjust': 'الجرد وتسوية المخزون',
   'audit:view': 'عرض سجل العمليات',
-  'backup:manage': 'النسخ الاحتياطي والاستعادة',
+  'backup:manage': 'النسخ الاحتياطي والاستعادة والتصدير الشامل',
   'settings:manage': 'إدارة الإعدادات',
-  'customers:view': 'عرض العملاء وتسجيل الدفعات',
-  'customers:manage': 'إضافة/تعديل/حذف العملاء',
-  'requests:view': 'عرض طلبات العملاء',
-  'requests:manage': 'إدارة طلبات العملاء',
+  'customers:view': 'عرض العملاء وإضافة عميل وتسجيل دفعاته',
+  'customers:manage': 'تعديل/حذف العملاء وحذف دفعاتهم',
+  'requests:view': 'عرض طلبات العملاء وتسجيلها وتغيير حالتها',
+  'requests:manage': 'حذف طلبات العملاء',
   'training:enter': 'دخول وضع التدريب'
 };
 
@@ -6451,7 +6526,7 @@ async function saveUserPermissions() {
       add,
       remove
     });
-    message.textContent = 'تم حفظ صلاحيات المستخدم بنجاح';
+    message.textContent = 'تم حفظ صلاحيات المستخدم.';
     closeUserPermissionsPanel();
     await loadUsers();
   } catch (error) {
@@ -6471,7 +6546,7 @@ async function doCreateUser() {
       role: document.getElementById('newUserRole').value
     });
 
-    message.textContent = 'تم إنشاء المستخدم بنجاح';
+    message.textContent = 'تم إنشاء المستخدم.';
     document.getElementById('newUsername').value = '';
     document.getElementById('newUserDisplayName').value = '';
     document.getElementById('newUserPassword').value = '';
@@ -6646,7 +6721,7 @@ async function loadAudit() {
     const auditSummary = document.getElementById('auditSummary');
     if (auditSummary) {
       auditSummary.textContent = entries.length === 0
-        ? 'لا توجد عمليات مطابقة للفلاتر دي — وسّع الفترة أو امسح فلترًا.'
+        ? 'لا عمليات مطابقة — وسّع الفترة أو امسح فلترًا.'
         : 'المعروض الآن: ' + entries.length + ' عملية' +
           (entries.length >= 200
             ? ' — ده حد العرض، ضيّق الفترة أو المستخدم أو نوع العملية عشان تشوف الأقدم.'
@@ -6657,7 +6732,7 @@ async function loadAudit() {
       const cell = document.createElement('td');
       cell.colSpan = 6;
       cell.textContent =
-        'لا توجد عمليات مطابقة — جرّب فترة أوسع أو كل المستخدمين وكل العمليات.';
+        'لا عمليات مطابقة — جرّب فترة أوسع.';
       row.appendChild(cell);
       rows.appendChild(row);
     }
@@ -6708,7 +6783,7 @@ async function loadBackups() {
     const backupsSummary = document.getElementById('backupsSummary');
     if (backupsSummary) {
       backupsSummary.textContent = files.length === 0
-        ? 'مجلد النسخ فاضي لسه — النسخ التلقائية هتظهر هنا، واعمل نسخة يدوية على فلاشة للأمان بره الجهاز.'
+        ? 'لا نسخ محفوظة بعد — اعمل نسخة يدوية على فلاشة.'
         : 'عدد النسخ المحفوظة في المجلد: ' + files.length + ' نسخة';
     }
 
@@ -6716,7 +6791,7 @@ async function loadBackups() {
       const row = document.createElement('tr');
       const cell = document.createElement('td');
       cell.colSpan = 4;
-      cell.textContent = 'لا توجد نسخ محفوظة في مجلد النسخ بعد — اعمل نسخة يدوية على فلاشة من الزر اللي فوق.';
+      cell.textContent = 'لا نسخ محفوظة بعد — اعمل نسخة يدوية على فلاشة من فوق.';
       row.appendChild(cell);
       rows.appendChild(row);
       return;
@@ -6776,7 +6851,17 @@ async function doExportAll(format) {
   message.textContent = '';
 
   try {
-    const result = await api.exportAllData(format);
+    let result;
+    try {
+      result = await api.exportChunked(format);
+    } catch (chunkError) {
+      // قناة التصدير المجزأ غير مسجلة بعد في العملية
+      // الرئيسية: ارجع للتصدير الحالي بدل كسر الزر.
+      if (!/No handler registered/.test(chunkError.message || '')) {
+        throw chunkError;
+      }
+      result = await api.exportAllData(format);
+    }
 
     if (result.canceled) {
       message.textContent = 'أُلغي التصدير.';
@@ -7111,13 +7196,25 @@ document.getElementById('medicineForm').addEventListener('submit', async functio
   }
  }
 
+  if (medicine.selling_price < 1 &&
+      !confirm(
+        'تنبيه: سعر بيع العلبة ' +
+        medicine.selling_price.toFixed(2) +
+        ' جنيه — أقل من جنيه.\n' +
+        'راجع السعر، يمكن العلامة العشرية في مكان غلط.\n' +
+        'تكمل بالسعر ده؟'
+      )) {
+    document.getElementById('medSell').focus();
+    return;
+  }
+
   try {
     if (editingMedicineId) {
       await api.updateMedicine({ id: editingMedicineId, ...medicine });
       cancelMedicineEdit();
       await loadMedicines();
       loadLabelsPanel();
-      alert('تم حفظ تعديل الدواء بنجاح.');
+      alert('تم حفظ تعديل الدواء.');
       return;
     }
 
@@ -7125,7 +7222,7 @@ document.getElementById('medicineForm').addEventListener('submit', async functio
     this.reset();
     await loadMedicines();
     loadLabelsPanel();
-    alert('تم حفظ الدواء في قاعدة البيانات بنجاح.');
+    alert('تم حفظ الدواء.');
   } catch (error) {
     alert('تعذر حفظ الدواء. ممكن يكون الباركود مسجل قبل كده.\n' + error.message);
   }
@@ -7785,6 +7882,8 @@ async function completeSale() {
     payload.paidDeferred = Math.round(paidDeferred * 100) / 100;
   }
 
+  payload.attempt_key = attemptKeyFor('sale', payload);
+
   submitting = true;
 
   const completeSaleBtn = document.getElementById('completeSaleBtn');
@@ -7792,6 +7891,7 @@ async function completeSale() {
 
   try {
     const result = await api.completeSale(payload);
+    clearAttemptKey('sale');
 
     // نتيجة البيع تظهر في مكانها بجوار زر طباعة الفاتورة
     // (الإصدار 2.5.0) بدل تنبيه نافذة كان يعرض سطور «+» زائدة
@@ -7919,7 +8019,7 @@ async function loadRecentSales() {
     const sales = await api.getSales({ limit: 5 });
 
     if (!sales || sales.length === 0) {
-      container.textContent = 'لا توجد فواتير بعد — أول بيعة هتظهر هنا لإعادة طباعتها.';
+      container.textContent = 'لا فواتير بعد — أول بيعة تظهر هنا.';
       return;
     }
 
@@ -8009,7 +8109,7 @@ async function loadTreasury() {
       const row = document.createElement('tr');
       const cell = document.createElement('td');
       cell.colSpan = 7;
-      cell.textContent = 'لا توجد حركات خزينة مسجلة حتى الآن — أول حركة قبض أو صرف هتظهر هنا.';
+      cell.textContent = 'لا حركات خزينة بعد — أول حركة تظهر هنا.';
       row.appendChild(cell);
       rows.appendChild(row);
       return;
@@ -8107,7 +8207,7 @@ async function addManualTreasuryTransaction() {
       await loadTreasury();
     }
     updateTreasuryManualSummary();
-    alert('تم حفظ حركة الخزينة بنجاح');
+    alert('تم حفظ حركة الخزينة.');
   } catch (error) {
     alert('تعذر حفظ حركة الخزينة: ' + error.message);
   } finally {
@@ -8210,7 +8310,7 @@ function renderCustomers() {
     const cell = document.createElement('td');
     cell.colSpan = 8;
     cell.textContent = customersCache.length === 0
-      ? 'لا يوجد عملاء مسجلون حتى الآن — أضف أول عميل من النموذج اللي فوق.'
+      ? 'لا عملاء بعد — أضف أول عميل من فوق.'
       : 'لا يوجد عملاء مطابقون للبحث — جرّب اسمًا أو رقمًا آخر';
     row.appendChild(cell);
     rows.appendChild(row);
@@ -8322,7 +8422,7 @@ async function addCustomerFromForm() {
       notes: document.getElementById('customerNotes').value.trim()
     });
 
-    message.textContent = 'تم حفظ العميل بنجاح';
+    message.textContent = 'تم حفظ العميل.';
     document.getElementById('customerName').value = '';
     document.getElementById('customerPhone').value = '';
     document.getElementById('customerNotes').value = '';
@@ -8444,7 +8544,7 @@ async function showCustomerStatement(customerId) {
       const row = document.createElement('tr');
       const cell = document.createElement('td');
       cell.colSpan = 6;
-      cell.textContent = 'لا توجد حركات على حساب هذا العميل حتى الآن — أول بيعة آجل أو دفعة هتظهر هنا.';
+      cell.textContent = 'لا حركات على حساب العميل بعد — أول بيعة آجل أو دفعة تظهر هنا.';
       row.appendChild(cell);
       rows.appendChild(row);
       return;
@@ -8692,7 +8792,7 @@ async function printCustomerStatement() {
   );
   fillRows(
     'printStatementRows', model.entryRows,
-    'لا توجد حركات على حساب هذا العميل حتى الآن.', 5
+    'لا حركات على حساب العميل بعد.', 5
   );
 
   showPrintSection('customerStatementPrint');
@@ -8723,16 +8823,21 @@ async function recordCustomerPaymentFromForm() {
     document.getElementById('recordPaymentBtn');
   if (recordPaymentBtn) recordPaymentBtn.disabled = true;
 
-  try {
-    await api.recordCustomerPayment({
-      customerId: selectedCustomerId,
-      amount,
-      paymentMethod:
-        document.getElementById('customerPaymentMethod').value,
-      notes: document.getElementById('customerPaymentNotes').value.trim()
-    });
+  const paymentPayload = {
+    customerId: selectedCustomerId,
+    amount,
+    paymentMethod:
+      document.getElementById('customerPaymentMethod').value,
+    notes: document.getElementById('customerPaymentNotes').value.trim()
+  };
+  paymentPayload.attempt_key =
+    attemptKeyFor('customer-payment', paymentPayload);
 
-    message.textContent = 'تم تسجيل الدفعة بنجاح';
+  try {
+    await api.recordCustomerPayment(paymentPayload);
+    clearAttemptKey('customer-payment');
+
+    message.textContent = 'تم تسجيل الدفعة.';
     document.getElementById('customerPaymentAmount').value = '';
     document.getElementById('customerPaymentNotes').value = '';
     // الوسيلة ترجع كاش بعد كل دفعة (الإصدار 2.7.1): بقاؤها
@@ -8870,13 +8975,13 @@ async function loadShiftNotes() {
       document.getElementById('shiftNotesSummary');
     if (shiftNotesSummary) {
       shiftNotesSummary.textContent = openNotes.length === 0
-        ? 'لا توجد ملاحظات مفتوحة — مفيش حاجة مستنية اللي هيستلم.'
+        ? 'لا ملاحظات مفتوحة.'
         : 'ملاحظات مفتوحة مستنية التنفيذ: ' + openNotes.length;
     }
 
     if (openNotes.length === 0) {
       const empty = document.createElement('p');
-      empty.textContent = 'لا توجد ملاحظات مفتوحة — الدفتر فاضي. اكتب ملاحظة للي هيستلم بعدك من النموذج اللي فوق.';
+      empty.textContent = 'لا ملاحظات مفتوحة — اكتب ملاحظة لمن بعدك من فوق.';
       list.appendChild(empty);
     } else {
       openNotes.forEach(note => {
@@ -8968,7 +9073,7 @@ async function loadRequests() {
         Number(request.available_quantity) > 0
       ).length;
       requestsSummary.textContent = requests.length === 0
-        ? 'لا توجد طلبات مطابقة للعرض الحالي.'
+        ? 'لا طلبات مطابقة.'
         : 'المعروض الآن: ' + requests.length + ' طلب' +
           (availableNow > 0
             ? ' — منها ' + availableNow + ' متوفر الآن، كلّم أصحابها.'
@@ -8979,7 +9084,7 @@ async function loadRequests() {
       const row = document.createElement('tr');
       const cell = document.createElement('td');
       cell.colSpan = 8;
-      cell.textContent = 'لا توجد طلبات مطابقة حتى الآن — غيّر الحالة أو البحث، أو سجّل طلبًا جديدًا من فوق.';
+      cell.textContent = 'لا طلبات مطابقة — غيّر الحالة أو البحث، أو سجّل طلبًا من فوق.';
       row.appendChild(cell);
       rows.appendChild(row);
       return;
@@ -9116,7 +9221,7 @@ async function addRequestFromForm() {
       notes: document.getElementById('requestNotes').value.trim()
     });
 
-    message.textContent = 'تم حفظ الطلب بنجاح';
+    message.textContent = 'تم حفظ الطلب.';
     document.getElementById('requestCustomerName').value = '';
     document.getElementById('requestPhone').value = '';
     document.getElementById('requestMedicine').value = '';
@@ -9178,14 +9283,14 @@ async function loadExpenses() {
           : sum;
       }, 0);
       expensesSummary.textContent = expenses.length === 0
-        ? 'لا توجد مصروفات بعد — أول مصروف تحفظه هيظهر هنا بإجماليه.'
+        ? 'لا مصروفات بعد — أول مصروف يظهر هنا.'
         : 'عدد المصروفات المسجلة: ' + expenses.length +
           ' — إجماليها: ' + expensesTotal.toFixed(2) + ' جنيه' +
           ' — مصروفات الشهر الحالي: ' + monthTotal.toFixed(2) + ' جنيه';
     }
 
     if (expenses.length === 0) {
-      list.innerHTML = '<tr><td colspan="6">لا توجد مصروفات مسجلة — أول مصروف تحفظه هيظهر هنا.</td></tr>';
+      list.innerHTML = '<tr><td colspan="6">لا مصروفات بعد — أول مصروف يظهر هنا.</td></tr>';
       return;
     }
 
@@ -9520,7 +9625,7 @@ function renderSalesHistory() {
     const cell = document.createElement('td');
     cell.colSpan = 6;
     cell.textContent = salesHistoryAll.length === 0
-      ? 'لا توجد فواتير محفوظة حتى الآن — أول بيعة هتظهر هنا.'
+      ? 'لا فواتير بعد — أول بيعة تظهر هنا.'
       : 'لا توجد فواتير مطابقة للبحث — جرّب رقمًا أو اسمًا آخر';
     row.appendChild(cell);
     rows.appendChild(row);
@@ -10322,6 +10427,25 @@ function showPrintablePurchase(result) {
   document.getElementById('printPurchaseDue').textContent =
     Number(result.purchase.due_amount || 0).toFixed(2);
 
+  // سطر يفسر الفرق بين الإجمالي والمدفوع والمستحق متى
+  // خصم مرتجع من المستحق أو رُدّ فائضه للمورد.
+  const returnOffset = Number(result.purchase.due_offset || 0);
+  const returnRefund = Number(result.purchase.cash_refund || 0);
+  const offsetRow =
+    document.getElementById('printPurchaseReturnOffsetRow');
+  const refundRow =
+    document.getElementById('printPurchaseReturnRefundRow');
+  if (offsetRow) {
+    offsetRow.style.display = returnOffset > 0 ? '' : 'none';
+    document.getElementById('printPurchaseReturnOffset')
+      .textContent = returnOffset.toFixed(2);
+  }
+  if (refundRow) {
+    refundRow.style.display = returnRefund > 0 ? '' : 'none';
+    document.getElementById('printPurchaseReturnRefund')
+      .textContent = returnRefund.toFixed(2);
+  }
+
   const tbody = document.getElementById('printPurchaseItems');
   tbody.replaceChildren();
 
@@ -10493,7 +10617,7 @@ async function addExpense() {
 
     await loadExpenses();
 
-    alert('تم حفظ المصروف بنجاح');
+    alert('تم حفظ المصروف.');
 
     document.getElementById('expenseTitle').value = '';
     document.getElementById('expenseAmount').value = '';
@@ -10611,7 +10735,7 @@ async function loadTopMedicines() {
       const row = document.createElement('tr');
       const cell = document.createElement('td');
       cell.colSpan = 8;
-      cell.textContent = 'لا توجد مبيعات في هذه الفترة — جرّب فترة أوسع.';
+      cell.textContent = 'لا مبيعات في الفترة دي — جرّب فترة أوسع.';
       row.appendChild(cell);
       rows.appendChild(row);
       return true;
@@ -11099,6 +11223,11 @@ function shiftSummaryEntries(summary) {
   // يضيعان عند إعادة التحميل قبل الطباعة.
   if (summary.closing) {
     entries.push(
+      ['فترة التقفيل المسجل',
+        formatLocalDateTime(summary.closing.from) + ' — ' +
+          formatLocalDateTime(summary.closing.to)],
+      ['وقت التقفيل المسجل',
+        formatLocalDateTime(summary.closing.created_at)],
       ['متوقع الدرج في التقفيل المسجل',
         Number(summary.closing.expected).toFixed(2) + ' جنيه'],
       ['المبلغ المعدود فعليًا',
@@ -11351,7 +11480,7 @@ async function loadShiftClosings() {
         closing => Number(closing.variance_cents) !== 0
       ).length;
       shiftClosingsSummary.textContent = closings.length === 0
-        ? 'لا توجد تقفيلات مسجلة بعد — أول تقفيل بالمبلغ المعدود هيظهر هنا.'
+        ? 'لا تقفيلات بعد — أول تقفيل يظهر هنا.'
         : 'المعروض: ' + closings.length + ' تقفيل' +
           (withVariance > 0
             ? ' — منها ' + withVariance + ' فيها فرق زيادة أو عجز يستاهل مراجعة.'
@@ -11362,7 +11491,7 @@ async function loadShiftClosings() {
       const row = document.createElement('tr');
       const cell = document.createElement('td');
       cell.colSpan = 7;
-      cell.textContent = 'لا توجد تقفيلات مسجلة بعد — أول تقفيل بالمبلغ المعدود هيظهر هنا بفرقه.';
+      cell.textContent = 'لا تقفيلات بعد — أول تقفيل يظهر هنا بفرقه.';
       row.appendChild(cell);
       rows.appendChild(row);
       return;
@@ -11565,7 +11694,7 @@ function renderLabelsMedicineList() {
 
   if (list.children.length === 0) {
     const empty = document.createElement('p');
-    empty.textContent = 'لا توجد أدوية مطابقة للبحث — راجع الاسم أو الباركود، أو امسح البحث لعرض الكل.';
+    empty.textContent = 'لا أدوية مطابقة — راجع الاسم أو الباركود.';
     list.appendChild(empty);
   }
 }
@@ -11690,7 +11819,7 @@ async function deleteExpense(id) {
     await api.deleteExpense(id);
     await loadExpenses();
 
-    alert('تم حذف المصروف بنجاح');
+    alert('تم حذف المصروف.');
 
   } catch (error) {
     alert('تعذر حذف المصروف: ' + error.message);
@@ -11739,7 +11868,7 @@ async function saveExpenseEdit() {
     closeExpenseEdit();
     await loadExpenses();
 
-    alert('تم تعديل المصروف بنجاح');
+    alert('تم تعديل المصروف.');
   } catch (error) {
     alert('تعذر تعديل المصروف: ' + error.message);
   }
@@ -12084,6 +12213,37 @@ async function completeReturnInner() {
 // مرتجعات المشتريات
 // ---------------------------------------------------------------------------
 
+const PURCHASE_RETURN_REFUND_LABELS = {
+  cash: 'كاش',
+  visa: 'فيزا/كارت',
+  card: 'فيزا/كارت',
+  wallet: 'محفظة إلكترونية',
+  instapay: 'إنستا باي'
+};
+
+function normalizeRefundMethod(method) {
+  return method === 'card' ? 'visa' : (method || 'cash');
+}
+
+function updatePurchaseReturnRefundHint() {
+  const select =
+    document.getElementById('purchaseReturnRefundMethod');
+  const hint =
+    document.getElementById('purchaseReturnRefundHint');
+  if (!select || !hint) return;
+  const original = select.dataset.originalMethod || '';
+  if (!original) {
+    hint.textContent = '';
+    return;
+  }
+  hint.textContent = select.value === original
+    ? 'الافتراضي وسيلة دفع الشراء الأصلية: ' +
+      PURCHASE_RETURN_REFUND_LABELS[original] + '.'
+    : 'تنبيه: الرد بوسيلة مختلفة عن وسيلة دفع الشراء ' +
+      'الأصلية (' +
+      PURCHASE_RETURN_REFUND_LABELS[original] + ').';
+}
+
 async function searchPurchaseReturn() {
   const purchaseId = Number(
     document.getElementById('purchaseReturnPurchaseId').value
@@ -12105,6 +12265,17 @@ async function searchPurchaseReturn() {
 
     window.currentPurchaseReturnData = result;
 
+    const refundSelect =
+      document.getElementById('purchaseReturnRefundMethod');
+    if (refundSelect) {
+      const originalMethod = normalizeRefundMethod(
+        result.purchase.payment_method
+      );
+      refundSelect.value = originalMethod;
+      refundSelect.dataset.originalMethod = originalMethod;
+      updatePurchaseReturnRefundHint();
+    }
+
     const heading = document.createElement('h3');
     heading.textContent =
       `فاتورة الشراء رقم ${result.purchase.id}`;
@@ -12120,7 +12291,7 @@ async function searchPurchaseReturn() {
         result.purchase.total).toFixed(2) + ' جنيه' +
       ' — المستحق للمورد: ' +
       Number(result.purchase.due_amount || 0).toFixed(2) +
-      ' جنيه (المرتجع يخصم المستحق أولًا والفائض نقد داخل الدرج)';
+      ' جنيه (المرتجع يخصم المستحق أولًا والفائض يُرد بالوسيلة المختارة)';
     container.appendChild(info);
 
     const table = document.createElement('table');
@@ -12269,11 +12440,25 @@ async function completePurchaseReturnInner() {
   const dueBefore = Number(result.purchase.due_amount || 0);
   const offsetPreview = Math.min(totalRefund, dueBefore);
   const cashPreview = totalRefund - offsetPreview;
+  const refundSelect =
+    document.getElementById('purchaseReturnRefundMethod');
+  const refundMethod = refundSelect
+    ? refundSelect.value : 'cash';
+  const originalMethod = normalizeRefundMethod(
+    result.purchase.payment_method
+  );
   const confirmed = confirm(
     'قيمة مرتجع الشراء: ' + totalRefund.toFixed(2) + ' جنيه\n' +
     'هيتخصم من مستحق الفاتورة: ' + offsetPreview.toFixed(2) +
-    ' جنيه\nنقد هيدخل الدرج: ' + cashPreview.toFixed(2) +
-    ' جنيه\nهل تريد تأكيد المرتجع؟'
+    ' جنيه\nهيترد للمورد (' +
+    PURCHASE_RETURN_REFUND_LABELS[refundMethod] + '): ' +
+    cashPreview.toFixed(2) + ' جنيه' +
+    (refundMethod !== originalMethod
+      ? '\nتنبيه: وسيلة الرد مختلفة عن وسيلة دفع الشراء ' +
+        'الأصلية (' +
+        PURCHASE_RETURN_REFUND_LABELS[originalMethod] + ').'
+      : '') +
+    '\nهل تريد تأكيد المرتجع؟'
   );
 
   if (!confirmed) return;
@@ -12291,19 +12476,25 @@ async function completePurchaseReturnInner() {
       purchaseId: result.purchase.id,
       items,
       reason,
-      requestKey
+      requestKey,
+      refund_method: refundMethod
     });
 
     document.getElementById('purchaseReturnReason').value = '';
 
     await searchPurchaseReturn();
 
+    const recordedMethod = normalizeRefundMethod(
+      response.refund_method || response.refundMethod ||
+      refundMethod
+    );
     message.textContent =
       'تم تسجيل مرتجع الشراء بنجاح. قيمته: ' +
       response.totalRefund.toFixed(2) + ' جنيه — خُصم من ' +
       'مستحق الفاتورة ' +
       Number(response.dueOffset || 0).toFixed(2) +
-      ' جنيه، ونقد دخل الدرج ' +
+      ' جنيه، ورُدّ (' +
+      PURCHASE_RETURN_REFUND_LABELS[recordedMethod] + ') ' +
       Number(response.cashRefund || 0).toFixed(2) +
       ' جنيه، والمستحق المتبقي للفاتورة ' +
       Number(response.dueAfter || 0).toFixed(2) + ' جنيه.';
@@ -12440,7 +12631,7 @@ async function loadInventoryCountPanel() {
       const row = document.createElement('tr');
       const cell = document.createElement('td');
       cell.colSpan = 7;
-      cell.textContent = 'لا توجد عمليات جرد مسجلة حتى الآن — أول تسوية جرد هتظهر هنا بسببها وفرقها.';
+      cell.textContent = 'لا عمليات جرد بعد — أول تسوية تظهر هنا.';
       row.appendChild(cell);
       rows.appendChild(row);
       return;
@@ -12992,6 +13183,8 @@ document.getElementById('countOpened')
   </div>
   <div class="invoice-info">
     <p>المدفوع: <span id="printPurchasePaid">0.00</span> جنيه</p>
+    <p id="printPurchaseReturnOffsetRow" style="display: none;">مرتجعات خُصمت من المستحق: <span id="printPurchaseReturnOffset">0.00</span> جنيه</p>
+    <p id="printPurchaseReturnRefundRow" style="display: none;">مرتجعات رُدت للمورد: <span id="printPurchaseReturnRefund">0.00</span> جنيه</p>
     <p>المستحق للمورد: <span id="printPurchaseDue">0.00</span> جنيه</p>
   </div>
 
@@ -13041,13 +13234,13 @@ document.getElementById('countOpened')
     المسترد نقدًا من الدرج: <span id="printReturnCash">0.00</span> جنيه
   </p>
   <p id="printReturnCardRow" style="display: none;">
-    المسترد على الفيزا: <span id="printReturnCard">0.00</span> جنيه
+    المسترد فيزا/كارت: <span id="printReturnCard">0.00</span> جنيه
   </p>
   <p id="printReturnWalletRow" style="display: none;">
-    المسترد على المحفظة الإلكترونية: <span id="printReturnWallet">0.00</span> جنيه
+    المسترد محفظة إلكترونية: <span id="printReturnWallet">0.00</span> جنيه
   </p>
   <p id="printReturnInstapayRow" style="display: none;">
-    المسترد على إنستا باي: <span id="printReturnInstapay">0.00</span> جنيه
+    المسترد إنستا باي: <span id="printReturnInstapay">0.00</span> جنيه
   </p>
   <p id="printReturnDeferredRow" style="display: none;">
     تخفيض دين آجل على حساب العميل: <span id="printReturnDeferred">0.00</span> جنيه
@@ -13077,8 +13270,8 @@ document.getElementById('countOpened')
 
   <div class="invoice-info">
     <p>المستخدم: <span id="printShiftUser"></span></p>
-    <p>الفترة من: <span id="printShiftFrom"></span></p>
-    <p>الفترة إلى: <span id="printShiftTo"></span></p>
+    <p>فترة الملخص من: <span id="printShiftFrom"></span></p>
+    <p>فترة الملخص إلى: <span id="printShiftTo"></span></p>
   </div>
 
   <table>
@@ -13398,7 +13591,7 @@ document.getElementById('countOpened')
     <p id="shiftCloseResult" style="font-weight: bold;"></p>
 
     <div id="shiftClosingsRegister" class="hidden">
-      <h3>سجل تقفيلات الورديات (للمالك)</h3>
+      <h3>سجل تقفيلات الورديات</h3>
       <p id="shiftClosingsSummary" class="summary-line"></p>
       <table>
         <thead>
@@ -13548,7 +13741,7 @@ document.getElementById('countOpened')
 </section>
 
 <section id="customers" class="hidden">
-  <h2>📒 العملاء والبيع الآجل</h2>
+  <h2>📒 العملاء والآجل</h2>
 
   <div class="panel" id="customerAddPanel">
     <h3>إضافة عميل جديد</h3>
@@ -13644,6 +13837,7 @@ document.getElementById('countOpened')
       <tbody id="statementRows"></tbody>
     </table>
 
+    <div id="customerPaymentPanel">
     <h3>تسجيل دفعة من العميل</h3>
 
     <div class="field-grid">
@@ -13668,13 +13862,14 @@ document.getElementById('countOpened')
 
     <button type="button" id="recordPaymentBtn" onclick="recordCustomerPaymentFromForm()">حفظ الدفعة</button>
     <div id="customerPaymentMessage"></div>
+    </div>
   </div>
 </section>
 
 <section id="requests" class="hidden">
-  <h2>📝 طلبات العملاء — أدوية ناقصة طلبها عملاء</h2>
+  <h2>📝 طلبات العملاء</h2>
 
-  <div class="panel">
+  <div class="panel" id="requestAddPanel">
     <h3>تسجيل طلب جديد</h3>
 
     <div class="field-grid">
@@ -13755,7 +13950,7 @@ document.getElementById('countOpened')
 </section>
 
 <section id="notes" class="hidden">
-  <h2>🗒️ دفتر الملاحظات — نوته تسليم الورديات</h2>
+  <h2>🗒️ دفتر الملاحظات</h2>
 
   <div class="panel">
     <h3>ملاحظة جديدة</h3>
@@ -13775,7 +13970,7 @@ document.getElementById('countOpened')
     <div id="shiftNotesList"></div>
 
     <div id="shiftNotesDonePanel" class="hidden">
-      <h3>الملاحظات المنجزة (للمالك)</h3>
+      <h3>الملاحظات المنجزة</h3>
       <div id="shiftNotesDoneList"></div>
     </div>
 
@@ -13930,7 +14125,7 @@ document.getElementById('countOpened')
   </div>
 
   <div class="panel">
-    <h3>📤 تصدير شامل للبيانات (للمالك)</h3>
+    <h3>📤 تصدير شامل للبيانات</h3>
     <p>كل جداول النظام في ملف Excel واحد أو مجلد ملفات CSV.</p>
 
     <div class="btn-row">
@@ -14016,6 +14211,15 @@ document.getElementById('exportCsvFolderBtn')
   .addEventListener('click', () => doExportAll('csv'));
 document.getElementById('refreshBackupsBtn')
   .addEventListener('click', loadBackups);
+
+// الكارت كله يفتح قسمه، والزر يفضل كما هو لمن يدوسه نفسه.
+document.querySelectorAll('#home .card').forEach(card => {
+  card.addEventListener('click', event => {
+    if (event.target.closest('button')) return;
+    const button = card.querySelector('button');
+    if (button) button.click();
+  });
+});
 </script>
 
 <!-- تأكيد الخروج (الإصدار 2.7.0): يظهر عند تسجيل الخروج

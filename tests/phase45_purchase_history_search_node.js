@@ -21,7 +21,9 @@ CREATE TABLE purchases (id INTEGER PRIMARY KEY, supplier_id INTEGER,
 CREATE TABLE purchase_items (id INTEGER PRIMARY KEY, purchase_id INTEGER);
 CREATE TABLE purchase_returns (id INTEGER PRIMARY KEY,
   purchase_id INTEGER, total_refund REAL, due_offset REAL,
-  cash_refund REAL);
+  cash_refund REAL, card_refund REAL NOT NULL DEFAULT 0,
+  wallet_refund REAL NOT NULL DEFAULT 0,
+  instapay_refund REAL NOT NULL DEFAULT 0);
 CREATE TABLE supplier_payments (id INTEGER PRIMARY KEY,
   supplier_id INTEGER, amount REAL, payment_method TEXT);
 INSERT INTO suppliers VALUES (1,'شركة الأمل للأدوية'),(2,'مخزن النور'),(3,'شركه الشفاء');

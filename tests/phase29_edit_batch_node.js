@@ -465,6 +465,22 @@ async function main() {
     sqlTime(new Date(Math.max(
       todayStart.getTime(), Date.now() - 60000))));
 
+  // ترتيب المعرّفات في الإنتاج هو ترتيب التسجيل نفسه:
+  // الحركات تُختم لحظة وقوعها ولا تُؤرَّخ بأثر رجعي، فحركة
+  // أمس معرّفها أصغر من حركة اليوم دائمًا، وسلسلة القطع
+  // بالمعرّف (1ج) مبنية على ذلك. إدخال حركات أمس هنا بعد
+  // مبيعات اليوم يقلب الترتيب استحالةً إنتاجية، فنعيد ترقيم
+  // المعرّفات بترتيب created_at محاكاةً للتسجيل الحقيقي.
+  const movementIds = db.prepare(
+    'SELECT id FROM cashbox_transactions ' +
+    'ORDER BY created_at ASC, id ASC'
+  ).all().map(row => row.id);
+  db.exec('UPDATE cashbox_transactions SET id = id + 100000');
+  movementIds.forEach((oldId, index) => {
+    db.prepare('UPDATE cashbox_transactions SET id = ? WHERE id = ?')
+      .run(index + 1, oldId + 100000);
+  });
+
   // البائع نفسه يقفّل وردية أمس المنسية تاني يوم
   asUser(shift);
   const lateClosing = await call('reports:closeShift', {
@@ -514,21 +530,34 @@ async function main() {
     adjacent.expected, 693.34);
   eq('adjacent variance is zero', adjacent.variance, 0);
 
-  // حساب وردية يرسل userId غيره: يُجبر على نفسه
+  // منع التداخل عالمي (1د معتمد): وردية ثانية لا تقفّل
+  // الفترة نفسها ولو أرسلت userId غيرها — الدرج واحد
+  // ونفس الفلوس ما تتقفلش مرتين.
   asUser(shift2);
+  expectError('second user closing same period is refused globally',
+    await call('reports:closeShift', {
+      counted: 450,
+      userId: owner.id,
+      from: yesterdayStart.toISOString(),
+      to: todayStart.toISOString()
+    }),
+    'متداخلة مع تقفيل مسجل');
+
+  // حساب وردية يرسل userId غيره في فترة حرة: يُجبر على نفسه
+  const threeDaysAgo = new Date(yesterdayStart.getTime() - 2 * dayMs);
+  insertMovement.run('in', 'sale', 120, shift2.id,
+    sqlTime(new Date(threeDaysAgo.getTime() + 9 * 3600e3)));
   const forced = await call('reports:closeShift', {
-    counted: 0,
+    counted: 120,
     userId: owner.id,
-    from: yesterdayStart.toISOString(),
-    to: todayStart.toISOString()
+    from: threeDaysAgo.toISOString(),
+    to: new Date(yesterdayStart.getTime() - dayMs).toISOString()
   });
   check('shift closing is self-forced',
     Number.isInteger(forced.id) && forced.user_id === shift2.id,
     JSON.stringify(forced));
-  // الدرج واحد: متوقع نفس النافذة هو صافي حركاتها كلها
-  // (450) أيًا كان صاحب التقفيل.
   eq('shift2 past expected is drawer window net',
-    forced.expected, 450);
+    forced.expected, 120);
 
   // المالك يقفّل فترة ماضية لحساب وردية: السجل باسم صاحب
   // الفترة والتدقيق باسم المالك المنفّذ
@@ -537,14 +566,16 @@ async function main() {
   insertMovement.run('in', 'sale', 300, shift2.id,
     sqlTime(new Date(twoDaysAgo.getTime() + 9 * 3600e3)));
   const ownerClosing = await call('reports:closeShift', {
-    counted: 300,
+    counted: 420,
     userId: shift2.id,
     from: twoDaysAgo.toISOString(),
     to: yesterdayStart.toISOString()
   });
   check('owner closes a past period for a shift account',
     Number.isInteger(ownerClosing.id), JSON.stringify(ownerClosing));
-  eq('owner closing expected', ownerClosing.expected, 300);
+  // تكاملي: معدود تقفيل shift2 السابق الملاصق (120) +
+  // صافي نافذة اليومين الماضيين (300) = 420.
+  eq('owner closing expected', ownerClosing.expected, 420);
   eq('owner closing recorded under shift2',
     ownerClosing.user_id, shift2.id);
 
@@ -571,11 +602,12 @@ async function main() {
       shiftRegister.every(row => row.user_id === shift.id),
     JSON.stringify(shiftRegister.map(r => r.user_id)));
 
-  // التقفيل الطبيعي في وقته كما هو (بلا نهاية مرسلة)
+  // التقفيل الطبيعي في وقته كما هو (بلا نهاية مرسلة):
+  // يبدأ من حيث انتهى التقفيل الملاصق، فلا تداخل عالميًا.
   asUser(owner);
   const normalClosing = await call('reports:closeShift', {
-    counted: 0,
-    from: new Date(Date.now() - 60e3).toISOString()
+    counted: 693.34,
+    from: adjacent.to
   });
   check('normal in-time closing still works',
     Number.isInteger(normalClosing.id),

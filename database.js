@@ -8,7 +8,7 @@ const db = new Database(dbPath);
 db.pragma('journal_mode = WAL');
 db.pragma('foreign_keys = ON');
 
-// سلامة البيانات عند انقطاع الكهرباء (المرحلة 3ب): مع وضع WAL يكون
+// سلامة البيانات عند انقطاع الكهرباء: مع وضع WAL يكون
 // الإعداد الافتراضي synchronous = NORMAL، وفيه قد تُفقد آخر معاملات
 // ملتزمة عند انقطاع التيار. أولوية هذا النظام — كما هو موثق في خطة
 // المشروع — هي سلامة البيانات وعدم فقدانها فوق السرعة، لذلك نضبط
@@ -46,7 +46,7 @@ if (startupIntegrity !== 'ok') {
   );
 }
 
-// سقف إصدار المخطط المدعوم (دفعة إصلاحات المراجعة): هذا الإصدار
+// سقف إصدار المخطط المدعوم : هذا الإصدار
 // من البرنامج يفهم مخططات user_version حتى 1 فقط. قاعدة أحدث من
 // ذلك كتبها إصدار أحدث من البرنامج؛ فتحها بمنطق قديم قد يفسد
 // بنيتها بصمت، لذلك نرفض بدء التشغيل برسالة واضحة قبل أي كتابة
@@ -256,7 +256,7 @@ if (!costRecordedColumn.some(column => column.name === 'cost_recorded')) {
   `);
 }
 
-// أعمدة الخصم وتقسيم الدفع على فواتير البيع (المرحلة 6ج): بنفس نمط
+// أعمدة الخصم وتقسيم الدفع على فواتير البيع: بنفس نمط
 // فحوص PRAGMA أعلاه — تُضاف فقط إن غابت، فتعمل على القواعد القديمة
 // والجديدة دون كسر، ودون رفع user_version (إضافات آمنة متكررة).
 // discount: مبلغ الخصم على الفاتورة (sales.total يبقى الصافي بعده).
@@ -279,7 +279,7 @@ if (!salesColumns.some(column => column.name === 'paid_card')) {
   db.exec('ALTER TABLE sales ADD COLUMN paid_card REAL NOT NULL DEFAULT 0');
 }
 
-// وسيلتا دفع جديدتان (الإصدار 2.7.0 — قرار المالك 2026-12-10):
+// وسيلتا دفع جديدتان:
 // المحفظة الإلكترونية وإنستا باي، بنمط paid_card حرفيًا —
 // PRAGMA-guarded وNOT NULL DEFAULT 0 فتقرأ الصفوف القديمة
 // صفرًا. وكالفيزا تمامًا: ليستا نقد درج ولا تدخلان حركات
@@ -293,7 +293,7 @@ if (!salesColumns.some(column => column.name === 'paid_instapay')) {
   db.exec('ALTER TABLE sales ADD COLUMN paid_instapay REAL NOT NULL DEFAULT 0');
 }
 
-// أعمدة العميل والبيع الآجل على فواتير البيع (المرحلة 6هـ): بنفس
+// أعمدة العميل والبيع الآجل على فواتير البيع: بنفس
 // نمط فحوص PRAGMA أعلاه، وبإعادة قراءة طازجة من القاعدة لا من
 // لقطة salesColumns القديمة. customer_id يبقى NULL للفواتير
 // النقدية العادية ولفواتير ما قبل هذه المرحلة، وdeferred_amount
@@ -310,7 +310,7 @@ if (!salesCustomerColumns.some(column => column.name === 'deferred_amount')) {
   db.exec('ALTER TABLE sales ADD COLUMN deferred_amount REAL NOT NULL DEFAULT 0');
 }
 
-// لقطة اسم العميل وقت البيع (دفعة الإصلاحات النهائية): اسم العميل
+// لقطة اسم العميل وقت البيع : اسم العميل
 // قد يتغير لاحقًا من شاشة العملاء، لكن الفاتورة التاريخية يجب أن
 // تحمل الاسم كما كان يوم البيع. يُملأ في sales:complete عند وجود
 // عميل، ويفضّله العرض والطباعة على الاسم الحي من جدول العملاء.
@@ -366,7 +366,7 @@ db.exec(`
   ON sale_return_items(sale_item_id);
 `);
 
-// أعمدة تقسيم استرداد مرتجع البيع (دفعة الإصلاحات النهائية):
+// أعمدة تقسيم استرداد مرتجع البيع :
 // الاسترداد الكلي (total_refund) يُقسَّم وقت الإرجاع نفسه على
 // وسائل دفع الفاتورة الأصلية ويُخزَّن هنا بدل اشتقاقه لاحقًا:
 // cash_refund ما خرج نقدًا من الدرج فعلًا، card_refund ما أُعيد
@@ -385,7 +385,7 @@ const saleReturnColumnNames =
   saleReturnColumns.map(column => column.name);
 let refundSplitAdded = false;
 
-// الأعمدة والتعبئة في معاملة واحدة (2.13.1): انقطاع كهرباء
+// الأعمدة والتعبئة في معاملة واحدة: انقطاع كهرباء
 // بين ALTER والتعبئة كان يترك أعمدة صفرية لا تُعبَّأ أبدًا
 // فتتضخم ديون العملاء بصمت. DDL في SQLite معاملي.
 db.transaction(() => {
@@ -461,7 +461,7 @@ if (refundSplitAdded) {
 }
 })();
 
-// مكوّنا استرداد المحفظة وإنستا باي (الإصدار 2.7.0): بنفس
+// مكوّنا استرداد المحفظة وإنستا باي: بنفس
 // منطق التخزين أعلاه — تقسيم الاسترداد على وسائل دفع الفاتورة
 // الأصلية يُحفظ وقت الإرجاع نفسه فتبقى مطبوعة المرتجع وتفاصيله
 // التاريخية صحيحة، ومجموع المكونات الخمسة يساوي total_refund
@@ -660,7 +660,7 @@ db.exec(`
   ON expenses(created_at);
 `);
 
-// جدول حركات الخزينة (المرحلة 2ب): سجل نقدي تراكمي لا تُحذف حركاته
+// جدول حركات الخزينة: سجل نقدي تراكمي لا تُحذف حركاته
 // ولا تُعدّل؛ أي تصحيح يتم بحركة عكسية أو تسوية جديدة (انظر index.js).
 // الإنشاء هنا بـ CREATE TABLE IF NOT EXISTS، وهو آمن على القواعد القديمة
 // والجديدة معًا ولا يغيّر أي بنية قائمة، لذلك لا يحتاج رفع user_version
@@ -713,7 +713,7 @@ db.exec(`
   ON audit_log(user_id);
 `);
 
-// جدول الإعدادات (المرحلة 4أ): أزواج مفتاح/قيمة لنصوص وإعدادات
+// جدول الإعدادات: أزواج مفتاح/قيمة لنصوص وإعدادات
 // الصيدلية والطباعة والتنبيهات. الإنشاء بـ CREATE TABLE IF NOT EXISTS
 // آمن على القواعد القديمة والجديدة معًا ولا يغيّر أي بنية قائمة،
 // لذلك لا يحتاج رفع user_version وفق قاعدة الترقيم أدناه. القائمة
@@ -761,8 +761,8 @@ db.exec(`
   ON customer_payments(created_at);
 `);
 
-// وسيلة دفع سداد آجل العميل (الإصدار 2.7.1 — قرار المالك
-// 2026-12-10): كانت كل دفعة آجل تُسجَّل نقد درج، فسداد
+// وسيلة دفع سداد آجل العميل
+// كانت كل دفعة آجل تُسجَّل نقد درج، فسداد
 // العميل بمحفظة أو إنستا باي من بيته كان يرفع الدرج المتوقع
 // بمبلغ لم يدخله ويصنع عجزًا وهميًا عند التقفيل. العمود
 // إضافي PRAGMA-guarded كسوابقه، وافتراضيه 'cash' لأن كل
@@ -779,8 +779,8 @@ if (!customerPaymentColumns.some(
   db.exec("ALTER TABLE customer_payments ADD COLUMN payment_method TEXT NOT NULL DEFAULT 'cash'");
 }
 
-// الشراء الآجل من المورد (الإصدار 2.14.13 — اعتماد المالك
-// 2026-12-13): فاتورة الشراء لم تعد مدفوعة كاملة كاش بالضرورة؛
+// الشراء الآجل من المورد
+// فاتورة الشراء لم تعد مدفوعة كاملة كاش بالضرورة؛
 // paid_now هو ما دُفع وقت الاستلام وpayment_method وسيلته
 // (cash/card/wallet/instapay)، والباقي مستحق للمورد يُسدَّد
 // لاحقًا من جدول supplier_payments ويُخصَّص لأقدم فاتورة
@@ -817,7 +817,7 @@ db.transaction(() => {
   ).run();
 })();
 
-// دفعات سداد مستحقات الموردين (الإصدار 2.14.13): كل دفعة
+// دفعات سداد مستحقات الموردين: كل دفعة
 // لاحقة على فواتير آجلة صفٌّ هنا بمبلغها ووسيلتها ومنفّذها؛
 // الكاش وحده يصنع حركة خزينة خارجة (في index.js داخل نفس
 // معاملة الدفعة)، وغير النقدي ينقص تسوية وسيلته في ملخص
@@ -850,7 +850,7 @@ db.exec(`
   ON supplier_payments(created_at);
 `);
 
-// تقسيم مرتجع الشراء (الإصدار 2.14.13): قيمة المرتجع تخصم
+// تقسيم مرتجع الشراء: قيمة المرتجع تخصم
 // مستحق فاتورته أولًا (due_offset — دين لم يعد قائمًا فلا
 // نقد يتحرك)، والفائض فوق المستحق وحده نقد داخل الدرج
 // (cash_refund) بحركة خزينة. مجموع الاثنين يساوي
@@ -894,7 +894,42 @@ db.transaction(() => {
   ).run();
 })();
 
-// جدول طلبات العملاء (الإصدار 1.6.0): دفتر طلبات الأدوية الناقصة —
+// وسيلة رد فائض مرتجع الشراء: الفائض فوق مستحق الفاتورة
+// يرجع بالوسيلة المختارة؛ الكاش وحده في cash_refund وحركة
+// الخزينة، وغير النقدي في عمود وسيلته فينقص تسويتها.
+// الصفوف القديمة نقدية كما حدثت فعلًا.
+const purchaseReturnRefundColumns = db.prepare(
+  'PRAGMA table_info(purchase_returns)'
+).all();
+
+const hasPurchaseReturnColumn = (name) =>
+  purchaseReturnRefundColumns.some(c => c.name === name);
+
+if (!hasPurchaseReturnColumn('refund_method')) {
+  db.exec(
+    'ALTER TABLE purchase_returns ADD COLUMN refund_method TEXT'
+  );
+}
+if (!hasPurchaseReturnColumn('card_refund')) {
+  db.exec(
+    'ALTER TABLE purchase_returns ' +
+    'ADD COLUMN card_refund REAL NOT NULL DEFAULT 0'
+  );
+}
+if (!hasPurchaseReturnColumn('wallet_refund')) {
+  db.exec(
+    'ALTER TABLE purchase_returns ' +
+    'ADD COLUMN wallet_refund REAL NOT NULL DEFAULT 0'
+  );
+}
+if (!hasPurchaseReturnColumn('instapay_refund')) {
+  db.exec(
+    'ALTER TABLE purchase_returns ' +
+    'ADD COLUMN instapay_refund REAL NOT NULL DEFAULT 0'
+  );
+}
+
+// جدول طلبات العملاء: دفتر طلبات الأدوية الناقصة —
 // عميل سأل عن دواء غير متوفر فيُسجَّل طلبه، وعند وصول الصنف في
 // فاتورة شراء لاحقة يُنبَّه الكاشير بالطالبين وأرقامهم. الإنشاء
 // بـ CREATE TABLE IF NOT EXISTS آمن على القواعد القديمة والجديدة
@@ -934,7 +969,7 @@ db.exec(`
 // في العلبة) وحده — NULL افتراضيًا: دواء بلا تعريف يباع بالعلبة
 // فقط ويعمل كما كان دائمًا بالحرف، ولا تُعاد قراءة أي بيانات
 // قائمة. عمود strip_price أُضيف هنا في 2.0.0 حين كان سعر الشريط
-// حقلًا مستقلًا؛ منذ 2.0.1 (قاعدة المالك: الشريط دائمًا تمن
+// حقلًا مستقلًا؛ (قاعدة المالك: الشريط دائمًا تمن
 // العلبة ÷ عدد شرائطها مقرّبًا لأعلى لأقرب نصف جنيه) لم يعد
 // يُكتب ولا يُقرأ في أي مسار، ويبقى في المخطط وفق قاعدة عدم
 // حذف الأعمدة أبدًا. الإضافة بفحص PRAGMA كسوابقها فلا تحتاج
@@ -951,7 +986,7 @@ if (!medicineStripColumns.some(column => column.name === 'strip_price')) {
   db.exec('ALTER TABLE medicines ADD COLUMN strip_price REAL');
 }
 
-// البيع بالبرشامة (الإصدار 2.4.0 — قرار المالك 2026-12-08 بعكس
+// البيع بالبرشامة
 // استبعاد مستوى الحباية السابق): tablets_per_box هو إجمالي عدد
 // البرشامات (الحبايات) في العلبة الكاملة — اختياري تمامًا
 // (NULL = الدواء لا يباع بالبرشامة ويعمل كما كان بالحرف)،
@@ -964,7 +999,7 @@ if (!medicineStripColumns.some(column => column.name === 'tablets_per_box')) {
 }
 
 // وحدة بيع بند الفاتورة: 0 = علبة (الافتراضي التاريخي لكل البنود
-// القائمة والجديدة بالعلب)، 1 = شريط، 2 = برشامة (الإصدار
+// القائمة والجديدة بالعلب)، 1 = شريط، 2 = برشامة
 // 2.4.0، للأدوية معرّفة البرشامات فقط). عمود على sale_items بنفس
 // نمط فحوص PRAGMA أعلاه، وبقيمة افتراضية رقمية فتبقى كل بنود
 // الماضي علبًا دون أي تحديث رجعي.
@@ -978,12 +1013,12 @@ if (!saleItemUnitColumns.some(column => column.name === 'unit')) {
   );
 }
 
-// جرد الشرائط المفتوحة (الإصدار 2.0.0): صف الجرد التاريخي يخص
+// جرد الشرائط المفتوحة: صف الجرد التاريخي يخص
 // تشغيلة مقفلة دائمًا (unit = 0 وكمياته بالعلب)، وصف جرد الرصيد
 // المفتوح يحمل unit = 1 وكمياته بالشرائط وopened_id مشيرًا إلى
 // دفعة الفرط المعدودة، وbatch_id فيها هو تشغيلة مصدر الدفعة
 // حتى تبقى تقارير الجرد والحركة مفهومة. جرد دفعة فرط برشامات
-// (الإصدار 2.4.0) يحمل unit = 2 وكمياته بالبرشامات.
+// يحمل unit = 2 وكمياته بالبرشامات.
 const inventoryCountColumns = db.prepare(
   'PRAGMA table_info(inventory_counts)'
 ).all();
@@ -998,7 +1033,7 @@ if (!inventoryCountColumns.some(column => column.name === 'unit')) {
   );
 }
 
-// جداول البيع بالشريط (الإصدار 2.0.0): الرصيد المفتوح وتخصيصاته.
+// جداول البيع بالشريط: الرصيد المفتوح وتخصيصاته.
 // opened_stock: دفعة فرط واحدة لكل علبة فُتحت تلقائيًا وقت بيع
 // شريط (لا توجد خطوة فتح يدوية): التشغيلة المصدر ولقطة صلاحيتها
 // وعدد شرائطها الكلي والمتبقي، وتكلفة العلبة الكاملة بالقروش
@@ -1069,7 +1104,7 @@ db.exec(`
   ON sale_return_item_opened(sale_return_item_id);
 `);
 
-// البيع بالبرشامة (الإصدار 2.4.0): لقطة «برشامات الشريط الواحد»
+// البيع بالبرشامة: لقطة «برشامات الشريط الواحد»
 // على دفعة الفرط وتخصيصاتها. دفعة فرط برشامات (tablets_per_strip
 // غير فارغ) عدّاداها strips_total/strips_remaining يعملان
 // بالبرشامات لا بالشرائط (إجمالي العلبة بالبرشامات ومتبقيها)،
@@ -1120,7 +1155,7 @@ for (const tableName of createdByTables) {
   }
 }
 
-// جدول تقافيل الورديات (الإصدار 2.6.0 — مراجعة «أربع عيون» ع-1):
+// جدول تقافيل الورديات:
 // سجل دائم لكل تقفيل: الفترة والمستخدم والمتوقع من ملخص الوردية
 // والمعدود فعليًا في الدرج والفرق بينهما. سجل كتابي فقط — لا
 // يقرأه أي حساب مالي ولا يدخل في أي رصيد؛ قيمته رقابية بحتة
@@ -1149,7 +1184,7 @@ db.exec(`
   ON shift_closings(user_id);
 `);
 
-// رصيد أول الفترة التكاملي (2.14.4): معدود التقفيل السابق
+// رصيد أول الفترة التكاملي: معدود التقفيل السابق
 // الذي بُني عليه متوقع هذا التقفيل، حتى يقرأ المالك السجل
 // بلا إعادة حساب. التقفيلات القديمة تبقى بصفر كما سُجلت.
 const shiftClosingColumns = db.prepare(
@@ -1165,7 +1200,7 @@ if (!shiftClosingColumns.some(
   );
 }
 
-// تسوية/تصفية المالك (2.14.4): المالك يستلم نقد الدرج آخر
+// تسوية/تصفية المالك: المالك يستلم نقد الدرج آخر
 // اليوم أو الصبح عن امبارح، فتقطع التسوية سلسلة التراكم
 // وتبدأ الوردية التالية من صفر في كل الوسائل. سجل مستقل حتى
 // لو كان المبلغ صفرًا (درج فارغ ووسائل غير نقدية فقط).
@@ -1183,8 +1218,70 @@ db.exec(`
   ON owner_settlements(created_at);
 `);
 
-// تجاوزات صلاحيات فردية (الإصدار 2.6.0 — مراجعة «أربع عيون»
-// و-م4): JSON على صف المستخدم نفسه بصيغة
+// حد القطع بمعرّف آخر حركة: دقة created_at ثانية واحدة،
+// فحركة وقعت بعد تقفيل/تسوية في بقية ثانية القطع تحمل
+// ختم الثانية نفسها وتضيع من السلسلة لو كان الحد زمنيًا
+// فقط. يُحفظ أكبر معرّف حركة كان موجودًا قبل القطع، وما
+// بعده يدخل السلسلة التالية ولو تشابه الختم. الصفوف
+// القديمة بلا حد وتعمل بالحد الزمني كما كانت.
+const shiftClosingCutoffColumns = db.prepare(
+  'PRAGMA table_info(shift_closings)'
+).all();
+
+if (!shiftClosingCutoffColumns.some(
+  column => column.name === 'cashbox_cutoff_id'
+)) {
+  db.exec(
+    'ALTER TABLE shift_closings ' +
+    'ADD COLUMN cashbox_cutoff_id INTEGER'
+  );
+}
+
+const ownerSettlementCutoffColumns = db.prepare(
+  'PRAGMA table_info(owner_settlements)'
+).all();
+
+const hasSettlementColumn = (name) =>
+  ownerSettlementCutoffColumns.some(c => c.name === name);
+
+if (!hasSettlementColumn('cashbox_cutoff_id')) {
+  db.exec(
+    'ALTER TABLE owner_settlements ADD COLUMN cashbox_cutoff_id INTEGER'
+  );
+}
+if (!hasSettlementColumn('sales_cutoff_id')) {
+  db.exec(
+    'ALTER TABLE owner_settlements ADD COLUMN sales_cutoff_id INTEGER'
+  );
+}
+if (!hasSettlementColumn('customer_payments_cutoff_id')) {
+  db.exec(
+    'ALTER TABLE owner_settlements ADD COLUMN customer_payments_cutoff_id INTEGER'
+  );
+}
+if (!hasSettlementColumn('sale_returns_cutoff_id')) {
+  db.exec(
+    'ALTER TABLE owner_settlements ADD COLUMN sale_returns_cutoff_id INTEGER'
+  );
+}
+if (!hasSettlementColumn('purchases_cutoff_id')) {
+  db.exec(
+    'ALTER TABLE owner_settlements ADD COLUMN purchases_cutoff_id INTEGER'
+  );
+}
+if (!hasSettlementColumn('supplier_payments_cutoff_id')) {
+  db.exec(
+    'ALTER TABLE owner_settlements ADD COLUMN supplier_payments_cutoff_id INTEGER'
+  );
+}
+if (!hasSettlementColumn('purchase_returns_cutoff_id')) {
+  db.exec(
+    'ALTER TABLE owner_settlements ADD COLUMN purchase_returns_cutoff_id INTEGER'
+  );
+}
+
+// تجاوزات صلاحيات فردية
+// JSON على صف المستخدم نفسه بصيغة
 // {"add":[...],"remove":[...]} تُطبَّق فوق قالب دور المستخدم
 // في index.js (permissionsForUser)؛ NULL تعني القالب كما هو.
 // المالك لا يتأثر بها أبدًا (صلاحياته كاملة دائمًا). الإضافة
@@ -1197,8 +1294,8 @@ if (!userOverrideColumns.some(column => column.name === 'permissions_override'))
   db.exec('ALTER TABLE users ADD COLUMN permissions_override TEXT');
 }
 
-// سؤال أمان استعادة كلمة مرور المالك (الإصدار 2.8.0 — قرار
-// المالك 2026-12-11): الاستعادة اليومية بسؤال يضبطه المالك
+// سؤال أمان استعادة كلمة مرور المالك
+// المالك ): الاستعادة اليومية بسؤال يضبطه المالك
 // بنفسه، وكود البائع الموقّع يبقى الحل الأخير لو نسي الإجابة
 // أيضًا. الأعمدة على صف المستخدم نفسه: نص السؤال، وهاش
 // الإجابة المطبّعة (scrypt ككلمة المرور — الإجابة المكشوفة لا
@@ -1232,8 +1329,8 @@ if (!userOverrideColumns.some(column => column.name === 'security_recovery_clock
   db.exec('ALTER TABLE users ADD COLUMN security_recovery_clock_floor INTEGER NOT NULL DEFAULT 0');
 }
 
-// رقم هاتف مطبّع للعملاء (الإصدار 2.6.0 — مراجعة «أربع عيون»
-// س-ب12): نسخة مفهرسة من الهاتف بعد التطبيع المصري نفسه الذي
+// رقم هاتف مطبّع للعملاء
+// نسخة مفهرسة من الهاتف بعد التطبيع المصري نفسه الذي
 // تستخدمه مقارنات منع التكرار في index.js، تُكتب عند كل إضافة/
 // تعديل عميل وتُستكمل للصفوف القديمة عند بدء التشغيل في
 // index.js (حيث تعيش دالة التطبيع)، حتى تصبح مطابقة التكرار
@@ -1250,8 +1347,8 @@ if (!customerPhoneColumns.some(column => column.name === 'phone_normalized')) {
   db.exec('CREATE INDEX IF NOT EXISTS idx_customers_phone_normalized ON customers(phone_normalized)');
 }
 
-// دفتر ملاحظات الورديات (الإصدار 2.7.0 — قرار المالك
-// 2026-12-10): نوته حرة لتسليم الورديات («الدواء الفلاني
+// دفتر ملاحظات الورديات
+// نوته حرة لتسليم الورديات («الدواء الفلاني
 // ناقص»، «اتصل بالمورد») — الكل يكتب، و«تم» تخفي الملاحظة
 // من القائمة المفتوحة وتبقيها محفوظة باسم من أنجزها ووقته،
 // والحذف متاح في أي وقت لصاحبها أو المالك ويُدوَّن في سجل
@@ -1276,8 +1373,8 @@ db.exec(`
 `);
 
 
-// لا رصيد دائن للعميل أبدًا (قرار المالك 2026-12-13،
-// 2.14.11): بيانات قديمة قد تحمل deferred_credit تجاوز دين
+// لا رصيد دائن للعميل أبدًا (قرار المالك،
+// بيانات قديمة قد تحمل deferred_credit تجاوز دين
 // العميل (ترحيل رجعي بالصيغة التراكمية بلا سقف دين) فيظهر
 // رصيده سالبًا كأن له مالًا عند الصيدلية. العلاج ذاتي
 // الإتمام عند كل تشغيل: الفائض فوق الدين يُعاد تصنيفه من
@@ -1360,7 +1457,7 @@ if (schemaVersion < 1) {
   db.pragma('user_version = 1');
 }
 
-// مسار ملف القاعدة الحالي (المرحلة 3ب): يُصدَّر كخاصية على كائن
+// مسار ملف القاعدة الحالي: يُصدَّر كخاصية على كائن
 // الاتصال نفسه — دون تغيير شكل التصدير (module.exports = db) —
 // حتى تستخدمه عمليات النسخ الاحتياطي والاستعادة في index.js
 // (db.backup والاستبدال بعد الإغلاق) دون إعادة اشتقاق المسار.
