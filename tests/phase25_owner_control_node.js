@@ -230,17 +230,17 @@ async function main() {
   asUser(shift);
   const okDiscount = await call('sales:complete', {
     items: [{ id: med.id, quantity: 1, unit: 'box' }],
-    discount: 20
+    discount: 5
   });
-  check('shift sale at exactly the 20% cap passes',
+  check('shift sale at exactly the 5% cap passes',
     Number.isInteger(okDiscount.saleId), JSON.stringify(okDiscount));
 
   const overDiscount = await call('sales:complete', {
     items: [{ id: med.id, quantity: 1, unit: 'box' }],
-    discount: 21
+    discount: 6
   });
   expectError('shift sale above the cap is refused naming the cap',
-    overDiscount, '20');
+    overDiscount, '5');
 
   asUser(owner);
   const ownerDiscount = await call('sales:complete', {
@@ -384,16 +384,16 @@ async function main() {
   // المالك الكبيرة 1000 + فاتورته الموازية 1000 − مرتجعات
   // الوردية 800 − مرتجع المالك 600 + حركات سابقة بالبطارية
   // 50 = 800.
-  eq('expected drawer recomputed server-side', closing.expected, 800);
-  eq('variance = counted - expected', closing.variance, -800);
+  eq('expected drawer recomputed server-side', closing.expected, 815);
+  eq('variance = counted - expected', closing.variance, -815);
 
   const closingRow = db.prepare(
     'SELECT * FROM shift_closings WHERE id = ?'
   ).get(closing.id);
   check('closing row persisted with cents',
-    closingRow && closingRow.expected_cents === 80000 &&
+    closingRow && closingRow.expected_cents === 81500 &&
     closingRow.counted_cents === 0 &&
-    closingRow.variance_cents === -80000 &&
+    closingRow.variance_cents === -81500 &&
     closingRow.username === 'shift1',
     JSON.stringify(closingRow));
 

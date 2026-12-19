@@ -49,9 +49,9 @@ check("user_version stays 1 (no schema-version bump)",
       "SUPPORTED_USER_VERSION = 1" in DATABASE_JS)
 
 print("== B) Control settings ==")
-check("discount cap setting registered with default 20",
+check("discount cap setting registered with default 5",
       "'shift_discount_cap_percent'" in INDEX_JS
-      and "shift_discount_cap_percent: '20'" in INDEX_JS)
+      and "shift_discount_cap_percent: '5'" in INDEX_JS)
 check("return limit key retained in storage with default 500 "
       "(v2.6.2: kept so stored values still read; no longer enforced)",
       "'shift_return_limit'" in INDEX_JS

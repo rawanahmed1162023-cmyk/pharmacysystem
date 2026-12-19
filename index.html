@@ -320,6 +320,7 @@ body.print-thermal .invoice-print .invoice-total {
   box-shadow: 0 12px 40px rgba(0, 0, 0, 0.35);
 }
 
+.near-expiry-badge { background: #fef3c7; color: #92400e; border: 1px solid #f59e0b; border-radius: 999px; padding: 0 8px; margin-inline-start: 8px; font-size: 0.85em; font-weight: bold; white-space: nowrap; }
 /* ورقة اختصارات F1 (الإصدار 2.17.0) */
 #shortcutsOverlay {
   position: fixed; inset: 0; background: rgba(0,0,0,.45);
@@ -1092,7 +1093,7 @@ hr { margin: 14px 0; }
 </div>
 <header>
   <h1><img src="icon.png" alt="برشامة" style="width: 42px; height: 42px; border-radius: 10px; vertical-align: -10px; margin-inline-end: 10px;">برشامة Bershama</h1>
-  <p>نظام إدارة الصيدلية والمخزون — الإصدار 2.17.0</p>
+  <p>نظام إدارة الصيدلية والمخزون — الإصدار 2.18.0</p>
   <div id="userBar" class="hidden">
     <span id="currentUserLabel"></span>
     <span id="licenseStatusLabel"></span>
@@ -1218,11 +1219,10 @@ hr { margin: 14px 0; }
       <span id="homeTodayPurchasesWrap">مشتريات اليوم: <span id="homeTodayPurchases" class="key-number">—</span> جنيه</span>
     </div>
     <div id="firstRunGuide" class="panel first-run-panel hidden">
-      <h3>بدء التشغيل</h3>
+      <h3>ابدأ هنا</h3>
       <ol id="firstRunSteps" class="first-run-steps"></ol>
       <div class="btn-row">
-        <button type="button" onclick="finishFirstRunGuide('done')">إنهاء</button>
-        <button type="button" class="btn-secondary" onclick="finishFirstRunGuide('skipped')">تخطي</button>
+        <button type="button" class="btn-secondary" onclick="finishFirstRunGuide('skipped')">إخفاء القائمة</button>
       </div>
     </div>
     <div class="home-group">
@@ -1259,7 +1259,7 @@ hr { margin: 14px 0; }
       <div class="card" data-perm="users:manage"><h3>👥 المستخدمون والصلاحيات</h3><p>حسابات الموظفين وصلاحيات كل حساب</p><button onclick="openUsers()">فتح القسم</button></div>
       <div class="card" id="backupCard" data-perm="backup:manage"><h3>💾 النسخ الاحتياطي</h3><p>النسخ الاحتياطي واستعادة البيانات</p><p id="homeBackupBadge" class="home-stock-alerts"></p><button onclick="openBackup()">فتح القسم</button></div>
       <div class="card" data-perm="settings:manage"><h3>⚙️ إعدادات الصيدلية</h3><p>بيانات الصيدلية والطباعة والتنبيهات</p><button onclick="openSettings()">فتح القسم</button></div>
-      <div class="card" id="trainingCard"><h3>🎓 وضع التدريب</h3><p>تدريب الموظفين بعيدًا عن بياناتك</p><button onclick="enterTrainingMode()">الدخول إلى وضع التدريب</button></div>
+      <div class="card" id="trainingCard"><h3>🎓 وضع التدريب</h3><p>تدريب الموظفين بعيدًا عن بياناتك</p><button onclick="enterTrainingMode()">الدخول إلى وضع التدريب</button> <button class="btn-secondary" onclick="reopenFirstRunGuide()">قائمة ابدأ هنا</button></div>
       </div>
     </div>
   </section>
@@ -4902,6 +4902,36 @@ function normalizeSaleLinesForMedicine(medicine) {
   saleItems.splice(firstIndex, 0, ...lines);
 }
 
+// تنبيه الكمية الشاذة (2.18.0): 50 علبة فأكثر بمكافئ العلبة
+// (شريط/برشامة تُحوَّل) تستحق سؤال تأكيد واحدًا قبل الإضافة،
+// فغلطة 100 بدل 10 تتمسك ولا يزعج البيع العادي أبدًا.
+function saleQuantityIsAbnormal(medicine, unit, quantity) {
+  const boxes = unit === 'strip' && medicine.strips_per_box
+    ? quantity / medicine.strips_per_box
+    : unit === 'tablet' && medicine.tablets_per_box
+      ? quantity / medicine.tablets_per_box
+      : quantity;
+  return boxes >= 50;
+}
+
+function confirmAbnormalQuantity(medicine, unit, quantity) {
+  if (!saleQuantityIsAbnormal(medicine, unit, quantity)) return true;
+  const unitLabel = unit === 'strip' ? 'شريط'
+    : unit === 'tablet' ? 'برشامة' : 'علبة';
+  const confirmed = confirm(
+    'الكمية ' + quantity + ' ' + unitLabel + ' من «' + medicine.name +
+    '» أكبر بكتير من المعتاد، متأكد؟'
+  );
+  if (confirmed && api && api.logOverride) {
+    // التسجيل لا يعطل البيع لو تعثر؛ الأثر في سجل المراجعة.
+    Promise.resolve(api.logOverride({
+      type: 'quantity', medicineName: medicine.name,
+      quantity, unit
+    })).catch(() => {});
+  }
+  return confirmed;
+}
+
 function addSaleItem() {
   const medicineId = Number(
     document.getElementById('salesMedicine').value
@@ -4937,6 +4967,10 @@ function addSaleItem() {
 
   if (unit === 'tablet' && !medicine.tablets_per_box) {
     alert('هذا الدواء غير معرّف له البيع بالبرشامة.');
+    return false;
+  }
+
+  if (!confirmAbnormalQuantity(medicine, unit, quantity)) {
     return false;
   }
 
@@ -5052,6 +5086,12 @@ function setCartLineQuantity(index, rawValue) {
 
   const medicine = medicines.find(m => m.id === item.id);
 
+  if (medicine && quantity > item.quantity &&
+      !confirmAbnormalQuantity(medicine, item.unit || 'box', quantity)) {
+    renderSaleItems();
+    return;
+  }
+
   if (medicine) {
     if (medicine.strips_per_box) {
       const unitsPerBox = medicineUnitsPerBox(medicine);
@@ -5157,6 +5197,25 @@ function renderSaleItems() {
         : (item.unit || 'box') === 'tablet'
           ? item.name + ' (برشامة)'
           : item.name;
+    // علامة قرب انتهاء (2.18.0): أقرب دفعة صالحة (FEFO) داخل
+    // نافذة التنبيه المضبوطة، تنبيه بصري فقط بلا إيقاف بيع.
+    const cartMedicine = medicines.find(m => m.id === item.id);
+    if (cartMedicine) {
+      const nearestExpiry = [
+        cartMedicine.expiry_date, cartMedicine.opened_expiry_date
+      ].filter(Boolean).sort()[0] || '';
+      const today = localDateString();
+      const expiryLimit = localDateString(
+        new Date(Date.now() + expiryAlertDays() * 86400000)
+      );
+      if (nearestExpiry && nearestExpiry >= today &&
+          nearestExpiry <= expiryLimit) {
+        const badge = document.createElement('span');
+        badge.className = 'near-expiry-badge';
+        badge.textContent = 'قرب ينتهي';
+        nameCell.appendChild(badge);
+      }
+    }
     row.appendChild(nameCell);
 
     // كمية قابلة للتعديل في مكانها (الإصدار 2.6.0 — و-ك1).
@@ -5594,35 +5653,31 @@ submitOnEnter('treasuryNotes', addManualTreasuryTransaction);
 function firstRunStepStates(input) {
   const data = input || {};
   return [
-    { key: 'pharmacy', title: 'بيانات الصيدلية',
-      done: !!(String(data.pharmacyName || '').trim() &&
-               String(data.pharmacyPhone || '').trim()) },
-    { key: 'printer', title: 'طابعة الفواتير',
-      done: !!String(data.receiptPrinter || '').trim() },
-    { key: 'medicines', title: 'الأدوية',
-      done: Number(data.medicinesCount) > 0 },
-    { key: 'backup', title: 'نسخة احتياطية',
-      done: !!data.lastManualBackupAt },
-    { key: 'security', title: 'سؤال الأمان',
-      done: !!data.securityQuestionSet }
+    { key: 'pharmacy', title: 'اسم الصيدلية', done: !!data.pharmacy },
+    { key: 'directory', title: 'استيراد دليل الأدوية', done: !!data.directory },
+    { key: 'stock', title: 'أول أصناف برصيدها', done: !!data.stock },
+    { key: 'training', title: 'فاتورة تدريبية وتجربة الطابعة والباركود', done: !!data.training },
+    { key: 'users', title: 'حسابات الشيفت', done: !!data.users },
+    { key: 'backup', title: 'نسخة احتياطية على فلاشة', done: !!data.backup },
+    { key: 'security', title: 'سؤال الأمان', done: !!data.security }
   ];
 }
 
 function openFirstRunStep(key) {
-  if (key === 'medicines') {
+  if (key === 'directory' || key === 'stock') {
     openInventory();
+    if (key === 'directory') {
+      const fold = document.getElementById('drugDirectoryFold');
+      if (fold) fold.open = true;
+    }
     return;
   }
-  if (key === 'backup') {
-    openBackup();
-    return;
-  }
+  if (key === 'training') { enterTrainingMode(); return; }
+  if (key === 'users') { openUsers(); return; }
+  if (key === 'backup') { openBackup(); return; }
   openSettings();
-  const focusId = key === 'printer'
-    ? 'settingReceiptPrinter'
-    : key === 'security'
-      ? 'settingSecurityQuestion'
-      : 'settingPharmacyName';
+  const focusId = key === 'security'
+    ? 'settingSecurityQuestion' : 'settingPharmacyName';
   setTimeout(() => {
     const el = document.getElementById(focusId);
     if (el) {
@@ -5643,22 +5698,21 @@ async function refreshFirstRunGuide() {
   panel.classList.toggle('hidden', !show);
   if (!show) return;
 
-  const [meds, backup, security] = await Promise.allSettled([
-    api.getMedicines(),
-    api.getBackupStatus(),
-    api.getSecurityQuestionStatus()
-  ]);
-  const steps = firstRunStepStates({
-    pharmacyName: appSettings.pharmacy_name,
-    pharmacyPhone: appSettings.pharmacy_phone,
-    receiptPrinter: appSettings.receipt_printer,
-    medicinesCount: meds.status === 'fulfilled' && Array.isArray(meds.value)
-      ? meds.value.length : 0,
-    lastManualBackupAt: backup.status === 'fulfilled'
-      ? backup.value.last_manual_backup_at : null,
-    securityQuestionSet: security.status === 'fulfilled'
-      ? security.value.isSet : false
-  });
+  let status = {};
+  try {
+    status = await api.getGuideStatus();
+  } catch (error) {
+    status = {};
+  }
+  const steps = firstRunStepStates(status);
+
+  // اكتملت كل الخطوات من البيانات فعلًا: القائمة تختفي وحدها
+  // ولا تعود تزعج المالك (2.18.0).
+  if (steps.every(step => step.done)) {
+    panel.classList.add('hidden');
+    finishFirstRunGuide('done');
+    return;
+  }
 
   list.replaceChildren();
   steps.forEach((step, index) => {
@@ -5686,10 +5740,20 @@ async function finishFirstRunGuide(state) {
       first_run_guide_state: state
     });
   } catch (error) {
-    // فشل الحفظ لا يحبس المالك في القائمة هذه الجلسة.
     appSettings.first_run_guide_state = state;
   }
-  refreshFirstRunGuide();
+  const panel = document.getElementById('firstRunGuide');
+  if (panel && state !== 'pending') panel.classList.add('hidden');
+  if (state === 'pending') refreshFirstRunGuide();
+}
+
+// الرجوع للقائمة بعد إخفائها من كارت وضع التدريب (2.18.0).
+function reopenFirstRunGuide() {
+  if (!currentUserInfo || currentUserInfo.role !== 'owner') {
+    alert('قائمة ابدأ هنا للمالك فقط.');
+    return;
+  }
+  finishFirstRunGuide('pending');
 }
 
 function showHome() {
@@ -7127,6 +7191,8 @@ const AUDIT_ACTION_LABELS = {
   user_reset_password: 'إعادة تعيين كلمة مرور مستخدم',
   user_permissions_update: 'تعديل صلاحيات مستخدم',
   settings_update: 'تعديل الإعدادات',
+  sale_override_quantity: 'تأكيد كمية شاذة في البيع',
+  sale_override_discount: 'تأكيد خصم مالك كبير',
   backup_create: 'إنشاء نسخة احتياطية يدوية',
   backup_auto: 'نسخة احتياطية تلقائية',
   backup_restore: 'استعادة نسخة احتياطية',
@@ -8337,6 +8403,33 @@ async function completeSale() {
   // المرحلة 6ج: الخصم (بالمبلغ النهائي) وتقسيم الدفع يُرسلان مع
   // الفاتورة؛ الخادم يعيد التحقق منهما قبل أي حفظ.
   const { discount, net } = saleMoneySummary();
+  const subtotalForWarn = saleSubtotal();
+  let confirmedOverrides = null;
+
+  // تنبيه خصم المالك الكبير (2.18.0): المالك بلا سقف، لكن فوق
+  // الحد المضبوط (افتراضي 25٪، فارغ/صفر يلغيه) سؤال تأكيد
+  // واحد يمسك غلطة 40 بدل 4، والتجاوز يُسجل مع الفاتورة.
+  if (currentUserInfo && currentUserInfo.role === 'owner' &&
+      discount > 0 && subtotalForWarn > 0) {
+    const warnRaw = String(
+      appSettings.owner_discount_warn_percent ?? '25'
+    ).trim();
+    const warnPercent = warnRaw === '' ? 0 : Number(warnRaw);
+    const discountPercent = discount / subtotalForWarn * 100;
+    if (Number.isFinite(warnPercent) && warnPercent > 0 &&
+        discountPercent > warnPercent) {
+      const confirmed = confirm(
+        'الخصم ' + discount.toFixed(2) + ' جنيه (' +
+        discountPercent.toFixed(1) + '٪)، متأكد؟'
+      );
+      if (!confirmed) return;
+      confirmedOverrides = [{
+        type: 'owner_discount',
+        discount: Math.round(discount * 100) / 100,
+        percent: Math.round(discountPercent * 10) / 10
+      }];
+    }
+  }
 
   const payload = {
     items: saleItems.map(item => ({
@@ -8390,6 +8483,10 @@ async function completeSale() {
     payload.paidWallet = Math.round(paidWallet * 100) / 100;
     payload.paidInstapay = Math.round(paidInstapay * 100) / 100;
     payload.paidDeferred = Math.round(paidDeferred * 100) / 100;
+  }
+
+  if (confirmedOverrides) {
+    payload.confirmedOverrides = confirmedOverrides;
   }
 
   payload.attempt_key = attemptKeyFor('sale', payload);
@@ -10246,7 +10343,8 @@ const SETTINGS_UI_DEFAULTS = {
   receipt_footer: '',
   low_stock_default: '',
   expiry_alert_days: '30',
-  shift_discount_cap_percent: '20',
+  shift_discount_cap_percent: '5',
+  owner_discount_warn_percent: '25',
   shift_return_limit: '500',
   backup_reminder: '1',
   receipt_printer: '',
@@ -10277,6 +10375,9 @@ function fillSettingsForm() {
   setValue('settingExpiryAlertDays', appSettings.expiry_alert_days);
   setValue(
     'settingShiftDiscountCap', appSettings.shift_discount_cap_percent
+  );
+  setValue(
+    'settingOwnerDiscountWarn', appSettings.owner_discount_warn_percent
   );
 
   const reminder = document.getElementById('settingBackupReminder');
@@ -10503,6 +10604,8 @@ async function savePharmacySettings() {
       document.getElementById('settingExpiryAlertDays').value.trim(),
     shift_discount_cap_percent:
       document.getElementById('settingShiftDiscountCap').value.trim(),
+    owner_discount_warn_percent:
+      document.getElementById('settingOwnerDiscountWarn').value.trim(),
     backup_reminder:
       document.getElementById('settingBackupReminder').checked
         ? '1'
@@ -13544,7 +13647,11 @@ document.getElementById('countOpened')
 </div>
 <div class="field">
 <label>أقصى خصم لحسابات الوردية (٪)</label>
-    <input id="settingShiftDiscountCap" type="number" min="0" max="100" step="1" placeholder="20" inputmode="numeric">
+    <input id="settingShiftDiscountCap" type="number" min="0" max="100" step="1" placeholder="5" inputmode="numeric">
+</div>
+<div class="field">
+<label>تنبيه خصم المالك فوق (٪) — فارغ أو صفر لإلغاء التنبيه</label>
+    <input id="settingOwnerDiscountWarn" type="number" min="0" max="100" step="1" placeholder="25" inputmode="numeric">
 </div>
 </div>
 

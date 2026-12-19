@@ -270,6 +270,8 @@ EXPECTED_GUARDS = {
     # for printing and the expiry-alert window); updating them is
     # owner-only via settings:manage.
     "settings:getAll": ("login", None),
+    "guide:getStatus": ("owner", None),
+    "audit:logOverride": ("permission", "sales:create"),
     # Added in v2.0.3 (direct receipt printing): both channels
     # only need a logged-in session (any role that can sell can
     # print; the printer choice itself is an owner setting).
@@ -415,6 +417,7 @@ EXPECTED_GUARDS = {
 SHIFT_ALLOWED_CHANNELS = {
     "medicines:getAll",
     "sales:complete",
+    "audit:logOverride",
     "sales:return",
     "sales:returnPreview",
     "sales:getAll",

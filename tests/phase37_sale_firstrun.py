@@ -83,8 +83,7 @@ check("split remainder still cash/card only",
 print("== First run guide ==")
 home = H[H.index('<section id="home"'):H.index('<section id="sales"')]
 for marker in ['id="firstRunGuide"', 'id="firstRunSteps"',
-               "finishFirstRunGuide('done')",
-               "finishFirstRunGuide('skipped')", "بدء التشغيل"]:
+               "finishFirstRunGuide('skipped')", "ابدأ هنا"]:
     check("guide marker " + marker, marker in home)
 check("guide hidden by default",
       'id="firstRunGuide" class="panel first-run-panel hidden"' in home)
@@ -92,13 +91,13 @@ check("owner only, never training",
       "currentUserInfo.role === 'owner'" in H
       and "!trainingModeActive" in H
       and "appSettings.first_run_guide_state === 'pending'" in H)
-for step in ["بيانات الصيدلية", "طابعة الفواتير", "الأدوية",
-             "نسخة احتياطية", "سؤال الأمان"]:
+for step in ["اسم الصيدلية", "استيراد دليل الأدوية",
+             "أول أصناف برصيدها", "حسابات الشيفت",
+             "نسخة احتياطية على فلاشة", "سؤال الأمان"]:
     check("step " + step, step in H)
 check("steps open real sections",
       "openInventory()" in H and "openBackup()" in H
       and "openSettings()" in H
-      and "settingReceiptPrinter" in H
       and "settingSecurityQuestion" in H)
 check("refresh on home return and settings load",
       H.count("refreshFirstRunGuide();") >= 3)
@@ -115,7 +114,7 @@ check("no guide explanation paragraphs",
 
 ids = re.findall(r'\bid="([^"]+)"', H)
 # 2.14.0: +8 drug-directory ids
-check("499 ids unique", len(ids) == 499 and len(ids) == len(set(ids)),
+check("505 ids unique", len(ids) == 505 and len(ids) == len(set(ids)),
       str(len(ids)))
 
 print("== Node battery (real handlers) ==")

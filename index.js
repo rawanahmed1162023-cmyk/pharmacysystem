@@ -938,6 +938,8 @@ const AUDIT_ACTION_LABELS = {
   user_reset_password: 'إعادة تعيين كلمة مرور مستخدم',
   user_permissions_update: 'تعديل صلاحيات مستخدم',
   settings_update: 'تحديث الإعدادات',
+  sale_override_quantity: 'تأكيد كمية شاذة في البيع',
+  sale_override_discount: 'تأكيد خصم مالك كبير',
   medicine_add: 'إضافة دواء',
   medicine_update: 'تعديل دواء',
   medicine_delete: 'حذف دواء',
@@ -1235,6 +1237,16 @@ ipcMain.handle('training:enter', () => {
   } catch (error) {
     // تجاهل: الدخول للتدريب أهم من نقل الاسم
   }
+
+  // خطوة «فاتورة تدريبية» في قائمة ابدأ هنا تتعلم من دخول
+  // التدريب فعلًا (قاعدة التدريب منفصلة فلا ترى القائمة مبيعاتها).
+  try {
+    db.prepare(
+      "INSERT INTO settings (key, value) VALUES " +
+      "('first_run_training_entered', '1') " +
+      "ON CONFLICT(key) DO UPDATE SET value = '1'"
+    ).run();
+  } catch (error) { /* الدخول للتدريب أهم */ }
 
   writeFileAtomic(TRAINING_FLAG_PATH, new Date().toISOString());
 
@@ -3356,6 +3368,7 @@ const SETTINGS_KEYS = [
   // لاحقة للفواتير) فلا يُعرض في الإعدادات ولا يُفرض في أي
   // مسار، ولا يُحذف المفتاح حتى تظل القيم القديمة مقروءة.
   'shift_discount_cap_percent',
+  'owner_discount_warn_percent',
   'shift_return_limit',
   // بدء التشغيل الموجّه: pending عند إنشاء حساب
   // المالك أول مرة فقط، وdone افتراضيًا حتى لا تظهر القائمة
@@ -3374,7 +3387,8 @@ const SETTINGS_DEFAULTS = {
   backup_reminder: '1',
   receipt_printer: '',
   whatsapp_number: '',
-  shift_discount_cap_percent: '20',
+  shift_discount_cap_percent: '5',
+  owner_discount_warn_percent: '25',
   shift_return_limit: '500',
   first_run_guide_state: 'done'
 };
@@ -3384,6 +3398,7 @@ const SETTINGS_INTEGER_KEYS = [
   'low_stock_default',
   'expiry_alert_days',
   'shift_discount_cap_percent',
+  'owner_discount_warn_percent',
   'shift_return_limit'
 ];
 
@@ -3409,7 +3424,7 @@ function readAllSettings() {
 
 // سقف رقابة الوردية: يُقرأ طازجًا عند
 // كل عملية من الإعدادات، وأي قيمة فاسدة/غائبة ترجع للافتراضي
-// المحافظ (خصم 20٪) فلا تتعطل العمليات ولا تنفتح الرقابة
+// المحافظ (خصم 5٪، قرار المالك 2026-12-19) فلا تتعطل العمليات ولا تنفتح الرقابة
 // بصمت. (كان هنا أيضًا حد مرتجع الوردية من؛ أُلغي في
 // انظر مفتاح الإعدادات أعلاه.)
 function shiftControlSettings() {
@@ -3418,7 +3433,7 @@ function shiftControlSettings() {
 
   return {
     discountCapPercent:
-      Number.isFinite(cap) && cap >= 0 && cap <= 100 ? cap : 20
+      Number.isFinite(cap) && cap >= 0 && cap <= 100 ? cap : 5
   };
 }
 
@@ -3482,6 +3497,64 @@ ipcMain.handle('print:direct', async (event, data) => {
     );
   }
 
+  return true;
+});
+
+// قائمة «ابدأ هنا» (2.18.0): كل خطوة تُحسب من بيانات النظام
+// نفسها خادميًا، للمالك وحده، فلا علامة يدوية ولا ظهور لشيفت.
+ipcMain.handle('guide:getStatus', () => {
+  requireOwner();
+  const settings = readAllSettings();
+  const one = (sql) => db.prepare(sql).get();
+  const trainingEntered = one(
+    "SELECT value FROM settings WHERE key = 'first_run_training_entered'"
+  );
+  return {
+    pharmacy: !!String(settings.pharmacy_name || '').trim(),
+    directory: !!one(
+      "SELECT 1 AS x FROM audit_log WHERE action = 'medicine_import' " +
+      "AND details LIKE '%دليل الأدوية%' LIMIT 1"
+    ) || one('SELECT COUNT(*) AS c FROM medicines').c >= 1000,
+    stock: !!one(
+      'SELECT 1 AS x FROM batches WHERE quantity > 0 LIMIT 1'
+    ) || !!one(
+      'SELECT 1 AS x FROM opened_stock WHERE strips_remaining > 0 LIMIT 1'
+    ),
+    training: !!String(settings.receipt_printer || '').trim() ||
+      !!(trainingEntered && trainingEntered.value === '1'),
+    users: !!one(
+      "SELECT 1 AS x FROM users WHERE role != 'owner' AND is_active = 1 LIMIT 1"
+    ),
+    backup: !!one(
+      "SELECT 1 AS x FROM audit_log WHERE action = 'backup_create' LIMIT 1"
+    ),
+    security: !!one(
+      "SELECT 1 AS x FROM users WHERE role = 'owner' " +
+      "AND security_question IS NOT NULL AND security_question != '' LIMIT 1"
+    )
+  };
+});
+
+// تسجيل تجاوز مؤكد (كمية شاذة) في سجل المراجعة باسم المستخدم
+// ووقته (2.18.0). خصم المالك يُسجل داخل معاملة البيع نفسها.
+ipcMain.handle('audit:logOverride', (event, data) => {
+  requirePermission('sales:create');
+  assertWritable();
+  if (!data || data.type !== 'quantity' ||
+      typeof data.medicineName !== 'string' ||
+      !data.medicineName.trim() || data.medicineName.length > 200 ||
+      !Number.isInteger(data.quantity) || data.quantity < 1 ||
+      data.quantity > 1000000 ||
+      !['box', 'strip', 'tablet'].includes(data.unit)) {
+    throw new Error('بيانات التجاوز غير صحيحة');
+  }
+  const unitLabel = data.unit === 'strip' ? 'شريط'
+    : data.unit === 'tablet' ? 'برشامة' : 'علبة';
+  logAudit(
+    'sale_override_quantity', 'sales', null,
+    'تأكيد كمية شاذة: ' + data.quantity + ' ' + unitLabel +
+      ' من «' + data.medicineName.trim() + '»'
+  );
   return true;
 });
 
@@ -3606,6 +3679,16 @@ ipcMain.handle('settings:update', (event, data) => {
       ) {
         throw new Error(
           'سقف خصم الوردية نسبة مئوية لا تتجاوز 100'
+        );
+      }
+
+      if (
+        key === 'owner_discount_warn_percent' &&
+        value !== '' &&
+        Number(value) > 100
+      ) {
+        throw new Error(
+          'حد تنبيه خصم المالك نسبة مئوية لا تتجاوز 100'
         );
       }
 
@@ -5127,6 +5210,7 @@ ipcMain.handle('sales:complete', (event, payload) => {
     let paidInstapayInput;
     let customerIdInput;
     let paidDeferredInput;
+    let confirmedOverridesInput;
 
     if (
       payload &&
@@ -5141,6 +5225,23 @@ ipcMain.handle('sales:complete', (event, payload) => {
       paidInstapayInput = payload.paidInstapay;
       customerIdInput = payload.customerId;
       paidDeferredInput = payload.paidDeferred;
+      confirmedOverridesInput = payload.confirmedOverrides;
+    }
+
+    if (
+      confirmedOverridesInput !== undefined &&
+      confirmedOverridesInput !== null &&
+      (!Array.isArray(confirmedOverridesInput) ||
+        confirmedOverridesInput.length > 5 ||
+        confirmedOverridesInput.some(o =>
+          !o || o.type !== 'owner_discount' ||
+          typeof o.discount !== 'number' ||
+          !Number.isFinite(o.discount) || o.discount < 0 ||
+          typeof o.percent !== 'number' ||
+          !Number.isFinite(o.percent) || o.percent < 0 ||
+          o.percent > 100))
+    ) {
+      throw new Error('بيانات تأكيد التجاوز غير صحيحة');
     }
 
     if (!Array.isArray(items) || items.length === 0) {
@@ -5836,7 +5937,7 @@ ipcMain.handle('sales:complete', (event, payload) => {
       // حتى هذا الإصدار كان الخصم مفتوحًا حتى 100٪ لأي
       // حساب بلا سقف ولا موافقة ولا أثر منسوب. الآن حسابات
       // الوردية مقيدة بنسبة يضبطها المالك من الإعدادات
-      // (الافتراضي 20٪ من إجمالي الفاتورة قبل الخصم)، والمالك
+      // (الافتراضي 5٪ من إجمالي الفاتورة قبل الخصم، قرار المالك 2026-12-19)، والمالك
       // نفسه بلا سقف. المقارنة بقروش صحيحة حتى لا تتسلل كسور
       // عائمة لحدّ رقابي.
       if (
@@ -6102,6 +6203,16 @@ ipcMain.handle('sales:complete', (event, payload) => {
       // كان سجل sale_create يكتب الصافي فقط فلا يبقى
       // للخصم أثر منسوب لشخص ووقت إلا مجمّعًا شهريًا في
       // تقرير الأرباح؛ الآن كل خصم موثّق في سجل فاتورته.
+      // تجاوز خصم المالك المؤكد يُسجل باسمه وقيمته مع فاتورته
+      // داخل المعاملة نفسها (2.18.0)، فلا أثر بلا بيع ولا بيع بلا أثر.
+      for (const override of confirmedOverridesInput || []) {
+        logAudit(
+          'sale_override_discount', 'sales', saleId,
+          'تأكيد خصم مالك كبير: ' + override.discount +
+            ' جنيه (' + override.percent + '٪) في فاتورة ' + saleId
+        );
+      }
+
       logAudit(
         'sale_create',
         'sales',
@@ -14801,7 +14912,8 @@ const EXPORT_SETTINGS_KEYS = (() => {
 // بصمت ولا تتسرب قيمة سرية.
 const NON_EXPORT_SETTINGS_KEYS = [
   'license_key',
-  'used_recovery_codes'
+  'used_recovery_codes',
+  'first_run_training_entered'
 ];
 
 // مفاتيح مركبة ببادئة: أقفال الدخول لكل مستخدم، ومنها حد

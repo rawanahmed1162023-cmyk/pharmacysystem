@@ -289,6 +289,12 @@ contextBridge.exposeInMainWorld('pharmacyAPI', {
  getBackupStatus: () =>
   ipcRenderer.invoke('backup:getStatus'),
 
+ getGuideStatus: () =>
+  ipcRenderer.invoke('guide:getStatus'),
+
+ logOverride: (data) =>
+  ipcRenderer.invoke('audit:logOverride', data),
+
  getSettings: () =>
   ipcRenderer.invoke('settings:getAll'),
 

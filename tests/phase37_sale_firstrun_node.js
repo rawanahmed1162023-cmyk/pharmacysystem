@@ -110,20 +110,18 @@ const firstRunStepStates = eval(
   INDEX_HTML.slice(fnStart, fnEnd) + '; firstRunStepStates'
 );
 let steps = firstRunStepStates({});
-check('five steps', steps.length === 5);
+check('seven steps', steps.length === 7);
 check('all undone when empty', steps.every(s => !s.done));
 steps = firstRunStepStates({
-  pharmacyName: 'صيدلية النور', pharmacyPhone: '0100',
-  receiptPrinter: 'POS-80', medicinesCount: 12,
-  lastManualBackupAt: '2026-12-12T00:00:00Z',
-  securityQuestionSet: true
+  pharmacy: true, directory: true, stock: true, training: true,
+  users: true, backup: true, security: true
 });
 check('all done when complete', steps.every(s => s.done));
-steps = firstRunStepStates({ pharmacyName: 'صيدلية النور' });
-check('pharmacy step needs name and phone', steps[0].done === false);
-check('step order is pharmacy/printer/medicines/backup/security',
+steps = firstRunStepStates({ pharmacy: true });
+check('pharmacy step from server status', steps[0].done === true);
+check('step order is guide seven',
   steps.map(s => s.key).join(',') ===
-  'pharmacy,printer,medicines,backup,security');
+  'pharmacy,directory,stock,training,users,backup,security');
 
 console.log(`phase37 node: ${checks} checks, ${failures} failures`);
 process.exit(failures ? 1 : 0);
