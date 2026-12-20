@@ -1221,7 +1221,7 @@ class Sim:
             or not isinstance(medicine.get("name"), str)
             or not medicine["name"].strip()
             or not is_num(medicine.get("selling_price"))
-            or medicine["selling_price"] < 0
+            or medicine["selling_price"] <= 0
         ):
             raise SimError("بيانات الدواء غير صحيحة")
         barcode = (
@@ -1317,7 +1317,7 @@ class Sim:
                     )
                     continue
                 selling = js_number(row.get("selling_price"))
-                if selling is None or selling < 0:
+                if selling is None or selling <= 0:
                     errors.append(
                         {"row": row_number, "reason": "سعر البيع مفقود أو غير صحيح"}
                     )
@@ -1336,7 +1336,7 @@ class Sim:
                     isinstance(raw_pp, str) and not raw_pp.strip()
                 ):
                     purchase_price = js_number(raw_pp)
-                    if purchase_price is None or purchase_price < 0:
+                    if purchase_price is None or purchase_price <= 0:
                         errors.append(
                             {"row": row_number, "reason": "سعر الشراء غير صحيح"}
                         )
@@ -1588,6 +1588,11 @@ class Sim:
                 if medicine["is_archived"]:
                     raise SimError(
                         f"الدواء «{medicine['name']}» مؤرشف ولا يمكن بيعه"
+                    )
+                if medicine["selling_price"] <= 0:
+                    raise SimError(
+                        f"لا يمكن بيع «{medicine['name']}» لأن سعر بيعه "
+                        "غير محدد أو صفر؛ حدّد سعر بيع أكبر من صفر"
                     )
                 batches = self.conn.execute(
                     SQL["sale_get_batches"], (medicine["id"],)
@@ -2070,9 +2075,9 @@ class Sim:
                     or not item.get("batchNumber")
                     or not item.get("expiryDate")
                     or not is_num(item.get("purchasePrice"))
-                    or item["purchasePrice"] < 0
+                    or item["purchasePrice"] <= 0
                     or not is_num(item.get("sellingPrice"))
-                    or item["sellingPrice"] < 0
+                    or item["sellingPrice"] <= 0
                 ):
                     raise SimError("بيانات أحد الأصناف غير صحيحة")
                 if not is_valid_future_expiry(

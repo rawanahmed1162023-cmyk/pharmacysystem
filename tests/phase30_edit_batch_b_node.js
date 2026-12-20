@@ -504,7 +504,7 @@ async function main() {
   const outBefore = cashboxSum('customer_payment', 'out');
   asUser(owner);
   const delWallet = await call('customers:deletePayment', {
-    paymentId: payWallet.id
+    paymentId: payWallet.id, reason: 'خطأ إدخال'
   });
   check('wallet repayment deleted', delWallet.success === true,
     JSON.stringify(delWallet));
@@ -515,7 +515,7 @@ async function main() {
 
   // حذف دفعة كاش: العكس يخرج من الدرج بنفس المبلغ.
   const delCash = await call('customers:deletePayment', {
-    paymentId: payCash.id
+    paymentId: payCash.id, reason: 'خطأ إدخال'
   });
   check('cash repayment deleted', delCash.success === true,
     JSON.stringify(delCash));

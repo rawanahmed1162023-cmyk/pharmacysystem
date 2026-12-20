@@ -226,25 +226,20 @@ body.print-thermal .invoice-print .invoice-total {
 }
 
 @media print {
-  body * {
-    visibility: hidden;
+  /* إخفاء كامل لباقي الشاشة: display:none يشيل المكان نفسه من
+     حساب الصفحات، بدل visibility:hidden اللي كان بيخفي الشكل
+     ويسيب ارتفاع الشاشة كلها صفحات بيضاء بعد المستند. */
+  html,
+  body {
+    height: auto !important;
+    min-height: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #fff !important;
   }
 
-  #invoicePrint,
-  #invoicePrint *,
-  #purchasePrint,
-  #purchasePrint *,
-  #returnPrint,
-  #returnPrint *,
-  #shiftPrint,
-  #shiftPrint *,
-  #labelsPrint,
-  #labelsPrint *,
-  #reportPrint,
-  #reportPrint *,
-  #customerStatementPrint,
-  #customerStatementPrint * {
-    visibility: visible;
+  body > *:not(#invoicePrint):not(#purchasePrint):not(#returnPrint):not(#shiftPrint):not(#labelsPrint):not(#reportPrint):not(#customerStatementPrint) {
+    display: none !important;
   }
 
   #invoicePrint,
@@ -254,13 +249,17 @@ body.print-thermal .invoice-print .invoice-total {
   #labelsPrint,
   #reportPrint,
   #customerStatementPrint {
-    position: absolute;
-    top: 0;
-    right: 0;
+    position: static;
     width: 100%;
     max-width: none;
     margin: 0;
     padding: 10px;
+  }
+
+  /* آخر ملصق رول لا يفرض صفحة فارغة بعده. */
+  #labelsPrint.labels-roll .price-label:last-child {
+    page-break-after: auto;
+    break-after: auto;
   }
 
   /* رول الملصقات: بلا حاشية ولا عرض كامل، الصفحة بمقاس الملصق */
@@ -275,6 +274,7 @@ body.print-thermal .invoice-print .invoice-total {
   body.print-thermal #returnPrint {
     width: 80mm;
     max-width: 80mm;
+    box-sizing: border-box;
     padding: 2mm;
     font-size: 11px;
   }
@@ -286,6 +286,18 @@ body.print-thermal .invoice-print .invoice-total {
 
   body.print-thermal .invoice-print .invoice-total {
     font-size: 13px;
+  }
+
+  /* جدول الطباعة لا يخرج عن عرض الورقة، خصوصًا الحراري:
+     أعمدة ثابتة داخل العرض وكسر للكلمات/الأرقام الطويلة بدل قصها. */
+  .invoice-print table {
+    table-layout: fixed;
+  }
+
+  .invoice-print th,
+  .invoice-print td {
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 
   .no-print {
@@ -753,6 +765,7 @@ button.back-btn { margin: 0 0 10px; }
   display: grid; grid-template-columns: 1fr 1fr; gap: 4px 18px;
   align-items: start;
 }
+#home .card:has(> button + button) button { padding-inline: 10px; font-size: 14px; }
 @media (max-width: 760px) {
   .pay-grid, .filter-grid, .form-grid { grid-template-columns: 1fr; }
 }
@@ -1084,6 +1097,243 @@ hr { margin: 14px 0; }
   }
 }
 
+
+/* ===== الشاشة الرئيسية: رف صيدلية (شكل فقط) =====
+   كل القواعد محصورة في الرئيسية، أو في الهيدر وقت ظهورها فقط.
+   لا نص جديد هنا: الزخارف فارغة المحتوى، والنصوص كما هي حرفيًا. */
+body:has(#home:not(.hidden)) {
+  background:
+    radial-gradient(1100px 500px at 85% -10%, rgba(23, 92, 77, 0.20) 0%, transparent 60%),
+    radial-gradient(900px 600px at -10% 110%, rgba(233, 223, 196, 0.65) 0%, transparent 55%),
+    #f7f2e7;
+}
+body:has(#home:not(.hidden)) header {
+  background:
+    repeating-linear-gradient(90deg, #c79a3b 0 26px, #a87f2c 26px 28px, #e8cf8f 28px 54px, #a87f2c 54px 56px)
+      top / 100% 7px no-repeat,
+    linear-gradient(180deg, #fffdf7, #f7f2e7);
+  color: #0d2b26;
+  box-shadow: 0 6px 20px rgba(13, 43, 38, 0.10);
+  padding-top: 13px;
+}
+body:has(#home:not(.hidden)) header h1 { color: #0e4f43; }
+body:has(#home:not(.hidden)) header p { color: #4c5f57; opacity: 1; }
+body:has(#home:not(.hidden)) #userBar button {
+  background: transparent;
+  color: #0e4f43;
+  border: 1.5px solid #0e4f43;
+  border-radius: 999px;
+}
+body:has(#home:not(.hidden)) #userBar button:hover { background: #dcefe6; }
+body:has(#home:not(.hidden)) #userBar button:focus-visible {
+  outline: 3px solid #8a6414;
+  outline-offset: 2px;
+}
+
+#home > h2 {
+  display: inline-block;
+  color: #f7f2e7;
+  background: #0e4f43;
+  border-bottom: none;
+  border-radius: 4px 16px 16px 4px;
+  box-shadow: 0 5px 12px rgba(13, 43, 38, 0.25), inset 0 -3px 0 #c79a3b;
+  padding: 5px 22px 8px;
+  margin: 2px 0 10px;
+}
+#home .panel {
+  background: linear-gradient(180deg, #fffdf7, #fbf6ea);
+  border-color: #e3d9c2;
+  box-shadow: 0 7px 18px rgba(13, 43, 38, 0.07);
+}
+#home #homeSummaryStrip {
+  background: linear-gradient(180deg, #11584a, #0c4237);
+  border: none;
+  border-radius: 18px;
+  color: #f3ecd9;
+  box-shadow: 0 14px 30px rgba(12, 66, 55, 0.35);
+  padding: 6px 10px 12px;
+  gap: 0;
+  position: relative;
+  overflow: hidden;
+}
+#home #homeSummaryStrip::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0 0;
+  height: 6px;
+  background: repeating-linear-gradient(90deg, rgba(232, 207, 143, 0.85) 0 2px, transparent 2px 34px);
+}
+#home #homeSummaryStrip > span {
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 8px 10px;
+  white-space: nowrap;
+  border-inline-end: 1px dashed rgba(232, 207, 143, 0.35);
+  color: #cfe3d8;
+  font-size: var(--fs-sm);
+}
+#home #homeSummaryStrip > span:last-child { border-inline-end: none; }
+#home #homeSummaryStrip .key-number {
+  display: inline-block;
+  margin-inline: 6px;
+  color: #f3ecd9;
+  font-size: clamp(15px, 1.45vw, 22px);
+  font-weight: 900;
+  line-height: 1.3;
+}
+#home .home-group { margin-bottom: 12px; }
+#home .home-group-title {
+  gap: 14px;
+  margin: 10px 0 7px;
+  font-size: 16px;
+  font-weight: 900;
+  color: #0e4f43;
+}
+#home .home-group-title::before {
+  content: "";
+  order: 2;
+  flex: 1;
+  height: 3px;
+  border-radius: 3px;
+  background: repeating-linear-gradient(90deg, #c79a3b 0 18px, transparent 18px 26px);
+  opacity: 0.55;
+}
+#home .home-group-title::after { content: none; }
+#home .home-group-title {
+  border-inline-start: 6px solid #c79a3b;
+  padding-inline-start: 12px;
+}
+#home .grid { gap: 10px; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); }
+#home .card {
+  background: linear-gradient(180deg, #fffdf7, #fbf6ea);
+  border: 1.5px solid #e3d9c2;
+  border-radius: 18px;
+  padding: 11px 16px 10px;
+  position: relative;
+  overflow: hidden;
+  box-shadow: 0 7px 18px rgba(13, 43, 38, 0.07);
+}
+#home .card::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 9px;
+  background: linear-gradient(180deg, #12705e, #0e4f43 55%, #c79a3b);
+}
+#home .card::after {
+  content: "";
+  position: absolute;
+  inset-inline-end: -26px;
+  top: -26px;
+  width: 78px;
+  height: 78px;
+  border-radius: 50%;
+  background: radial-gradient(circle, #dcefe6 0 58%, transparent 60%);
+  opacity: 0.8;
+  pointer-events: none;
+}
+#home .card h3,
+#home .card p,
+#home .card button {
+  position: relative;
+  z-index: 1;
+}
+#home .card h3 { color: #0e4f43; font-weight: 900; }
+#home .card p { color: #4c5f57; line-height: 1.55; }
+#home .card p.home-stock-alerts { color: #9b1c1c; }
+#home .card button {
+  background: #0e4f43;
+  border-color: #0e4f43;
+  color: #f7f2e7;
+  border-radius: 999px;
+  font-weight: 800;
+  box-shadow: 0 4px 10px rgba(14, 79, 67, 0.35);
+}
+#home .card button:hover { background: #12705e; border-color: #12705e; }
+#home .card button.btn-secondary {
+  background: transparent;
+  color: #0e4f43;
+  border: 2px solid #0e4f43;
+  box-shadow: none;
+}
+#home .card button.btn-secondary:hover { background: #dcefe6; }
+#home .card.card-primary {
+  background: linear-gradient(180deg, #fffdf7, #f3ecd9);
+  border-color: #d9c48d;
+}
+#home .card[data-perm="sales:create"] {
+  background: linear-gradient(150deg, #12614f, #0b3d32 70%);
+  border-color: #0b3d32;
+}
+#home .card[data-perm="sales:create"]::after {
+  background: radial-gradient(circle, rgba(232, 207, 143, 0.35) 0 58%, transparent 60%);
+}
+#home .card[data-perm="sales:create"] h3 { color: #fff; }
+#home .card[data-perm="sales:create"] p { color: #cfe3d8; }
+#home .card[data-perm="sales:create"] button {
+  background: #c79a3b;
+  border-color: #c79a3b;
+  color: #2c2107;
+  box-shadow: 0 4px 12px rgba(199, 154, 59, 0.5);
+}
+#home .card {
+  transition: transform 0.18s ease, box-shadow 0.18s ease,
+    border-color 0.18s ease;
+}
+#home .card::before {
+  transition: width 0.18s ease, filter 0.18s ease;
+}
+#home .card::after {
+  transition: transform 0.25s ease, opacity 0.25s ease;
+}
+#home .card:hover {
+  transform: translateY(-4px);
+  border-color: #c79a3b;
+  box-shadow: 0 16px 30px rgba(13, 43, 38, 0.16);
+}
+#home .card:hover::before {
+  width: 13px;
+  filter: brightness(1.15);
+}
+#home .card:hover::after {
+  transform: scale(1.35);
+  opacity: 1;
+}
+#home .card button {
+  transition: transform 0.15s ease, box-shadow 0.15s ease,
+    background-color 0.15s ease, border-color 0.15s ease;
+}
+#home .card button:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 8px 16px rgba(14, 79, 67, 0.35);
+}
+#home .card button:active { transform: translateY(0) scale(0.98); }
+#home .grid .card:focus-within {
+  outline: 3px solid #8a6414;
+  outline-offset: 2px;
+  box-shadow: 0 10px 22px rgba(13, 43, 38, 0.20);
+}
+#home button:focus-visible {
+  outline: 3px solid #8a6414;
+  outline-offset: 2px;
+}
+@media (prefers-reduced-motion: reduce) {
+  #home .card, #home .card::before, #home .card::after,
+  #home .card button { transition: none; }
+  #home .card:hover, #home .card button:hover { transform: none; }
+  #home .card:hover::after { transform: none; }
+}
+
+
+/* تظبيط كثافة بعد اختبار الشاشات الحقيقية (شكل فقط) */
+body:has(#home:not(.hidden)) main { padding-top: 8px; }
+#home .card h3 { margin-bottom: 4px; }
+#home .card p { margin-bottom: 8px; }
+#home .card p.home-stock-alerts:empty { min-height: 0; margin-bottom: 0; }
+#home .card button { padding: 7px 18px; min-height: 38px; }
+@media (max-width: 760px) {
+  #home #homeSummaryStrip > span { flex: 1 1 42%; }
+}
 </style>
 </head>
 <body>
@@ -1093,7 +1343,7 @@ hr { margin: 14px 0; }
 </div>
 <header>
   <h1><img src="icon.png" alt="برشامة" style="width: 42px; height: 42px; border-radius: 10px; vertical-align: -10px; margin-inline-end: 10px;">برشامة Bershama</h1>
-  <p>نظام إدارة الصيدلية والمخزون — الإصدار 2.18.0</p>
+  <p>نظام إدارة الصيدلية والمخزون — الإصدار 2.19.0</p>
   <div id="userBar" class="hidden">
     <span id="currentUserLabel"></span>
     <span id="licenseStatusLabel"></span>
@@ -2338,6 +2588,24 @@ function stockLabel(medicine) {
   return unitsStockLabel(medicine, medicineTotalUnits(medicine));
 }
 
+// سعر بيع العلبة الفعلي (قرار المالك 2026-12-19): البيع لا
+// يكون بالقرش؛ السعر المكتوب أو المستورد أو القديم يُقرَّب
+// لأعلى دائمًا إلى أقرب نصف جنيه في العرض والسلة والملصق،
+// مرآة حساب الخادم نفسه. سعر الشراء وحده يبقى بالقرش.
+function roundedSellingPriceCents(sellingPrice) {
+  const sellingCents = Math.round(Number(sellingPrice) * 100);
+
+  if (!Number.isFinite(sellingCents) || sellingCents <= 0) {
+    return 0;
+  }
+
+  return Math.floor((sellingCents + 49) / 50) * 50;
+}
+
+function roundedSellingPrice(sellingPrice) {
+  return roundedSellingPriceCents(sellingPrice) / 100;
+}
+
 // سعر الشريط المشتق (الإصدار 2.0.1 — قاعدة المالك): تمن
 // العلبة ÷ عدد الشرائط، مقرّبًا لأعلى دائمًا إلى أقرب نصف
 // جنيه (50 قرشًا) لأنه لا توجد فكة أصغر — مرآة حساب الخادم
@@ -2349,7 +2617,7 @@ function derivedStripPrice(medicine) {
     return null;
   }
 
-  const sellingCents = Math.round(Number(medicine.selling_price) * 100);
+  const sellingCents = roundedSellingPriceCents(medicine.selling_price);
 
   if (!Number.isFinite(sellingCents) || sellingCents <= 0) {
     return 0;
@@ -2386,7 +2654,7 @@ function derivedTabletPrice(medicine) {
     return null;
   }
 
-  const sellingCents = Math.round(Number(medicine.selling_price) * 100);
+  const sellingCents = roundedSellingPriceCents(medicine.selling_price);
 
   if (!Number.isFinite(sellingCents) || sellingCents <= 0) {
     return 0;
@@ -2682,7 +2950,7 @@ function prefillPurchasePrices() {
   // بلا سعر معروف — القيمة أو فراغ، ولا ثالث لهما.
   if (sellingInput) {
     sellingInput.value = medicine && Number(medicine.selling_price) > 0
-      ? Number(medicine.selling_price).toFixed(2) : '';
+      ? roundedSellingPrice(medicine.selling_price).toFixed(2) : '';
   }
 
   if (purchaseInput) {
@@ -3054,24 +3322,26 @@ function addPurchaseItem() {
     return;
   }
 
-  if (!Number.isFinite(item.purchasePrice) || item.purchasePrice < 0) {
-    alert('اكتب سعر شراء صحيح — صفر أو أكثر.');
+  if (!Number.isFinite(item.purchasePrice) ||
+      Math.round(item.purchasePrice * 100) <= 0) {
+    alert('اكتب سعر شراء صحيح — أكبر من صفر.');
+    document.getElementById('purchasePrice').focus();
     return;
   }
 
-  if (!Number.isFinite(item.sellingPrice) || item.sellingPrice < 0) {
-    alert('اكتب سعر بيع صحيح — صفر أو أكثر.');
+  if (!Number.isFinite(item.sellingPrice) || item.sellingPrice <= 0) {
+    alert('اكتب سعر بيع صحيح — أكبر من صفر.');
+    document.getElementById('purchaseSellingPrice').focus();
     return;
   }
 
-  // صفر صريح ممكن (بونص) لكن بتأكيد يسمّي الأثر (2.13.1).
-  if (item.purchasePrice === 0 &&
-      !confirm('سعر الشراء صفر — بونص من المورد؟')) {
-    return;
-  }
+  // سعر البيع الفعلي مقرب لأعلى لأقرب نصف جنيه؛ سعر الشراء
+  // يبقى بالقرش كما كتبه المورد.
+  item.sellingPrice = roundedSellingPrice(item.sellingPrice);
 
-  if (item.sellingPrice === 0 &&
-      !confirm('سعر البيع صفر — سيصبح سعر الدواء على الرف صفرًا. متأكد؟')) {
+  if (item.sellingPrice <= 0) {
+    alert('اكتب سعر بيع صحيح — أكبر من صفر.');
+    document.getElementById('purchaseSellingPrice').focus();
     return;
   }
 
@@ -3767,10 +4037,10 @@ async function addSupplier() {
 // التاريخي كما هو.
 function saleMedicineOptionText(medicine) {
   if (!medicine.strips_per_box) {
-    return ` ${medicine.name} — المتاح: ${medicine.quantity} — السعر: ${Number(medicine.selling_price).toFixed(2)} جنيه `;
+    return ` ${medicine.name} — المتاح: ${medicine.quantity} — السعر: ${roundedSellingPrice(medicine.selling_price).toFixed(2)} جنيه `;
   }
 
-  const base = ` ${medicine.name} — المتاح: ${stockLabel(medicine)} — سعر العلبة: ${Number(medicine.selling_price).toFixed(2)} — سعر الشريط (محسوب): ${derivedStripPrice(medicine).toFixed(2)} جنيه `;
+  const base = ` ${medicine.name} — المتاح: ${stockLabel(medicine)} — سعر العلبة: ${roundedSellingPrice(medicine.selling_price).toFixed(2)} — سعر الشريط (محسوب): ${derivedStripPrice(medicine).toFixed(2)} جنيه `;
 
   return medicine.tablets_per_box
     ? base + `— سعر البرشامة (محسوب): ${derivedTabletPrice(medicine).toFixed(2)} جنيه `
@@ -3908,7 +4178,7 @@ async function openSales() {
         ? derivedStripPrice(fresh)
         : (item.unit || 'box') === 'tablet'
           ? derivedTabletPrice(fresh)
-          : Number(fresh.selling_price);
+          : roundedSellingPrice(fresh.selling_price);
       return true;
     });
 
@@ -4724,6 +4994,64 @@ function clearAttemptKey(kind) {
   delete pendingAttemptKeys[kind];
 }
 
+// مفتاح دائم عبر إعادة التشغيل لحركتي الخزينة والمصروف:
+// يُحفظ المفتاح وبصمة الطلب في تخزين الواجهة قبل الإرسال
+// ويُمسح بعد نجاح مؤكد فقط. لو قطع التيار بعد حفظ الخادم
+// وقبل وصول الرد، إعادة كتابة الطلب نفسه حرفيًا تستعمل
+// المفتاح نفسه فيرجع الخادم النتيجة الأولى بلا تكرار،
+// وأي تعديل في البيانات يبدأ مفتاحًا جديدًا.
+function durableAttemptFingerprint(payload) {
+  const text = JSON.stringify(payload);
+  let hash = 1469598103934665603n;
+  for (let i = 0; i < text.length; i++) {
+    hash ^= BigInt(text.charCodeAt(i));
+    hash = (hash * 1099511628211n) & 18446744073709551615n;
+  }
+  return text.length + ':' + hash.toString(16);
+}
+
+function durableAttemptKeyFor(kind, payload) {
+  const fingerprint = durableAttemptFingerprint(payload);
+  const storageKey = 'bershama-pending-attempt:' + kind;
+
+  try {
+    const saved = JSON.parse(
+      window.localStorage.getItem(storageKey) || 'null'
+    );
+    if (saved && saved.fingerprint === fingerprint &&
+        typeof saved.key === 'string' && saved.key) {
+      pendingAttemptKeys[kind] = { fingerprint, key: saved.key };
+      return saved.key;
+    }
+  } catch (error) {
+    // تخزين غير متاح: مفتاح الذاكرة الحالي يكفي داخل الجلسة.
+  }
+
+  const key = attemptKeyFor(kind, payload);
+
+  try {
+    window.localStorage.setItem(
+      storageKey, JSON.stringify({ fingerprint, key })
+    );
+  } catch (error) {
+    // بلا تخزين دائم يبقى منع التكرار داخل الجلسة والخادم.
+  }
+
+  return key;
+}
+
+function clearDurableAttemptKey(kind) {
+  clearAttemptKey(kind);
+  try {
+    window.localStorage.removeItem(
+      'bershama-pending-attempt:' + kind
+    );
+  } catch (error) {
+    // المسح من الذاكرة تم؛ بقاء نسخة تخزين لا يكرر حركة
+    // لأن الخادم يرجع النتيجة الأولى لنفس المفتاح.
+  }
+}
+
 let saleItems = [];
 
 // سلة بيع محفوظة مؤقتًا عبر قفل الخمول (الإصدار 2.6.0 — ع-7).
@@ -4831,7 +5159,7 @@ function pushSaleLine(medicine, unit, quantity) {
         ? derivedStripPrice(medicine)
         : unit === 'tablet'
           ? derivedTabletPrice(medicine)
-          : Number(medicine.selling_price),
+          : roundedSellingPrice(medicine.selling_price),
       quantity,
       unit
     });
@@ -4880,7 +5208,7 @@ function normalizeSaleLinesForMedicine(medicine) {
   if (boxes > 0) {
     lines.push({
       id: medicine.id, name: medicine.name,
-      price: Number(medicine.selling_price),
+      price: roundedSellingPrice(medicine.selling_price),
       quantity: boxes, unit: 'box'
     });
   }
@@ -4922,13 +5250,8 @@ function confirmAbnormalQuantity(medicine, unit, quantity) {
     'الكمية ' + quantity + ' ' + unitLabel + ' من «' + medicine.name +
     '» أكبر بكتير من المعتاد، متأكد؟'
   );
-  if (confirmed && api && api.logOverride) {
-    // التسجيل لا يعطل البيع لو تعثر؛ الأثر في سجل المراجعة.
-    Promise.resolve(api.logOverride({
-      type: 'quantity', medicineName: medicine.name,
-      quantity, unit
-    })).catch(() => {});
-  }
+  // سجل التجاوز يولده الخادم من الفاتورة الفعلية؛ الواجهة
+  // تؤكد فقط ولا تزرع سجلًا مستقلًا قد لا يقابله بيع.
   return confirmed;
 }
 
@@ -5349,20 +5672,15 @@ function saleSubtotal() {
   );
 }
 
-// تحويل نسبة خصم إلى مبلغ بالقروش الصحيحة (إصدار 1.5.0):
-// النسبة تصل كأجزاء مئة صحيحة (pctHundredths = النسبة × 100:
-// ‏5% ← 500، ‏2.5% ← 250، ‏100% ← 10000)، والناتج
-// round_half_up(قروش الإجمالي × النسبة / 10000) بأعداد صحيحة
-// فقط، فلا يلمس الناتجَ النهائي أي حساب بالفاصلة العائمة —
-// بنفس روح حساب المرتجعات بقروش صحيحة (دفعة 1.3.1): حساب
-// النسبة بالفاصلة (الإجمالي × النسبة / 100 ثم التقريب) كان
-// ينحرف قرشًا كاملًا كلما وقع الناتج الدقيق على نصف قرش
-// (مثل 50% من 274.21 = 137.105 كانت تُقرَّب بالفاصلة إلى
-// 137.10، و50% من 19.99 = 9.995 كانت تخرج 9.99).
-// الناتج محصور دائمًا بين صفر والإجمالي، وعند 100% يساويه
-// تمامًا. حد الأمان: ‏2 × قروش الإجمالي × النسبة يبقى أدنى
-// من 2^53 بهامش واسع لأي إجمالي فاتورة واقعي (حتى ملايين
-// الجنيهات)، فتظل العملية دقيقة تمامًا.
+// تحويل نسبة خصم إلى مبلغ الخصم الفعلي (قرار المالك
+// 2026-12-19): النسبة المدخلة عدد صحيح فقط (3٪، 4٪، 5٪،
+// 6٪) وتُحوَّل داخليًا لأجزاء مئة صحيحة (5% ← 500). التقريب
+// دائمًا لأعلى إلى أقرب نصف جنيه، فلا يوجد خصم 0.525 جنيه؛
+// خصم 5٪ من 10.50 هو 0.525 دقيقًا فيصبح 1.00 والصافي 9.50.
+// يُقرَّب الناتج الكسري الدقيق نفسه لأعلى إلى مضاعف 50 قرشًا
+// بأعداد صحيحة: ceil(قروش الإجمالي × النسبة / (10000 × 50))
+// × 50، فلا يضيع كسر أصغر من قرش قبل التقريب. الناتج محصور
+// بين صفر والإجمالي، وعند 100% يساويه تمامًا.
 function percentDiscountCents(subtotalCents, pctHundredths) {
   const subtotal = Math.max(Math.trunc(Number(subtotalCents) || 0), 0);
   const pct = Math.min(
@@ -5378,12 +5696,87 @@ function percentDiscountCents(subtotalCents, pctHundredths) {
     return subtotal;
   }
 
-  return Math.floor((2 * subtotal * pct + 10000) / (2 * 10000));
+  const step = 10000 * 50;
+  const rounded =
+    Math.floor((subtotal * pct + step - 1) / step) * 50;
+
+  return Math.min(rounded, subtotal);
+}
+
+// تقريب مبلغ خصم مكتوب يدويًا لأعلى إلى أقرب نصف جنيه:
+// 0.01 ← 0.50، و5.25 ← 5.50، و5.50 تبقى 5.50.
+function roundedDiscountCents(requestedCents) {
+  const cents = Math.max(Math.trunc(Number(requestedCents) || 0), 0);
+
+  return cents <= 0 ? 0 : Math.floor((cents + 49) / 50) * 50;
+}
+
+// نسبة الخصم أعداد صحيحة فقط (قرار المالك 2026-12-19):
+// لا 5.1٪ ولا 5.01٪ ولا حتى 5.0٪ مكتوبة بكسور. الخانة نفسها
+// تمنع علامة الكسر، وهذه الرسالة خط الدفاع لو وصلت قيمة
+// كسرية بلصق أو استرجاع سلة أو تعديل برمجي.
+const SALE_DISCOUNT_PERCENT_ERROR =
+  'نسبة الخصم يجب أن تكون عددًا صحيحًا بدون كسور ' +
+  '(مثل 3٪ أو 5٪)';
+
+function saleDiscountPercentError() {
+  const typeEl = document.getElementById('saleDiscountType');
+  const valueEl = document.getElementById('saleDiscountValue');
+
+  if (!typeEl || !valueEl || typeEl.value !== 'percent') {
+    return '';
+  }
+
+  const raw = String(valueEl.value).trim();
+
+  if (raw === '') {
+    return '';
+  }
+
+  if (!/^\d+$/.test(raw)) {
+    return SALE_DISCOUNT_PERCENT_ERROR;
+  }
+
+  return Number(raw) <= 100
+    ? ''
+    : 'نسبة الخصم لا تتجاوز 100٪';
+}
+
+function syncSaleDiscountInputMode() {
+  const typeEl = document.getElementById('saleDiscountType');
+  const valueEl = document.getElementById('saleDiscountValue');
+
+  if (!typeEl || !valueEl) {
+    return;
+  }
+
+  const percent = typeEl.value === 'percent';
+  const step = percent ? '1' : '0.01';
+  const inputMode = percent ? 'numeric' : 'decimal';
+
+  if (valueEl.step !== step) valueEl.step = step;
+  if (valueEl.inputMode !== inputMode) valueEl.inputMode = inputMode;
+
+  if (percent) {
+    valueEl.max = '100';
+  } else {
+    valueEl.removeAttribute('max');
+  }
+}
+
+function preventFractionTyping(event) {
+  if (
+    event.data &&
+    /[.,٫٬eE+\-]/.test(event.data)
+  ) {
+    event.preventDefault();
+  }
 }
 
 // الخصم الفعّال لقيمة مدخلة ونوع معينين: «amount» مبلغ مباشر،
-// و«percent» نسبة من الإجمالي تُحوَّل بقروش صحيحة. في الحالتين
-// الخصم لا يتجاوز مجموع البنود أبدًا (الخادم يفرضه أيضًا).
+// و«percent» نسبة من الإجمالي. في الحالتين مبلغ الخصم نفسه
+// مقرّب لأعلى إلى أقرب نصف جنيه ولا يتجاوز مجموع البنود أبدًا
+// (الخادم يعيد الحساب والتحقق بنفس القاعدة).
 function saleDiscountFor(subtotal, raw, type) {
   if (!Number.isFinite(raw) || raw <= 0) {
     return 0;
@@ -5392,17 +5785,28 @@ function saleDiscountFor(subtotal, raw, type) {
   const subtotalCents = Math.round(subtotal * 100);
 
   if (type === 'percent') {
-    // النسبة حتى خانتين عشريتين (مثل 2.5%) تُقرأ أجزاءَ مئة
-    // صحيحة قبل التحويل، فلا يدخل كسر عشري في الحساب.
-    const pctHundredths = Math.round(raw * 100);
+    // نسبة كسرية لا تُحسب ولا تُقرَّب بصمت؛ الرسالة تظهر تحت
+    // الخانة والإتمام يتوقف حتى تُكتب نسبة صحيحة.
+    if (!Number.isInteger(raw)) {
+      return 0;
+    }
 
-    return percentDiscountCents(subtotalCents, pctHundredths) / 100;
+    return percentDiscountCents(subtotalCents, raw * 100) / 100;
   }
 
   return Math.min(
-    Math.round(raw * 100) / 100,
-    subtotalCents / 100
-  );
+    roundedDiscountCents(Math.round(raw * 100)),
+    subtotalCents
+  ) / 100;
+}
+
+function currentSaleDiscountInput() {
+  return {
+    discountType: document.getElementById('saleDiscountType').value,
+    discountValue: Number(
+      document.getElementById('saleDiscountValue').value
+    ) || 0
+  };
 }
 
 function currentSaleDiscount(subtotal) {
@@ -5417,9 +5821,10 @@ function currentSaleDiscount(subtotal) {
 // التبديل بين وضعَي الخصم في منتصف فاتورة جارية (إصدار 1.5.0):
 // إلى «مبلغ» يتجمّد الخصم الفعّال المحسوب الآن من النسبة قيمةً
 // ثابتة في الحقل، فلا يتحرك بعدها مع تغيّر بنود السلة؛ وإلى
-// «نسبة» تُشتق نسبة تقريبية (حتى خانتين عشريتين) من الخصم
-// الفعّال الحالي وإجمالي السلة لتبدأ منها — اشتقاق تقريبي
-// بطبيعته لأن مبلغًا مقرّبًا بالقروش قد لا تقابله نسبة دقيقة.
+// «نسبة» تُشتق أقرب نسبة صحيحة من الخصم الفعّال الحالي
+// وإجمالي السلة لتبدأ منها — اشتقاق تقريبي بطبيعته لأن
+// النسب الصحيحة وحدها المسموحة ومبلغًا مقرّبًا قد لا تقابله
+// نسبة دقيقة.
 function onSaleDiscountTypeChange() {
   const typeSelect = document.getElementById('saleDiscountType');
   const valueInput = document.getElementById('saleDiscountValue');
@@ -5433,12 +5838,16 @@ function onSaleDiscountTypeChange() {
     valueInput.value = effective > 0 ? effective.toFixed(2) : '0';
   } else {
     const derived = subtotal > 0 && effective > 0
-      ? Math.round((effective / subtotal) * 10000) / 100
+      ? Math.min(
+          100,
+          Math.max(1, Math.round((effective / subtotal) * 100))
+        )
       : 0;
 
     valueInput.value = derived > 0 ? String(derived) : '0';
   }
 
+  syncSaleDiscountInputMode();
   updateSaleSummary();
 }
 
@@ -5451,6 +5860,7 @@ function saleMoneySummary() {
 }
 
 function updateSaleSummary() {
+  syncSaleDiscountInputMode();
   const { subtotal, discount, net } = saleMoneySummary();
 
   document.getElementById('salesTotal').textContent =
@@ -5478,13 +5888,23 @@ function updateSaleSummary() {
     const discountType =
       document.getElementById('saleDiscountType').value;
 
-    if (discount > 0 && subtotal > 0) {
+    const percentError = saleDiscountPercentError();
+
+    if (percentError) {
+      discountHint.textContent = percentError;
+      discountHint.style.color = '#b00020';
+      discountHint.style.fontWeight = 'bold';
+    } else if (discount > 0 && subtotal > 0) {
+      discountHint.style.color = '';
+      discountHint.style.fontWeight = '';
       discountHint.textContent = discountType === 'percent'
         ? 'يعني خصم ' + discount.toFixed(2) + ' جنيه من الإجمالي'
         : 'يعني خصم ' +
           Math.round((discount / subtotal) * 10000) / 100 +
           '٪ من الإجمالي';
     } else {
+      discountHint.style.color = '';
+      discountHint.style.fontWeight = '';
       discountHint.textContent = '';
     }
   }
@@ -5568,6 +5988,40 @@ function updateSaleSummary() {
 
 document.getElementById('saleDiscountValue')
   .addEventListener('input', updateSaleSummary);
+
+document.getElementById('saleDiscountValue')
+  .addEventListener('beforeinput', event => {
+    if (
+      document.getElementById('saleDiscountType').value ===
+        'percent'
+    ) {
+      preventFractionTyping(event);
+    }
+  });
+
+document.getElementById('saleDiscountValue')
+  .addEventListener('paste', event => {
+    if (
+      document.getElementById('saleDiscountType').value !==
+        'percent'
+    ) {
+      return;
+    }
+
+    const pasted = event.clipboardData
+      ? event.clipboardData.getData('text')
+      : '';
+
+    if (!/^\d*$/.test(pasted.trim())) {
+      event.preventDefault();
+      const hint = document.getElementById('saleDiscountHint');
+      if (hint) {
+        hint.textContent = SALE_DISCOUNT_PERCENT_ERROR;
+        hint.style.color = '#b00020';
+        hint.style.fontWeight = 'bold';
+      }
+    }
+  });
 
 document.getElementById('saleDiscountType')
   .addEventListener('change', onSaleDiscountTypeChange);
@@ -6060,6 +6514,11 @@ async function refreshBackupUi() {
           line.textContent += ' — لا توجد نسخة يدوية بعد';
         }
 
+        if (status.last_auto_error) {
+          line.textContent +=
+            ' — ⚠ آخر نسخة تلقائية فشلت: ' +
+            status.last_auto_error.message;
+        }
         if (status.manual_stale) {
           line.textContent +=
             ' — ⚠ مرّ أكثر من 30 يوم من غير نسخة يدوية على ' +
@@ -7661,7 +8120,8 @@ function startMedicineEdit(medicine) {
   editingMedicineId = medicine.id;
   document.getElementById('medName').value = medicine.name || '';
   document.getElementById('medCode').value = medicine.barcode || '';
-  document.getElementById('medSell').value = medicine.selling_price;
+  document.getElementById('medSell').value =
+    roundedSellingPrice(medicine.selling_price);
   document.getElementById('medMinStock').value = medicine.min_stock;
   document.getElementById('medStripsPerBox').value =
     medicine.strips_per_box ?? '';
@@ -7705,11 +8165,25 @@ document.getElementById('medicineForm').addEventListener('submit', async functio
  if (
   !medicine.name ||
   !Number.isFinite(medicine.selling_price) ||
-  medicine.selling_price < 0 ||
   !Number.isInteger(medicine.min_stock) ||
   medicine.min_stock < 0
  ) {
   alert('راجع اسم الدواء وسعر البيع والحد الأدنى للمخزون.');
+  return;
+ }
+
+ if (medicine.selling_price <= 0) {
+  alert('سعر بيع الدواء يجب أن يكون أكبر من صفر.');
+  document.getElementById('medSell').focus();
+  return;
+ }
+
+ // سعر البيع الفعلي مقرب لأعلى لأقرب نصف جنيه دائمًا.
+ medicine.selling_price = roundedSellingPrice(medicine.selling_price);
+
+ if (medicine.selling_price <= 0) {
+  alert('سعر بيع الدواء يجب أن يكون أكبر من صفر.');
+  document.getElementById('medSell').focus();
   return;
  }
 
@@ -8151,7 +8625,7 @@ async function searchDrugDirectory() {
       const text = document.createElement('span');
       text.textContent =
         (item.arabic ? item.arabic + ' — ' : '') + item.name +
-        ' · ' + item.selling_price + ' جنيه' +
+        ' · ' + roundedSellingPrice(item.selling_price).toFixed(2) + ' جنيه' +
         (item.barcode ? ' · ' + item.barcode : '') +
         (item.exists ? ' · مسجل عندك' : '');
       label.append(box, text);
@@ -8236,7 +8710,7 @@ function renderMedicines() {
     (m.barcode || '').toLowerCase().includes(rawQuery)
   );
 
-  filtered.forEach(m => {
+  filtered.slice(0, 300).forEach(m => {
     const row = document.createElement('tr');
 
     const expiry = [m.expiry_date, m.opened_expiry_date]
@@ -8287,7 +8761,7 @@ function renderMedicines() {
        expiredOpenedTabletsLabel,
      m.min_stock,
      '—',
-     Number(m.selling_price).toFixed(2) +
+     roundedSellingPrice(m.selling_price).toFixed(2) +
        (m.strips_per_box
          ? ' (شريط محسوب: ' + derivedStripPrice(m).toFixed(2) + ')'
          : '') +
@@ -8382,10 +8856,17 @@ function renderMedicines() {
 
   document.getElementById('count').textContent =
     'عدد الأصناف: ' + medicines.length +
-    ' | نتائج البحث: ' + filtered.length;
+    ' | نتائج البحث: ' + filtered.length +
+    (filtered.length > 300
+      ? ' | معروض أول 300 — ضيّق البحث'
+      : '');
 }
 
-document.getElementById('search').addEventListener('input', renderMedicines);
+let medicineSearchTimer = null;
+document.getElementById('search').addEventListener('input', () => {
+  clearTimeout(medicineSearchTimer);
+  medicineSearchTimer = setTimeout(renderMedicines, 150);
+});
 
 document.getElementById('showArchivedMedicines')
   .addEventListener('change', loadMedicines);
@@ -8400,11 +8881,20 @@ async function completeSale() {
     return;
   }
 
+  const discountPercentError = saleDiscountPercentError();
+  if (discountPercentError) {
+    alert(discountPercentError);
+    const discountInput =
+      document.getElementById('saleDiscountValue');
+    discountInput.focus();
+    discountInput.select();
+    return;
+  }
+
   // المرحلة 6ج: الخصم (بالمبلغ النهائي) وتقسيم الدفع يُرسلان مع
   // الفاتورة؛ الخادم يعيد التحقق منهما قبل أي حفظ.
   const { discount, net } = saleMoneySummary();
   const subtotalForWarn = saleSubtotal();
-  let confirmedOverrides = null;
 
   // تنبيه خصم المالك الكبير (2.18.0): المالك بلا سقف، لكن فوق
   // الحد المضبوط (افتراضي 25٪، فارغ/صفر يلغيه) سؤال تأكيد
@@ -8414,7 +8904,11 @@ async function completeSale() {
     const warnRaw = String(
       appSettings.owner_discount_warn_percent ?? '25'
     ).trim();
-    const warnPercent = warnRaw === '' ? 0 : Number(warnRaw);
+    // حد التنبيه نفسه نسبة صحيحة فقط؛ قيمة قديمة/فاسدة فيها
+    // كسر ترجع للافتراضي 25 بدل أن تُقرأ 25.5 بصمت.
+    const warnPercent = warnRaw === ''
+      ? 0
+      : (/^\d+$/.test(warnRaw) ? Number(warnRaw) : 25);
     const discountPercent = discount / subtotalForWarn * 100;
     if (Number.isFinite(warnPercent) && warnPercent > 0 &&
         discountPercent > warnPercent) {
@@ -8423,11 +8917,7 @@ async function completeSale() {
         discountPercent.toFixed(1) + '٪)، متأكد؟'
       );
       if (!confirmed) return;
-      confirmedOverrides = [{
-        type: 'owner_discount',
-        discount: Math.round(discount * 100) / 100,
-        percent: Math.round(discountPercent * 10) / 10
-      }];
+      // سجل الخصم الكبير يولده الخادم من الفاتورة الفعلية.
     }
   }
 
@@ -8437,7 +8927,10 @@ async function completeSale() {
       quantity: item.quantity,
       unit: item.unit || 'box'
     })),
-    discount
+    discount,
+    // النوع والقيمة الأصليان حتى يعيد الخادم حساب التقريب
+    // ويفحص سقف الوردية بلا استغلال يدوي للتقريب.
+    ...currentSaleDiscountInput()
   };
 
   // المرحلة 6هـ: العميل المختار يُربط بالفاتورة دائمًا (حتى لو
@@ -8483,10 +8976,6 @@ async function completeSale() {
     payload.paidWallet = Math.round(paidWallet * 100) / 100;
     payload.paidInstapay = Math.round(paidInstapay * 100) / 100;
     payload.paidDeferred = Math.round(paidDeferred * 100) / 100;
-  }
-
-  if (confirmedOverrides) {
-    payload.confirmedOverrides = confirmedOverrides;
   }
 
   payload.attempt_key = attemptKeyFor('sale', payload);
@@ -8540,7 +9029,59 @@ async function completeSale() {
     await openSales();
 
   } catch (error) {
-    alert('تعذر إتمام البيع: ' + error.message);
+    const message = String(error.message || '');
+    if (message.includes('BELOW_COST_CONFIRM:')) {
+      const detail = message
+        .split('BELOW_COST_CONFIRM:')[1].trim();
+      if (confirm(detail + ' — متأكد تكمل البيع؟')) {
+        submitting = false;
+        if (completeSaleBtn) completeSaleBtn.disabled = false;
+        payload.confirmBelowCost = true;
+        clearAttemptKey('sale');
+        payload.attempt_key = attemptKeyFor('sale', payload);
+        submitting = true;
+        if (completeSaleBtn) completeSaleBtn.disabled = true;
+        try {
+          const result = await api.completeSale(payload);
+          clearAttemptKey('sale');
+          window.lastCompletedSaleId = result.saleId;
+          const printSaleButton =
+            document.getElementById('printLastSaleBtn');
+          if (printSaleButton) {
+            printSaleButton.classList.remove('hidden');
+          }
+          const newSaleButton =
+            document.getElementById('startNewSaleBtn');
+          if (newSaleButton) {
+            newSaleButton.classList.remove('hidden');
+          }
+          const lastSaleInfo =
+            document.getElementById('lastSaleInfo');
+          if (lastSaleInfo) {
+            lastSaleInfo.textContent =
+              '✔ تم البيع بنجاح — فاتورة رقم ' + result.saleId +
+              ' — الإجمالي: ' +
+              Number(result.total).toFixed(2) + ' جنيه';
+            lastSaleInfo.classList.remove('hidden');
+          }
+          saleItems = [];
+          document.getElementById('saleDiscountValue').value = '0';
+          document.getElementById('saleDiscountType').value =
+            'amount';
+          resetPaidSplit();
+          document.getElementById('saleReceived').value = '';
+          document.getElementById('saleCustomer').value = '';
+          updateSaleCustomerState();
+          renderSaleItems();
+          await loadMedicines();
+          await openSales();
+        } catch (retryError) {
+          alert('تعذر إتمام البيع: ' + retryError.message);
+        }
+      }
+    } else {
+      alert('تعذر إتمام البيع: ' + error.message);
+    }
   } finally {
     submitting = false;
     if (completeSaleBtn) completeSaleBtn.disabled = false;
@@ -8805,7 +9346,11 @@ async function addManualTreasuryTransaction() {
 
   submitting = true;
   try {
-    await api.addManualTreasury({ direction, amount, notes });
+    const payload = { direction, amount, notes };
+    payload.attempt_key =
+      durableAttemptKeyFor('treasury-manual', payload);
+    await api.addManualTreasury(payload);
+    clearDurableAttemptKey('treasury-manual');
 
     document.getElementById('treasuryAmount').value = '';
     document.getElementById('treasuryNotes').value = '';
@@ -9204,32 +9749,20 @@ async function showCustomerStatement(customerId) {
             )
           ) return;
 
-          // دفعة من يوم سابق تحتاج سببًا مكتوبًا (الإصدار
-          // 2.6.0 — و-ك4) يُحفظ في سجل العمليات مع الحذف.
-          let reason = null;
-          const entryDate = new Date(entry.created_at);
-          const today = new Date();
-
-          if (
-            entryDate.getFullYear() !== today.getFullYear() ||
-            entryDate.getMonth() !== today.getMonth() ||
-            entryDate.getDate() !== today.getDate()
-          ) {
-            reason = prompt(
-              'دي دفعة من يوم قبل النهاردة — اكتب سبب الحذف ' +
-              'عشان يتسجل في سجل العمليات:'
-            );
-
-            if (!reason || !reason.trim()) {
-              alert('لازم تكتب سبب حذف دفعة قديمة.');
-              return;
-            }
+          // سبب حذف الدفعة مطلوب دائمًا، اليوم أو يوم سابق،
+          // ويحفظه الخادم في سجل العمليات مع الحذف.
+          const reason = prompt(
+            'اكتب سبب حذف الدفعة عشان يتسجل في سجل العمليات:'
+          );
+          if (!reason || !reason.trim()) {
+            alert('لازم تكتب سبب حذف الدفعة.');
+            return;
           }
 
           try {
             await api.deleteCustomerPayment(
               entry.id,
-              reason ? reason.trim() : undefined
+              reason.trim()
             );
             await loadCustomers();
             await showCustomerStatement(customerId);
@@ -9876,24 +10409,13 @@ async function loadExpenses() {
 
     const expensesSummary = document.getElementById('expensesSummary');
     if (expensesSummary) {
-      const expensesTotal = expenses.reduce(
-        (sum, expense) => sum + (Number(expense.amount) || 0), 0
-      );
-      const now = new Date();
-      const monthTotal = expenses.reduce((sum, expense) => {
-        const when = new Date(
-          String(expense.created_at || '').replace(' ', 'T')
-        );
-        return when.getFullYear() === now.getFullYear() &&
-          when.getMonth() === now.getMonth()
-          ? sum + (Number(expense.amount) || 0)
-          : sum;
-      }, 0);
-      expensesSummary.textContent = expenses.length === 0
+      const summary = await api.getExpensesSummary();
+      expensesSummary.textContent = summary.count === 0
         ? 'لا مصروفات بعد — أول مصروف يظهر هنا.'
-        : 'عدد المصروفات المسجلة: ' + expenses.length +
-          ' — إجماليها: ' + expensesTotal.toFixed(2) + ' جنيه' +
-          ' — مصروفات الشهر الحالي: ' + monthTotal.toFixed(2) + ' جنيه';
+        : 'عدد المصروفات المسجلة: ' + summary.count +
+          ' — إجماليها: ' + Number(summary.total).toFixed(2) +
+          ' جنيه — مصروفات الشهر الحالي: ' +
+          Number(summary.monthTotal).toFixed(2) + ' جنيه';
     }
 
     if (expenses.length === 0) {
@@ -9964,7 +10486,12 @@ async function printProfitReport() {
     ['إجمالي الربح (جنيه)', 'reportProfit'],
     ['إجمالي المصروفات (جنيه)', 'reportExpenses'],
     ['قيمة تسويات الجرد (جنيه)', 'reportInventoryAdjustment'],
-    ['صافي الربح (جنيه)', 'reportNetProfit']
+    ['حركات يدوية واردة (جنيه)', 'reportManualIn'],
+    ['حركات يدوية صادرة (جنيه)', 'reportManualOut'],
+    ['صافي الحركات اليدوية (جنيه)', 'reportManualNet'],
+    ['صافي الربح التشغيلي (جنيه)', 'reportNetProfit'],
+    ['الصافي بعد الحركات اليدوية (جنيه)',
+      'reportNetProfitAfterManual']
   ];
 
   const table = document.createElement('table');
@@ -10583,6 +11110,47 @@ async function savePharmacySettings() {
     return;
   }
 
+  // سقف خصم الوردية الفارغ لا يصير صفرًا بصمت: يُرفض هنا
+  // برسالة واضحة، وصفر المكتوب قصدًا مقبول ويقفل الخصم.
+  if (document.getElementById('settingShiftDiscountCap')
+        .value.trim() === '') {
+    if (message) {
+      message.textContent =
+        'سقف خصم الوردية مطلوب؛ اكتب نسبة صحيحة (مثل 5٪)، ' +
+        'أو اكتب 0 لإغلاق خصم الوردية. لم تُحفظ الإعدادات.';
+    }
+    document.getElementById('settingShiftDiscountCap').focus();
+    return;
+  }
+
+  // سقف الوردية وحد تنبيه المالك نسبتان صحيحتان فقط، كخصم
+  // البيع نفسه؛ الكسر يُرفض هنا برسالة واضحة قبل أي حفظ،
+  // والخادم يرفضه أيضًا لو وصلته حمولة ملعوب فيها.
+  const percentSettings = [
+    [
+      'settingShiftDiscountCap',
+      'سقف خصم الوردية يجب أن يكون نسبة صحيحة بدون كسور ' +
+        '(مثل 5٪). لم تُحفظ الإعدادات.'
+    ],
+    [
+      'settingOwnerDiscountWarn',
+      'حد تنبيه خصم المالك يجب أن يكون نسبة صحيحة بدون ' +
+        'كسور (مثل 25٪)، أو فارغًا/صفرًا لإلغاء التنبيه. ' +
+        'لم تُحفظ الإعدادات.'
+    ]
+  ];
+
+  for (const [id, errorMessage] of percentSettings) {
+    const value = document.getElementById(id).value.trim();
+
+    if (value !== '' && !/^\d+$/.test(value)) {
+      if (message) message.textContent = errorMessage;
+      document.getElementById(id).focus();
+      document.getElementById(id).select();
+      return;
+    }
+  }
+
   const payload = {
     pharmacy_name:
       document.getElementById('settingPharmacyName').value.trim(),
@@ -10652,6 +11220,17 @@ function fillPrintHeader(section) {
   set('address', appSettings.pharmacy_address || 'غير مسجل');
   set('phone', appSettings.pharmacy_phone || 'غير مسجل');
   set('footer', appSettings.receipt_footer || '');
+
+  let tag = section.querySelector('.print-training-tag');
+  if (!tag) {
+    tag = document.createElement('p');
+    tag.className = 'print-training-tag';
+    tag.style.textAlign = 'center';
+    tag.style.fontWeight = 'bold';
+    tag.textContent = '— وضع التدريب —';
+    section.insertBefore(tag, section.children[1] || null);
+  }
+  tag.style.display = trainingModeActive ? 'block' : 'none';
 }
 
 const PRINT_SECTION_IDS = ['invoicePrint', 'purchasePrint', 'returnPrint', 'shiftPrint', 'labelsPrint', 'reportPrint', 'customerStatementPrint'];
@@ -10708,23 +11287,44 @@ async function printReceiptDirect(sectionId) {
     appSettings && appSettings.receipt_printer
       ? appSettings.receipt_printer
       : '';
+  const section = document.getElementById(sectionId);
+  const heightPx = section
+    ? Math.max(section.scrollHeight, section.offsetHeight)
+    : 0;
+  const heightMicrons = Math.round(
+    (heightPx * 25400 / 96) + 10000
+  );
 
   document.body.classList.add('print-thermal');
 
-  if (!printer) {
+  const printThermalDialog = () => {
+    let style = document.getElementById('thermalPageStyle');
+    if (!style) {
+      style = document.createElement('style');
+      style.id = 'thermalPageStyle';
+      document.head.appendChild(style);
+    }
+    style.textContent =
+      '@page { size: 80mm ' +
+      Math.max(30, Math.ceil(heightMicrons / 1000)) +
+      'mm; margin: 0; }';
     window.print();
+  };
+
+  if (!printer) {
+    printThermalDialog();
     return;
   }
 
   try {
-    await api.printDirect(printer);
+    await api.printDirect(printer, heightMicrons);
     hidePrintSection(sectionId);
   } catch (error) {
     alert(
       'تعذرت الطباعة المباشرة: ' + error.message +
-      ' — ستُفتح نافذة الطباعة بدلًا منها.'
+      ' — ستُفتح نافذة الطباعة الحرارية بدلًا منها.'
     );
-    window.print();
+    printThermalDialog();
   }
 }
 
@@ -11048,7 +11648,11 @@ function showPrintablePurchase(result) {
   // سطر يفسر الفرق بين الإجمالي والمدفوع والمستحق متى
   // خصم مرتجع من المستحق أو رُدّ فائضه للمورد.
   const returnOffset = Number(result.purchase.due_offset || 0);
-  const returnRefund = Number(result.purchase.cash_refund || 0);
+  const returnRefund =
+    Number(result.purchase.cash_refund || 0) +
+    Number(result.purchase.card_refund || 0) +
+    Number(result.purchase.wallet_refund || 0) +
+    Number(result.purchase.instapay_refund || 0);
   const offsetRow =
     document.getElementById('printPurchaseReturnOffsetRow');
   const refundRow =
@@ -11226,12 +11830,11 @@ async function addExpense() {
 
   submitting = true;
   try {
-    await api.addExpense({
-      title,
-      amount,
-      category,
-      notes
-    });
+    const payload = { title, amount, category, notes };
+    payload.attempt_key =
+      durableAttemptKeyFor('expense-add', payload);
+    await api.addExpense(payload);
+    clearDurableAttemptKey('expense-add');
 
     await loadExpenses();
 
@@ -11322,8 +11925,17 @@ async function loadProfitReport() {
    document.getElementById('reportInventoryAdjustment').textContent =
       Number(report.total_inventory_adjustment || 0).toFixed(2);
 
+   document.getElementById('reportManualIn').textContent =
+      Number(report.total_manual_in || 0).toFixed(2);
+   document.getElementById('reportManualOut').textContent =
+      Number(report.total_manual_out || 0).toFixed(2);
+   document.getElementById('reportManualNet').textContent =
+      Number(report.total_manual_net || 0).toFixed(2);
    document.getElementById('reportNetProfit').textContent =
       Number(report.net_profit).toFixed(2);
+   document.getElementById('reportNetProfitAfterManual').textContent =
+      Number(report.net_profit_after_manual ?? report.net_profit)
+        .toFixed(2);
 
     return true;
   } catch (error) {
@@ -11799,6 +12411,15 @@ function shiftSummaryEntries(summary) {
     ['إجمالي مرتجعات البيع في الفترة (كل وسائل الاسترداد)',
       Number(summary.returns_total || 0).toFixed(2) + ' جنيه']
   ];
+
+  entries.push([
+    'الحركات اليدوية في الفترة (' +
+      (summary.manual_count || 0) + ' حركة)',
+    'وارد ' + Number(summary.manual_in_total || 0).toFixed(2) +
+      ' — صادر ' + Number(summary.manual_out_total || 0).toFixed(2) +
+      ' — صافي ' + Number(summary.manual_net_total || 0).toFixed(2) +
+      ' جنيه'
+  ]);
 
   (summary.cashbox || []).forEach(row => {
     entries.push([
@@ -12303,7 +12924,7 @@ function renderLabelsMedicineList() {
       text.textContent =
         medicine.name +
         ' — ' + (medicine.barcode || 'بلا باركود') +
-        ' — ' + Number(medicine.selling_price).toFixed(2) + ' جنيه';
+        ' — ' + roundedSellingPrice(medicine.selling_price).toFixed(2) + ' جنيه';
 
       row.appendChild(checkbox);
       row.appendChild(text);
@@ -12399,10 +13020,16 @@ function printSelectedLabels() {
         label.appendChild(nameEl);
       }
 
+      if (trainingModeActive) {
+        const tagEl = document.createElement('div');
+        tagEl.className = 'label-pharmacy-name';
+        tagEl.textContent = 'وضع التدريب';
+        label.appendChild(tagEl);
+      }
       const priceEl = document.createElement('div');
       priceEl.className = 'label-price';
       priceEl.textContent =
-        Number(medicine.selling_price).toFixed(2) + ' جنيه';
+        roundedSellingPrice(medicine.selling_price).toFixed(2) + ' جنيه';
       label.appendChild(priceEl);
 
       grid.appendChild(label);
@@ -14060,7 +14687,11 @@ document.getElementById('countOpened')
     <p>إجمالي الربح (صافي المبيعات ناقص تكلفة البضاعة): <strong id="reportProfit">0.00</strong> جنيه</p>
     <p>إجمالي المصروفات: <strong id="reportExpenses">0.00</strong> جنيه</p>
     <p>قيمة تسويات الجرد (فائض + / عجز −): <strong id="reportInventoryAdjustment">0.00</strong> جنيه</p>
-    <p class="summary-line">صافي الربح: <strong id="reportNetProfit" class="key-number">0.00</strong> جنيه</p>
+    <p>حركات يدوية واردة: <strong id="reportManualIn">0.00</strong> جنيه</p>
+    <p>حركات يدوية صادرة: <strong id="reportManualOut">0.00</strong> جنيه</p>
+    <p>صافي الحركات اليدوية (وارد − صادر): <strong id="reportManualNet">0.00</strong> جنيه</p>
+    <p class="summary-line">صافي الربح التشغيلي: <strong id="reportNetProfit" class="key-number">0.00</strong> جنيه</p>
+    <p class="summary-line">الصافي بعد الحركات اليدوية: <strong id="reportNetProfitAfterManual" class="key-number">0.00</strong> جنيه</p>
 
     <div class="btn-row">
 </div>
@@ -14833,6 +15464,23 @@ document.getElementById('exportCsvFolderBtn')
   .addEventListener('click', () => doExportAll('csv'));
 document.getElementById('refreshBackupsBtn')
   .addEventListener('click', loadBackups);
+
+// نسبتا الخصم في الإعدادات صحيحتان فقط: علامة الكسر لا
+// تُكتب أصلًا، والحفظ والخادم يرفضان أي كسر يصل بلصق.
+['settingShiftDiscountCap', 'settingOwnerDiscountWarn']
+  .forEach(id => {
+    const input = document.getElementById(id);
+    input.addEventListener('beforeinput', preventFractionTyping);
+    input.addEventListener('paste', event => {
+      const pasted = event.clipboardData
+        ? event.clipboardData.getData('text')
+        : '';
+
+      if (!/^\d*$/.test(pasted.trim())) {
+        event.preventDefault();
+      }
+    });
+  });
 
 // الكارت كله يفتح قسمه، والزر يفضل كما هو لمن يدوسه نفسه.
 document.querySelectorAll('#home .card').forEach(card => {

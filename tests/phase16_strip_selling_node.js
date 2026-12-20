@@ -811,15 +811,16 @@ async function main() {
   eq('N: refund follows the 3.50 snapshot, not the new price', nRet.cashRefund, 3.5);
 
   // بلا سعر علبة موجب لا يمكن اشتقاق سعر شريط فتُرفض الشرائط.
-  const medZero = await addMed({
-    name: 'ZeroPriceMed', selling_price: 0, min_stock: 0,
-    strips_per_box: 2
-  });
+  // سعر صفر لم يعد يُدخل من الواجهة/الخادم؛ نزرعه مباشرة
+  // محاكاة لبيانات قديمة حتى يبقى رفض بيع الشرائط مختبرًا.
+  const medZero = { id: Number(db.prepare(`
+    INSERT INTO medicines (name, selling_price, min_stock, strips_per_box)
+    VALUES ('ZeroPriceMed', 0, 0, 2)`).run().lastInsertRowid) };
   addBatch(medZero.id, 'Z1', 1, 0, '2028-01-01');
   expectError(
     'N: strip sale refused while the box price is zero',
     await sell({ items: [{ id: medZero.id, quantity: 1, unit: 'strip' }], discount: 0 }),
-    'سعر بيع علبته'
+    'أكبر من صفر'
   );
 
   console.log('RESULT checks=' + checks + ' failures=' + failures);

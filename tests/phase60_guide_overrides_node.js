@@ -158,6 +158,12 @@ check('shift cap default 5', settings.shift_discount_cap_percent === '5', settin
 check('owner warn default 25', settings.owner_discount_warn_percent === '25');
 expectThrow('owner warn >100 refused',
   () => call('settings:update', { owner_discount_warn_percent: '101' }));
+expectThrow('owner warn fractional refused',
+  () => call('settings:update', { owner_discount_warn_percent: '25.1' }),
+  'عددًا صحيحًا');
+expectThrow('shift cap fractional refused',
+  () => call('settings:update', { shift_discount_cap_percent: '5.5' }),
+  'عددًا صحيحًا');
 
 // shift user discount cap 5%
 const shiftId = Number(db.prepare(`
@@ -191,33 +197,38 @@ const ok6 = call('sales:complete', {
 });
 check('shift 6% allowed after owner raises cap', ok6.saleId > 0);
 
-// quantity override logging
-call('audit:logOverride', { type: 'quantity',
-  medicineName: 'بانادول 60', quantity: 100, unit: 'box' });
+// quantity override logging is server-generated from the sale
+const qtySale = call('sales:complete', {
+  items: [{ id: medId, quantity: 100, unit: 'box' }],
+  paidCash: 10000
+});
 const qLog = one("SELECT * FROM audit_log WHERE action='sale_override_quantity' ORDER BY id DESC LIMIT 1");
-check('quantity override logged with user+value',
+check('quantity override logged with user+value+sale',
   qLog && qLog.username === 'shift60' &&
+  qLog.entity_id === qtySale.saleId &&
   qLog.details.includes('100'), qLog && qLog.details);
-expectThrow('bad override refused',
-  () => call('audit:logOverride', { type: 'x' }));
+const qtyLogsBefore = one("SELECT COUNT(*) AS c FROM audit_log WHERE action='sale_override_quantity'").c;
+call('audit:logOverride', { type: 'x' });
+check('client logOverride cannot plant audit',
+  one("SELECT COUNT(*) AS c FROM audit_log WHERE action='sale_override_quantity'").c === qtyLogsBefore);
 
 // owner big discount + override in transaction
 __exports.setUser({ ...ownerSession });
 const bigSale = call('sales:complete', {
   items: [{ id: medId, quantity: 5, unit: 'box' }],
-  discount: 200, paidCash: 300,
-  confirmedOverrides: [{ type: 'owner_discount', discount: 200, percent: 40 }]
+  discount: 200, paidCash: 300
 });
 const dLog = one("SELECT * FROM audit_log WHERE action='sale_override_discount' ORDER BY id DESC LIMIT 1");
 check('owner discount override logged with sale',
   dLog && dLog.entity_id === bigSale.saleId &&
   dLog.username === 'owner60' && dLog.details.includes('200'),
   dLog && dLog.details);
-expectThrow('bad confirmedOverrides refused',
-  () => call('sales:complete', {
-    items: [{ id: medId, quantity: 1, unit: 'box' }],
-    paidCash: 100, confirmedOverrides: [{ type: 'evil' }]
-  }));
+const evilFlagSale = call('sales:complete', {
+  items: [{ id: medId, quantity: 1, unit: 'box' }],
+  paidCash: 100, confirmedOverrides: [{ type: 'evil' }]
+});
+check('client confirmedOverrides flag ignored by server',
+  !one("SELECT id FROM audit_log WHERE action='sale_override_discount' AND entity_id=?", evilFlagSale.saleId));
 
 // guide completes: users, backup, security, training flag
 guide = call('guide:getStatus');

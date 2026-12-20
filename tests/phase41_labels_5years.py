@@ -114,6 +114,9 @@ labels_start = INDEX_HTML.index("// ملصقات الأسعار (2.14.2")
 end_marker = "addEventListener('click', printSelectedLabels);"
 labels_end = INDEX_HTML.index(end_marker) + len(end_marker)
 labels_js = INDEX_HTML[labels_start:labels_end]
+helper_start = INDEX_HTML.index("function roundedSellingPriceCents")
+helper_end = INDEX_HTML.index("// سعر الشريط المشتق", helper_start)
+rounding_js = INDEX_HTML[helper_start:helper_end]
 
 check("extracted real normalizeArabic + print + labels JS",
       "normalizeArabic" in normalize_js
@@ -172,7 +175,7 @@ let db = FULL.slice(0, 3000).map(m => ({ ...m }));
 let reserve = FULL.slice(3000);
 const api = { getMedicines: async () => db.map(m => ({ ...m })) };
 let appSettings = { pharmacy_name: 'صيدلية الندى' };
-""" + normalize_js + "\n" + print_js + "\n" + labels_js + r"""
+""" + normalize_js + "\n" + rounding_js + "\n" + print_js + "\n" + labels_js + r"""
 
 const failures = [];
 const stats = {
@@ -210,7 +213,7 @@ function verifyGrid(expectedMeds, copies, where) {
         return;
       }
       const priceText = parts[parts.length - 1][1];
-      const wantPrice = Number(med.selling_price).toFixed(2) + ' جنيه';
+      const wantPrice = roundedSellingPrice(med.selling_price).toFixed(2) + ' جنيه';
       if (priceText !== wantPrice || !PRICE_RE.test(priceText)) {
         fail(where + ': price "' + priceText + '" != current "' +
              wantPrice + '" for medicine ' + med.id);

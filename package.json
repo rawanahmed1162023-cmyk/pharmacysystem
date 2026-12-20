@@ -17,7 +17,8 @@
       "icon.ico",
       "icon.png",
       "drug-directory.json.gz",
-      "LICENSE-DATA"
+      "LICENSE-DATA",
+      "USER_GUIDE.md"
     ],
     "nsis": {
       "allowToChangeInstallationDirectory": true,
@@ -56,5 +57,5 @@
     "start": "electron ."
   },
   "type": "commonjs",
-  "version": "2.18.0"
+  "version": "2.19.0"
 }

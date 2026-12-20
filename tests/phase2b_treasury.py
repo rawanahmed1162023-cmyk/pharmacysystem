@@ -214,7 +214,7 @@ SQL = {
     "expense_insert": _find_sql(_EXP_ADD_BLOCK, "INSERT INTO expenses (title, amount, category, notes)"),
     "expense_get_for_delete": _find_sql(_EXP_DELETE_BLOCK, "SELECT id, title, amount"),
     "expense_delete": _find_sql(_EXP_DELETE_BLOCK, "DELETE FROM expenses"),
-    "expense_get_for_update": _find_sql(_EXP_UPDATE_BLOCK, "SELECT id, amount"),
+    "expense_get_for_update": _find_sql(_EXP_UPDATE_BLOCK, "SELECT id, title, amount, category, notes"),
     "expense_update": _find_sql(_EXP_UPDATE_BLOCK, "UPDATE expenses", "SET title"),
     # treasury
     "summary_totals": _find_sql(_SUMMARY_BLOCK, "transactions_count"),

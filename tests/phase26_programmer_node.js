@@ -409,8 +409,13 @@ async function main() {
   const todayPaymentId = Number(db.prepare(
     'INSERT INTO customer_payments (customer_id, amount) VALUES (?, ?)'
   ).run(customerId, 50).lastInsertRowid);
-  const sameDay = await call('customers:deletePayment', { paymentId: todayPaymentId });
-  check('same-day payment deletion needs no reason',
+  const sameDayNoReason = await call('customers:deletePayment', { paymentId: todayPaymentId });
+  expectError('same-day payment deletion also needs a reason',
+    sameDayNoReason, 'سبب الحذف');
+  const sameDay = await call('customers:deletePayment', {
+    paymentId: todayPaymentId, reason: 'خطأ إدخال'
+  });
+  check('same-day payment deletion with reason succeeds',
     sameDay && sameDay.success === true, JSON.stringify(sameDay));
 
   // ===== و-ب4: مترجم أخطاء قاعدة البيانات =====
@@ -473,7 +478,7 @@ async function main() {
 
   currentUser = shiftUser;
   const foreignDelete = await call('customers:deletePayment', {
-    paymentId: shiftForeignPayment
+    paymentId: shiftForeignPayment, reason: 'سبب مكتوب'
   });
   expectError('shift cannot delete another user payment',
     foreignDelete, 'حساب الوردية');
@@ -483,7 +488,7 @@ async function main() {
   expectError('shift cannot delete its own old payment even with a reason',
     oldOwnDelete, 'حساب الوردية');
   const ownDelete = await call('customers:deletePayment', {
-    paymentId: shiftOwnPayment
+    paymentId: shiftOwnPayment, reason: 'خطأ إدخال'
   });
   check('shift deletes its own same-day payment',
     ownDelete && ownDelete.success === true, JSON.stringify(ownDelete));

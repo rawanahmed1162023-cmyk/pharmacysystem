@@ -69,7 +69,7 @@ check("owner warn setting",
       "owner_discount_warn_percent: '25'" in JS
       and "settingOwnerDiscountWarn" in HTML)
 check("owner warn confirm",
-      "confirmedOverrides" in HTML and "discountPercent > warnPercent" in HTML)
+      "confirmedOverrides" not in HTML and "discountPercent > warnPercent" in HTML)
 check("override audit server",
       "audit:logOverride" in JS and "sale_override_quantity" in JS
       and "sale_override_discount" in JS)

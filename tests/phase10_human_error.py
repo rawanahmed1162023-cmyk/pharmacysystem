@@ -533,12 +533,17 @@ def section_impossible_values(checks):
         "purchase refused: empty items", sim.purchases_complete,
         {"supplierId": supplier, "items": []},
     )
-    # Zero purchase price is legitimate (samples) and stays exact.
-    free_purchase, _d, _b, free_total = do_purchase(sim, model, supplier, [
-        {"medicineId": med, "quantity": 5, "batchNumber": "V3",
-         "expiryDate": fut(30), "purchasePrice": 0, "sellingPrice": 100},
-    ])
-    checks.money("zero-price purchase totals zero", free_total, 0)
+    # Zero purchase/selling prices are refused (owner 2026-12-20).
+    for label, mutate in [
+        ("purchase price zero", {"purchasePrice": 0}),
+        ("selling price zero", {"sellingPrice": 0}),
+    ]:
+        item = dict(good_item)
+        item.update(mutate)
+        checks.raises(
+            f"purchase refused: {label}", sim.purchases_complete,
+            {"supplierId": supplier, "items": [item]},
+        )
 
     # Archived medicine: neither sold nor purchased.
     arch = sim.medicines_add(

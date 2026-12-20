@@ -34,6 +34,9 @@ contextBridge.exposeInMainWorld('pharmacyAPI', {
   getExpenses: (options) => 
     ipcRenderer.invoke('expenses:getAll', options),
 
+  getExpensesSummary: () =>
+    ipcRenderer.invoke('expenses:getSummary'),
+
   deleteExpense: (id) => 
     ipcRenderer.invoke('expenses:delete', id),
 
@@ -304,7 +307,7 @@ contextBridge.exposeInMainWorld('pharmacyAPI', {
  listPrinters: () =>
   ipcRenderer.invoke('printers:list'),
 
- printDirect: (deviceName) =>
-  ipcRenderer.invoke('print:direct', { deviceName }),
+ printDirect: (deviceName, heightMicrons) =>
+  ipcRenderer.invoke('print:direct', { deviceName, heightMicrons }),
 
 });

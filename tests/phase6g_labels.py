@@ -68,6 +68,9 @@ start = INDEX_HTML.index("// ملصقات الأسعار (2.14.2")
 end_marker = "addEventListener('click', printSelectedLabels);"
 end = INDEX_HTML.index(end_marker) + len(end_marker)
 labels_js = INDEX_HTML[start:end]
+helper_start = INDEX_HTML.index("function roundedSellingPriceCents")
+helper_end = INDEX_HTML.index("// سعر الشريط المشتق", helper_start)
+rounding_js = INDEX_HTML[helper_start:helper_end]
 
 check(
     "extracted block holds panel + print functions",
@@ -111,7 +114,7 @@ function normalizeArabic(t) { return String(t || ''); }
 let appSettings = { pharmacy_name: 'صيدلية الندى' };
 let shownSection = null;
 function showPrintSection(id) { shownSection = id; }
-""" + labels_js + """
+""" + rounding_js + labels_js + """
 function gridSnapshot() {
   return registry.labelsGrid.children.map(label => ({
     className: label.className,
@@ -121,7 +124,7 @@ function gridSnapshot() {
 const out = {};
 labelsMedicines = [
   { id: 1, name: 'بانادول', barcode: '', selling_price: 25.5 },
-  { id: 2, name: 'فيتامين', barcode: 'ABC@123', selling_price: 10 },
+  { id: 2, name: 'فيتامين', barcode: 'ABC@123', selling_price: 19.99 },
 ];
 selectedLabelMedicineIds.add(1);
 selectedLabelMedicineIds.add(2);
@@ -201,7 +204,7 @@ if results:
     check(
         "prices are the selling prices, formatted",
         [label["parts"][1][1] for label in labels]
-        == ["25.50 جنيه", "25.50 جنيه", "10.00 جنيه", "10.00 جنيه"],
+        == ["25.50 جنيه", "25.50 جنيه", "20.00 جنيه", "20.00 جنيه"],
     )
     check(
         "no medicine name or barcode anywhere on labels",

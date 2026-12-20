@@ -119,7 +119,16 @@ const TRAINING_NAME_PATH = path.join(
   REAL_USER_DATA_PATH,
   'training-pharmacy-name.txt'
 );
-const TRAINING_MODE = fs.existsSync(TRAINING_FLAG_PATH);
+let TRAINING_MODE = false;
+try {
+  const flagStat = fs.statSync(TRAINING_FLAG_PATH);
+  if (Date.now() - flagStat.mtimeMs <= 12 * 60 * 60 * 1000) {
+    TRAINING_MODE = true;
+  } else {
+    fs.unlinkSync(TRAINING_FLAG_PATH);
+    try { fs.unlinkSync(TRAINING_NAME_PATH); } catch (e) {}
+  }
+} catch (error) { TRAINING_MODE = false; }
 
 if (TRAINING_MODE) {
   app.setPath(
@@ -200,7 +209,105 @@ app.whenReady().then(() => {
 
   recoverInterruptedRestore();
 
-  db = require('./database');
+  try {
+    db = require('./database');
+  } catch (startupError) {
+    // قاعدة تالفة أو أحدث من البرنامج: شرح عربي وزر استعادة
+    // بدل نافذة لا تظهر أصلًا. القاعدة الحالية تُحفظ جانبًا
+    // قبل أي استبدال، وإلغاء الاستعادة يغلق بلا مساس.
+    console.error('فشل فتح قاعدة البيانات:', startupError);
+    const choice = dialog.showMessageBoxSync({
+      type: 'error',
+      title: 'برشامة Bershama',
+      message: 'تعذر فتح بيانات الصيدلية',
+      detail:
+        String(startupError.message || startupError) +
+        '\n\nتقدر تستعيد نسخة احتياطية سليمة دلوقتي، ' +
+        'والقاعدة الحالية هتتحفظ جانبًا قبل الاستبدال.',
+      buttons: ['استعادة نسخة احتياطية', 'إغلاق'],
+      defaultId: 0,
+      cancelId: 1,
+      noLink: true
+    });
+    if (choice !== 0) {
+      app.quit();
+      return;
+    }
+    const picked = dialog.showOpenDialogSync({
+      title: 'اختيار ملف نسخة احتياطية للاستعادة',
+      properties: ['openFile'],
+      filters: [
+        { name: 'قاعدة بيانات SQLite', extensions: ['db'] }
+      ]
+    });
+    if (!picked || !picked.length) {
+      app.quit();
+      return;
+    }
+    try {
+      const DatabaseCtor = require('better-sqlite3');
+      const candidate = new DatabaseCtor(picked[0], {
+        readonly: true, fileMustExist: true
+      });
+      let valid = false;
+      try {
+        const integrity = candidate.pragma(
+          'integrity_check', { simple: true }
+        );
+        const tables = candidate.prepare(
+          "SELECT name FROM sqlite_master WHERE type = 'table'"
+        ).all().map((row) => row.name);
+        let training = false;
+        if (tables.includes('settings')) {
+          const mark = candidate.prepare(
+            "SELECT value FROM settings " +
+            "WHERE key = 'is_training_db'"
+          ).get();
+          training = !!(mark && String(mark.value) === '1');
+        }
+        valid = integrity === 'ok' &&
+          tables.includes('users') &&
+          tables.includes('medicines') && !training;
+      } finally {
+        candidate.close();
+      }
+      if (!valid) {
+        throw new Error('النسخة المختارة غير صالحة للاستعادة');
+      }
+      const userData = app.getPath('userData');
+      const dbPath = path.join(userData, 'pharmacy.db');
+      const backupDir = path.join(userData, 'backups');
+      fs.mkdirSync(backupDir, { recursive: true });
+      const stamp = new Date().toISOString()
+        .replace(/[:.]/g, '-');
+      for (const suffix of ['', '-wal', '-shm']) {
+        const current = dbPath + suffix;
+        if (fs.existsSync(current)) {
+          fs.renameSync(
+            current,
+            path.join(
+              backupDir,
+              'corrupt-' + stamp + '.db' + suffix
+            )
+          );
+        }
+      }
+      fs.copyFileSync(picked[0], dbPath);
+      app.relaunch();
+      app.exit(0);
+    } catch (restoreError) {
+      dialog.showMessageBoxSync({
+        type: 'error',
+        title: 'برشامة Bershama',
+        message: 'تعذرت الاستعادة',
+        detail: String(restoreError.message || restoreError),
+        buttons: ['إغلاق'],
+        noLink: true
+      });
+      app.quit();
+    }
+    return;
+  }
 
   // استكمال العمود المطبّع لأرقام العملاء القدامى
   // عمود phone_normalized يُكتب عند الإضافة
@@ -558,6 +665,28 @@ function requireLicenseForRecovery() {
   }
 
   return status;
+}
+
+// أرضية ساعة: تأخير ساعة الجهاز لا يحيي ترخيصًا أو كود
+// بائع منتهيًا ولا يفك قفل دخول. أرضية أبعد من 30 يومًا
+// (ساعة قُدمت ثم صُححت) تُشفى حتى لا تقفل البرنامج للأبد.
+function effectiveNowMs() {
+  const realNow = Date.now();
+  try {
+    const row = db.prepare(
+      "SELECT value FROM settings WHERE key = 'clock_floor_ms'"
+    ).get();
+    let floor = row ? Number(row.value) || 0 : 0;
+    if (floor > realNow + 30 * 24 * 60 * 60 * 1000) floor = realNow;
+    if (realNow > floor + 60000) {
+      db.prepare(
+        "INSERT INTO settings (key, value) VALUES ('clock_floor_ms', ?) " +
+        "ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+      ).run(String(realNow));
+      floor = realNow;
+    }
+    return Math.max(realNow, floor);
+  } catch (error) { return realNow; }
 }
 
 function readLoginLock(username) {
@@ -940,6 +1069,7 @@ const AUDIT_ACTION_LABELS = {
   settings_update: 'تحديث الإعدادات',
   sale_override_quantity: 'تأكيد كمية شاذة في البيع',
   sale_override_discount: 'تأكيد خصم مالك كبير',
+  sale_below_cost: 'بيع أقل من التكلفة بموافقة المالك',
   medicine_add: 'إضافة دواء',
   medicine_update: 'تعديل دواء',
   medicine_delete: 'حذف دواء',
@@ -1020,6 +1150,23 @@ const CASHBOX_SOURCE_LABELS = {
   manual: 'حركة يدوية',
   owner_settlement: 'تسوية المالك واستلام الدرج'
 };
+
+// حد تنبيه الخصم الكبير يقرأه الخادم نفسه عند توليد سجل
+// التجاوز: فارغ/صفر يلغيه، وقيمة فاسدة/كسرية ترجع
+// للافتراضي 25 بدل أن تنفتح الرقابة بصمت.
+function ownerDiscountWarnPercent() {
+  const row = db.prepare(
+    "SELECT value FROM settings WHERE key = 'owner_discount_warn_percent'"
+  ).get();
+  const warnRaw = String(
+    row && row.value !== null && row.value !== undefined
+      ? row.value : '25'
+  ).trim();
+  if (warnRaw === '') return 0;
+  const warn = Number(warnRaw);
+  return Number.isInteger(warn) && warn >= 0 && warn <= 100
+    ? warn : 25;
+}
 
 function auditActionLabel(action) {
   return AUDIT_ACTION_LABELS[action] || action;
@@ -1137,6 +1284,70 @@ function runWithAttemptKey(scope, actor, data, execute) {
   const result = execute();
   rememberAttempt(attempt, result);
   return result;
+}
+
+// نسخة دائمة لحركتي الخزينة اليدوية والمصروف فقط: المفتاح
+// والبصمة والنتيجة في جدول completed_attempt_requests،
+// والحفظ داخل معاملة واحدة مع الحركة نفسها. قطع الكهرباء
+// قبل الالتزام يلغي الاثنين معًا، وبعده تبقى النتيجة
+// محفوظة فإعادة الإرسال بنفس المفتاح والطلب ترجعها بلا
+// حركة أو تدقيق ثانٍ، وبطلب مختلف تُرفض. بلا مفتاح
+// السلوك القديم كما هو، والفشل لا يحرق المفتاح لأن
+// الإدخال لا يحدث إلا بعد نجاح التنفيذ داخل المعاملة.
+function runWithDurableAttemptKey(scope, actor, data, execute) {
+  const rawKey = data && typeof data === 'object' &&
+    !Array.isArray(data)
+    ? (data.attempt_key !== undefined
+      ? data.attempt_key
+      : data.attemptKey !== undefined
+        ? data.attemptKey
+        : data.requestKey)
+    : null;
+
+  if (typeof rawKey === 'string' && rawKey.trim().length > 128) {
+    throw new Error('مفتاح محاولة العملية غير صحيح');
+  }
+
+  const key = attemptKeyOf(data);
+
+  if (!key) {
+    return execute();
+  }
+
+  const fingerprint = attemptFingerprint(
+    scope, actor ? actor.id : null, data
+  );
+
+  return db.transaction(() => {
+    const previous = db.prepare(`
+      SELECT fingerprint, result_json
+      FROM completed_attempt_requests
+      WHERE attempt_key = ?
+    `).get(key);
+
+    if (previous) {
+      if (previous.fingerprint !== fingerprint) {
+        throw new Error(
+          'مفتاح محاولة العملية مستخدم لطلب مختلف؛ ' +
+          'أعد فتح العملية وحاول من جديد'
+        );
+      }
+      return JSON.parse(previous.result_json);
+    }
+
+    const result = execute();
+
+    db.prepare(`
+      INSERT INTO completed_attempt_requests (
+        attempt_key, scope, actor_id, fingerprint, result_json
+      ) VALUES (?, ?, ?, ?, ?)
+    `).run(
+      key, scope, actor ? actor.id : null, fingerprint,
+      JSON.stringify(result)
+    );
+
+    return result;
+  })();
 }
 
 // ختم صف منشأ حديثًا بمعرف المستخدم الحالي في عمود created_by.
@@ -1812,7 +2023,7 @@ ipcMain.handle('auth:login', (event, data) => {
 
   const attempt = readLoginLock(username);
 
-  if (attempt.lockedUntil > Date.now()) {
+  if (attempt.lockedUntil > effectiveNowMs()) {
     logAudit(
       'login_locked',
       'users',
@@ -1849,7 +2060,7 @@ ipcMain.handle('auth:login', (event, data) => {
     writeLoginLock(username, {
       failures,
       lockedUntil: failures >= LOGIN_MAX_FAILURES
-        ? Date.now() + LOGIN_LOCK_MS
+        ? effectiveNowMs() + LOGIN_LOCK_MS
         : 0
     });
 
@@ -2193,7 +2404,7 @@ function verifyLicenseKey(key, machineCode, publicKeyPem) {
   if (payload.expiresAt) {
     const expiry = Date.parse(payload.expiresAt);
 
-    if (Number.isNaN(expiry) || expiry < Date.now()) {
+    if (Number.isNaN(expiry) || expiry < effectiveNowMs()) {
       return { valid: false, reason: 'expired', payload };
     }
   }
@@ -2357,14 +2568,24 @@ ipcMain.handle('license:activate', (event, data) => {
 // مرور جديدة لحساب المالك الأول وتُسجَّل العملية تدقيقيًا.
 // ---------------------------------------------------------------------------
 function verifyRecoveryCode(code) {
-  if (typeof code !== 'string' || !code.trim()) {
+  // شكل قانوني واحد فقط كما تصدره أداة البائع:
+  // base64url بلا حشو (=) وبلا أي فراغات. أي صيغة مكافئة
+  // شكليًا تُرفض، فلا يعمل الكود المستعمل مرة ثانية بلبس آخر.
+  if (typeof code !== 'string' || !code || /\s/.test(code)) {
     return null;
   }
 
-  const parts = code.trim().split('.');
+  const parts = code.split('.');
 
   if (parts.length !== 2 || !parts[0] || !parts[1]) {
     return null;
+  }
+
+  for (const part of parts) {
+    if (!/^[A-Za-z0-9_-]+$/.test(part) ||
+        Buffer.from(part, 'base64url').toString('base64url') !== part) {
+      return null;
+    }
   }
 
   let payload = null;
@@ -2416,7 +2637,7 @@ function verifyRecoveryCode(code) {
 
   const expiry = Date.parse(payload.expiresAt);
 
-  if (Number.isNaN(expiry) || expiry < Date.now()) {
+  if (Number.isNaN(expiry) || expiry < effectiveNowMs()) {
     return null;
   }
 
@@ -2425,7 +2646,7 @@ function verifyRecoveryCode(code) {
 
 ipcMain.handle('auth:recoverOwnerPassword', (event, data) => {
   const code =
-    data && typeof data.code === 'string' ? data.code.trim() : '';
+    data && typeof data.code === 'string' ? data.code : '';
   const newPassword =
     data && typeof data.newPassword === 'string'
       ? data.newPassword
@@ -2473,7 +2694,25 @@ ipcMain.handle('auth:recoverOwnerPassword', (event, data) => {
     usedCodes = [];
   }
 
-  if (usedCodes.includes(codeHash)) {
+  // المستعمل لا يُنسى طول صلاحيته: تُحفظ بصمته مع تاريخ
+  // انتهائه، ولا يُحذف إلا بعد انتهاء الصلاحية فعلًا.
+  // الصيغة القديمة (بصمة نصية وحدها) تبقى محفوظة لأن
+  // تاريخ انتهائها غير معروف.
+  const nowMs = effectiveNowMs();
+  usedCodes = usedCodes.filter((entry) => {
+    if (typeof entry === 'string') return entry.length > 0;
+    if (!entry || typeof entry.hash !== 'string' || !entry.hash) {
+      return false;
+    }
+    const entryExpiry = Date.parse(entry.expiresAt);
+    return Number.isNaN(entryExpiry) || entryExpiry >= nowMs;
+  });
+
+  const codeAlreadyUsed = usedCodes.some((entry) =>
+    (typeof entry === 'string' ? entry : entry.hash) === codeHash
+  );
+
+  if (codeAlreadyUsed) {
     throw new Error(
       'كود الاستعادة ده استُخدم من قبل ولا يعمل مرة ثانية؛ ' +
       'اطلب كودًا جديدًا من البائع'
@@ -2510,13 +2749,13 @@ ipcMain.handle('auth:recoverOwnerPassword', (event, data) => {
     // بالسؤال متاحة من جديد.
     resetSecurityRecoveryState(owner.id);
 
-    usedCodes.push(codeHash);
+    usedCodes.push({ hash: codeHash, expiresAt: payload.expiresAt });
 
     db.prepare(`
       INSERT INTO settings (key, value)
       VALUES ('used_recovery_codes', ?)
       ON CONFLICT(key) DO UPDATE SET value = excluded.value
-    `).run(JSON.stringify(usedCodes.slice(-20)));
+    `).run(JSON.stringify(usedCodes));
 
     logAudit(
       'owner_password_recovery',
@@ -3429,11 +3668,19 @@ function readAllSettings() {
 // انظر مفتاح الإعدادات أعلاه.)
 function shiftControlSettings() {
   const settings = readAllSettings();
-  const cap = Number(settings.shift_discount_cap_percent);
+  const capRaw = String(
+    settings.shift_discount_cap_percent ?? ''
+  ).trim();
+  // الفارغ القديم ليس صفرًا مقصودًا: صفر المكتوب وحده يقفل
+  // خصم الوردية، والفارغ يرجع للافتراضي المحافظ 5٪.
+  const cap = capRaw === '' ? NaN : Number(capRaw);
 
   return {
+    // نسب الخصم أعداد صحيحة فقط (قرار المالك 2026-12-19):
+    // قيمة قديمة/فاسدة فيها كسر لا تُقرَّب ولا تُقتطع بصمت،
+    // بل ترجع للافتراضي المحافظ 5٪.
     discountCapPercent:
-      Number.isFinite(cap) && cap >= 0 && cap <= 100 ? cap : 5
+      Number.isInteger(cap) && cap >= 0 && cap <= 100 ? cap : 5
   };
 }
 
@@ -3461,6 +3708,15 @@ ipcMain.handle('print:direct', async (event, data) => {
     data && typeof data.deviceName === 'string'
       ? data.deviceName.trim()
       : '';
+  // ارتفاع حراري على قد الإيصال الفعلي لا 297 ثابتة تقطع
+  // فاتورة طويلة أو تترك فراغًا: الواجهة تقيس القسم وترسل
+  // الارتفاع بالميكرون، والخادم يحصره بين 30مم ومترين.
+  const requestedHeight = data
+    ? Number(data.heightMicrons)
+    : NaN;
+  const heightMicrons = Number.isFinite(requestedHeight)
+    ? Math.min(2000000, Math.max(30000, Math.round(requestedHeight)))
+    : 297000;
 
   if (!deviceName) {
     throw new Error('لم يتم اختيار طابعة للطباعة المباشرة');
@@ -3474,7 +3730,7 @@ ipcMain.handle('print:direct', async (event, data) => {
           deviceName,
           printBackground: true,
           margins: { marginType: 'none' },
-          pageSize: { width: 80000, height: 297000 }
+          pageSize: { width: 80000, height: heightMicrons }
         },
         (success, failureReason) =>
           resolve(success ? '' : failureReason || 'unknown')
@@ -3537,25 +3793,13 @@ ipcMain.handle('guide:getStatus', () => {
 
 // تسجيل تجاوز مؤكد (كمية شاذة) في سجل المراجعة باسم المستخدم
 // ووقته (2.18.0). خصم المالك يُسجل داخل معاملة البيع نفسها.
-ipcMain.handle('audit:logOverride', (event, data) => {
+ipcMain.handle('audit:logOverride', () => {
   requirePermission('sales:create');
   assertWritable();
-  if (!data || data.type !== 'quantity' ||
-      typeof data.medicineName !== 'string' ||
-      !data.medicineName.trim() || data.medicineName.length > 200 ||
-      !Number.isInteger(data.quantity) || data.quantity < 1 ||
-      data.quantity > 1000000 ||
-      !['box', 'strip', 'tablet'].includes(data.unit)) {
-    throw new Error('بيانات التجاوز غير صحيحة');
-  }
-  const unitLabel = data.unit === 'strip' ? 'شريط'
-    : data.unit === 'tablet' ? 'برشامة' : 'علبة';
-  logAudit(
-    'sale_override_quantity', 'sales', null,
-    'تأكيد كمية شاذة: ' + data.quantity + ' ' + unitLabel +
-      ' من «' + data.medicineName.trim() + '»'
-  );
-  return true;
+  // توافق خلفي فقط: سجلات تجاوز الكمية/الخصم يولدها الخادم
+  // من فاتورة البيع الفعلية داخل معاملتها، فلا تستطيع الواجهة
+  // زرع سجل تجاوز بلا بيع ولا إخفاء تجاوز وقع فعلًا.
+  return { success: true, ignored: true };
 });
 
 ipcMain.handle('settings:getAll', () => {
@@ -3636,11 +3880,32 @@ ipcMain.handle('settings:update', (event, data) => {
         );
       }
 
+      // سقف خصم الوردية الفارغ لا يتحول صفرًا بصمت: الفارغ
+      // يُرفض، وصفر المكتوب قصدًا مقبول ويقفل خصم الوردية.
+      if (key === 'shift_discount_cap_percent' && value === '') {
+        throw new Error(
+          'سقف خصم الوردية مطلوب؛ اكتب نسبة صحيحة (مثل 5٪)، ' +
+          'أو اكتب 0 لإغلاق خصم الوردية'
+        );
+      }
+
       if (
         value !== '' &&
         SETTINGS_INTEGER_KEYS.includes(key) &&
         (!/^\d+$/.test(value) || !Number.isSafeInteger(Number(value)))
       ) {
+        // نسب الخصم في الإعدادات صحيحة فقط كخصم البيع نفسه:
+        // 5٪ أو 25٪، لا 5.5٪ ولا 25.1٪.
+        if (
+          key === 'shift_discount_cap_percent' ||
+          key === 'owner_discount_warn_percent'
+        ) {
+          throw new Error(
+            'نسبة الخصم في الإعدادات يجب أن تكون عددًا صحيحًا ' +
+            'بدون كسور (مثل 5٪ أو 25٪)'
+          );
+        }
+
         throw new Error(
           'قيمة الإعداد يجب أن تكون عددًا صحيحًا غير سالب: ' + key
         );
@@ -3861,6 +4126,61 @@ function validateStripDefinition(data) {
   return { stripsPerBox: strips };
 }
 
+// سعر بيع العلبة الفعلي (قرار المالك 2026-12-19): البيع لا
+// يكون بالقرش؛ أي سعر بيع مكتوب أو مستورد أو قديم في القاعدة
+// يُقرَّب لأعلى دائمًا إلى أقرب نصف جنيه وقت البيع والعرض
+// والملصق. سعر الشراء من المورد وحده يبقى بالقرش كما هو.
+// الحساب بقروش صحيحة: 19.99 ← 20.00، و19.50 تبقى 19.50،
+// و19.51 ← 20.00، والصفر يبقى صفرًا.
+function roundedSellingPriceCents(sellingPrice) {
+  const sellingCents = Math.round(Number(sellingPrice) * 100);
+
+  if (!Number.isFinite(sellingCents) || sellingCents <= 0) {
+    return 0;
+  }
+
+  return Math.floor((sellingCents + 49) / 50) * 50;
+}
+
+function roundedSellingPrice(sellingPrice) {
+  return roundedSellingPriceCents(sellingPrice) / 100;
+}
+
+// مبلغ الخصم نفسه (قرار المالك 2026-12-19): التقريب دائمًا
+// لأعلى إلى أقرب نصف جنيه، نسبة كان أو مبلغًا، فلا يوجد خصم
+// 0.525 جنيه. خصم 5٪ من 10.50 يصبح 1.00 والصافي 9.50.
+function roundedDiscountCents(requestedCents) {
+  const cents = Math.max(Math.trunc(Number(requestedCents) || 0), 0);
+
+  return cents <= 0 ? 0 : Math.floor((cents + 49) / 50) * 50;
+}
+
+// نسبة الخصم المدخلة عدد صحيح دائمًا، وتُحوَّل هنا داخليًا
+// لأجزاء مئة (5٪ ← 500) حتى يُقرَّب ناتجها الكسري الدقيق
+// نفسه، لا مبلغ سبق تقريبه لقرش:
+// ceil(الإجمالي × النسبة / 500000) × 50 قروش، بأعداد صحيحة.
+function percentDiscountCents(subtotalCents, pctHundredths) {
+  const subtotal = Math.max(Math.trunc(Number(subtotalCents) || 0), 0);
+  const pct = Math.min(
+    Math.max(Math.trunc(Number(pctHundredths) || 0), 0),
+    10000
+  );
+
+  if (subtotal <= 0 || pct <= 0) {
+    return 0;
+  }
+
+  if (pct >= 10000) {
+    return subtotal;
+  }
+
+  const step = 10000 * 50;
+  const rounded =
+    Math.floor((subtotal * pct + step - 1) / step) * 50;
+
+  return Math.min(rounded, subtotal);
+}
+
 // سعر بيع الشريط المشتق: تمن
 // العلبة ÷ عدد شرائطها، مقرّبًا لأعلى دائمًا إلى أقرب نصف جنيه
 // (50 قرشًا) لأنه لا توجد فكة أصغر من ذلك («مفيش ربع، خليها
@@ -3872,7 +4192,7 @@ function validateStripDefinition(data) {
 // 10.00 على 3 شرائط فتخرج 3.50). يعيد 0 حين لا يمكن اشتقاق
 // سعر (لا تعريف أو سعر علبة صفر/غائب) فيُرفض بيع الشرائط.
 function derivedStripPriceCents(sellingPrice, stripsPerBox) {
-  const sellingCents = Math.round(Number(sellingPrice) * 100);
+  const sellingCents = roundedSellingPriceCents(sellingPrice);
 
   if (
     !Number.isInteger(stripsPerBox) || stripsPerBox < 2 ||
@@ -4056,10 +4376,15 @@ ipcMain.handle('medicines:add', (event, medicine) => {
     !medicine ||
     typeof medicine.name !== 'string' ||
     !medicine.name.trim() ||
-    !Number.isFinite(medicine.selling_price) ||
-    medicine.selling_price < 0
+    !Number.isFinite(medicine.selling_price)
   ) {
     throw new Error('بيانات الدواء غير صحيحة');
+  }
+
+  // سعر البيع صفر/سالب مرفوض (قرار المالك 2026-12-20):
+  // الصفر كان يعدي فيباع الدواء ببلاش.
+  if (medicine.selling_price <= 0) {
+    throw new Error('سعر بيع الدواء يجب أن يكون أكبر من صفر');
   }
 
   // تقريب سعر البيع لخانتين وسقف معقول
@@ -4069,7 +4394,11 @@ ipcMain.handle('medicines:add', (event, medicine) => {
     throw new Error('اسم الدواء أطول من اللازم (200 حرف كحد أقصى)');
   }
 
-  const sellingPrice = Math.round(medicine.selling_price * 100) / 100;
+  const sellingPrice = roundedSellingPrice(medicine.selling_price);
+
+  if (sellingPrice <= 0) {
+    throw new Error('سعر بيع الدواء يجب أن يكون أكبر من صفر');
+  }
 
   if (sellingPrice > 1e9) {
     throw new Error('سعر البيع أكبر من الحد المعقول (مليار)');
@@ -4220,11 +4549,14 @@ ipcMain.handle('medicines:update', (event, data) => {
     typeof data.name !== 'string' ||
     !data.name.trim() ||
     !Number.isFinite(data.selling_price) ||
-    data.selling_price < 0 ||
     !Number.isInteger(data.min_stock) ||
     data.min_stock < 0
   ) {
     throw new Error('بيانات تعديل الدواء غير صحيحة');
+  }
+
+  if (data.selling_price <= 0) {
+    throw new Error('سعر بيع الدواء يجب أن يكون أكبر من صفر');
   }
 
   if (data.name.trim().length > 200) {
@@ -4235,7 +4567,11 @@ ipcMain.handle('medicines:update', (event, data) => {
     throw new Error('الحد الأدنى للمخزون غير صحيح');
   }
 
-  const sellingPrice = Math.round(data.selling_price * 100) / 100;
+  const sellingPrice = roundedSellingPrice(data.selling_price);
+
+  if (sellingPrice <= 0) {
+    throw new Error('سعر بيع الدواء يجب أن يكون أكبر من صفر');
+  }
 
   if (sellingPrice > 1e9) {
     throw new Error('سعر البيع أكبر من الحد المعقول (مليار)');
@@ -4575,7 +4911,7 @@ function importMedicineRows(rows, sourceLabel, options) {
 
       let sellingPrice = toNumber(row.selling_price);
 
-      if (sellingPrice === null || sellingPrice < 0) {
+      if (sellingPrice === null) {
         errors.push({
           row: rowNumber,
           reason: 'سعر البيع مفقود أو غير صحيح'
@@ -4583,9 +4919,25 @@ function importMedicineRows(rows, sourceLabel, options) {
         return;
       }
 
+      if (sellingPrice <= 0) {
+        errors.push({
+          row: rowNumber,
+          reason: 'سعر البيع يجب أن يكون أكبر من صفر'
+        });
+        return;
+      }
+
       // تقريب الأسعار لخانتين وسقف معقول
       // النهائية) كما في medicines:add تمامًا.
-      sellingPrice = Math.round(sellingPrice * 100) / 100;
+      sellingPrice = roundedSellingPrice(sellingPrice);
+
+      if (sellingPrice <= 0) {
+        errors.push({
+          row: rowNumber,
+          reason: 'سعر البيع يجب أن يكون أكبر من صفر'
+        });
+        return;
+      }
 
       if (sellingPrice > 1e9) {
         errors.push({
@@ -4604,7 +4956,7 @@ function importMedicineRows(rows, sourceLabel, options) {
       ) {
         purchasePrice = toNumber(row.purchase_price);
 
-        if (purchasePrice === null || purchasePrice < 0) {
+        if (purchasePrice === null) {
           errors.push({
             row: rowNumber,
             reason: 'سعر الشراء غير صحيح'
@@ -4612,7 +4964,23 @@ function importMedicineRows(rows, sourceLabel, options) {
           return;
         }
 
+        if (purchasePrice <= 0) {
+          errors.push({
+            row: rowNumber,
+            reason: 'سعر الشراء يجب أن يكون أكبر من صفر'
+          });
+          return;
+        }
+
         purchasePrice = Math.round(purchasePrice * 100) / 100;
+
+        if (purchasePrice <= 0) {
+          errors.push({
+            row: rowNumber,
+            reason: 'سعر الشراء يجب أن يكون أكبر من صفر'
+          });
+          return;
+        }
 
         if (purchasePrice > 1e9) {
           errors.push({
@@ -5020,7 +5388,7 @@ ipcMain.handle('medicines:directorySearch', (event, query) => {
       name: item.name,
       arabic: item.arabic,
       barcode: item.barcode,
-      selling_price: item.selling_price,
+      selling_price: roundedSellingPrice(item.selling_price),
       strips_per_box: item.strips_per_box,
       tablets_per_box: item.tablets_per_box,
       // «مسجل أصلًا» بنفس قاعدة الاستيراد: نفس
@@ -5204,6 +5572,8 @@ ipcMain.handle('sales:complete', (event, payload) => {
     // إضافيتان (محفظة إلكترونية وإنستا باي) بنفس قواعد الفيزا.
     let items = payload;
     let discountInput;
+    let discountTypeInput;
+    let discountValueInput;
     let paidCashInput;
     let paidCardInput;
     let paidWalletInput;
@@ -5211,6 +5581,7 @@ ipcMain.handle('sales:complete', (event, payload) => {
     let customerIdInput;
     let paidDeferredInput;
     let confirmedOverridesInput;
+    let confirmBelowCostInput = false;
 
     if (
       payload &&
@@ -5219,6 +5590,8 @@ ipcMain.handle('sales:complete', (event, payload) => {
     ) {
       items = payload.items;
       discountInput = payload.discount;
+      discountTypeInput = payload.discountType;
+      discountValueInput = payload.discountValue;
       paidCashInput = payload.paidCash;
       paidCardInput = payload.paidCard;
       paidWalletInput = payload.paidWallet;
@@ -5226,23 +5599,14 @@ ipcMain.handle('sales:complete', (event, payload) => {
       customerIdInput = payload.customerId;
       paidDeferredInput = payload.paidDeferred;
       confirmedOverridesInput = payload.confirmedOverrides;
+      confirmBelowCostInput =
+        payload.confirmBelowCost === true;
     }
 
-    if (
-      confirmedOverridesInput !== undefined &&
-      confirmedOverridesInput !== null &&
-      (!Array.isArray(confirmedOverridesInput) ||
-        confirmedOverridesInput.length > 5 ||
-        confirmedOverridesInput.some(o =>
-          !o || o.type !== 'owner_discount' ||
-          typeof o.discount !== 'number' ||
-          !Number.isFinite(o.discount) || o.discount < 0 ||
-          typeof o.percent !== 'number' ||
-          !Number.isFinite(o.percent) || o.percent < 0 ||
-          o.percent > 100))
-    ) {
-      throw new Error('بيانات تأكيد التجاوز غير صحيحة');
-    }
+    // confirmedOverridesInput توافق خلفي مهمل عمدًا: الخادم
+    // يحسب تجاوز الخصم والكمية من الفاتورة الفعلية ويسجلهما
+    // بنفسه، فعلم الواجهة لا يصنع سجلًا ولا يخفي تجاوزًا.
+    void confirmedOverridesInput;
 
     if (!Array.isArray(items) || items.length === 0) {
       throw new Error('الفاتورة فارغة');
@@ -5264,6 +5628,41 @@ ipcMain.handle('sales:complete', (event, payload) => {
       )
     ) {
       throw new Error('بيانات الخصم غير صحيحة');
+    }
+
+    // نوع الخصم وقيمته الأصلية (اختياريان للتوافق مع الحمولة
+    // القديمة التي تحمل المبلغ فقط): بهما يميّز الخادم خصم نسبة
+    // عند سقف الوردية بالضبط — يمر ويُقرَّب لأعلى — من مبلغ
+    // مكتوب يدويًا يحاول استغلال التقريب لتجاوز السقف.
+    const hasDiscountType =
+      discountTypeInput !== undefined && discountTypeInput !== null;
+    const hasDiscountValue =
+      discountValueInput !== undefined && discountValueInput !== null;
+
+    if (
+      hasDiscountType !== hasDiscountValue ||
+      (hasDiscountType &&
+        discountTypeInput !== 'amount' &&
+        discountTypeInput !== 'percent') ||
+      (hasDiscountValue &&
+        (typeof discountValueInput !== 'number' ||
+          !Number.isFinite(discountValueInput) ||
+          discountValueInput < 0))
+    ) {
+      throw new Error('بيانات الخصم غير صحيحة');
+    }
+
+    // نسبة الخصم عدد صحيح فقط (قرار المالك 2026-12-19):
+    // 3٪ و4٪ و5٪ و6٪، ولا 5.1٪ ولا 5.01٪ أصلًا. الواجهة
+    // تمنع كتابة الكسر، والخادم يرفض أي حمولة ملعوب فيها.
+    if (
+      discountTypeInput === 'percent' &&
+      !Number.isInteger(discountValueInput)
+    ) {
+      throw new Error(
+        'نسبة الخصم يجب أن تكون عددًا صحيحًا بدون كسور ' +
+        '(مثل 3٪ أو 5٪)'
+      );
     }
 
     const hasPaymentSplit =
@@ -5353,6 +5752,7 @@ ipcMain.handle('sales:complete', (event, payload) => {
     const completeSale = db.transaction(() => {
       let total = 0;
       const details = [];
+      const abnormalQuantityOverrides = [];
 
 
     const getMedicine = db.prepare(
@@ -5470,6 +5870,37 @@ ipcMain.handle('sales:complete', (event, payload) => {
           );
         }
 
+        // دواء قديم سعره صفر/سالب لا يباع ببلاش (2026-12-20).
+        if (roundedSellingPrice(medicine.selling_price) <= 0) {
+          throw new Error(
+            'لا يمكن بيع «' + medicine.name + '» لأن سعر بيعه ' +
+            'غير محدد أو صفر؛ حدّد سعر بيع أكبر من صفر من ' +
+            'شاشة الأدوية أولًا'
+          );
+        }
+
+        // تجاوز الكمية يولده الخادم من مجموع الدواء كله في
+        // الفاتورة (علب + شرائط + برشامات بمكافئ العلبة)،
+        // فتقسيم الكمية على بنود لا يخفي كمية شاذة، والسجل
+        // يرتبط برقم الفاتورة بعد إنشائها داخل المعاملة نفسها.
+        const boxEquivalent =
+          group.boxQuantity +
+          (medicine.strips_per_box
+            ? group.stripQuantity / medicine.strips_per_box
+            : group.stripQuantity) +
+          (medicine.tablets_per_box
+            ? group.tabletQuantity / medicine.tablets_per_box
+            : group.tabletQuantity);
+        if (boxEquivalent >= 50) {
+          abnormalQuantityOverrides.push({
+            medicineName: medicine.name,
+            boxQuantity: group.boxQuantity,
+            stripQuantity: group.stripQuantity,
+            tabletQuantity: group.tabletQuantity,
+            boxEquivalent
+          });
+        }
+
         const batches = getBatches.all(medicine.id);
 
         // مسار العلب الخالص (كل فواتير ما قبل البيع بالشريط
@@ -5520,7 +5951,7 @@ ipcMain.handle('sales:complete', (event, payload) => {
             remaining -= taken;
           }
 
-          const unitPrice = medicine.selling_price;
+          const unitPrice = roundedSellingPrice(medicine.selling_price);
           // إجمالي السطر مقرب لخانتين حتى
           // لا تتسرب كسور أدق من القرش من ضرب سعر قديم غير مقرب.
           const lineTotal = Math.round(unitPrice * group.boxQuantity * 100) / 100;
@@ -5854,7 +6285,7 @@ ipcMain.handle('sales:complete', (event, payload) => {
         }
 
         if (totalBoxes > 0) {
-          const unitPrice = medicine.selling_price;
+          const unitPrice = roundedSellingPrice(medicine.selling_price);
           const lineTotal =
             Math.round(unitPrice * totalBoxes * 100) / 100;
 
@@ -5925,34 +6356,71 @@ ipcMain.handle('sales:complete', (event, payload) => {
           'إجمالي فاتورة البيع أكبر من الحد المعقول (مليار جنيه)'
         );
       }
-      const discount = discountInput == null
-        ? 0
-        : Math.round(discountInput * 100) / 100;
+      // مبلغ الخصم الفعلي مقرّب دائمًا لأعلى إلى أقرب نصف
+      // جنيه (قرار المالك 2026-12-19)، فيبقى الصافي مضاعفات
+      // نصف جنيه لأن أسعار البيع نفسها كذلك. الخادم يعيد
+      // الحساب من النوع والقيمة الأصليين ولا يثق بالمبلغ
+      // المرسل؛ الحمولة القديمة بلا نوع تُعامل مبلغًا يدويًا.
+      const subtotalCents = Math.round(subtotal * 100);
+      const discountType = hasDiscountType
+        ? discountTypeInput
+        : 'amount';
+      const discountValue = hasDiscountValue
+        ? discountValueInput
+        : (discountInput == null ? 0 : discountInput);
+      let discountCents;
+      let discountPercentWhole = null;
 
-      if (discount > subtotal + 1e-9) {
-        throw new Error('الخصم أكبر من إجمالي الفاتورة');
+      if (discountType === 'percent') {
+        discountPercentWhole = discountValue;
+        discountCents = percentDiscountCents(
+          subtotalCents, discountPercentWhole * 100
+        );
+      } else {
+        const requestedDiscountCents =
+          Math.round(discountValue * 100);
+
+        if (requestedDiscountCents > subtotalCents) {
+          throw new Error('الخصم أكبر من إجمالي الفاتورة');
+        }
+
+        discountCents = Math.min(
+          roundedDiscountCents(requestedDiscountCents),
+          subtotalCents
+        );
       }
 
-      // سقف خصم الوردية
-      // حتى هذا الإصدار كان الخصم مفتوحًا حتى 100٪ لأي
-      // حساب بلا سقف ولا موافقة ولا أثر منسوب. الآن حسابات
-      // الوردية مقيدة بنسبة يضبطها المالك من الإعدادات
-      // (الافتراضي 5٪ من إجمالي الفاتورة قبل الخصم، قرار المالك 2026-12-19)، والمالك
-      // نفسه بلا سقف. المقارنة بقروش صحيحة حتى لا تتسلل كسور
-      // عائمة لحدّ رقابي.
+      const discount = discountCents / 100;
+
+      if (
+        hasDiscountType &&
+        discountInput != null &&
+        Math.round(discountInput * 100) !== discountCents
+      ) {
+        throw new Error('بيانات الخصم غير صحيحة');
+      }
+
+      // سقف خصم الوردية (افتراضي 5٪، يضبطه المالك، والمالك
+      // نفسه بلا سقف) مع تقريب الخصم لأعلى:
+      // - خصم النسبة يُفحص بنسبة الكاشير نفسها قبل التقريب،
+      //   فخصم 5٪ على 10.50 يمر ولو أصبح مبلغه المقرب 1.00
+      //   (نحو 9.5٪)؛ فرق التقريب مقبول بقرار المالك.
+      // - الخصم المكتوب مبلغًا يُفحص بمبلغه المقرب نفسه، فلا
+      //   يستطيع الكاشير كتابة 0.51 على فاتورة 10.50 ليأخذ
+      //   1.00 بالتقريب متجاوزًا سقفه بيده؛ 0.50 تمر و0.51
+      //   تُرفض. نسبة أكبر من السقف ولو بشعرة تُرفض كذلك.
       if (
         saleActor.role !== 'owner' &&
-        discount > 0 &&
-        subtotal > 0
+        discountCents > 0 &&
+        subtotalCents > 0
       ) {
         const { discountCapPercent } = shiftControlSettings();
-        const subtotalCents = Math.round(subtotal * 100);
-        const discountCents = Math.round(discount * 100);
+        const overCap = discountType === 'percent'
+          ? discountPercentWhole > discountCapPercent
+          : discountCents * 100 >
+            subtotalCents * discountCapPercent;
 
-        if (
-          discountCents * 100 >
-          subtotalCents * discountCapPercent
-        ) {
+        if (overCap) {
           throw new Error(
             'الخصم (' + discount + ' جنيه) يتجاوز سقف خصم ' +
             'الوردية المسموح (' + discountCapPercent +
@@ -5964,6 +6432,51 @@ ipcMain.handle('sales:complete', (event, payload) => {
 
       const netTotal = Math.round((subtotal - discount) * 100) / 100;
 
+      // أقل من التكلفة للمالك وحده (قرار المالك 2026-12-20):
+      // صافي كل بند بعد توزيع الخصم تناسبيًا يقارن بتكلفة
+      // تشغيلاته الفعلية (علب وشرائط وبرشامات). الكاشير يُرفض
+      // برسالة تحتاج المالك، والمالك يؤكد مرة واحدة صراحة
+      // ويُسجل البيع في التدقيق باسمه والأرقام.
+      const belowCostLines = [];
+      if (subtotalCents > 0) {
+        for (const detail of details) {
+          const lineCents = Math.round(detail.lineTotal * 100);
+          const lineNetCents = lineCents - Math.round(
+            discountCents * lineCents / subtotalCents
+          );
+          const lineCostCents = Math.round(
+            detail.unitCost * detail.quantity * 100
+          );
+          if (lineNetCents < lineCostCents) {
+            belowCostLines.push({
+              name: detail.name,
+              quantity: detail.quantity,
+              unit: detail.unit,
+              net: lineNetCents / 100,
+              cost: lineCostCents / 100
+            });
+          }
+        }
+      }
+      if (belowCostLines.length > 0) {
+        const first = belowCostLines[0];
+        if (saleActor.role !== 'owner') {
+          throw new Error(
+            'البيع أقل من التكلفة للمالك فقط: «' + first.name +
+            '» صافيها ' + first.net.toFixed(2) +
+            ' جنيه وتكلفتها ' + first.cost.toFixed(2) +
+            ' جنيه؛ يتمم المالك البيع بحسابه'
+          );
+        }
+        if (!confirmBelowCostInput) {
+          throw new Error(
+            'BELOW_COST_CONFIRM: بيع أقل من التكلفة: «' +
+            first.name + '» صافيها ' + first.net.toFixed(2) +
+            ' جنيه وتكلفتها ' + first.cost.toFixed(2) + ' جنيه'
+          );
+        }
+      }
+
       // العميل والآجل. العميل المختار يجب أن يكون
       // موجودًا فعلًا، وأي مبلغ آجل يستلزم عميلًا — دين بلا صاحب
       // لا يُسجَّل أبدًا.
@@ -5971,14 +6484,16 @@ ipcMain.handle('sales:complete', (event, payload) => {
         ? null
         : customerIdInput;
 
+      let saleCustomer = null;
       if (customerId !== null) {
         const customer = db.prepare(
-          'SELECT id FROM customers WHERE id = ?'
+          'SELECT id, name FROM customers WHERE id = ?'
         ).get(customerId);
 
         if (!customer) {
           throw new Error('العميل غير موجود');
         }
+        saleCustomer = customer;
       }
 
       let paidCash = netTotal;
@@ -6199,20 +6714,60 @@ ipcMain.handle('sales:complete', (event, payload) => {
         recordCashbox('in', 'sale', saleId, paidCash);
       }
 
-      // تفاصيل التدقيق تذكر الخصم صراحة
-      // كان سجل sale_create يكتب الصافي فقط فلا يبقى
-      // للخصم أثر منسوب لشخص ووقت إلا مجمّعًا شهريًا في
-      // تقرير الأرباح؛ الآن كل خصم موثّق في سجل فاتورته.
-      // تجاوز خصم المالك المؤكد يُسجل باسمه وقيمته مع فاتورته
-      // داخل المعاملة نفسها (2.18.0)، فلا أثر بلا بيع ولا بيع بلا أثر.
-      for (const override of confirmedOverridesInput || []) {
+      // سجلات التجاوز يولدها الخادم من أرقام الفاتورة
+      // الفعلية داخل معاملتها: خصم يتجاوز حد التنبيه المضبوط
+      // وكمية شاذة بمكافئ العلبة، بلا اعتماد على علم واجهة.
+      const warnPercent = ownerDiscountWarnPercent();
+      if (
+        warnPercent > 0 &&
+        discountCents > 0 &&
+        subtotalCents > 0 &&
+        discountCents * 100 >
+          subtotalCents * warnPercent
+      ) {
+        const actualDiscountPercent =
+          Math.round(discountCents / subtotalCents * 1000) / 10;
         logAudit(
           'sale_override_discount', 'sales', saleId,
-          'تأكيد خصم مالك كبير: ' + override.discount +
-            ' جنيه (' + override.percent + '٪) في فاتورة ' + saleId
+          'خصم كبير تجاوز حد التنبيه (' +
+            warnPercent + '٪): ' + discount +
+            ' جنيه (' + actualDiscountPercent + '٪) في فاتورة ' +
+            saleId
+        );
+      }
+      for (const override of abnormalQuantityOverrides) {
+        const parts = [];
+        if (override.boxQuantity > 0) {
+          parts.push(override.boxQuantity + ' علبة');
+        }
+        if (override.stripQuantity > 0) {
+          parts.push(override.stripQuantity + ' شريط');
+        }
+        if (override.tabletQuantity > 0) {
+          parts.push(override.tabletQuantity + ' برشامة');
+        }
+        logAudit(
+          'sale_override_quantity', 'sales', saleId,
+          'كمية شاذة في فاتورة ' + saleId + ': ' +
+            parts.join(' + ') + ' من «' +
+            override.medicineName + '» (مكافئ ' +
+            Math.round(override.boxEquivalent * 100) / 100 +
+            ' علبة)'
         );
       }
 
+      // sale_create يبين وسائل الدفع والعميل والآجل بأرقامها
+      // الفعلية، فبيع فيزا أو آجل لا يختفي خلف إجمالي وحده.
+      const paymentParts = [];
+      if (paidCash > 0) paymentParts.push('كاش ' + paidCash);
+      if (paidCard > 0) paymentParts.push('فيزا/كارت ' + paidCard);
+      if (paidWallet > 0) {
+        paymentParts.push('محفظة إلكترونية ' + paidWallet);
+      }
+      if (paidInstapay > 0) {
+        paymentParts.push('إنستا باي ' + paidInstapay);
+      }
+      if (paidDeferred > 0) paymentParts.push('آجل ' + paidDeferred);
       logAudit(
         'sale_create',
         'sales',
@@ -6220,8 +6775,27 @@ ipcMain.handle('sales:complete', (event, payload) => {
         'فاتورة بيع بإجمالي ' + netTotal +
           (discount > 0
             ? ' (قبل الخصم ' + subtotal + ' — خصم ' + discount + ')'
-            : '')
+            : '') +
+          ' — الدفع: ' +
+          (paymentParts.length ? paymentParts.join('، ') : 'بلا دفع') +
+          ' — العميل: ' +
+          (saleCustomer
+            ? saleCustomer.name + ' (رقم ' + saleCustomer.id + ')'
+            : 'بدون عميل') +
+          ' — الآجل: ' + paidDeferred
       );
+
+      if (belowCostLines.length > 0) {
+        logAudit(
+          'sale_below_cost', 'sales', saleId,
+          'بيع أقل من التكلفة بموافقة المالك في فاتورة ' +
+            saleId + ': ' + belowCostLines.map((line) =>
+              '«' + line.name + '» × ' + line.quantity +
+              ' صافي ' + line.net.toFixed(2) +
+              ' وتكلفة ' + line.cost.toFixed(2)
+            ).join('، ')
+        );
+      }
 
       return {
         saleId,
@@ -7444,7 +8018,7 @@ ipcMain.handle('sales:getAll', (event, options) => {
 // بيانات الفاتورة» إن اختلفت لحظة الجلبين. الآن معالج واحد
 // يعيد الفاتورة وبنودها معًا من مصدر واحد.
 ipcMain.handle('sales:getById', (event, saleId) => {
-  requireAnyPermission(['sales:view', 'sales:return']);
+  requireAnyPermission(['sales:view', 'sales:return', 'sales:create']);
 
   if (!Number.isInteger(saleId) || saleId < 1) {
     throw new Error('رقم الفاتورة غير صحيح');
@@ -7484,7 +8058,7 @@ ipcMain.handle('sales:getById', (event, saleId) => {
 // هذا المعالج من مسار عرض الفاتورة للطباعة عندما لا تكون
 // هي الطبعة الأولى للفاتورة المكتملة توًا.
 ipcMain.handle('sales:logReprint', (event, saleId) => {
-  requirePermission('sales:view');
+  requireAnyPermission(['sales:view', 'sales:create']);
 
   if (!Number.isInteger(saleId) || saleId < 1) {
     throw new Error('رقم الفاتورة غير صحيح');
@@ -7639,7 +8213,10 @@ ipcMain.handle('expenses:add', (event, expense) => {
     return expenseId;
   });
 
-  return { success: true, id: addExpense() };
+  return runWithDurableAttemptKey(
+    'expense-add', expenseActor, expense,
+    () => ({ success: true, id: addExpense() })
+  );
 });
 
 ipcMain.handle('expenses:getAll', (event, options) => {
@@ -7670,6 +8247,24 @@ ipcMain.handle('expenses:getAll', (event, options) => {
     ORDER BY datetime(e.created_at) DESC, e.id DESC
     LIMIT ?
   `).all(limit);
+});
+
+ipcMain.handle('expenses:getSummary', () => {
+  requireAnyPermission(['expenses:view', 'expenses:manage']);
+  const row = db.prepare(`
+    SELECT COUNT(*) AS count,
+      COALESCE(SUM(ROUND(amount * 100)), 0) AS total_cents,
+      COALESCE(SUM(CASE
+        WHEN strftime('%Y-%m', created_at) =
+             strftime('%Y-%m', 'now', 'localtime')
+        THEN ROUND(amount * 100) ELSE 0 END), 0) AS month_cents
+    FROM expenses
+  `).get();
+  return {
+    count: row.count,
+    total: row.total_cents / 100,
+    monthTotal: row.month_cents / 100
+  };
 });
 
 ipcMain.handle('expenses:delete', (event, id) => {
@@ -7767,7 +8362,7 @@ ipcMain.handle('expenses:update', (event, expense) => {
   }
 
   const existing = db.prepare(`
-    SELECT id, amount
+    SELECT id, title, amount, category, notes
     FROM expenses
     WHERE id = ?
   `).get(id);
@@ -7821,7 +8416,11 @@ ipcMain.handle('expenses:update', (event, expense) => {
       'expense_update',
       'expenses',
       id,
-      'تعديل مصروف: ' + title + ' — ' + amount
+      'تعديل مصروف: العنوان «' + existing.title + '» ← «' +
+        title + '»، المبلغ ' + existing.amount + ' ← ' + amount +
+        '، التصنيف «' + existing.category + '» ← «' + category +
+        '»، الملاحظات «' + (existing.notes || '') + '» ← «' +
+        notes + '»'
     );
   });
 
@@ -8087,6 +8686,25 @@ ipcMain.handle('reports:getProfit', (event, period) => {
     ${expenseDateFilter}
   `).get();
 
+  // الحركات اليدوية سطر مستقل في تقرير الربح: قبضها وصرفها
+  // وصافيها بنفس فلتر الفترة، فحركة يدوية تغطي عجزًا لا
+  // تختفي من صورة الربح. صافي الربح التشغيلي يبقى كما هو،
+  // ويعرض بعده صافي بعد الحركات اليدوية حتى لا تُسمى حركة
+  // رأس مال أو تصحيح ربحًا تشغيليًا بلا بيان.
+  const manualReport = db.prepare(`
+    SELECT
+      COALESCE(SUM(CASE WHEN e.direction = 'in'
+        THEN e.amount ELSE 0 END), 0) AS manual_in,
+      COALESCE(SUM(CASE WHEN e.direction = 'out'
+        THEN e.amount ELSE 0 END), 0) AS manual_out
+    FROM cashbox_transactions e
+    WHERE e.source = 'manual'
+    ${expenseDateFilter}
+  `).get();
+  const manualIn = Math.round(manualReport.manual_in * 100) / 100;
+  const manualOut = Math.round(manualReport.manual_out * 100) / 100;
+  const manualNet = Math.round((manualIn - manualOut) * 100) / 100;
+
   // قيمة تسويات الجرد في الفترة :
   // فرق الجرد الفعلي عن المسجل × سعر شراء تشغيلته — فائض يزيد
   // الربح وعجز ينقصه، ويدخل صافي الربح أدناه بسطر مستقل معروض.
@@ -8222,9 +8840,15 @@ ipcMain.handle('reports:getProfit', (event, period) => {
     total_expenses: expenseReport.total_expenses,
     total_inventory_adjustment:
       adjustmentReport.total_inventory_adjustment,
+    total_manual_in: manualIn,
+    total_manual_out: manualOut,
+    total_manual_net: manualNet,
     net_profit:
       grossProfit - expenseReport.total_expenses +
-      adjustmentReport.total_inventory_adjustment
+      adjustmentReport.total_inventory_adjustment,
+    net_profit_after_manual:
+      grossProfit - expenseReport.total_expenses +
+      adjustmentReport.total_inventory_adjustment + manualNet
   };
 });
 
@@ -8837,22 +9461,32 @@ ipcMain.handle('reports:medicineMovement', (event, payload) => {
 // الدرج كله من أول حركة، فلا تسجل صفرًا والفكة موجودة.
 // «اليوم» للإجمالي التراكمي: اليوم المحلي لنهاية الفترة،
 // وكل وسيلة صافية من بيع وسداد ومرتجع ومدفوعات موردين
-// ومرتجعات شراء بوسيلتها.
+// ومرتجعات شراء بوسيلتها. حدث التسوية نفسه يقطع السلسلة،
+// لا وقوع حركة درج بينها وبين التقفيل: إن لم تقع حركة
+// تساوى حدّا الحركات وبقي ترتيب الحدثين هو الحاسم، فلا
+// يفتح التالي برصيد ما قبل التسوية ولا يستلمها ثانية.
+// تقفيل صفري الطول أُدخل بعد فترته الماضية بزمن لا يصلح
+// أساسًا للسلسلة، فلا يزرع معدوده رصيد أول وهميًا.
 function shiftChainContext(fromIso, toIso, options) {
   const forSettlement = Boolean(options && options.forSettlement);
   const previousBoundIso = forSettlement ? toIso : fromIso;
 
   const previous = db.prepare(`
-    SELECT id, period_to, counted_cents, created_at,
-           cashbox_cutoff_id
+    SELECT id, period_from, period_to, counted_cents,
+           created_at, cashbox_cutoff_id
     FROM shift_closings
     WHERE datetime(period_to) <= datetime(?)
+      AND NOT (
+        datetime(period_from) = datetime(period_to)
+        AND datetime(created_at) >
+          datetime(period_to, '+2 seconds')
+      )
     ORDER BY datetime(period_to) DESC, id DESC
     LIMIT 1
   `).get(previousBoundIso);
 
   const settlement = db.prepare(`
-    SELECT id, created_at, cashbox_cutoff_id,
+    SELECT id, amount_cents, created_at, cashbox_cutoff_id,
            sales_cutoff_id, customer_payments_cutoff_id,
            sale_returns_cutoff_id, purchases_cutoff_id,
            supplier_payments_cutoff_id,
@@ -8863,29 +9497,71 @@ function shiftChainContext(fromIso, toIso, options) {
     LIMIT 1
   `).get(toIso);
 
-  // التسوية تقطع ما لم يبتلعها تقفيل لاحق لها: تقفيل عدّ
-  // الدرج بعد التسوية حدُّ حركاته بعد حدها فهو الأساس.
+  // التسوية تقطع ما لم يبتلعها تقفيل عدّ الدرج بعدها.
+  // خارج فترة التقفيل يحسم الوقت الفعّال: تسوية بعد نهاية
+  // فترته تقطع ولو أُدخل تقفيله متأخرًا بعدها، وتقفيل
+  // فترته تبدأ بعدها يبتلعها. داخل فترته أو عند حدّها
+  // يحسم ترتيب إدخال الحدثين في التدقيق، فتسوية صفرية
+  // بلا حركة خروج لا تمحو معدود تقفيل وقع بعدها، وتسوية
+  // وقعت بعد تقفيل بلا حركة بينهما تقطع رغم تساوي الحدين.
   let settlementCuts = false;
   if (settlement) {
     if (!previous) {
       settlementCuts = true;
-    } else if (
-      settlement.cashbox_cutoff_id !== null &&
-      settlement.cashbox_cutoff_id !== undefined &&
-      previous.cashbox_cutoff_id !== null &&
-      previous.cashbox_cutoff_id !== undefined
-    ) {
-      settlementCuts =
-        settlement.cashbox_cutoff_id >
-        previous.cashbox_cutoff_id;
     } else {
-      settlementCuts =
-        new Date(settlement.created_at).getTime() >=
-          new Date(previous.period_to).getTime() &&
-        new Date(
-          String(previous.created_at).replace(' ', 'T') + 'Z'
-        ).getTime() <=
-          new Date(settlement.created_at).getTime();
+      const settlementTime =
+        new Date(settlement.created_at).getTime();
+      const previousFromTime =
+        new Date(previous.period_from).getTime();
+      const previousToTime =
+        new Date(previous.period_to).getTime();
+
+      if (settlementTime > previousToTime) {
+        settlementCuts = true;
+      } else if (settlementTime < previousFromTime) {
+        settlementCuts = false;
+      } else {
+        const settlementAudit = db.prepare(`
+          SELECT MAX(id) AS id FROM audit_log
+          WHERE action = 'owner_settlement'
+            AND entity = 'owner_settlements'
+            AND entity_id = ?
+        `).get(settlement.id);
+        const closingAudit = db.prepare(`
+          SELECT MAX(id) AS id FROM audit_log
+          WHERE action = 'shift_close'
+            AND entity = 'shift_closings'
+            AND entity_id = ?
+        `).get(previous.id);
+
+        if (settlementAudit && settlementAudit.id !== null &&
+            closingAudit && closingAudit.id !== null) {
+          settlementCuts =
+            Number(settlementAudit.id) > Number(closingAudit.id);
+        } else if (
+          settlement.cashbox_cutoff_id !== null &&
+          settlement.cashbox_cutoff_id !== undefined &&
+          previous.cashbox_cutoff_id !== null &&
+          previous.cashbox_cutoff_id !== undefined
+        ) {
+          // صفوف قديمة بلا تدقيق: حد أكبر يعني حركة بين
+          // التقفيل والتسوية. التساوي مع مبلغ موجب يعني
+          // حركة خروج التسوية نفسها لم تدخل حد التقفيل،
+          // فالتسوية بعده. التساوي الصفري يبقي المعدود.
+          settlementCuts =
+            settlement.cashbox_cutoff_id >
+              previous.cashbox_cutoff_id ||
+            (settlement.cashbox_cutoff_id ===
+              previous.cashbox_cutoff_id &&
+              Number(settlement.amount_cents) > 0);
+        } else {
+          settlementCuts =
+            settlementTime >= previousToTime &&
+            new Date(
+              String(previous.created_at).replace(' ', 'T') + 'Z'
+            ).getTime() <= settlementTime;
+        }
+      }
     }
   }
 
@@ -8943,21 +9619,25 @@ function shiftChainContext(fromIso, toIso, options) {
   const dayStart = new Date(
     dayRef.getFullYear(), dayRef.getMonth(), dayRef.getDate()
   );
-  const dayFromIso = settlementCuts &&
-    new Date(settlement.created_at).getTime() > dayStart.getTime()
+  // إجمالي اليوم يتصفر عند تسوية اليوم نفسها ولو ابتلعها
+  // تقفيل لاحق أساسًا للدرج؛ فالتقفيل لا يعيد ما قبل
+  // التسوية إلى إجمالي يوم ما بعدها.
+  const settlementResetsDay = Boolean(settlement) &&
+    new Date(settlement.created_at).getTime() >=
+      dayStart.getTime();
+  const dayFromIso = settlementResetsDay
     ? settlement.created_at
     : dayStart.toISOString();
 
-  // نافذة اليوم بعد تسوية قاطعة بحدود معرّفاتها إن وُجدت،
+  // نافذة اليوم بعد تسوية اليوم بحدود معرّفاتها إن وُجدت،
   // فحركة وسيلة غير نقدية في بقية ثانية التسوية تدخل
   // إجمالي يومها الجديد ولا تضيع مع ختم الثانية.
   const dayWindow = (cutoffColumn) => {
-    const cutoff = settlementCuts
+    const cutoff = settlementResetsDay
       ? settlement[cutoffColumn]
       : null;
     if (cutoff !== null && cutoff !== undefined &&
-        new Date(settlement.created_at).getTime() >
-          dayStart.getTime()) {
+        settlementResetsDay) {
       return {
         clause:
           'id > ? ' +
@@ -9189,7 +9869,10 @@ ipcMain.handle('reports:shiftSummary', (event, payload) => {
     );
   }
 
-  let toDate = now;
+  // نهاية الملخص الحالي بسقف الثانية كالتقفيل والتسوية،
+  // فتسوية وقعت توًا بختم مقرّب لأعلى لا تختفي من ملخص
+  // يُفتح في بقية ثانيتها ويظهر الدرج قبلها لحظيًا.
+  let toDate = new Date(Math.ceil(now.getTime() / 1000) * 1000);
 
   if (options.to) {
     toDate = new Date(options.to);
@@ -9403,6 +10086,9 @@ ipcMain.handle('reports:shiftSummary', (event, payload) => {
   let totalIn = 0;
   let totalOut = 0;
   let returnsCashTotal = 0;
+  let manualInTotal = 0;
+  let manualOutTotal = 0;
+  let manualCount = 0;
 
   cashboxRows.forEach(row => {
     if (row.direction === 'in') {
@@ -9413,6 +10099,11 @@ ipcMain.handle('reports:shiftSummary', (event, payload) => {
 
     if (row.source === 'sale_return' && row.direction === 'out') {
       returnsCashTotal = row.total;
+    }
+    if (row.source === 'manual') {
+      manualCount += row.movement_count;
+      if (row.direction === 'in') manualInTotal += row.total;
+      else manualOutTotal += row.total;
     }
   });
 
@@ -9599,6 +10290,11 @@ ipcMain.handle('reports:shiftSummary', (event, payload) => {
     supplier_out_instapay_total: Math.round(
       supplierOut.instapay_total * 100
     ) / 100,
+    manual_count: manualCount,
+    manual_in_total: Math.round(manualInTotal * 100) / 100,
+    manual_out_total: Math.round(manualOutTotal * 100) / 100,
+    manual_net_total:
+      Math.round((manualInTotal - manualOutTotal) * 100) / 100,
     cashbox: cashboxRows,
     total_in: Math.round(totalIn * 100) / 100,
     total_out: Math.round(totalOut * 100) / 100,
@@ -9736,6 +10432,17 @@ ipcMain.handle('reports:closeShift', (event, payload) => {
 
   if (fromDate.getTime() > toDate.getTime()) {
     throw new Error('بداية الفترة بعد نهايتها');
+  }
+
+  // تقفيل صفري الطول في الماضي لا فترة له تُحاسَب،
+  // ومعدوده كان يزرع رصيد أول للسلسلة التالية بلا وردية.
+  // تقفيل وردية منسية يكون بفترتها الحقيقية من–إلى.
+  if (fromDate.getTime() === toDate.getTime() &&
+      toDate.getTime() < nowCeil.getTime()) {
+    throw new Error(
+      'فترة التقفيل صفرية وفي الماضي؛ اختر بداية ونهاية ' +
+      'الوردية الحقيقية قبل التقفيل'
+    );
   }
 
   const fromIso = fromDate.toISOString();
@@ -10075,16 +10782,17 @@ ipcMain.handle('reports:getHomeSummary', () => {
     WHERE date(created_at, 'localtime') = date('now', 'localtime')
   `).get();
 
-  const drawer = db.prepare(`
-    SELECT
-      COALESCE(SUM(
-        CASE WHEN direction = 'in' THEN amount ELSE 0 END
-      ), 0) AS total_in,
-      COALESCE(SUM(
-        CASE WHEN direction = 'out' THEN amount ELSE 0 END
-      ), 0) AS total_out
-    FROM cashbox_transactions
-  `).get();
+  // رصيد الدرج هو متوقع السلسلة الآن، لا مجموع كل حركات
+  // الخزينة منذ الأزل: عجز صادق ثم تسوية كانا يتركان في
+  // المجموع التراكمي مبلغ العجز وهميًا والدرج فارغًا.
+  // السلسلة تبدأ من معدود آخر تقفيل أو صفر آخر تسوية
+  // قاطعة، وتضيف حركات ما بعد حدّهما فقط.
+  const homeNowCeil = new Date(
+    Math.ceil(Date.now() / 1000) * 1000
+  ).toISOString();
+  const drawerChain = shiftChainContext(
+    homeNowCeil, homeNowCeil, { forSettlement: true }
+  );
 
   const receivables = db.prepare(`
     SELECT COALESCE(SUM(
@@ -10122,14 +10830,13 @@ ipcMain.handle('reports:getHomeSummary', () => {
   return {
     today_sales: round2(todaySales.total),
     today_purchases: round2(todayPurchases.total),
-    drawer_balance:
-      round2(Number(drawer.total_in) - Number(drawer.total_out)),
+    drawer_balance: drawerChain.expected_cents / 100,
     total_receivables: round2(receivables.total_receivables)
   };
 });
 
 ipcMain.handle('sales:getDetails', (event, saleId) => {
-  requireAnyPermission(['sales:view', 'sales:return']);
+  requireAnyPermission(['sales:view', 'sales:return', 'sales:create']);
 
   saleId = Number(saleId);
 
@@ -11137,11 +11844,21 @@ ipcMain.handle('purchases:complete', (event, purchase) => {
         item.batchNumber.trim().length > 100 ||
         !item.expiryDate ||
         !Number.isFinite(item.purchasePrice) ||
-        item.purchasePrice < 0 ||
-        !Number.isFinite(item.sellingPrice) ||
-        item.sellingPrice < 0
+        !Number.isFinite(item.sellingPrice)
       ) {
         throw new Error('بيانات أحد الأصناف غير صحيحة');
+      }
+
+      if (item.purchasePrice <= 0) {
+        throw new Error(
+          'سعر شراء أحد الأصناف يجب أن يكون أكبر من صفر'
+        );
+      }
+
+      if (item.sellingPrice <= 0) {
+        throw new Error(
+          'سعر بيع أحد الأصناف يجب أن يكون أكبر من صفر'
+        );
       }
 
       if (!isValidFutureExpiryDate(item.expiryDate)) {
@@ -11172,8 +11889,19 @@ ipcMain.handle('purchases:complete', (event, purchase) => {
       // المراجعة) حتى تتطابق التشغيلات والفواتير والخزينة.
       item.purchasePrice =
         Math.round(item.purchasePrice * 100) / 100;
-      item.sellingPrice =
-        Math.round(item.sellingPrice * 100) / 100;
+      item.sellingPrice = roundedSellingPrice(item.sellingPrice);
+
+      if (item.purchasePrice <= 0) {
+        throw new Error(
+          'سعر شراء أحد الأصناف يجب أن يكون أكبر من صفر'
+        );
+      }
+
+      if (item.sellingPrice <= 0) {
+        throw new Error(
+          'سعر بيع أحد الأصناف يجب أن يكون أكبر من صفر'
+        );
+      }
 
       // سقف أسعار معقول كما في
       // إضافة الأدوية واستيرادها.
@@ -11731,6 +12459,23 @@ ipcMain.handle('purchases:return', (event, data) => {
         );
       }
 
+      const soldRow = db.prepare(`
+        SELECT
+          COALESCE((SELECT SUM(quantity) FROM sale_item_batches
+                    WHERE batch_id = ?), 0) -
+          COALESCE((SELECT SUM(quantity)
+                    FROM sale_return_item_batches
+                    WHERE batch_id = ?), 0) AS net_sold
+      `).get(purchaseItem.batch_id, purchaseItem.batch_id);
+      const netSold = Math.max(0, Number(soldRow.net_sold) || 0);
+      if (item.quantity > remainingQuantity - netSold) {
+        throw new Error(
+          'لا يمكن إرجاع ' + item.quantity + ' من ' +
+          purchaseItem.medicine_name + ' للمورد: بيع منها ' +
+          netSold + ' علبة، والمتبقي القابل للإرجاع ' +
+          Math.max(0, remainingQuantity - netSold) + ' فقط'
+        );
+      }
       const batch = getBatch.get(purchaseItem.batch_id);
 
       if (!batch) {
@@ -12054,7 +12799,6 @@ function applyOpenedStockCount(data) {
         ' ' + lotUnitName + ' / فعلي ' + data.countedQuantity +
         ' / فرق ' + difference
     );
-
     return {
       success: true,
       countId,
@@ -12175,7 +12919,6 @@ ipcMain.handle('inventory:adjust', (event, data) => {
         ' / فعلي ' + data.countedQuantity +
         ' / فرق ' + difference
     );
-
     return {
       success: true,
       countId: Number(countResult.lastInsertRowid),
@@ -12391,7 +13134,7 @@ ipcMain.handle('batches:update', (event, data) => {
       'batches',
       data.batchId,
       'تعديل تشغيلة: الرقم «' + batch.batch_number + '» ← «' +
-        batchNumber + '»، الصلاحية ' + batch.expiry_date + ' ← ' +
+        '»، الصلاحية ' + batch.expiry_date + ' ← ' +
         expiryDate
     );
   })();
@@ -12435,8 +13178,18 @@ ipcMain.handle('treasury:getSummary', () => {
   // كل المخرجات مقربة لخانتين .
   const round2 = (value) => Math.round(value * 100) / 100;
 
+  // الرصيد الحالي متوقع سلسلة الدرج الآن كالرئيسية، لا
+  // مجموع الحركات التاريخي الذي يبقي العجوزات المسوّاة
+  // رصيدًا وهميًا. داخل/خارج الكلي يبقيان تاريخيين كما هما.
+  const treasuryNowCeil = new Date(
+    Math.ceil(Date.now() / 1000) * 1000
+  ).toISOString();
+  const treasuryChain = shiftChainContext(
+    treasuryNowCeil, treasuryNowCeil, { forSettlement: true }
+  );
+
   return {
-    balance: round2(totals.total_in - totals.total_out),
+    balance: treasuryChain.expected_cents / 100,
     total_in: round2(totals.total_in),
     total_out: round2(totals.total_out),
     today_in: round2(today.today_in),
@@ -12486,7 +13239,7 @@ ipcMain.handle('treasury:getTransactions', (event, limit) => {
 });
 
 ipcMain.handle('treasury:addManual', (event, data) => {
-  requirePermission('treasury:manual');
+  const treasuryActor = requirePermission('treasury:manual');
   assertWritable();
 
   // تقريب المبلغ لخانتين عند الإدخال .
@@ -12514,7 +13267,7 @@ ipcMain.handle('treasury:addManual', (event, data) => {
     throw new Error('بيان حركة الخزينة أطول من اللازم (500 حرف كحد أقصى)');
   }
 
-  const transactionId = db.transaction(() => {
+  const addManual = db.transaction(() => {
     const result = insertCashbox.run(
       data.direction, 'manual', null, amount, data.notes.trim()
     );
@@ -12527,9 +13280,12 @@ ipcMain.handle('treasury:addManual', (event, data) => {
         ' بمبلغ ' + amount + ': ' + data.notes.trim()
     );
     return id;
-  })();
+  });
 
-  return { success: true, id: transactionId };
+  return runWithDurableAttemptKey(
+    'treasury-manual', treasuryActor, data,
+    () => ({ success: true, id: addManual() })
+  );
 });
 
 // ===== المرحلة 6هـ: العملاء والبيع الآجل وكشوف الحساب =====
@@ -13434,9 +14190,24 @@ ipcMain.handle('customers:deletePayment', (event, data) => {
     throw new Error('رقم الدفعة غير صحيح');
   }
 
+  if (
+    data.reason !== undefined &&
+    data.reason !== null &&
+    typeof data.reason !== 'string'
+  ) {
+    throw new Error('سبب حذف الدفعة يجب أن يكون نصًا');
+  }
   const deleteReason = typeof data.reason === 'string'
     ? data.reason.trim()
     : '';
+  if (!deleteReason) {
+    throw new Error(
+      'اكتب سبب الحذف أولًا ليُحفظ مع العملية في سجل العمليات'
+    );
+  }
+  if (deleteReason.length > 500) {
+    throw new Error('سبب حذف الدفعة أطول من اللازم (500 حرف كحد أقصى)');
+  }
 
   const deletePayment = db.transaction(() => {
     const payment = db.prepare(`
@@ -13481,18 +14252,6 @@ ipcMain.handle('customers:deletePayment', (event, data) => {
       }
     }
 
-    if (
-      dayRow &&
-      dayRow.payment_day !== dayRow.today &&
-      !deleteReason
-    ) {
-      throw new Error(
-        'الدفعة دي من يوم سابق (' + dayRow.payment_day +
-        ')؛ حذفها يعكس تحصيلًا قديمًا فاكتب سبب الحذف أولًا ' +
-        'ليُحفظ مع العملية'
-      );
-    }
-
     db.prepare(
       'DELETE FROM customer_payments WHERE id = ?'
     ).run(payment.id);
@@ -13530,7 +14289,7 @@ ipcMain.handle('customers:deletePayment', (event, data) => {
         (paymentMethod === 'cash'
           ? ' (عُكست حركتها في الخزينة)'
           : ' (غير نقدية — لم تمس الخزينة)') +
-        (deleteReason ? ' — السبب: ' + deleteReason : '')
+        ' — السبب: ' + deleteReason
     );
 
     return { success: true, id: payment.id };
@@ -14116,7 +14875,8 @@ const BACKUP_CORE_TABLES = [
   'sale_return_item_opened',
   'shift_closings',
   'supplier_payments',
-  'owner_settlements'
+  'owner_settlements',
+  'completed_attempt_requests'
 ];
 
 // جداول الاستعادة الإلزامية : النسخ
@@ -14142,6 +14902,7 @@ const RESTORE_REQUIRED_TABLES = BACKUP_CORE_TABLES.filter(
     && table !== 'shift_closings'
     && table !== 'supplier_payments'
     && table !== 'owner_settlements'
+    && table !== 'completed_attempt_requests'
 );
 
 // أعمدة حرجة يجب وجودها في ملف الاستعادة: أعمدة لا ينشئها أي
@@ -14296,6 +15057,17 @@ function inspectDatabaseFile(filePath) {
       }
     }
 
+    let isTrainingDb = false;
+    if (tables.includes('settings')) {
+      const cols = other.prepare('PRAGMA table_info(settings)')
+        .all().map((c) => c.name);
+      if (cols.includes('key') && cols.includes('value')) {
+        const mark = other.prepare(
+          "SELECT value FROM settings WHERE key = 'is_training_db'"
+        ).get();
+        isTrainingDb = !!(mark && String(mark.value) === '1');
+      }
+    }
     let latestActivityAt = null;
     for (const table of ['sales', 'purchases', 'audit_log']) {
       if (!tables.includes(table)) continue;
@@ -14328,6 +15100,7 @@ function inspectDatabaseFile(filePath) {
       missingColumns,
       foreignKeyIssues,
       hasActiveOwner,
+      isTrainingDb,
       suspicious: suspiciousObjects,
       counts,
       userVersion: other.pragma('user_version', { simple: true })
@@ -14507,7 +15280,10 @@ function recoverInterruptedRestore() {
 }
 
 function fsyncFile(filePath) {
-  const fd = fs.openSync(filePath, 'r');
+  // 'r+' لا 'r': ويندوز يرفض fsync على مقبض قراءة فقط
+  // (FlushFileBuffers يحتاج صلاحية كتابة)، فكانت كل نسخة
+  // احتياطية قد تفشل عنده رغم سلامتها.
+  const fd = fs.openSync(filePath, 'r+');
   try {
     fs.fsyncSync(fd);
   } finally {
@@ -14648,6 +15424,7 @@ function pruneAutoBackups(dir) {
 // واحدة أحدث تعكس بيانات نهاية اليوم.
 // أي فشل هنا لا يمنع تشغيل التطبيق أو إغلاقه أبدًا؛ يُسجَّل في
 // وحدة التحكم، وفي سجل العمليات عند وجود جلسة مسجلة فقط.
+let lastAutoBackupError = null;
 async function runAutoBackupInner(reason) {
   // بعد إغلاق القاعدة (أو قبل إنشائها) لا نسخ إطلاقًا: إطلاق
   // المؤقّت الدوري المتأخر بعد بدء الإغلاق يمر من هنا بصمت
@@ -14783,6 +15560,12 @@ async function runAutoBackupInner(reason) {
     return true;
   } catch (error) {
     console.error('فشل النسخ الاحتياطي التلقائي:', error);
+    lastAutoBackupError = {
+      at: new Date().toISOString(),
+      message: isDiskFullError(error)
+        ? diskFullUserMessage()
+        : 'تعذر إنشاء النسخة التلقائية؛ تأكد من مساحة القرص'
+    };
 
     // تنظيف الملف المؤقت الناقص عند أي فشل — ومنه
     // امتلاء القرص أثناء db.backup — فلا يبقى أثر نصف مكتوب.
@@ -15316,6 +16099,7 @@ ipcMain.handle('backup:getStatus', () => {
 
   return {
     last_auto: lastAuto,
+    last_auto_error: lastAutoBackupError,
     last_manual_backup_at: lastManualAt,
     manual_stale: manualStale,
     manual_stale_days: MANUAL_BACKUP_STALE_DAYS
@@ -15369,6 +16153,12 @@ ipcMain.handle('backup:restore', async () => {
     throw new Error(
       'الملف المختار تالف (فشل فحص السلامة: ' + info.integrity +
       ') ولا يمكن استعادته'
+    );
+  }
+  if (info.isTrainingDb) {
+    throw new Error(
+      'الملف المختار قاعدة وضع التدريب، واستعادتها فوق ' +
+      'بيانات الصيدلية الحقيقية ممنوعة حفاظًا عليها'
     );
   }
 
@@ -15454,7 +16244,8 @@ ipcMain.handle('backup:restore', async () => {
       ' — فواتير الشراء: ' + countOf('purchases') +
       ' — العملاء: ' + countOf('customers'),
     '',
-    'الاستعادة تستبدل البيانات الحالية بالكامل بعد أخذ نسخة أمان منها، ثم يعاد تشغيل البرنامج.'
+    'الاستعادة تستبدل البيانات الحالية بالكامل بعد أخذ نسخة أمان منها، ثم يعاد تشغيل البرنامج.',
+    'تنبيه: كلمات المرور والصلاحيات والترخيص وسؤال الأمان سترجع كما كانت وقت هذه النسخة.'
   ];
   const identityConfirm = await dialog.showMessageBox(mainWindow, {
     type: 'warning',
@@ -15757,6 +16548,12 @@ app.on('before-quit', (event) => {
   if (TRAINING_MODE) {
     seedTrainingData();
     syncTrainingPharmacyName();
+    try {
+      db.prepare(
+        "INSERT OR REPLACE INTO settings (key, value) " +
+        "VALUES ('is_training_db', '1')"
+      ).run();
+    } catch (error) {}
 
     const demoOwner = db.prepare(
       "SELECT id, username, display_name, role FROM users " +

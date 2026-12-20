@@ -3,7 +3,7 @@
 """
 Mega 08 — Edges and zeros
 ===========================
-Zero-priced medicine sold and returned for zero; selling with
+Zero/negative prices refused everywhere (owner 2026-12-20); selling with
 no stock; expiry-date boundaries (today allowed and sellable,
 yesterday / impossible dates / wrong formats refused at
 purchase); huge quantities and prices; barcode oddities
@@ -30,29 +30,49 @@ def main():
 
     supplier = sim.suppliers_add({"name": "مورد الحدود"})["id"]
 
-    # --- zero price, zero total --------------------------------------
-    free_med = sim.medicines_add(
+    # --- zero/negative prices refused (owner 2026-12-20) -------------
+    checks.raises(
+        "zero selling price refused on add",
+        sim.medicines_add,
         {"name": "عينة مجانية", "barcode": "FREE", "selling_price": 0,
-         "min_stock": 0}
+         "min_stock": 0},
+    )
+    free_med = sim.medicines_add(
+        {"name": "دواء الحدود الصفرية", "barcode": "FREE",
+         "selling_price": 10, "min_stock": 0}
     )["id"]
-    model.add_medicine(free_med, 0, 0)
-    do_purchase(sim, model, supplier, [
-        {"medicineId": free_med, "quantity": 10, "batchNumber": "F1",
-         "expiryDate": fut(30), "purchasePrice": 0, "sellingPrice": 0},
-    ])
-    moves_before = len(sim.raw_cashbox_movements())
-    free_sale, _ = do_sale(sim, model, [(free_med, 3)])
-    checks.money("zero-price sale totals zero", free_sale["total"], 0)
-    free_ret, free_exp = do_sale_return(
-        sim, model, free_sale["saleId"], [(0, 3)]
+    model.add_medicine(free_med, 10, 0)
+    for label, pp, sp in [
+        ("zero purchase price", 0, 10),
+        ("zero selling price", 5, 0),
+        ("negative purchase price", -1, 10),
+        ("negative selling price", 5, -1),
+    ]:
+        checks.raises(
+            f"purchase refused: {label}",
+            sim.purchases_complete,
+            {"supplierId": supplier, "items": [
+                {"medicineId": free_med, "quantity": 1,
+                 "batchNumber": "Z1", "expiryDate": fut(30),
+                 "purchasePrice": pp, "sellingPrice": sp}]},
+        )
+    # Legacy zero-price row planted directly: sale refused, not free.
+    legacy = sim.conn.execute(
+        "INSERT INTO medicines (name, barcode, selling_price, min_stock)"
+        " VALUES ('قديم صفر', 'LEGACY0', 0, 0)"
+    ).lastrowid
+    legacy_batch = sim.conn.execute(
+        "INSERT INTO batches (medicine_id, batch_number, quantity,"
+        " purchase_price, selling_price, expiry_date)"
+        " VALUES (?, 'L1', 5, 5, 0, ?)", (legacy, fut(30)),
+    ).lastrowid
+    sim.conn.commit()
+    model.add_medicine(legacy, 0, 0)
+    model.register_batch(legacy_batch, legacy, 5, 5, fut(30))
+    checks.raises(
+        "legacy zero-price sale refused",
+        sim.sales_complete, [{"id": legacy, "quantity": 1}],
     )
-    checks.money("zero-price return refunds zero",
-                 free_ret["totalRefund"], 0)
-    checks.eq(
-        "zero money never touches the cashbox",
-        len(sim.raw_cashbox_movements()), moves_before,
-    )
-    checks.money("model agrees on zero refund", free_exp[0], 0)
 
     # --- no stock at all ------------------------------------------------
     empty_med = sim.medicines_add(
@@ -182,7 +202,7 @@ def main():
         {"supplierId": supplier, "items": [
             {"medicineId": free_med, "quantity": 1, "batchNumber": "N",
              "expiryDate": fut(5), "purchasePrice": -1,
-             "sellingPrice": 0}]},
+             "sellingPrice": 10}]},
     )
     checks.raises(
         "ghost supplier refused",
@@ -190,7 +210,7 @@ def main():
         {"supplierId": 9999, "items": [
             {"medicineId": free_med, "quantity": 1, "batchNumber": "N",
              "expiryDate": fut(5), "purchasePrice": 1,
-             "sellingPrice": 0}]},
+             "sellingPrice": 10}]},
     )
     checks.raises(
         "ghost medicine in sale refused",
@@ -223,7 +243,7 @@ def main():
     do_purchase(sim, model, supplier, [
         {"medicineId": tiny_med, "quantity": 1,
          "batchNumber": "T1", "expiryDate": fut(30),
-         "purchasePrice": 0, "sellingPrice": 0.01},
+         "purchasePrice": 0.01, "sellingPrice": 0.01},
     ])
     do_sale(sim, model, [(tiny_med, 1)],
             customerId=cust, paidCash=0, paidDeferred=0.01)

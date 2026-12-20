@@ -63,9 +63,11 @@ check("no thermal option for statement",
 check("registered print section",
       "'customerStatementPrint'" in HTML.split(
           "const PRINT_SECTION_IDS")[1].split(";")[0])
-check("print CSS visibility",
-      "#customerStatementPrint," in HTML
-      and "#customerStatementPrint *" in HTML)
+check("print CSS removes non-print layout (no blank pages)",
+      "body > *:not(#invoicePrint)" in HTML
+      and ":not(#customerStatementPrint)" in HTML
+      and "display: none !important" in HTML
+      and "visibility: hidden" not in HTML)
 
 # إعادة جلب الكشف قبل الطباعة وبناء النموذج منه.
 fn_start = HTML.index("async function printCustomerStatement()")

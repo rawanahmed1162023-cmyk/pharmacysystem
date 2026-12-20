@@ -292,7 +292,7 @@ check(
 check(
     "purchases:complete rounds unit prices and the total to 2dp",
     "Math.round(item.purchasePrice * 100) / 100" in PURCHASE_BLOCK
-    and "Math.round(item.sellingPrice * 100) / 100" in PURCHASE_BLOCK
+    and "item.sellingPrice = roundedSellingPrice(item.sellingPrice)" in PURCHASE_BLOCK
     and "total = Math.round(total * 100) / 100" in PURCHASE_BLOCK,
 )
 check(
@@ -1148,7 +1148,7 @@ check(
     "openSales resets quantity and reprices the kept cart",
     "salesQty').value = '1'" in open_sales_body
     and "item.price = " in open_sales_body
-    and "Number(fresh.selling_price)" in open_sales_body
+    and "roundedSellingPrice(fresh.selling_price)" in open_sales_body
     and "derivedStripPrice(fresh)" in open_sales_body
     and "removedNames" in open_sales_body,
 )

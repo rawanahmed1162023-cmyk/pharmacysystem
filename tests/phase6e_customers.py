@@ -273,7 +273,7 @@ SQL = {
         SALE_BLOCK, "FROM batches", "ORDER BY date(expiry_date)"
     ),
     "sale_customer_exists": _find_sql(
-        SALE_BLOCK, "SELECT id FROM customers WHERE id = ?"
+        SALE_BLOCK, "SELECT id, name FROM customers WHERE id = ?"
     ),
     "insert_sale": _find_sql(
         SALE_BLOCK,

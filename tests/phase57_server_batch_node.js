@@ -741,14 +741,10 @@ __exports.setUser({ ...ownerSession });
   check('1d adjacent period allowed', adjacent.id > 0);
   __exports.setUser({ ...ownerSession });
   const zeroAt = iso(base + 300000);
-  const zeroClosing = call('reports:closeShift', {
-    counted: 0, from: zeroAt, to: zeroAt
-  });
-  check('7c zero period closing once', zeroClosing.id > 0);
-  expectThrow('7c zero period closing cannot repeat',
+  expectThrow('7c past zero period closing refused',
     () => call('reports:closeShift', {
-      counted: 0, from: zeroAt, to: zeroAt
-    }));
+      counted: 5000, from: zeroAt, to: zeroAt
+    }), 'صفرية وفي الماضي');
 
   console.log(
     'phase57 node: ' + (checks - failures) + '/' + checks +

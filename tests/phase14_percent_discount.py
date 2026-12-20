@@ -7,11 +7,13 @@ Phase 14 — Percent discount at sale time (v1.5.0) test battery
 The owner asked for a field to grant a percentage discount
 (5%, or any percent) while selling. Design (NO database change):
 
-  * The 6C contract is untouched: `sales.discount` stays a final
-    EGP amount, and every downstream consumer (return factor and
-    split, profit reports, payment split) keeps working on that
-    amount exactly as before. The server never learns a percent
-    existed.
+  * `sales.discount` stays a final EGP amount, now always a
+    half-pound multiple (owner decision 2026-12-19: discount
+    amounts round UP to the nearest 0.50). The payload also
+    carries discountType/discountValue so the server recomputes
+    the rounding and checks the shift cap without manual
+    exploitation; downstream consumers keep working on the
+    stored amount exactly as before.
   * In the sales screen the existing amount/percent toggle now
     converts a percent with EXACT integer-cents arithmetic —
     `percentDiscountCents(subtotalCents, pctHundredths)` =
@@ -22,12 +24,13 @@ The owner asked for a field to grant a percentage discount
     exact result lands on a half cent and the binary product
     falls a hair below it (verified in real JS: 50% of 274.21
     = 137.105 became 137.10; 50% of 19.99 = 9.995 became 9.99).
-  * The percent (0..100, up to two decimals: 2.5%) is read as
+  * The entered percent is a whole number only (3%, 4%, 5%,
+    6%; no 5.1% or 5.01%) and is converted internally to
     integer hundredths of a percent before converting, the
     discount is recomputed live on every cart change, and
     completeSale recomputes it at send time from the current
-    percent and the current cart — the payload still carries
-    only the final `discount` amount.
+    percent and the current cart — the payload carries the
+    final `discount` amount plus its type and original value.
   * Switching the toggle mid-invoice freezes the currently
     effective discount as a fixed amount (percent -> amount),
     or derives an approximate percent from the current amount
@@ -38,7 +41,7 @@ The owner asked for a field to grant a percentage discount
 What is EXTRACTED VERBATIM and EXECUTED:
   * percentDiscountCents from index.html, run under Node by
     tests/phase14_percent_discount_node.js over directed cases
-    (0%, 5%, 100%, 2.5%, 33.33%, half-cent traps, clamps) plus a
+    (whole percents, half-cent traps, clamps) plus a
     seeded random sweep, each compared against a Fraction-exact
     round-half-up expectation computed independently here.
 
@@ -103,7 +106,8 @@ def expected_cents(subtotal_cents, pct_hundredths):
         return 0
     if pct >= 10000:
         return sub
-    return math.floor(Fraction(sub * pct, 10000) + Fraction(1, 2))
+    exact = Fraction(sub * pct, 10000)
+    return min(math.ceil(exact / 50) * 50, sub)
 
 
 def section(src, start_marker, end_marker):
@@ -164,7 +168,7 @@ mismatches = [
     if by_case[case] != expected_cents(*case)
 ]
 check(
-    "all directed + random cases match Fraction-exact round-half-up",
+    "all directed + random cases match Fraction-exact ceil-to-50c",
     not mismatches,
     str(mismatches[:5]),
 )
@@ -186,7 +190,7 @@ check("100% (and above, clamped) always equals the subtotal exactly",
 # Named cases — the documented half-cent traps and headline percents.
 check("5% of 100.00 = 5.00", by_case[(10000, 500)] == 500)
 check("2.5% of 100.00 = 2.50", by_case[(10000, 250)] == 250)
-check("33.33% of 100.00 = 33.33", by_case[(10000, 3333)] == 3333)
+check("33.33% of 100.00 = 33.50 (rounded up)", by_case[(10000, 3333)] == 3350)
 check("0% always yields 0", by_case[(10000, 0)] == 0)
 check("100% of 100.00 = the full 100.00", by_case[(10000, 10000)] == 10000)
 check(
@@ -194,8 +198,8 @@ check(
     by_case[(9999, 5000)] == 5000,
 )
 check(
-    "half-cent trap: 50% of 274.21 = 137.11 (exact), not 137.10",
-    by_case[(27421, 5000)] == 13711,
+    "50% of 274.21 = 137.50 (exact 137.105 rounded up)",
+    by_case[(27421, 5000)] == 13750,
 )
 check(
     "half-cent trap: 50% of 19.99 = 10.00 (exact), not 9.99",
@@ -209,7 +213,7 @@ check(
     "documented: pre-1.5.0 float formula loses the cent on 19.99 @ 50%",
     js_round2(19.99 * 50 / 100) == 9.99,
 )
-check("half-cent of a single cent rounds up: 50% of 0.01 = 0.01",
+check("discount capped at subtotal: 50% of 0.01 = 0.01",
       by_case[(1, 5000)] == 1)
 check("150% clamps to the subtotal", by_case[(10000, 15000)] == 10000)
 check("negative percent yields 0", by_case[(10000, -500)] == 0)
@@ -224,7 +228,7 @@ check(
     "percentDiscountCents is defined with the integer formula",
     "function percentDiscountCents(subtotalCents, pctHundredths)"
     in INDEX_HTML
-    and "(2 * subtotal * pct + 10000) / (2 * 10000)" in INDEX_HTML,
+    and "10000 * 50" in INDEX_HTML,
 )
 
 conv_body = section(
@@ -244,15 +248,15 @@ for_body = section(
     "function currentSaleDiscount",
 )
 check(
-    "percent path reads integer hundredths and converts in cents",
-    "Math.round(raw * 100)" in for_body
-    and "percentDiscountCents(subtotalCents, pctHundredths)" in for_body
+    "percent path accepts whole percent only and converts in cents",
+    "Number.isInteger(raw)" in for_body
+    and "percentDiscountCents(subtotalCents, raw * 100)" in for_body
     and "type === 'percent'" in for_body,
 )
 check(
-    "amount path keeps the 6C behaviour (round to cents, cap at subtotal)",
-    "Math.round(raw * 100) / 100" in for_body
-    and "subtotalCents / 100" in for_body,
+    "amount path rounds up to half pound, capped at subtotal",
+    "roundedDiscountCents(Math.round(raw * 100))" in for_body
+    and "subtotalCents" in for_body,
 )
 
 cur_body = section(
@@ -281,8 +285,8 @@ check(
     "effective.toFixed(2)" in switch_body,
 )
 check(
-    "switch handler derives an approximate percent when going to percent",
-    "* 10000) / 100" in switch_body,
+    "switch handler derives a whole percent when going to percent",
+    "Math.round((effective / subtotal) * 100)" in switch_body,
 )
 check(
     "switch handler refreshes the summary after converting",
@@ -353,8 +357,9 @@ check(
     "الخصم أكبر من إجمالي الفاتورة" in INDEX_JS,
 )
 check(
-    "the server knows nothing of percents (renderer-side only)",
-    "percentDiscount" not in INDEX_JS and "pctHundredths" not in INDEX_JS,
+    "server recomputes percent discount with the same rounding",
+    "function percentDiscountCents" in INDEX_JS
+    and "discountTypeInput" in INDEX_JS,
 )
 
 # ---------------------------------------------------------------------------
@@ -420,17 +425,17 @@ mchecks.money("A: full return refunds the net exactly (49.99)",
               ra["totalRefund"], 49.99)
 mchecks.money("A: model refund agrees", ra["totalRefund"], expa[0])
 
-# B) 1 x 274.21 at 50% -> discount 137.11 (the cent the float
-#    formula used to lose), net 137.10, refunded exactly.
+# B) 1 x 274.21 at 50% -> discount 137.50 (rounded up),
+#    net 136.71, refunded exactly.
 disc_b = egp(by_case[(27421, 5000)])
 sb, _ = harness.do_sale(sim, model, [(med_p, 1)], discount=disc_b)
 row_b = stored_sale(sb["saleId"])
-mchecks.money("B: stored discount keeps the half-cent round-up (137.11)",
-              row_b[0], 137.11)
-mchecks.money("B: stored net is 137.10", row_b[1], 137.10)
+mchecks.money("B: stored discount rounded up (137.50)",
+              row_b[0], 137.50)
+mchecks.money("B: stored net is 136.71", row_b[1], 136.71)
 rb, expb = harness.do_sale_return(sim, model, sb["saleId"], [(0, 1)])
-mchecks.money("B: full return refunds the net exactly (137.10)",
-              rb["totalRefund"], 137.10)
+mchecks.money("B: full return refunds the net exactly (136.71)",
+              rb["totalRefund"], 136.71)
 mchecks.money("B: model refund agrees", rb["totalRefund"], expb[0])
 
 # C) 100% discount: net zero, sale completes, return refunds zero.

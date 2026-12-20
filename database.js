@@ -1447,6 +1447,27 @@ db.exec(`
   }
 }
 
+// منع تكرار دائم لحركات الخزينة اليدوية والمصروفات:
+// مفتاح المحاولة ونتيجتها يُحفظان في القاعدة نفسها داخل
+// معاملة الحركة، فإعادة الإرسال بعد قطع كهرباء أو إعادة
+// تشغيل ترجع النتيجة الأولى ولا تسجل حركة ثانية. الإنشاء
+// بـ CREATE TABLE IF NOT EXISTS آمن على القواعد القديمة
+// والجديدة ومتكرر عند كل بدء، فلا يحتاج رفع user_version
+// كسوابقه؛ النسخ الأقدم بلا الجدول تُستعاد ثم يُنشأ هنا.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS completed_attempt_requests (
+    attempt_key TEXT PRIMARY KEY,
+    scope TEXT NOT NULL,
+    actor_id INTEGER,
+    fingerprint TEXT NOT NULL,
+    result_json TEXT NOT NULL,
+    created_at TEXT DEFAULT CURRENT_TIMESTAMP
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_completed_attempt_requests_created
+  ON completed_attempt_requests(created_at);
+`);
+
 // ترقيم إصدار المخطط: كل ما سبق (إنشاء الجداول وفحوص الأعمدة) هو الإصدار 1
 // ويعمل كما هو على القواعد القديمة. أي تغيير مستقبلي في بنية قاعدة البيانات
 // يجب أن يضيف خطوة Migration جديدة هنا ويرفع user_version إلى الرقم التالي،
