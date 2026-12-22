@@ -209,6 +209,25 @@ FILTER_TEMPLATES = {
 
 
 def build_filter(period, alias):
+    # 2.19.2: sales uses JS-computed raw UTC bounds
+    # (salesPeriodFilter); mirror its local-midnight bounds.
+    if alias == "s" and period in FILTER_TEMPLATES:
+        from datetime import datetime, timedelta, timezone
+        now = datetime.now().astimezone()
+        today = now.replace(hour=0, minute=0, second=0, microsecond=0)
+        if period == "today":
+            start, end = today, today + timedelta(days=1)
+        elif period == "week":
+            start, end = today - timedelta(days=6), today + timedelta(days=1)
+        elif period == "month":
+            start = today.replace(day=1)
+            end = (start + timedelta(days=32)).replace(day=1)
+        else:
+            start = today.replace(month=1, day=1)
+            end = start.replace(year=start.year + 1)
+        fmt = lambda d: d.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+        return (f"AND s.created_at >= '{fmt(start)}' "
+                f"AND s.created_at < '{fmt(end)}'")
     template = FILTER_TEMPLATES.get(period)
     if template is None:
         return ""
@@ -352,8 +371,8 @@ check(
 )
 check(
     "extracted 'today' filter template targets the given alias",
-    "date(s.created_at, 'localtime')" in build_filter("today", "s")
-    and "date('now', 'localtime')" in build_filter("today", "s"),
+    "s.created_at >=" in build_filter("today", "s")
+    and "salesPeriodFilter(period)" in INDEX_JS,
 )
 check(
     "extracted 'month' filter template uses strftime %Y-%m",

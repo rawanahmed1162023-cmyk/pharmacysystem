@@ -31,7 +31,11 @@ check("label in permissions editor",
       "'training:enter': 'دخول وضع التدريب'" in INDEX_HTML)
 check("server fresh check",
       "hasPermission(freshActor, 'training:enter')" in INDEX_JS)
-check("version 2.14.8 badge", "الإصدار 2.15.0" in INDEX_HTML)
+import json as _json
+_VERSION = _json.loads(
+    (REPO / "package.json").read_text(encoding="utf-8"))["version"]
+check("version badge matches package.json",
+      f"الإصدار {_VERSION}" in INDEX_HTML)
 
 env = dict(os.environ)
 env.setdefault("NODE_PATH", "/tmp/bs3/node_modules")

@@ -124,17 +124,24 @@ let saleItems = [
   { id: 7, name: 'دواء', price: 3.5, quantity: 2, unit: 'strip' }
 ];
 function sliceFn(src, name) {
-  const start = src.indexOf('function ' + name);
+  // '(' terminator: roundedSellingPrice must not match the
+  // earlier roundedSellingPriceCents definition.
+  const start = src.indexOf('function ' + name + '(');
   if (start < 0) throw new Error('missing fn ' + name);
   const end = src.indexOf('\nfunction ', start + 10);
   return src.slice(start, end < 0 ? undefined : end);
 }
 const normalizeSaleLinesForMedicine = eval([
   'medicineUnitsPerBox', 'medicineUnitsPerStrip',
+  // Current helpers: derived/normalize prices go through
+  // roundedSellingPrice(Cents) (round up to nearest 0.50).
+  'roundedSellingPriceCents', 'roundedSellingPrice',
   'derivedStripPrice', 'derivedTabletPrice',
   'normalizeSaleLinesForMedicine'
 ].map(name => sliceFn(INDEX_HTML, name)).join('\n') +
-  '; normalizeSaleLinesForMedicine');
+  // Leading newline: a slice may end in a line comment, which
+  // would otherwise comment out the return expression.
+  '\n; normalizeSaleLinesForMedicine');
 const med = {
   id: 7, name: 'دواء', selling_price: 10,
   strips_per_box: 3, tablets_per_box: null

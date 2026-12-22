@@ -7,6 +7,7 @@
 موجود، ذرية، صلاحية)."""
 import gzip
 import json
+import re
 import os
 import subprocess
 import sys
@@ -29,11 +30,12 @@ def check(name, cond, detail=""):
         print("FAIL:", name, detail)
 
 
-print("== Version 2.14.0 ==")
-check("package.json version", PKG["version"] == "2.15.0")
-check("package-lock version", LOCK["version"] == "2.15.0")
-check("package-lock root version", LOCK["packages"][""]["version"] == "2.15.0")
-check("UI badge", "— الإصدار 2.15.0" in H)
+VERSION = PKG["version"]
+print("== Version consistency (derived from package.json) ==")
+check("package.json version is semver", bool(re.fullmatch(r"\d+\.\d+\.\d+", VERSION)), VERSION)
+check("package-lock version matches package.json", LOCK["version"] == VERSION, LOCK["version"])
+check("package-lock root version matches package.json", LOCK["packages"][""]["version"] == VERSION)
+check("UI version badge matches package.json", f"— الإصدار {VERSION}" in H, VERSION)
 check("directory file in build",
       "drug-directory.json.gz" in PKG["build"]["files"])
 check("license file in build", "LICENSE-DATA" in PKG["build"]["files"])
@@ -92,7 +94,7 @@ check("license attribution file",
 
 print("== Node battery ==")
 env = dict(os.environ)
-env["NODE_PATH"] = "/tmp/bs3/node_modules"
+env["NODE_PATH"] = str(Path.home() / "workspace/tools/bs3/node_modules")
 result = subprocess.run(
     ["node", str(REPO / "tests" / "phase39_drug_directory_node.js")],
     capture_output=True, text=True, env=env)

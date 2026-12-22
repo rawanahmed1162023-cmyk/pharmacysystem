@@ -636,9 +636,13 @@ check(
     # same way customer_requests did, so the count became 23.
     # v2.7.0 adaptation: shift_notes (دفتر ملاحظات الورديات)
     # joined the same way, so the count is now 24.
-    "BACKUP_CORE_TABLES counts customer_requests (29 tables)",
+    # Later adaptation: completed_attempt_requests (منع تكرار
+    # المحاولة الدائمة) joined the same way, so the count is 30.
+    "BACKUP_CORE_TABLES counts customer_requests (30 tables, no duplicates)",
     "customer_requests" in BACKUP_CORE_TABLES
-    and len(BACKUP_CORE_TABLES) == 29,
+    and "completed_attempt_requests" in BACKUP_CORE_TABLES
+    and len(BACKUP_CORE_TABLES) == 30
+    and len(set(BACKUP_CORE_TABLES)) == 30,
     f"(got {len(BACKUP_CORE_TABLES)})",
 )
 check(

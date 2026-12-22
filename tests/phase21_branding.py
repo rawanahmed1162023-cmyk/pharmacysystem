@@ -37,6 +37,9 @@ from harness import Checks  # noqa: E402
 INDEX_JS = (ROOT / "index.js").read_text(encoding="utf-8")
 INDEX_HTML = (ROOT / "index.html").read_text(encoding="utf-8")
 PACKAGE = json.loads((ROOT / "package.json").read_text(encoding="utf-8"))
+PACKAGE_LOCK = json.loads((ROOT / "package-lock.json").read_text(encoding="utf-8"))
+# الإصدار يُشتق من package.json ويُتحقق من اتساق badge/lock
+VERSION = PACKAGE["version"]
 
 checks = Checks("phase21_branding")
 
@@ -97,8 +100,10 @@ checks.check(
     and (ROOT / "icon.png").stat().st_size > 20000,
 )
 checks.check(
-    "package version is 2.13.0",
-    PACKAGE["version"] == "2.15.0",
+    "UI badge and package-lock match package.json version",
+    f"— الإصدار {VERSION}" in INDEX_HTML
+    and PACKAGE_LOCK["version"] == VERSION
+    and PACKAGE_LOCK["packages"][""]["version"] == VERSION,
 )
 
 sys.exit(checks.finish())

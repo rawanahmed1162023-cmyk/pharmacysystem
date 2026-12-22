@@ -40,6 +40,9 @@ REPO = Path(__file__).resolve().parent.parent
 INDEX_JS = (REPO / "index.js").read_text(encoding="utf-8")
 INDEX_HTML = (REPO / "index.html").read_text(encoding="utf-8")
 PACKAGE_JSON = json.loads((REPO / "package.json").read_text(encoding="utf-8"))
+PACKAGE_LOCK = json.loads((REPO / "package-lock.json").read_text(encoding="utf-8"))
+# الإصدار يُشتق من package.json ويُتحقق من اتساق badge/lock، لا يُثبَّت برقم تاريخي
+VERSION = PACKAGE_JSON["version"]
 
 checks = 0
 failures = 0
@@ -60,8 +63,8 @@ def region(source, start, end):
 
 
 print("== Version ==")
-check("package.json version 2.12.1", PACKAGE_JSON["version"] == "2.15.0")
-check("UI version badge is 2.12.1", "— الإصدار 2.15.0" in INDEX_HTML)
+check("package-lock version matches package.json", PACKAGE_LOCK["version"] == VERSION and PACKAGE_LOCK["packages"][""]["version"] == VERSION)
+check("UI version badge matches package.json version", f"— الإصدار {VERSION}" in INDEX_HTML)
 
 print("== #1 Sales Enter adds the first match ==")
 enter_region = region(
@@ -83,8 +86,11 @@ check("sales search matches on the normalized name",
       "normalizeArabic(m.name).includes(query)" in INDEX_HTML)
 check("medicines list filter matches on the normalized name",
       "normalizeArabic(m.name || '').includes(query)" in INDEX_HTML)
-check("barcode matching stays on the raw query (normalization never touches stored data)",
-      "(m.barcode || '').toLowerCase().includes(rawQuery)" in INDEX_HTML)
+check("barcode matching is literal first, then leading-zero differences only (stored barcode never rewritten)",
+      "barcodeMatchesSearch(m.barcode, rawQuery)" in INDEX_HTML
+      and "function exactBarcodeMatches(medicinesList, rawQuery)" in INDEX_HTML
+      and "if (literal.length > 0) return literal;" in INDEX_HTML
+      and "barcodeZeroNormalized(medicine.barcode) === queryKey" in INDEX_HTML)
 
 print("== #3 Exceeds-stock states the available amount ==")
 # v2.7.0 adaptation: owner ordered the shortage message

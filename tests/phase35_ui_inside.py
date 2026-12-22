@@ -30,12 +30,14 @@ def check(name, cond, detail=""):
         failures += 1
         print("FAIL:", name, detail)
 
-print("== Version 2.13.0 ==")
-check("package.json version", PKG["version"] == "2.15.0")
-check("package-lock version", LOCK["version"] == "2.15.0")
-check("package-lock root version",
-      LOCK["packages"][""]["version"] == "2.15.0")
-check("UI badge", "— الإصدار 2.15.0" in H)
+VERSION = PKG["version"]
+print("== Version consistency (derived from package.json) ==")
+check("package.json version is semver", bool(re.fullmatch(r"\d+\.\d+\.\d+", VERSION)), VERSION)
+check("package-lock version matches package.json", LOCK["version"] == VERSION, LOCK["version"])
+check("package-lock root version matches package.json",
+      LOCK["packages"][""]["version"] == VERSION,
+      LOCK["packages"][""]["version"])
+check("UI version badge matches package.json", f"— الإصدار {VERSION}" in H, VERSION)
 
 print("== Outer sections shape kept (2.9.0, no tabs/new sections) ==")
 for g in ["شغل اليوم", "المخزون والمشتريات", "الفلوس والمراجعة",

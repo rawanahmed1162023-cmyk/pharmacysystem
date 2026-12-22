@@ -140,8 +140,12 @@ const combined =
   sliceBetween('const insertCashbox', '// ===== المرحلة 3أ') +
   sliceBetween('const insertAudit', 'function validateUserFields') +
   sliceBetween('function validateStripDefinition', 'function importMedicineRows') +
-  sliceBetween('function periodFilter', "ipcMain.handle('purchases:complete'") +
-  sliceBetween('const BACKUP_CORE_TABLES', "ipcMain.handle('data:exportAll'") +
+  // 2.19.2: periodFilter('s') delegates to salesPeriodFilter/
+  // salesPeriodBounds defined just above it; start the slice there.
+  sliceBetween('function salesPeriodBounds', "ipcMain.handle('purchases:complete'") +
+  sliceBetween('// ===== تهيئة النسخ والطوارئ قبل بدء التشغيل =====',
+    '// ===== نهاية تهيئة النسخ والطوارئ قبل بدء التشغيل =====') +
+  sliceBetween('function backupsDir()', "ipcMain.handle('data:exportAll'") +
   sliceBetween('function isDiskFullError', 'function removeTempDbFile') +
   sliceBetween('function collectExportTables', "ipcMain.handle('data:exportAll'") +
   sliceBetween("ipcMain.handle('medicines:getAll'", "ipcMain.handle('medicines:import'") +

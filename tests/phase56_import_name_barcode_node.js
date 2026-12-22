@@ -54,6 +54,8 @@ function sliceBetween(a, b) {
 }
 
 eval(
+  sliceBetween('function roundedSellingPriceCents',
+               '// مبلغ الخصم نفسه') +
   sliceBetween('function normalizeDirectoryName',
                'function loadDrugDirectory') +
   sliceBetween('function importMedicineRows',

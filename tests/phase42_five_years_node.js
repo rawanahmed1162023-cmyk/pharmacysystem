@@ -205,7 +205,14 @@ function sliceBetween(src, a, b) {
   return src.slice(start, end);
 }
 
-const combined = sliceBetween(
+// Backup/restore helpers inside the handler slice use the
+// Database constructor and core-table constants declared in
+// the index.js head, before insertCashbox; extract that block
+// verbatim too (it ends where app startup begins).
+const headConstants = sliceBetween(
+  INDEX_JS, "const Database = require('better-sqlite3');",
+  'app.whenReady().then(() => {');
+const combined = headConstants + sliceBetween(
   INDEX_JS, 'const insertCashbox', '// نسخة تلقائية عند بدء التشغيل')
   .replace('path.join(__dirname,', 'path.join(REPO_DIR,');
 const __exports = {};
@@ -253,6 +260,12 @@ const stats = {
 // --- Money helpers (integer cents) -------------------------------
 const C = (v) => Math.round(Number(v) * 100);
 const EGP = (cents) => cents / 100;
+// Owner rule (2026-12-19): every selling price and every
+// discount amount rounds UP to the nearest 0.50 EGP; purchase
+// prices stay at piaster precision. The model tracks the
+// effective (rounded) selling price, like the stored rows.
+const roundUp50 = (cents) =>
+  cents <= 0 ? 0 : Math.floor((cents + 49) / 50) * 50;
 function derivedStripC(priceC, spb) {
   if (!spb || priceC <= 0) return 0;
   const step = spb * 50;
@@ -295,7 +308,7 @@ function registerMed(row, popularity) {
     id: row.id,
     name: row.name,
     barcode: row.barcode || null,
-    priceC: C(row.selling_price),
+    priceC: roundUp50(C(row.selling_price)),
     spb,
     tpb,
     upb: tpb || spb || 1,
@@ -385,6 +398,23 @@ const labelDriver = (() => {
   const normalizeJs = INDEX_HTML.slice(normStart, normEnd);
   const printJs = INDEX_HTML.slice(printStart, printEnd);
   const labelsJs = INDEX_HTML.slice(labelsStart, labelsEnd);
+  // Labels print reads the training-mode flag, declared outside
+  // the labels slice; extract its declaration verbatim (false =
+  // real pharmacy, which is what this simulation runs as).
+  const trainingDecl = INDEX_HTML.match(
+    /let trainingModeActive = false;/);
+  check('trainingModeActive declaration extracted',
+    !!trainingDecl);
+  // Label prices round UP to the nearest 0.50 EGP via helpers
+  // declared outside the labels slice; extract both verbatim.
+  const roundStart = INDEX_HTML.indexOf(
+    'function roundedSellingPriceCents(sellingPrice) {');
+  const roundEnd = INDEX_HTML.indexOf(
+    '\n}\n', INDEX_HTML.indexOf(
+      'function roundedSellingPrice(sellingPrice) {')) + 3;
+  check('roundedSellingPrice helpers extracted',
+    roundStart >= 0 && roundEnd > roundStart);
+  const roundJs = INDEX_HTML.slice(roundStart, roundEnd);
 
   class El {
     constructor(tag) {
@@ -426,7 +456,9 @@ const labelDriver = (() => {
   let labelMeds = [];
   const api = { getMedicines: async () => labelMeds.map((m) => ({ ...m })) };
   let appSettings = { pharmacy_name: pharmacyName };
-  eval(normalizeJs + '\n' + printJs + '\n' + labelsJs +
+  eval(normalizeJs + '\n' + trainingDecl[0] + '\n' + roundJs +
+    '\n' + printJs +
+    '\n' + labelsJs +
     '\n;__exports.labels = { loadLabelsPanel, printSelectedLabels,' +
     ' hidePrintSection,' +
     ' setData: (medsIn, name) => { labelMeds = medsIn;' +
@@ -596,16 +628,41 @@ function monthlyInvariants(monthLabel, deep) {
   check(monthLabel + ': customer balances model = tables',
     custBad === 0, custBad + ' bad');
 
+  // Home/treasury drawer is the chain expectation, not the
+  // all-time cashbox sum: last counted closing + net drawer
+  // movements after its cutoff (a counted closing resets the
+  // chain; this simulation never runs an owner settlement).
+  const lastClosing = sqlOne(`
+    SELECT counted_cents, cashbox_cutoff_id, period_to
+    FROM shift_closings
+    ORDER BY datetime(period_to) DESC, id DESC LIMIT 1`);
+  const settlements = sqlOne(
+    'SELECT COUNT(*) AS c FROM owner_settlements').c;
+  let chainExpectedC = drawer.balanceC;
+  if (lastClosing && settlements === 0) {
+    const after = db.prepare(`
+      SELECT COALESCE(SUM(CASE WHEN direction = 'in'
+        THEN amount ELSE -amount END), 0) AS net
+      FROM cashbox_transactions
+      WHERE source <> 'owner_settlement'
+        AND id > ?
+        AND datetime(created_at) >=
+          datetime(?, '-1 second')`).get(
+      lastClosing.cashbox_cutoff_id || 0,
+      lastClosing.period_to);
+    chainExpectedC = lastClosing.counted_cents + C(after.net);
+  }
   const home = callSync('reports:getHomeSummary');
-  check(monthLabel + ': home drawer = drawer equation',
-    C(home.drawer_balance) === drawer.balanceC,
-    home.drawer_balance + ' vs ' + EGP(drawer.balanceC));
+  check(monthLabel + ': home drawer = chain expectation',
+    C(home.drawer_balance) === chainExpectedC,
+    home.drawer_balance + ' vs ' + EGP(chainExpectedC));
   check(monthLabel + ': home receivables = sum of positive debts',
     C(home.total_receivables) === receivablesC,
     home.total_receivables + ' vs ' + EGP(receivablesC));
   const treasury = callSync('treasury:getSummary');
-  check(monthLabel + ': treasury balance = drawer equation',
-    C(treasury.balance) === drawer.balanceC);
+  check(monthLabel + ': treasury balance = chain expectation',
+    C(treasury.balance) === chainExpectedC,
+    treasury.balance + ' vs ' + EGP(chainExpectedC));
 
   // No impossible negatives / opened-lot integrity.
   const neg = sqlOne(`
@@ -956,8 +1013,8 @@ function purchaseFor(medList, levelFactor, label) {
     chunk.forEach((it, idx) => {
       it.med.stockUnits += it.quantity * it.med.upb;
       it.med.buyC = it.buyC;
-      if (it.sellC !== it.med.priceC) {
-        it.med.priceC = it.sellC;
+      if (roundUp50(it.sellC) !== it.med.priceC) {
+        it.med.priceC = roundUp50(it.sellC);
         stats.priceChanges++;
         changedPrices.push(it.med);
       }
@@ -1041,19 +1098,40 @@ function doSale(actorKey) {
     const pct = actorKey === 'owner' && chance(0.2)
       ? 0.21 + rand() * 0.1
       : 0.03 + rand() * 0.12;
-    discountC = Math.min(subtotalC - 1,
-      Math.round(subtotalC * pct));
+    // Discount amount itself rounds UP to 0.50 EGP server-side;
+    // model the effective amount the handler will store.
+    discountC = roundUp50(Math.round(subtotalC * pct));
+    if (discountC >= subtotalC) {
+      discountC = Math.max(0, subtotalC - 50);
+    }
     // النموذج يتبع سقف خصم الوردية الحالي (يُشدَّد إلى
-    // 15٪ سنة كاملة): خصم مولّد قرب الحد مع تقريب لأعلى
-    // كان يتجاوز السقف فيرفضه الإنتاج بحق وتنهار المحاكاة
-    // حسب البذرة. القص عند أرضية النسبة يبقيه داخل السقف.
+    // 15٪ سنة كاملة): الخصم المبلغي يُفحص بمبلغه المقرب،
+    // فالقص عند أكبر مضاعف نصف جنيه داخل السقف.
     if (actorKey !== 'owner') {
+      const capC = Math.floor(
+        subtotalC * shiftDiscountCapPercent / 100);
       discountC = Math.min(discountC,
-        Math.floor(subtotalC * shiftDiscountCapPercent / 100));
+        Math.floor(capC / 50) * 50);
+      // Below-cost selling is owner-only (2026-12-20): a shift
+      // cashier keeps the discount above estimated line cost
+      // (latest purchase price) instead of being refused.
+      let estCostC = 0;
+      for (const entry of chosen.values()) {
+        if (entry.med.buyC > 0) {
+          estCostC += entry.demandUnits * entry.med.buyC /
+            entry.med.upb;
+        }
+      }
+      if (estCostC > 0) {
+        const maxAboveCost = Math.floor(
+          (subtotalC - estCostC * 1.03) / 50) * 50;
+        discountC = Math.max(0,
+          Math.min(discountC, maxAboveCost));
+      }
     }
     stats.discountedSales++;
   }
-  const netC = subtotalC - discountC;
+  let netC = subtotalC - discountC;
 
   // Payment mix.
   const roll = rand();
@@ -1082,7 +1160,7 @@ function doSale(actorKey) {
   }
   if (deferredC > 0) stats.deferredSales++;
 
-  const result = callSync('sales:complete', {
+  const attemptSale = () => callSync('sales:complete', {
     items,
     discount: discountC ? EGP(discountC) : undefined,
     paidCash: EGP(cashC),
@@ -1090,8 +1168,41 @@ function doSale(actorKey) {
     paidWallet: EGP(walletC),
     paidInstapay: EGP(instapayC),
     paidDeferred: EGP(deferredC),
-    customerId: customerId || undefined
+    customerId: customerId || undefined,
+    // Owner explicitly confirms any below-cost line (audited
+    // server-side); a shift cashier cannot, by design.
+    confirmBelowCost: actorKey === 'owner' ? true : undefined
   });
+  let result;
+  try {
+    result = attemptSale();
+  } catch (error) {
+    // Below-cost is owner-only: the refused shift sale rolls
+    // back whole. The cashier retries without the discount;
+    // if the shelf price itself is under batch cost, the sale
+    // simply does not happen on this shift.
+    if (actorKey === 'owner' ||
+        !String(error.message).includes('أقل من التكلفة')) {
+      throw error;
+    }
+    stats.refusals++;
+    check('shift below-cost sale refused by handler', true);
+    if (!discountC) return false;
+    discountC = 0;
+    netC = subtotalC;
+    cashC = netC; cardC = 0; walletC = 0;
+    instapayC = 0; deferredC = 0; customerId = null;
+    try {
+      result = attemptSale();
+    } catch (retryError) {
+      if (!String(retryError.message)
+            .includes('أقل من التكلفة')) {
+        throw retryError;
+      }
+      stats.refusals++;
+      return false;
+    }
+  }
   check('sale net matches model', C(result.total) === netC,
     'handler ' + result.total + ' model ' + EGP(netC));
   stats.sales++;
@@ -1360,7 +1471,8 @@ async function monthlyTasks(year, month, monthIndex) {
     if (!chance(0.03)) continue;
     const factor = chance(0.85)
       ? 1.02 + rand() * 0.08 : 0.94 + rand() * 0.04;
-    const newPriceC = Math.max(25, Math.round(med.priceC * factor));
+    const newPriceC = roundUp50(
+      Math.max(25, Math.round(med.priceC * factor)));
     if (newPriceC === med.priceC) continue;
     callSync('medicines:update', {
       id: med.id, name: med.name, barcode: med.barcode || '',

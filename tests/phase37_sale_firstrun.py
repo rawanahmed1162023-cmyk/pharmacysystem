@@ -26,11 +26,12 @@ def check(name, cond, detail=""):
         failures += 1
         print("FAIL:", name, detail)
 
-print("== Version 2.13.0 ==")
-check("package.json version", PKG["version"] == "2.15.0")
-check("package-lock version", LOCK["version"] == "2.15.0")
-check("package-lock root version", LOCK["packages"][""]["version"] == "2.15.0")
-check("UI badge", "— الإصدار 2.15.0" in H)
+VERSION = PKG["version"]
+print("== Version consistency (derived from package.json) ==")
+check("package.json version is semver", bool(re.fullmatch(r"\d+\.\d+\.\d+", VERSION)), VERSION)
+check("package-lock version matches package.json", LOCK["version"] == VERSION, LOCK["version"])
+check("package-lock root version matches package.json", LOCK["packages"][""]["version"] == VERSION)
+check("UI version badge matches package.json", f"— الإصدار {VERSION}" in H, VERSION)
 
 sales = H[H.index('<section id="sales"'):H.index('<section id="salesHistory"')]
 print("== Sale screen clearer ==")
@@ -113,9 +114,14 @@ check("no guide explanation paragraphs",
       "بدء التشغيل الموجّه" not in home)
 
 ids = re.findall(r'\bid="([^"]+)"', H)
-# 2.14.0: +8 drug-directory ids
-check("505 ids unique", len(ids) == 505 and len(ids) == len(set(ids)),
+# 2.14.0: +8 drug-directory ids; 510 حاليًا بعد إضافات واجهة لاحقة
+check("510 ids unique", len(ids) == 510 and len(ids) == len(set(ids)),
       str(len(ids)))
+check("current ids present", all(
+    f'id="{i}"' in H for i in [
+        "firstRunGuide", "shortcutsOverlay", "saleDiscountHint",
+        "labelsListCounter", "settingShiftDiscountCap",
+        "ownerSettlementBtn", "trainingCard"]))
 
 print("== Node battery (real handlers) ==")
 result = subprocess.run(

@@ -77,6 +77,9 @@ global.document = {
   getElementById: (id) => (id === 'salesMedicine' ? fakeSalesSelect : null)
 };
 global.refreshSaleUnitOptions = () => { unitRefreshCount++; };
+// selectFirstSalesMatch يقرأ قائمة الأدوية العامة ويتحقق من
+// التباس الباركود بعد تطبيع الأصفار قبل اختيار أول نتيجة.
+global.medicines = [];
 
 const renderer = eval(
   [
@@ -90,6 +93,9 @@ const renderer = eval(
     'backupStatusText',
     'savedPrinterMissing',
     'normalizeWhatsAppNumber',
+    'barcodeZeroNormalized',
+    'barcodeMatchesSearch',
+    'exactBarcodeMatches',
     'selectFirstSalesMatch'
   ].map(n => extractFunction(HTML, n)).join('\n') +
   '\n;({ normalizeArabic, localDateString, decomposeStrips,' +

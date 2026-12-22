@@ -107,6 +107,22 @@ app.setPath(
 // مسار القاعدة من userData لحظة تحميله.
 // ---------------------------------------------------------------------------
 const REAL_USER_DATA_PATH = app.getPath('userData');
+
+// إنشاء مجلد بيانات المستخدم دفاعيًا قبل أي قراءة أو فتح قاعدة:
+// على بروفايل ويندوز نظيف قد لا يكون المجلد موجودًا بعد (إنشاء
+// Chromium له افتراض غير مضمون)، وغيابه كان يُسقط أول إقلاع وأول
+// دخول تدريب في حوار طوارئ «تعذر فتح البيانات» بلا أي تلف فعلي.
+// الفشل هنا لا يُسكت عنه في السجل، لكنه لا يوقف الإقلاع وحده:
+// فتح القاعدة بعده إما ينجح (المجلد وُجد بوسيلة أخرى) أو يفشل
+// برسالة عربية مفسرة في مسار الطوارئ.
+try {
+  fs.mkdirSync(REAL_USER_DATA_PATH, { recursive: true });
+} catch (mkdirError) {
+  console.error(
+    'تعذر إنشاء مجلد بيانات المستخدم:', REAL_USER_DATA_PATH, mkdirError
+  );
+}
+
 const TRAINING_FLAG_PATH = path.join(
   REAL_USER_DATA_PATH,
   'training-mode.flag'
@@ -135,6 +151,18 @@ if (TRAINING_MODE) {
     'userData',
     path.join(app.getPath('appData'), 'pharmacysystem-training')
   );
+
+  // أول دخول تدريب على بروفايل نظيف: مجلد التدريب نفسه قد لا
+  // يوجد بعد، وفتح قاعدته بلا إنشائه يسقط في حوار طوارئ.
+  try {
+    fs.mkdirSync(app.getPath('userData'), { recursive: true });
+  } catch (mkdirError) {
+    console.error(
+      'تعذر إنشاء مجلد بيانات التدريب:',
+      app.getPath('userData'),
+      mkdirError
+    );
+  }
 }
 
 app.on('second-instance', () => {
@@ -202,12 +230,135 @@ function createWindow() {
   win.loadFile(path.join(__dirname, 'index.html'));
 }
 
+// ===== تهيئة النسخ والطوارئ قبل بدء التشغيل =====
+// هذه التهيئة يجب أن تسبق app.whenReady: أول ما يفعله رد
+// whenReady هو فحص استعادة منقطعة ثم استرجاع الطوارئ عند تلف
+// القاعدة، والدوال نفسها معرّفة داخل الرد وتُرفع (hoisting)
+// لكن ثوابت const لا تُرفع بقيمها — بقاؤها داخل الرد بعد
+// مسار الطوارئ كان يجعل Database وجداول النسخ في منطقة TDZ
+// فيُرفض ملف سليم بـ ReferenceError ويُغلق البرنامج.
+// ===== المرحلة 3ب: حماية البيانات والنسخ الاحتياطي والاستعادة =====
+// كل النسخ تتم حصريًا عبر better-sqlite3 backup API ‏(db.backup)
+// وهي الطريقة الوحيدة الآمنة مع وضع WAL: تنسخ نسخة متسقة من
+// القاعدة شاملة ما في ملف -wal. نسخ ملف .db الخام ممنوع تمامًا
+// لأنه قد يفقد آخر معاملات موجودة في -wal فقط.
+const Database = require('better-sqlite3');
+
+// الجداول الأساسية التي يجب أن توجد في أي نسخة صالحة للاستعادة،
+// وتُقارن أعداد صفوفها بين الأصل والنسخة عند إنشاء نسخة يدوية.
+// وُسّعت القائمة لتشمل كل جداول النظام
+// الحالية (كانت تقتصر على جداول المراحل الأولى، فتقبل الاستعادة
+// ملفًا تنقصه جداول الخزينة والعملاء والإعدادات مثلًا).
+const BACKUP_CORE_TABLES = [
+  'medicines',
+  'batches',
+  'suppliers',
+  'purchases',
+  'purchase_items',
+  'purchase_returns',
+  'purchase_return_items',
+  'sales',
+  'sale_items',
+  'sale_item_batches',
+  'sale_returns',
+  'sale_return_items',
+  'sale_return_item_batches',
+  'expenses',
+  'inventory_counts',
+  'cashbox_transactions',
+  'users',
+  'audit_log',
+  'settings',
+  'customers',
+  'customer_payments',
+  'customer_requests',
+  'opened_stock',
+  'shift_notes',
+  'sale_item_opened',
+  'sale_return_item_opened',
+  'shift_closings',
+  'supplier_payments',
+  'owner_settlements',
+  'completed_attempt_requests'
+];
+
+// جداول الاستعادة الإلزامية : النسخ
+// الأقدم القابلة للترحيل عند بدء التشغيل تُقبل — وهي كل النسخ
+// منذ ما قبل إضافة جدولي العملاء، لأن غيابهما
+// يعالجه ترحيل بدء التشغيل. جدولا العملاء إذن ليسا شرطًا
+// للاستعادة، بينما يبقى جدول users شرطًا: نسخة ما قبله لا
+// حسابات فيها ولا مالك، فتُرفض برسالة خاصة في مسار الاستعادة.
+// وبنفس المنطق جدول طلبات العملاء ليس شرطًا:
+// نسخة ما قبله تُستعاد ثم يُنشأ الجدول عند بدء التشغيل.
+// وجدول الرصيد المفتوح ليس شرطًا للأسباب
+// نفسها: نسخة ما قبله تُستعاد ثم يُنشأ عند بدء التشغيل.
+// ودفتر ملاحظات الورديات كذلك: نسخة ما
+// قبله تُستعاد ثم يُنشأ الجدول عند بدء التشغيل.
+// ودفعات الموردين كذلك: نسخة ما قبل
+// الشراء الآجل تُستعاد، ويُنشأ الجدول وتُرحَّل فواتيرها
+// مدفوعة كاملة كاش عند بدء التشغيل فلا مستحق وهمي.
+const RESTORE_REQUIRED_TABLES = BACKUP_CORE_TABLES.filter(
+  (table) => table !== 'customers' && table !== 'customer_payments'
+    && table !== 'customer_requests' && table !== 'opened_stock'
+    && table !== 'shift_notes' && table !== 'sale_item_opened'
+    && table !== 'sale_return_item_opened'
+    && table !== 'shift_closings'
+    && table !== 'supplier_payments'
+    && table !== 'owner_settlements'
+    && table !== 'completed_attempt_requests'
+);
+
+// أعمدة حرجة يجب وجودها في ملف الاستعادة: أعمدة لا ينشئها أي
+// ترحيل بدء تشغيل، فغيابها يعني ملفًا من خارج تطور النظام.
+// أعمدة sales الجديدة (الخصم وتقسيم الدفع والآجل واسم العميل)
+// ليست هنا عمدًا : غيابها يعني نسخة
+// أقدم قابلة للترحيل، ويضيفها بدء التشغيل تلقائيًا.
+const BACKUP_REQUIRED_COLUMNS = {
+  users: ['password_hash'],
+  batches: ['expiry_date']
+};
+
+// سقف إصدار المخطط المدعوم لملفات الاستعادة (دفعة إصلاحات
+// المراجعة): ملف مخططه أحدث مما يفهمه هذا الإصدار يُرفض. الثابت
+// نفسه في database.js يرفض بدء التشغيل على قاعدة أحدث — عدّل
+// الاثنين معًا عند رفع السقف.
+const SUPPORTED_USER_VERSION = 1;
+
+// ===== نهاية تهيئة النسخ والطوارئ قبل بدء التشغيل =====
 app.whenReady().then(() => {
   if (!gotSingleInstanceLock) {
     return;
   }
 
-  recoverInterruptedRestore();
+  const recovery = recoverInterruptedRestore();
+  if (recovery && recovery.state === 'needs-emergency') {
+    // ممنوع require('./database') هنا: لو القاعدة مفقودة سينشئ
+    // ملفًا فاضيًا ويضيع أثر الاستعادة المنقطعة ولقطتها.
+    runEmergencyRestore(recovery.error)
+      .then((restored) => {
+        if (restored) {
+          app.relaunch();
+          app.exit(0);
+        } else {
+          app.quit();
+        }
+      })
+      .catch((restoreError) => {
+        console.error('تعذرت استعادة الطوارئ:', restoreError);
+        dialog.showMessageBoxSync({
+          type: 'error',
+          title: 'برشامة Bershama',
+          message: 'تعذرت الاستعادة',
+          detail:
+            userFacingError(restoreError).message +
+            '\n\nالبيانات الحالية لم تُستبدل بنسخة ناقصة.',
+          buttons: ['إغلاق'],
+          noLink: true
+        });
+        app.quit();
+      });
+    return;
+  }
 
   try {
     db = require('./database');
@@ -216,96 +367,29 @@ app.whenReady().then(() => {
     // بدل نافذة لا تظهر أصلًا. القاعدة الحالية تُحفظ جانبًا
     // قبل أي استبدال، وإلغاء الاستعادة يغلق بلا مساس.
     console.error('فشل فتح قاعدة البيانات:', startupError);
-    const choice = dialog.showMessageBoxSync({
-      type: 'error',
-      title: 'برشامة Bershama',
-      message: 'تعذر فتح بيانات الصيدلية',
-      detail:
-        String(startupError.message || startupError) +
-        '\n\nتقدر تستعيد نسخة احتياطية سليمة دلوقتي، ' +
-        'والقاعدة الحالية هتتحفظ جانبًا قبل الاستبدال.',
-      buttons: ['استعادة نسخة احتياطية', 'إغلاق'],
-      defaultId: 0,
-      cancelId: 1,
-      noLink: true
-    });
-    if (choice !== 0) {
-      app.quit();
-      return;
-    }
-    const picked = dialog.showOpenDialogSync({
-      title: 'اختيار ملف نسخة احتياطية للاستعادة',
-      properties: ['openFile'],
-      filters: [
-        { name: 'قاعدة بيانات SQLite', extensions: ['db'] }
-      ]
-    });
-    if (!picked || !picked.length) {
-      app.quit();
-      return;
-    }
-    try {
-      const DatabaseCtor = require('better-sqlite3');
-      const candidate = new DatabaseCtor(picked[0], {
-        readonly: true, fileMustExist: true
-      });
-      let valid = false;
-      try {
-        const integrity = candidate.pragma(
-          'integrity_check', { simple: true }
-        );
-        const tables = candidate.prepare(
-          "SELECT name FROM sqlite_master WHERE type = 'table'"
-        ).all().map((row) => row.name);
-        let training = false;
-        if (tables.includes('settings')) {
-          const mark = candidate.prepare(
-            "SELECT value FROM settings " +
-            "WHERE key = 'is_training_db'"
-          ).get();
-          training = !!(mark && String(mark.value) === '1');
+    runEmergencyRestore(startupError)
+      .then((restored) => {
+        if (restored) {
+          app.relaunch();
+          app.exit(0);
+        } else {
+          app.quit();
         }
-        valid = integrity === 'ok' &&
-          tables.includes('users') &&
-          tables.includes('medicines') && !training;
-      } finally {
-        candidate.close();
-      }
-      if (!valid) {
-        throw new Error('النسخة المختارة غير صالحة للاستعادة');
-      }
-      const userData = app.getPath('userData');
-      const dbPath = path.join(userData, 'pharmacy.db');
-      const backupDir = path.join(userData, 'backups');
-      fs.mkdirSync(backupDir, { recursive: true });
-      const stamp = new Date().toISOString()
-        .replace(/[:.]/g, '-');
-      for (const suffix of ['', '-wal', '-shm']) {
-        const current = dbPath + suffix;
-        if (fs.existsSync(current)) {
-          fs.renameSync(
-            current,
-            path.join(
-              backupDir,
-              'corrupt-' + stamp + '.db' + suffix
-            )
-          );
-        }
-      }
-      fs.copyFileSync(picked[0], dbPath);
-      app.relaunch();
-      app.exit(0);
-    } catch (restoreError) {
-      dialog.showMessageBoxSync({
-        type: 'error',
-        title: 'برشامة Bershama',
-        message: 'تعذرت الاستعادة',
-        detail: String(restoreError.message || restoreError),
-        buttons: ['إغلاق'],
-        noLink: true
+      })
+      .catch((restoreError) => {
+        console.error('تعذرت استعادة الطوارئ:', restoreError);
+        dialog.showMessageBoxSync({
+          type: 'error',
+          title: 'برشامة Bershama',
+          message: 'تعذرت الاستعادة',
+          detail:
+            userFacingError(restoreError).message +
+            '\n\nالبيانات الحالية لم تُستبدل بنسخة ناقصة.',
+          buttons: ['إغلاق'],
+          noLink: true
+        });
+        app.quit();
       });
-      app.quit();
-    }
     return;
   }
 
@@ -1459,7 +1543,14 @@ ipcMain.handle('training:enter', () => {
     ).run();
   } catch (error) { /* الدخول للتدريب أهم */ }
 
-  writeFileAtomic(TRAINING_FLAG_PATH, new Date().toISOString());
+  // كتابة علامة الدخول على قرص ممتلئ كانت تصل الواجهة خطأ
+  // نظام ملفات إنجليزيًا خامًا؛ تُترجم هنا ككل أخطاء الحفظ.
+  try {
+    writeFileAtomic(TRAINING_FLAG_PATH, new Date().toISOString());
+  } catch (error) {
+    console.error('تعذر كتابة علامة وضع التدريب:', error);
+    throw userFacingError(error);
+  }
 
   setTimeout(() => {
     app.relaunch();
@@ -1510,9 +1601,20 @@ function syncTrainingPharmacyName() {
   }
   if (!realName) return;
 
-  db.prepare(
-    'INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)'
-  ).run('pharmacy_name', realName);
+  // كتابة الاسم على قرص ممتلئ (SQLITE_FULL) كانت تنهار بالعملية
+  // بلا أي رسالة لحظة دخول التدريب. الخطأ يُسجَّل هنا بتفاصيله
+  // ويُعاد رميه لمستدعي بدء التدريب الذي يعرض رسالة عربية
+  // واضحة ويخرج من التدريب بلا مساس بالبيانات الحقيقية.
+  try {
+    db.prepare(
+      'INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)'
+    ).run('pharmacy_name', realName);
+  } catch (error) {
+    console.error(
+      'تعذر كتابة اسم الصيدلية داخل وضع التدريب:', error
+    );
+    throw error;
+  }
 }
 
 // زرع البيانات الوهمية في قاعدة التدريب عند أول دخول فقط (عند وجود
@@ -1574,6 +1676,10 @@ function seedTrainingData() {
     setSetting.run('low_stock_default', '10');
     setSetting.run('expiry_alert_days', '30');
     setSetting.run('backup_reminder', '1');
+    // علامة قاعدة التدريب داخل معاملة الزرع نفسها: لو انقطع
+    // الدخول بعد الزرع (قرص ممتلئ مثلًا) تبقى القاعدة موسومة
+    // تدريبًا فلا تُستعاد فوق الحقيقية أبدًا.
+    setSetting.run('is_training_db', '1');
 
     const insertUser = db.prepare(`
       INSERT INTO users (username, display_name, password_hash, role)
@@ -5324,6 +5430,24 @@ function normalizeDirectoryName(text) {
     .trim();
 }
 
+// بحث باركود الدليل (2.19.2): نفس قاعدة الواجهة — حرفي
+// أولًا داخل searchKey، ثم اختلاف الأصفار البادئة فقط.
+function barcodeZeroNormalized(value) {
+  const text = normalizeDirectoryName(value);
+  if (!text) return '';
+  return text.replace(/^0+/, '') || '0';
+}
+
+function directoryBarcodeMatchesSearch(barcode, wanted) {
+  if (!barcode || !wanted) return false;
+  const storedKey = barcodeZeroNormalized(barcode);
+  const queryKey = barcodeZeroNormalized(wanted);
+  if (!storedKey || !queryKey) return false;
+  if (storedKey === queryKey) return true;
+  return wanted.startsWith('0') && queryKey.length >= 3 &&
+    storedKey.startsWith(queryKey);
+}
+
 function loadDrugDirectory() {
   if (drugDirectoryCache !== null) {
     return drugDirectoryCache;
@@ -5377,7 +5501,9 @@ ipcMain.handle('medicines:directorySearch', (event, query) => {
     .map((row) => row.barcode));
 
   const matches = wanted
-    ? directory.filter((item) => item.searchKey.includes(wanted))
+    ? directory.filter((item) =>
+        item.searchKey.includes(wanted) ||
+        directoryBarcodeMatchesSearch(item.barcode, wanted))
     : directory;
 
   return {
@@ -8439,10 +8565,7 @@ ipcMain.handle('reports:getProfit', (event, period) => {
   let adjustmentDateFilter = '';
 
   if (period === 'today') {
-    dateFilter = `
-      AND date(s.created_at, 'localtime') =
-          date('now', 'localtime')
-    `;
+    dateFilter = salesPeriodFilter('today');
 
     expenseDateFilter = `
       AND date(e.created_at, 'localtime') =
@@ -8459,12 +8582,7 @@ ipcMain.handle('reports:getProfit', (event, period) => {
           date('now', 'localtime')
     `;
   } else if (period === 'week') {
-    dateFilter = `
-      AND date(s.created_at, 'localtime') >=
-          date('now', 'localtime', '-6 days')
-      AND date(s.created_at, 'localtime') <=
-          date('now', 'localtime')
-    `;
+    dateFilter = salesPeriodFilter('week');
 
     expenseDateFilter = `
       AND date(e.created_at, 'localtime') >=
@@ -8487,10 +8605,7 @@ ipcMain.handle('reports:getProfit', (event, period) => {
           date('now', 'localtime')
     `;
   } else if (period === 'month') {
-    dateFilter = `
-      AND strftime('%Y-%m', s.created_at, 'localtime') =
-          strftime('%Y-%m', 'now', 'localtime')
-    `;
+    dateFilter = salesPeriodFilter('month');
 
     expenseDateFilter = `
       AND strftime('%Y-%m', e.created_at, 'localtime') =
@@ -8510,10 +8625,7 @@ ipcMain.handle('reports:getProfit', (event, period) => {
     // فترة «السنة الحالية» بنفس أسلوب
     // periodFilter في التقارير الذكية، وكانت مفقودة هنا فيُعامل
     // طلبها سابقًا كأنه «كل الفترات» بصمت.
-    dateFilter = `
-      AND strftime('%Y', s.created_at, 'localtime') =
-          strftime('%Y', 'now', 'localtime')
-    `;
+    dateFilter = salesPeriodFilter('year');
 
     expenseDateFilter = `
       AND strftime('%Y', e.created_at, 'localtime') =
@@ -8571,7 +8683,9 @@ ipcMain.handle('reports:getProfit', (event, period) => {
           date('${period.to}')
     `;
 
-    dateFilter = rangeFilter('s');
+    // حدود خام مكافئة لفترة المبيعات وحدها حتى يستخدم
+    // فهرس sales.created_at؛ باقي الجداول كما كانت حرفيًا.
+    dateFilter = salesPeriodFilter(period);
     expenseDateFilter = rangeFilter('e');
     returnDateFilter = rangeFilter('sr');
     adjustmentDateFilter = rangeFilter('ic');
@@ -8857,7 +8971,61 @@ ipcMain.handle('reports:getProfit', (event, period) => {
 // آخر 7 أيام شاملة اليوم، الشهر الحالي، وكل الفترات بلا فلتر)،
 // مع إضافة «السنة الحالية» بنفس الأسلوب، ومُعمَّمة على أي اسم
 // جدول مستعار (alias) حتى تُستخدم مع كل جداول الحركة.
+// حدود فترة المبيعات الخام (2.19.2): تُحسب لحظة منتصف
+// الليل المحلي بجافاسكربت لا بتحويل SQL، لأن منتصف ليل
+// بدء التوقيت الصيفي المصري لا يوجد محليًا وتحويل SQL
+// يزيح الحد ساعة فيقسم التقرير على نفسه. الصيغة UTC
+// بنفس صيغة created_at المخزنة.
+function salesPeriodBounds(period) {
+  const formatUtc = (date) =>
+    date.toISOString().slice(0, 19).replace('T', ' ');
+  const now = new Date();
+  let start;
+  let end;
+  if (period === 'today') {
+    start = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    end = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+  } else if (period === 'week') {
+    start = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 6);
+    end = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+  } else if (period === 'month') {
+    start = new Date(now.getFullYear(), now.getMonth(), 1);
+    end = new Date(now.getFullYear(), now.getMonth() + 1, 1);
+  } else if (period === 'year') {
+    start = new Date(now.getFullYear(), 0, 1);
+    end = new Date(now.getFullYear() + 1, 0, 1);
+  } else if (
+    period && typeof period === 'object' &&
+    /^\d{4}-\d{2}-\d{2}$/.test(period.from || '') &&
+    /^\d{4}-\d{2}-\d{2}$/.test(period.to || '')
+  ) {
+    const from = period.from.split('-').map(Number);
+    const to = period.to.split('-').map(Number);
+    start = new Date(from[0], from[1] - 1, from[2]);
+    end = new Date(to[0], to[1] - 1, to[2] + 1);
+  } else {
+    return null;
+  }
+  return [formatUtc(start), formatUtc(end)];
+}
+
+function salesPeriodFilter(period) {
+  const bounds = salesPeriodBounds(period);
+  if (!bounds) return '';
+  return `
+    AND s.created_at >= '${bounds[0]}'
+    AND s.created_at < '${bounds[1]}'
+  `;
+}
+
 function periodFilter(period, alias) {
+  // المبيعات وحدها بحدود خام مكافئة (2.19.2) لتفعيل
+  // idx_sales_created؛ المعنى المحلي والحسابات بلا تغيير،
+  // وباقي الجداول تبقى بصيغتها التاريخية حرفيًا.
+  if (alias === 's') {
+    return salesPeriodFilter(period);
+  }
+
   if (period === 'today') {
     return `
       AND date(${alias}.created_at, 'localtime') =
@@ -10337,7 +10505,11 @@ ipcMain.handle('reports:shiftSummary', (event, payload) => {
 // المستخدم تُرفض — لا سجلين لنفس الفلوس. التقفيل الطبيعي
 // في وقته (بلا نهاية مرسلة) كما كان حرفيًا: حتى الآن.
 ipcMain.handle('reports:closeShift', (event, payload) => {
-  const actor = requireLogin();
+  // التقفيل بالمعدود يزرع رقمًا في سلسلة الدرج، فهو عمل
+  // كاونتر لصاحب صلاحية إنشاء فواتير البيع القائمة نفسها
+  // (المالك يملكها دائمًا) — لا صلاحية جديدة، وحساب بلا
+  // بيع أو بتدريب فقط يُرفض هنا في الخادم قبل أي زرع.
+  const actor = requirePermission('sales:create');
   assertWritable();
 
   const options = payload || {};
@@ -14834,92 +15006,10 @@ ipcMain.handle('notes:delete', (event, id) => {
   return { success: true };
 });
 
-// ===== المرحلة 3ب: حماية البيانات والنسخ الاحتياطي والاستعادة =====
-// كل النسخ تتم حصريًا عبر better-sqlite3 backup API ‏(db.backup)
-// وهي الطريقة الوحيدة الآمنة مع وضع WAL: تنسخ نسخة متسقة من
-// القاعدة شاملة ما في ملف -wal. نسخ ملف .db الخام ممنوع تمامًا
-// لأنه قد يفقد آخر معاملات موجودة في -wal فقط.
-const Database = require('better-sqlite3');
-
-// الجداول الأساسية التي يجب أن توجد في أي نسخة صالحة للاستعادة،
-// وتُقارن أعداد صفوفها بين الأصل والنسخة عند إنشاء نسخة يدوية.
-// وُسّعت القائمة لتشمل كل جداول النظام
-// الحالية (كانت تقتصر على جداول المراحل الأولى، فتقبل الاستعادة
-// ملفًا تنقصه جداول الخزينة والعملاء والإعدادات مثلًا).
-const BACKUP_CORE_TABLES = [
-  'medicines',
-  'batches',
-  'suppliers',
-  'purchases',
-  'purchase_items',
-  'purchase_returns',
-  'purchase_return_items',
-  'sales',
-  'sale_items',
-  'sale_item_batches',
-  'sale_returns',
-  'sale_return_items',
-  'sale_return_item_batches',
-  'expenses',
-  'inventory_counts',
-  'cashbox_transactions',
-  'users',
-  'audit_log',
-  'settings',
-  'customers',
-  'customer_payments',
-  'customer_requests',
-  'opened_stock',
-  'shift_notes',
-  'sale_item_opened',
-  'sale_return_item_opened',
-  'shift_closings',
-  'supplier_payments',
-  'owner_settlements',
-  'completed_attempt_requests'
-];
-
-// جداول الاستعادة الإلزامية : النسخ
-// الأقدم القابلة للترحيل عند بدء التشغيل تُقبل — وهي كل النسخ
-// منذ ما قبل إضافة جدولي العملاء، لأن غيابهما
-// يعالجه ترحيل بدء التشغيل. جدولا العملاء إذن ليسا شرطًا
-// للاستعادة، بينما يبقى جدول users شرطًا: نسخة ما قبله لا
-// حسابات فيها ولا مالك، فتُرفض برسالة خاصة في مسار الاستعادة.
-// وبنفس المنطق جدول طلبات العملاء ليس شرطًا:
-// نسخة ما قبله تُستعاد ثم يُنشأ الجدول عند بدء التشغيل.
-// وجدول الرصيد المفتوح ليس شرطًا للأسباب
-// نفسها: نسخة ما قبله تُستعاد ثم يُنشأ عند بدء التشغيل.
-// ودفتر ملاحظات الورديات كذلك: نسخة ما
-// قبله تُستعاد ثم يُنشأ الجدول عند بدء التشغيل.
-// ودفعات الموردين كذلك: نسخة ما قبل
-// الشراء الآجل تُستعاد، ويُنشأ الجدول وتُرحَّل فواتيرها
-// مدفوعة كاملة كاش عند بدء التشغيل فلا مستحق وهمي.
-const RESTORE_REQUIRED_TABLES = BACKUP_CORE_TABLES.filter(
-  (table) => table !== 'customers' && table !== 'customer_payments'
-    && table !== 'customer_requests' && table !== 'opened_stock'
-    && table !== 'shift_notes' && table !== 'sale_item_opened'
-    && table !== 'sale_return_item_opened'
-    && table !== 'shift_closings'
-    && table !== 'supplier_payments'
-    && table !== 'owner_settlements'
-    && table !== 'completed_attempt_requests'
-);
-
-// أعمدة حرجة يجب وجودها في ملف الاستعادة: أعمدة لا ينشئها أي
-// ترحيل بدء تشغيل، فغيابها يعني ملفًا من خارج تطور النظام.
-// أعمدة sales الجديدة (الخصم وتقسيم الدفع والآجل واسم العميل)
-// ليست هنا عمدًا : غيابها يعني نسخة
-// أقدم قابلة للترحيل، ويضيفها بدء التشغيل تلقائيًا.
-const BACKUP_REQUIRED_COLUMNS = {
-  users: ['password_hash'],
-  batches: ['expiry_date']
-};
-
-// سقف إصدار المخطط المدعوم لملفات الاستعادة (دفعة إصلاحات
-// المراجعة): ملف مخططه أحدث مما يفهمه هذا الإصدار يُرفض. الثابت
-// نفسه في database.js يرفض بدء التشغيل على قاعدة أحدث — عدّل
-// الاثنين معًا عند رفع السقف.
-const SUPPORTED_USER_VERSION = 1;
+// ثوابت النسخ الاحتياطي وDatabase معرّفة قبل app.whenReady
+// أعلى الملف: مسار استرجاع الطوارئ والتعافي من استعادة منقطعة
+// يعملان في أول whenReady قبل فتح القاعدة، فلو بقيت التهيئة هنا
+// لوقع المساران في TDZ ورفضا نسخة سليمة لحظة تلف القاعدة.
 
 function backupsDir() {
   const dir = path.join(app.getPath('userData'), 'backups');
@@ -14957,6 +15047,10 @@ function inspectDatabaseFile(filePath) {
       readonly: true,
       fileMustExist: true
     });
+
+    // كاش صفحات 64MB كما في database.js: فحص السلامة الكامل
+    // نفسه بلا إضعاف، بلا إعادة قراءة الصفحات من القرص مرارًا.
+    other.pragma('cache_size = -65536');
 
     const integrity = other.pragma('integrity_check', {
       simple: true
@@ -15112,6 +15206,219 @@ function inspectDatabaseFile(filePath) {
   }
 }
 
+// بوابة قبول واحدة لملف الاستعادة في المسارين العادي والطوارئ:
+// لا مسار أخف عند تلف القاعدة، لأن لحظة الطوارئ هي أخطر لحظة
+// لاستبدال بيانات الصيدلية بنسخة ناقصة أو ملعوب فيها.
+function validateRestoreCandidate(info) {
+  if (info.integrity !== 'ok') {
+    throw new Error(
+      'الملف المختار تالف (فشل فحص السلامة) ولا يمكن استعادته؛ ' +
+      'اختر نسخة احتياطية أخرى سليمة'
+    );
+  }
+  if (info.isTrainingDb) {
+    throw new Error(
+      'الملف المختار قاعدة وضع التدريب، واستعادتها فوق ' +
+      'بيانات الصيدلية الحقيقية ممنوعة حفاظًا عليها'
+    );
+  }
+  if (!info.hasUsersTable) {
+    throw new Error(
+      'الملف المختار نسخة قديمة جدًا من ما قبل إضافة حسابات ' +
+      'المستخدمين: لا يحتوي على جدول المستخدمين، فلا يوجد حساب ' +
+      'مالك يمكن الدخول به بعد الاستعادة، لذلك رُفضت'
+    );
+  }
+  if (info.missingForRestore.length > 0) {
+    throw new Error(
+      'الملف المختار ليس نسخة من قاعدة بيانات هذا النظام؛ ' +
+      'جداول أساسية مفقودة: ' + info.missingForRestore.join(', ')
+    );
+  }
+  if (info.suspicious.length > 0) {
+    throw new Error(
+      'الملف المختار يحتوي على عناصر غير متوقعة داخل قاعدة البيانات (' +
+      info.suspicious.map((o) => o.type + ': ' + o.name).join(', ') +
+      ') ولا يمكن استعادته لأسباب أمنية'
+    );
+  }
+  if (info.missingColumns.length > 0) {
+    throw new Error(
+      'الملف المختار من إصدار أقدم من النظام؛ ' +
+      'أعمدة أساسية مفقودة: ' + info.missingColumns.join(', ')
+    );
+  }
+  if (info.foreignKeyIssues > 0) {
+    throw new Error(
+      'الملف المختار يحتوي على ' + info.foreignKeyIssues +
+      ' من العلاقات الخارجية المكسورة ولا يمكن استعادته'
+    );
+  }
+  if (!info.hasActiveOwner) {
+    throw new Error(
+      'الملف المختار لا يحتوي على حساب مالك نشط؛ ' +
+      'استعادته ستقفل الدخول إلى النظام نهائيًا، لذلك رُفضت'
+    );
+  }
+  if (info.userVersion > SUPPORTED_USER_VERSION) {
+    throw new Error(
+      'إصدار مخطط الملف المختار (' + info.userVersion +
+      ') أحدث من إصدار البرنامج الحالي (' +
+      SUPPORTED_USER_VERSION +
+      ') ولا يمكن استعادته'
+    );
+  }
+  return info;
+}
+
+function inspectRestoreCandidate(sourcePath) {
+  let info;
+  try {
+    info = inspectDatabaseFile(sourcePath);
+  } catch (error) {
+    console.error('تعذر فحص ملف الاستعادة:', error);
+    if (isDiskFullError(error)) {
+      throw new Error(diskFullUserMessage());
+    }
+    // خطأ إدخال/إخراج من محرك SQLite أثناء الفحص
+    // (SQLITE_IOERR بصوره الممتدة): ليس دليلًا على تلف
+    // الملف — على قرص ممتلئ يفشل إنشاء الملفات الجانبية
+    // (-wal/-shm) أو قراءة الصفحات، ونزع وحدة التخزين
+    // أثناء الفحص يعطي الخطأ نفسه. لذلك لا يُصنَّف امتلاءً
+    // مؤكدًا في isDiskFullError عمومًا، لكنه هنا يُترجم
+    // لرسالة تذكر تعذر القراءة والاحتمالين والتصرف، بدل
+    // اتهام النسخة بأنها ليست قاعدة صالحة. الملفات التالفة
+    // فعلًا (SQLITE_NOTADB/SQLITE_CORRUPT) لا تمر من هنا
+    // وتبقى مرفوضة بالرسالة الأخيرة كما هي.
+    if (
+      String(error.code || '').startsWith('SQLITE_IOERR') ||
+      /SQLITE_IOERR|disk i\/o error/i.test(error.message || '')
+    ) {
+      throw new Error(
+        'تعذر قراءة ملف النسخة المختار أثناء فحصه؛ ' +
+        'قد يكون القرص ممتلئًا أو تم نزع وحدة التخزين ' +
+        '(مثل فلاشة USB). حرّر مساحة على القرص أو أعد ' +
+        'توصيل وحدة التخزين، ثم حاول من جديد'
+      );
+    }
+    // ملف اختفى بعد اختياره (فلاشة اتشالت) أو لا صلاحية لفتحه:
+    // سبب وتصرف بالعربية، لا رسالة امتلاء قرص مضللة ولا نص خام.
+    if (
+      error.code === 'ENOENT' ||
+      error.code === 'ENOTDIR' ||
+      error.code === 'EACCES' ||
+      error.code === 'EPERM' ||
+      error.code === 'SQLITE_READONLY' ||
+      (error.code === 'SQLITE_CANTOPEN' && !fs.existsSync(sourcePath)) ||
+      /no such file or directory|directory does not exist|cannot open database|unable to open|permission denied|readonly/i
+        .test(error.message || '')
+    ) {
+      throw new Error(
+        'تعذر فتح ملف النسخة المختار: ' +
+        userFacingError(error).message
+      );
+    }
+    throw new Error(
+      'الملف المختار ليس قاعدة بيانات SQLite صالحة للاستعادة؛ ' +
+      'اختر ملف نسخة احتياطية سليمًا من هذا النظام'
+    );
+  }
+  return validateRestoreCandidate(info);
+}
+
+function restoreIdentityLines(sourcePath, info, emergency) {
+  const sourceStat = fs.statSync(sourcePath);
+  const countOf = (table) =>
+    info.counts && info.counts[table] !== undefined
+      ? info.counts[table]
+      : '—';
+  return [
+    'الملف: ' + path.basename(sourcePath),
+    'الصيدلية: ' + (info.pharmacyName || 'غير مسجل اسمها'),
+    'آخر نشاط مسجل: ' + (info.latestActivityAt || 'غير معروف'),
+    'الأدوية: ' + countOf('medicines') +
+      ' — فواتير البيع: ' + countOf('sales') +
+      ' — فواتير الشراء: ' + countOf('purchases') +
+      ' — العملاء: ' + countOf('customers'),
+    'تاريخ تعديل الملف: ' + sourceStat.mtime.toLocaleString('ar-EG'),
+    'حجم الملف: ' +
+      (sourceStat.size / (1024 * 1024)).toFixed(2) + ' ميجابايت',
+    '',
+    emergency
+      ? 'الاستعادة هتستبدل البيانات الحالية بالنسخة دي، ' +
+        'والقاعدة الحالية هتتحفظ جانبًا قبل الاستبدال، ' +
+        'ثم يعاد تشغيل البرنامج.'
+      : 'الاستعادة تستبدل البيانات الحالية بالكامل بعد أخذ نسخة أمان منها، ثم يعاد تشغيل البرنامج.',
+    'تنبيه: كلمات المرور والصلاحيات والترخيص وسؤال الأمان سترجع كما كانت وقت هذه النسخة.'
+  ];
+}
+
+function assertRestoreFreeSpace(dirPath, requiredBytes) {
+  if (typeof fs.statfsSync !== 'function') {
+    return;
+  }
+  let stats;
+  try {
+    stats = fs.statfsSync(dirPath);
+  } catch (error) {
+    throw userFacingError(error);
+  }
+  const freeBytes = Number(stats.bavail) * Number(stats.bsize);
+  if (Number.isFinite(freeBytes) && freeBytes < requiredBytes) {
+    throw new Error(diskFullUserMessage());
+  }
+}
+
+async function createRestoreSnapshot(sourcePath, dir) {
+  let sourceSize;
+  try {
+    sourceSize = fs.statSync(sourcePath).size;
+    // لقطة موثقة ثم ملف استبدال مؤقت: نحجز مساحة الاثنين قبل البدء
+    // حتى لا نكتشف امتلاء القرص بعد لمس القاعدة الحالية.
+    assertRestoreFreeSpace(dir, sourceSize * 2 + 1024 * 1024);
+  } catch (error) {
+    throw userFacingError(error);
+  }
+
+  let snapshotPath = path.join(
+    dir,
+    'restore-snapshot-' + backupTimestamp() + '.db'
+  );
+  while (fs.existsSync(snapshotPath)) {
+    snapshotPath = snapshotPath.replace(/\.db$/,
+      '-' + Math.random().toString(36).slice(2, 6) + '.db');
+  }
+
+  let sourceDb = null;
+  try {
+    sourceDb = new Database(sourcePath, {
+      readonly: true,
+      fileMustExist: true
+    });
+    await sourceDb.backup(snapshotPath);
+    sourceDb.close();
+    sourceDb = null;
+    fsyncFile(snapshotPath);
+    validateRestoreCandidate(inspectDatabaseFile(snapshotPath));
+    return snapshotPath;
+  } catch (error) {
+    if (sourceDb) {
+      try { sourceDb.close(); } catch (closeError) { /* لا شيء */ }
+    }
+    removeTempDbFile(snapshotPath);
+    if (isDiskFullError(error)) {
+      throw new Error(diskFullUserMessage());
+    }
+    if (error && /الملف المختار|قاعدة وضع التدريب/.test(error.message || '')) {
+      throw error;
+    }
+    throw new Error(
+      'تعذر قراءة ملف الاستعادة قراءة كاملة، ' +
+      'فأُلغيت الاستعادة حفاظًا على البيانات الحالية'
+    );
+  }
+}
+
 function currentCoreCounts() {
   const counts = {};
 
@@ -15177,6 +15484,61 @@ function userFacingError(error) {
   const code = String(error.code || '');
   const message = String(error.message || error);
 
+  // تلف القاعدة أو ملف ليس قاعدة أصلًا: رسالة المحرك الخام
+  // («file is not a database») كانت تظهر في حوار الطوارئ نفسه.
+  // تُفحص قبل تمرير العربية لأن رسالة عربية قد تحمل ذيلًا
+  // إنجليزيًا من نتيجة فحص السلامة.
+  if (
+    code === 'SQLITE_NOTADB' ||
+    code === 'SQLITE_CORRUPT' ||
+    /file is not a database|not a database|database disk image is malformed/i
+      .test(message) ||
+    // سطور نتيجة فحص السلامة الخام من SQLite (*** in database
+    // main *** / Page N / row N missing from index...) قد تصل
+    // ملحقة برسالة عربية؛ تُخفى كلها خلف التفسير العربي
+    // وتبقى تفاصيلها في وحدة التحكم فقط.
+    /\*\*\* in database|Page \d+|row \d+ missing from index|wrong # of entries|integrity_check/i
+      .test(message)
+  ) {
+    console.error('تفاصيل تلف قاعدة البيانات (للسجل فقط):', message);
+    return new Error(
+      'قاعدة البيانات تالفة أو الملف ليس قاعدة بيانات صالحة؛ ' +
+      'استعد نسخة احتياطية سليمة قبل إعادة المحاولة'
+    );
+  }
+
+  // وجهة نسخ اختفت (فلاشة USB اتشالت أو مجلد اتحذف): رسالة
+  // better-sqlite3 الخام «Cannot save backup because the
+  // directory does not exist» وأخطاء نظام الملفات المشابهة
+  // تُترجم لتصرف واضح بدل ذيل إنجليزي بعد بادئة عربية.
+  if (
+    code === 'ENOENT' ||
+    code === 'ENOTDIR' ||
+    code === 'SQLITE_CANTOPEN' ||
+    /cannot save backup because the directory does not exist|directory does not exist|no such file or directory|unable to open database file/i
+      .test(message)
+  ) {
+    return new Error(
+      'المجلد أو الملف المختار غير موجود، وربما تم فصل وحدة ' +
+      'التخزين (مثل فلاشة USB)؛ وصّلها من جديد واختر مجلدًا ' +
+      'موجودًا ثم حاول مرة أخرى'
+    );
+  }
+
+  if (
+    code === 'EACCES' ||
+    code === 'EPERM' ||
+    code === 'EROFS' ||
+    code === 'SQLITE_READONLY' ||
+    /readonly|read-only|permission denied|operation not permitted/i
+      .test(message)
+  ) {
+    return new Error(
+      'لا توجد صلاحية للكتابة في المكان المختار أو أنه للقراءة ' +
+      'فقط؛ اختر مجلدًا مسموحًا بالكتابة فيه ثم حاول مرة أخرى'
+    );
+  }
+
   if (
     code === 'SQLITE_BUSY' ||
     message.includes('database is locked') ||
@@ -15200,7 +15562,44 @@ function userFacingError(error) {
     );
   }
 
-  return error instanceof Error ? error : new Error(message);
+  // قوائم المعرفات الإنجليزية الملحقة برسائل رفض الاستعادة
+  // (أسماء جداول/أعمدة/عناصر) لا تفيد صاحب الصيدلية في حوار
+  // الطوارئ؛ تُخفى خلف التفسير العربي وتبقى في وحدة التحكم.
+  if (/جداول أساسية مفقودة:/.test(message)) {
+    console.error('تفاصيل رفض ملف الاستعادة (للسجل فقط):', message);
+    return new Error(
+      'الملف المختار ليس نسخة من قاعدة بيانات هذا النظام؛ ' +
+      'تنقصه جداول أساسية، فاختر نسخة احتياطية سليمة من هذا النظام'
+    );
+  }
+  if (/عناصر غير متوقعة داخل قاعدة البيانات \(/.test(message)) {
+    console.error('تفاصيل رفض ملف الاستعادة (للسجل فقط):', message);
+    return new Error(
+      'الملف المختار يحتوي على عناصر غير متوقعة داخل قاعدة ' +
+      'البيانات ولا يمكن استعادته لأسباب أمنية؛ ' +
+      'اختر نسخة احتياطية سليمة من هذا النظام'
+    );
+  }
+  if (/أعمدة أساسية مفقودة:/.test(message)) {
+    console.error('تفاصيل رفض ملف الاستعادة (للسجل فقط):', message);
+    return new Error(
+      'الملف المختار من إصدار أقدم من النظام وتنقصه أعمدة ' +
+      'أساسية؛ اختر نسخة احتياطية أحدث من هذا النظام'
+    );
+  }
+
+  // رسائل التطبيق العربية المقصودة تمر كما هي حرفيًا.
+  if (/[\u0600-\u06FF]/.test(message)) {
+    return error instanceof Error ? error : new Error(message);
+  }
+
+  // أي نص تقني إنجليزي آخر لا يصل المستخدم خامًا؛ رمز الخطأ
+  // وحده يبقى مرجعًا للدعم إن وُجد.
+  return new Error(
+    'حدث خطأ غير متوقع' +
+    (code ? ' (' + code + ')' : '') +
+    '؛ أعد المحاولة، وإن تكرر أعد تشغيل البرنامج أو تواصل مع الدعم'
+  );
 }
 
 // حذف ملف قاعدة مؤقت مع ملفيه الجانبيين (-wal/-shm) إن وُجدا:
@@ -15229,12 +15628,43 @@ function removeTempDbFile(filePath) {
 // موجودة تعني انقطاعًا أثناء الاستبدال. إن كانت القاعدة
 // الحالية سليمة (الاستبدال تم أو لم يبدأ) تُحذف العلامة
 // فقط؛ وإن كانت تالفة تُستبدل بنسخة الأمان بإعادة تسمية.
+
+// زرع أثر الاستعادة داخل القاعدة المستعادة نفسها: سجل
+// backup_restore في القاعدة القديمة يُستبدل ملفها كله، فمن
+// يفتح المستعادة لاحقًا لا يرى علامة أن بياناته راجعة من
+// نسخة. المساران العادي والطوارئ (وإكمال استعادة طوارئ
+// منقطعة) يزرعون الأثر نفسه من هنا حتى لا يختلفا. أي فشل
+// في الزرع لا يمس الاستعادة المكتملة أبدًا — يُسجَّل في
+// وحدة التحكم، ويبقى restore-log.txt أثرًا احتياطيًا.
+function plantRestoreAudit(dbFilePath, userId, username, details) {
+  try {
+    const restoredDb = new Database(dbFilePath);
+    try {
+      restoredDb.prepare(`
+        INSERT INTO audit_log (
+          user_id, username, action, entity, entity_id, details
+        )
+        VALUES (?, ?, 'backup_restore', 'backup', NULL, ?)
+      `).run(userId, username, details);
+    } finally {
+      restoredDb.close();
+    }
+    return true;
+  } catch (auditError) {
+    console.error(
+      'تعذر زرع أثر الاستعادة في القاعدة المستعادة:',
+      auditError
+    );
+    return false;
+  }
+}
+
 function recoverInterruptedRestore() {
   try {
     const dir = path.join(app.getPath('userData'), 'backups');
     const markerPath = path.join(dir, 'restore-pending.json');
     if (!fs.existsSync(markerPath)) {
-      return;
+      return { state: 'none' };
     }
     const marker = JSON.parse(fs.readFileSync(markerPath, 'utf8'));
     const dbFilePath = path.join(
@@ -15247,6 +15677,7 @@ function recoverInterruptedRestore() {
         readonly: true, fileMustExist: true
       });
       try {
+        check.pragma('cache_size = -65536');
         healthy =
           check.pragma('integrity_check', { simple: true }) === 'ok';
       } finally {
@@ -15256,26 +15687,115 @@ function recoverInterruptedRestore() {
       healthy = false;
     }
 
-    if (!healthy && marker.safetyPath &&
-        fs.existsSync(marker.safetyPath)) {
-      const tmpPath = dbFilePath + '.restore-tmp';
+    if (healthy) {
+      fs.unlinkSync(markerPath);
+      if (marker.emergency && marker.safetyPath) {
+        removeTempDbFile(marker.safetyPath);
+      }
+      return { state: 'healthy' };
+    }
+
+    let safetyValid = false;
+    if (marker.safetyPath && fs.existsSync(marker.safetyPath)) {
+      try {
+        validateRestoreCandidate(
+          inspectDatabaseFile(marker.safetyPath)
+        );
+        safetyValid = true;
+      } catch (safetyError) {
+        console.error(
+          'لقطة الاستعادة المنقطعة غير صالحة:', safetyError
+        );
+      }
+    }
+
+    if (!safetyValid) {
+      if (!fs.existsSync(dbFilePath) && marker.corruptPath &&
+          fs.existsSync(marker.corruptPath)) {
+        moveDatabaseAside(marker.corruptPath, dbFilePath);
+        fs.unlinkSync(markerPath);
+        return { state: 'corrupt-restored' };
+      }
+      if (!fs.existsSync(dbFilePath)) {
+        return {
+          state: 'needs-emergency',
+          error: new Error(
+            'الاستعادة السابقة لم تكتمل واللقطة المحفوظة غير صالحة؛ ' +
+            'اختر نسخة احتياطية سليمة للاستعادة'
+          )
+        };
+      }
+      fs.unlinkSync(markerPath);
+      return { state: 'corrupt-present' };
+    }
+
+    const tmpPath = dbFilePath + '.restore-tmp-' +
+      Math.random().toString(36).slice(2, 8);
+    try {
+      assertRestoreFreeSpace(
+        path.dirname(dbFilePath),
+        fs.statSync(marker.safetyPath).size + 1024 * 1024
+      );
       fs.copyFileSync(marker.safetyPath, tmpPath);
       fsyncFile(tmpPath);
-      for (const suffix of ['-wal', '-shm']) {
-        try {
-          fs.unlinkSync(dbFilePath + suffix);
-        } catch (e) { /* لا شيء */ }
+      validateRestoreCandidate(inspectDatabaseFile(tmpPath));
+
+      if (marker.emergency && fs.existsSync(dbFilePath)) {
+        let corruptPath = marker.corruptPath || path.join(
+          dir,
+          'corrupt-' + backupTimestamp() + '.db'
+        );
+        while (fs.existsSync(corruptPath)) {
+          corruptPath = corruptPath.replace(/\.db$/,
+            '-' + Math.random().toString(36).slice(2, 6) + '.db');
+        }
+        moveDatabaseAside(dbFilePath, corruptPath);
+      } else {
+        for (const suffix of ['-wal', '-shm']) {
+          try {
+            fs.unlinkSync(dbFilePath + suffix);
+          } catch (e) { /* لا شيء */ }
+        }
       }
+
       fs.renameSync(tmpPath, dbFilePath);
       fsyncDirBestEffort(path.dirname(dbFilePath));
       console.error(
         'استُرجعت نسخة الأمان بعد استعادة منقطعة:', marker.safetyPath
       );
+    } catch (recoveryError) {
+      removeTempDbFile(tmpPath);
+      // العلامة واللقطة تبقيان، والمستدعي ممنوع من فتح
+      // database.js حتى لا ينشئ قاعدة فاضية مكان المفقودة.
+      return { state: 'needs-emergency', error: recoveryError };
     }
 
     fs.unlinkSync(markerPath);
+    if (marker.emergency && marker.safetyPath) {
+      removeTempDbFile(marker.safetyPath);
+    }
+    // إكمال استعادة طوارئ منقطعة يزرع أثره داخل المستعادة كما
+    // الاستعادة العادية؛ الرجوع لنسخة أمان استعادة عادية
+    // (marker بلا emergency) لا يُزرع له أثر استعادة جديد.
+    if (marker.emergency) {
+      plantRestoreAudit(
+        dbFilePath,
+        null,
+        'استعادة طوارئ',
+        'استُعيدت قاعدة البيانات عبر استعادة الطوارئ عند بدء ' +
+          'التشغيل بعد استعادة سابقة منقطعة'
+      );
+    }
+    return { state: 'recovered' };
   } catch (error) {
     console.error('تعذر فحص علامة الاستعادة المنقطعة:', error);
+    const dbFilePath = path.join(
+      app.getPath('userData'), 'pharmacy.db'
+    );
+    if (!fs.existsSync(dbFilePath)) {
+      return { state: 'needs-emergency', error };
+    }
+    return { state: 'check-failed', error };
   }
 }
 
@@ -15320,6 +15840,251 @@ function writeFileAtomic(destPath, data) {
   }
 }
 
+function moveDatabaseAside(dbPath, asidePath) {
+  const moved = [];
+  try {
+    for (const suffix of ['', '-wal', '-shm']) {
+      const current = dbPath + suffix;
+      if (fs.existsSync(current)) {
+        fs.renameSync(current, asidePath + suffix);
+        moved.push(suffix);
+      }
+    }
+    return moved;
+  } catch (error) {
+    for (const suffix of moved.reverse()) {
+      try {
+        fs.renameSync(asidePath + suffix, dbPath + suffix);
+      } catch (rollbackError) {
+        console.error(
+          'تعذر إرجاع القاعدة الحالية بعد فشل حفظها جانبًا:',
+          rollbackError
+        );
+      }
+    }
+    throw error;
+  }
+}
+
+function installEmergencySnapshot(snapshotPath, dbPath, backupDir) {
+  const stamp = backupTimestamp() + '-' +
+    Math.random().toString(36).slice(2, 8);
+  const corruptPath = path.join(
+    backupDir,
+    'corrupt-' + stamp + '.db'
+  );
+  const restoreTmpPath = dbPath + '.restore-tmp-' +
+    Math.random().toString(36).slice(2, 8);
+  const markerPath = path.join(backupDir, 'restore-pending.json');
+  let preserved = false;
+  let installed = false;
+  let markerWritten = false;
+
+  try {
+    assertRestoreFreeSpace(
+      path.dirname(dbPath),
+      fs.statSync(snapshotPath).size + 1024 * 1024
+    );
+    fs.copyFileSync(snapshotPath, restoreTmpPath);
+    fsyncFile(restoreTmpPath);
+    validateRestoreCandidate(inspectDatabaseFile(restoreTmpPath));
+
+    // العلامة قبل لمس الحالية: لو قطعت الكهرباء بعدها، يعرف بدء
+    // التشغيل أن عليه حفظ التالفة جانبًا ثم تثبيت اللقطة الموثقة.
+    writeFileAtomic(markerPath, JSON.stringify({
+      emergency: true,
+      safetyPath: snapshotPath,
+      corruptPath,
+      at: new Date().toISOString()
+    }));
+    markerWritten = true;
+
+    moveDatabaseAside(dbPath, corruptPath);
+    preserved = true;
+
+    // إعادة تسمية داخل نفس المجلد: إما تظهر القاعدة المستعادة
+    // كاملة أو لا تظهر، ولا نسخ فوق ملف حي أو نصف مكتوب.
+    fs.renameSync(restoreTmpPath, dbPath);
+    installed = true;
+    fsyncDirBestEffort(path.dirname(dbPath));
+
+    try { fs.unlinkSync(markerPath); } catch (e) { /* بدء التشغيل ينظفها */ }
+    removeTempDbFile(snapshotPath);
+    return corruptPath;
+  } catch (error) {
+    removeTempDbFile(restoreTmpPath);
+    if (installed) {
+      return corruptPath;
+    }
+    if (!fs.existsSync(dbPath) && fs.existsSync(corruptPath)) {
+      try {
+        moveDatabaseAside(corruptPath, dbPath);
+        try { fs.unlinkSync(markerPath); } catch (e) { /* لا شيء */ }
+      } catch (rollbackError) {
+        console.error(
+          'تعذر إرجاع القاعدة الحالية؛ علامة الاستعادة باقية للتعافي:',
+          rollbackError
+        );
+        error.recoveryPending = true;
+      }
+    } else if (!preserved && markerWritten) {
+      // لا نحذف إلا علامة كتبتها هذه المحاولة؛ علامة سابقة من
+      // استعادة منقطعة أقدم يجب أن تبقى حتى لا يفتح تشغيل تالٍ
+      // قاعدة فاضية مكان المفقودة.
+      try { fs.unlinkSync(markerPath); } catch (e) { /* لا شيء */ }
+    }
+    error.markerWritten = markerWritten;
+    try {
+      const marker = JSON.parse(fs.readFileSync(markerPath, 'utf8'));
+      error.snapshotReferenced = marker.safetyPath === snapshotPath;
+    } catch (markerError) {
+      error.snapshotReferenced = false;
+    }
+    if (isDiskFullError(error)) {
+      const wrapped = new Error(diskFullUserMessage());
+      wrapped.markerWritten = error.markerWritten;
+      wrapped.snapshotReferenced = error.snapshotReferenced;
+      wrapped.recoveryPending = !!error.recoveryPending;
+      throw wrapped;
+    }
+    throw error;
+  }
+}
+
+async function runEmergencyRestore(startupError) {
+  if (TRAINING_MODE) {
+    dialog.showMessageBoxSync({
+      type: 'error',
+      title: 'برشامة Bershama',
+      message: 'تعذر فتح بيانات التدريب',
+      detail:
+        'الاستعادة من نسخة حقيقية ممنوعة داخل وضع التدريب ' +
+        'حتى لا تختلط البيانات. أغلق البرنامج واخرج من التدريب أولًا.',
+      buttons: ['إغلاق'],
+      noLink: true
+    });
+    return false;
+  }
+
+  const choice = dialog.showMessageBoxSync({
+    type: 'error',
+    title: 'برشامة Bershama',
+    message: 'تعذر فتح بيانات الصيدلية',
+    detail:
+      userFacingError(startupError).message +
+      '\n\nتقدر تستعيد نسخة احتياطية سليمة دلوقتي. ' +
+      'هنفحص النسخة ونوريك اسم الصيدلية وآخر نشاط قبل أي استبدال، ' +
+      'والقاعدة الحالية هتتحفظ جانبًا.',
+    buttons: ['استعادة نسخة احتياطية', 'إغلاق'],
+    defaultId: 0,
+    cancelId: 1,
+    noLink: true
+  });
+  if (choice !== 0) {
+    return false;
+  }
+
+  const userData = app.getPath('userData');
+  const dbPath = path.join(userData, 'pharmacy.db');
+  const backupDir = path.join(userData, 'backups');
+  fs.mkdirSync(backupDir, { recursive: true });
+
+  while (true) {
+    const picked = dialog.showOpenDialogSync({
+      title: 'اختيار ملف نسخة احتياطية للاستعادة',
+      properties: ['openFile'],
+      filters: [
+        { name: 'قاعدة بيانات SQLite', extensions: ['db'] }
+      ]
+    });
+    if (!picked || !picked.length) {
+      return false;
+    }
+
+    const sourcePath = picked[0];
+    let snapshotPath = null;
+    try {
+      const info = inspectRestoreCandidate(sourcePath);
+      const confirm = dialog.showMessageBoxSync({
+        type: 'warning',
+        title: 'تأكيد استعادة نسخة احتياطية',
+        message: 'متأكد إن دي النسخة الصح للاستعادة؟',
+        detail: restoreIdentityLines(sourcePath, info, true).join('\n'),
+        buttons: ['استعادة هذه النسخة', 'اختيار نسخة تانية', 'إلغاء'],
+        defaultId: 1,
+        cancelId: 2,
+        noLink: true
+      });
+      if (confirm === 1) {
+        continue;
+      }
+      if (confirm !== 0) {
+        return false;
+      }
+
+      snapshotPath = await createRestoreSnapshot(sourcePath, backupDir);
+      const corruptPath = installEmergencySnapshot(
+        snapshotPath,
+        dbPath,
+        backupDir
+      );
+      snapshotPath = null;
+
+      try {
+        fs.appendFileSync(
+          path.join(backupDir, 'restore-log.txt'),
+          new Date().toISOString() +
+            ' | emergency restored from: ' + sourcePath +
+            ' | corrupt preserved: ' + corruptPath + '\n',
+          'utf8'
+        );
+      } catch (logError) {
+        console.error('تعذر كتابة سجل استعادة الطوارئ:', logError);
+      }
+
+      // أثر داخل سجل عمليات القاعدة المستعادة نفسها كما
+      // الاستعادة العادية: المالك المراجع داخل البرنامج يرى أن
+      // بياناته رجعت من نسخة طوارئ، لا في ملف نصي فقط. تعذر
+      // الزرع لا يُفشل الاستعادة المكتملة (الملف النصي باقٍ).
+      plantRestoreAudit(
+        dbPath,
+        null,
+        'استعادة طوارئ',
+        'استُعيدت قاعدة البيانات من نسخة احتياطية عبر استعادة ' +
+          'الطوارئ عند بدء التشغيل: ' + sourcePath +
+          ' — القاعدة السابقة محفوظة جانبًا: ' + corruptPath
+      );
+      return true;
+    } catch (error) {
+      if (snapshotPath && !(error && error.snapshotReferenced) &&
+          !(error && error.recoveryPending)) {
+        removeTempDbFile(snapshotPath);
+      }
+      if (error && error.recoveryPending) {
+        throw new Error(
+          'توقفت الاستعادة في المنتصف؛ أعد تشغيل البرنامج ' +
+          'وسيكمل التعافي من اللقطة الموثقة مع حفظ القاعدة الحالية جانبًا'
+        );
+      }
+      const retry = dialog.showMessageBoxSync({
+        type: 'error',
+        title: 'برشامة Bershama',
+        message: 'النسخة دي ما تنفعش للاستعادة',
+        detail:
+          userFacingError(error).message +
+          '\n\nالبيانات الحالية لم تُستبدل.',
+        buttons: ['اختيار نسخة تانية', 'إغلاق'],
+        defaultId: 0,
+        cancelId: 1,
+        noLink: true
+      });
+      if (retry !== 0) {
+        return false;
+      }
+    }
+  }
+}
+
 // حارس التدريب: نسخة يدوية من التدريب باسم لا
 // يميزها قد تحل محل الحقيقية أو تُستعاد فوقها، واستعادة
 // حقيقية داخل التدريب تُدخل بيانات حقيقية لبيئة التدريب.
@@ -15348,7 +16113,8 @@ async function createVerifiedBackup(destPath) {
     const info = inspectDatabaseFile(tmpPath);
     if (info.integrity !== 'ok') {
       throw new Error(
-        'فشل فحص سلامة النسخة الاحتياطية: ' + info.integrity
+        'فشل فحص سلامة النسخة الاحتياطية؛ لم تُحفظ نسخة ناقصة، ' +
+        'تأكد من مساحة القرص وحاول من جديد'
       );
     }
     if (info.missing.length > 0) {
@@ -15369,10 +16135,10 @@ async function createVerifiedBackup(destPath) {
     return info;
   } catch (error) {
     removeTempDbFile(tmpPath);
-    if (isDiskFullError(error)) {
-      throw new Error(diskFullUserMessage());
-    }
-    throw error;
+    // وجهة USB منزوعة وأشباهها تُترجم هنا مرة واحدة فيصل
+    // معالج النسخ اليدوي ونسخة أمان الاستعادة رسالة عربية
+    // مفسرة، ورسائل العربية المقصودة أعلاه تمر كما هي.
+    throw userFacingError(error);
   }
 }
 
@@ -15461,6 +16227,7 @@ async function runAutoBackupInner(reason) {
       }
 
       if (newestValid) {
+        lastAutoBackupError = null;
         return false;
       }
       // نسخ اليوم الناقصة تُحذف بعد نجاح البديل لا قبله.
@@ -15494,11 +16261,22 @@ async function runAutoBackupInner(reason) {
 
     await db.backup(tmpPath);
 
-    const info = inspectDatabaseFile(tmpPath);
+    let info = null;
+    try {
+      info = inspectDatabaseFile(tmpPath);
+    } catch (inspectError) {
+      info = { integrity: String(inspectError.message || inspectError) };
+    }
 
     if (info.integrity !== 'ok') {
       removeTempDbFile(tmpPath);
       autoTmpPath = null;
+      lastAutoBackupError = {
+        at: new Date().toISOString(),
+        message:
+          'فشل فحص سلامة النسخة التلقائية؛ ' +
+          'تأكد من مساحة القرص وحاول إنشاء نسخة يدوية'
+      };
 
       console.error(
         'فشل فحص سلامة النسخة التلقائية:',
@@ -15534,6 +16312,7 @@ async function runAutoBackupInner(reason) {
     removeTempDbFile(tmpPath);
 
     pruneAutoBackups(dir);
+    lastAutoBackupError = null;
 
     if (currentUser) {
       try {
@@ -15696,7 +16475,13 @@ const EXPORT_SETTINGS_KEYS = (() => {
 const NON_EXPORT_SETTINGS_KEYS = [
   'license_key',
   'used_recovery_codes',
-  'first_run_training_entered'
+  'first_run_training_entered',
+  // أرضية الساعة ضد رجوع وقت الجهاز: قيمة داخلية لحماية
+  // الترخيص/الأقفال، لا معنى لها عند المحاسب ولا تُصدَّر.
+  'clock_floor_ms',
+  // علامة قاعدة التدريب: خروجها في ملف تصدير قد يوسم قاعدة
+  // حقيقية بالتدريب عند أي استيراد لاحق، فلا تُصدَّر أبدًا.
+  'is_training_db'
 ];
 
 // مفاتيح مركبة ببادئة: أقفال الدخول لكل مستخدم، ومنها حد
@@ -15706,6 +16491,50 @@ const NON_EXPORT_SETTINGS_KEY_PREFIXES = [
   'pw_verify:'
 ];
 
+// سعر شراء الأدوية في التصدير: عمود medicines.purchase_price
+// القديم يبقى صفرًا دائمًا (الإضافة والاستلام لا يكتبانه)، فتصديره
+// كما هو كان يصدّر صفرًا يرفضه الاستيراد نفسه («سعر الشراء يجب أن
+// يكون أكبر من صفر») فينكسر نقل الأدوية بالتصدير. القاعدة: عمود
+// موجب يخرج كما هو؛ وصفر (أو غير موجب) يُستبدل بآخر سعر شراء
+// موجب مسجل في purchase_items لنفس الدواء، وإن لم يوجد شراء
+// موجب يخرج فارغًا (null) فيقبله الاستيراد بلا سعر شراء. الاستيراد
+// نفسه لم يُضعف: صفر صريح في ملف ما زال مرفوضًا.
+function lastPositivePurchasePrices(database) {
+  const prices = new Map();
+  let rows = [];
+  try {
+    rows = database.prepare(
+      'SELECT medicine_id, purchase_price FROM purchase_items ' +
+      'WHERE purchase_price > 0 ORDER BY id ASC'
+    ).all();
+  } catch (error) {
+    // قاعدة أقدم بلا جدول بنود شراء: لا بديل، فيخرج السعر فارغًا.
+    return prices;
+  }
+  for (const row of rows) {
+    // الترتيب تصاعدي بالمعرف، فآخر كتابة هي أحدث شراء موجب.
+    prices.set(row.medicine_id, row.purchase_price);
+  }
+  return prices;
+}
+
+function exportRowValues(name, columns, row, purchasePrices) {
+  return columns.map((column) => {
+    const value = row[column] === undefined ? null : row[column];
+    if (
+      name === 'medicines' &&
+      column === 'purchase_price' &&
+      !(Number(value) > 0)
+    ) {
+      const last = purchasePrices
+        ? purchasePrices.get(row.id)
+        : undefined;
+      return last === undefined ? null : last;
+    }
+    return value;
+  });
+}
+
 function exportTableRows(database, name, columns) {
   const rows = database
     .prepare('SELECT * FROM ' + name + ' ORDER BY rowid')
@@ -15713,9 +16542,12 @@ function exportTableRows(database, name, columns) {
     .filter((row) => name !== 'settings' ||
       EXPORT_SETTINGS_KEYS.includes(row.key));
 
-  return rows.map((row) => columns.map(
-    (column) => (row[column] === undefined ? null : row[column])
-  ));
+  const purchasePrices = name === 'medicines'
+    ? lastPositivePurchasePrices(database)
+    : null;
+
+  return rows.map((row) =>
+    exportRowValues(name, columns, row, purchasePrices));
 }
 
 function collectExportTables(database) {
@@ -15747,6 +16579,9 @@ async function collectExportTablesChunked(database) {
 
     const rows = [];
     let sinceYield = 0;
+    const purchasePrices = name === 'medicines'
+      ? lastPositivePurchasePrices(database)
+      : null;
 
     for (const row of database
       .prepare('SELECT * FROM ' + name + ' ORDER BY rowid')
@@ -15755,10 +16590,7 @@ async function collectExportTablesChunked(database) {
           !EXPORT_SETTINGS_KEYS.includes(row.key)) {
         continue;
       }
-      rows.push(columns.map(
-        (column) =>
-          (row[column] === undefined ? null : row[column])
-      ));
+      rows.push(exportRowValues(name, columns, row, purchasePrices));
       sinceYield += 1;
       if (sinceYield >= 5000) {
         sinceYield = 0;
@@ -15996,7 +16828,8 @@ ipcMain.handle('backup:createManual', async () => {
     console.error('فشل إنشاء نسخة احتياطية يدوية:', error);
 
     throw new Error(
-      'فشل إنشاء النسخة الاحتياطية: ' + error.message
+      'فشل إنشاء النسخة الاحتياطية: ' +
+      userFacingError(error).message
     );
   }
 
@@ -16125,128 +16958,10 @@ ipcMain.handle('backup:restore', async () => {
 
   const sourcePath = result.filePaths[0];
 
-  // تحقق مسبق كامل من الملف المختار قبل لمس القاعدة الحالية:
-  // أي فشل في هذه المرحلة يبقي البيانات الحالية سليمة كما هي.
-  let info;
+  const info = inspectRestoreCandidate(sourcePath);
 
-  try {
-    info = inspectDatabaseFile(sourcePath);
-  } catch (error) {
-    console.error('تعذر فحص ملف الاستعادة:', error);
-
-    if (
-      isDiskFullError(error) ||
-      error.code === 'SQLITE_CANTOPEN' ||
-      String(error.code || '').startsWith('SQLITE_IOERR') ||
-      error.code === 'SQLITE_READONLY' ||
-      /readonly|unable to open/i.test(error.message || '')
-    ) {
-      throw new Error(diskFullUserMessage());
-    }
-
-    throw new Error(
-      'الملف المختار ليس قاعدة بيانات SQLite صالحة للاستعادة'
-    );
-  }
-
-  if (info.integrity !== 'ok') {
-    throw new Error(
-      'الملف المختار تالف (فشل فحص السلامة: ' + info.integrity +
-      ') ولا يمكن استعادته'
-    );
-  }
-  if (info.isTrainingDb) {
-    throw new Error(
-      'الملف المختار قاعدة وضع التدريب، واستعادتها فوق ' +
-      'بيانات الصيدلية الحقيقية ممنوعة حفاظًا عليها'
-    );
-  }
-
-  // نسخة ما قبل حسابات المستخدمين :
-  // لا مالك فيها ولا دخول ممكن بعدها، فتُرفض برسالة تشرح السبب
-  // بدل رسالة «جداول مفقودة» العامة.
-  if (!info.hasUsersTable) {
-    throw new Error(
-      'الملف المختار نسخة قديمة جدًا من ما قبل إضافة حسابات ' +
-      'المستخدمين: لا يحتوي على جدول المستخدمين، فلا يوجد حساب ' +
-      'مالك يمكن الدخول به بعد الاستعادة، لذلك رُفضت'
-    );
-  }
-
-  // الجداول الإلزامية للاستعادة فقط
-  // غياب جدولي العملاء مقبول لأنهما يُنشآن عند بدء
-  // التشغيل، وغياب أعمدة sales الجديدة مقبول للسبب نفسه.
-  if (info.missingForRestore.length > 0) {
-    throw new Error(
-      'الملف المختار ليس نسخة من قاعدة بيانات هذا النظام؛ ' +
-      'جداول أساسية مفقودة: ' + info.missingForRestore.join(', ')
-    );
-  }
-
-  if (info.suspicious.length > 0) {
-    throw new Error(
-      'الملف المختار يحتوي على عناصر غير متوقعة داخل قاعدة البيانات (' +
-      info.suspicious.map((o) => o.type + ': ' + o.name).join(', ') +
-      ') ولا يمكن استعادته لأسباب أمنية'
-    );
-  }
-
-  // فحوص: أعمدة حرجة مفقودة، أو علاقات
-  // خارجية مكسورة، أو غياب مالك نشط — كلها تجعل القاعدة
-  // المستعادة غير صالحة للعمل فتُرفض قبل لمس البيانات الحالية.
-  if (info.missingColumns.length > 0) {
-    throw new Error(
-      'الملف المختار من إصدار أقدم من النظام؛ ' +
-      'أعمدة أساسية مفقودة: ' + info.missingColumns.join(', ')
-    );
-  }
-
-  if (info.foreignKeyIssues > 0) {
-    throw new Error(
-      'الملف المختار يحتوي على ' + info.foreignKeyIssues +
-      ' من العلاقات الخارجية المكسورة ولا يمكن استعادته'
-    );
-  }
-
-  if (!info.hasActiveOwner) {
-    throw new Error(
-      'الملف المختار لا يحتوي على حساب مالك نشط؛ ' +
-      'استعادته ستقفل الدخول إلى النظام نهائيًا، لذلك رُفضت'
-    );
-  }
-
-  if (info.userVersion > SUPPORTED_USER_VERSION) {
-    throw new Error(
-      'إصدار مخطط الملف المختار (' + info.userVersion +
-      ') أحدث من إصدار البرنامج الحالي (' +
-      SUPPORTED_USER_VERSION +
-      ') ولا يمكن استعادته'
-    );
-  }
-
-  // تأكيد أخير بهوية الملف قبل أي استبدال: اسم
-  // الصيدلية وتاريخ الملف وحجمه وآخر نشاط وأعداد أساسية.
-  // الإلغاء هنا لا يمس البيانات الحالية ولا يصنع نسخة أمان.
-  const sourceStat = fs.statSync(sourcePath);
-  const countOf = (table) =>
-    info.counts && info.counts[table] !== undefined
-      ? info.counts[table]
-      : '—';
-  const identityLines = [
-    'الملف: ' + path.basename(sourcePath),
-    'الصيدلية: ' + (info.pharmacyName || 'غير مسجل اسمها'),
-    'تاريخ تعديل الملف: ' + sourceStat.mtime.toLocaleString('ar-EG'),
-    'حجم الملف: ' +
-      (sourceStat.size / (1024 * 1024)).toFixed(2) + ' ميجابايت',
-    'آخر نشاط مسجل: ' + (info.latestActivityAt || 'غير معروف'),
-    'الأدوية: ' + countOf('medicines') +
-      ' — فواتير البيع: ' + countOf('sales') +
-      ' — فواتير الشراء: ' + countOf('purchases') +
-      ' — العملاء: ' + countOf('customers'),
-    '',
-    'الاستعادة تستبدل البيانات الحالية بالكامل بعد أخذ نسخة أمان منها، ثم يعاد تشغيل البرنامج.',
-    'تنبيه: كلمات المرور والصلاحيات والترخيص وسؤال الأمان سترجع كما كانت وقت هذه النسخة.'
-  ];
+  // تأكيد أخير بهوية الملف قبل أي استبدال.
+  const identityLines = restoreIdentityLines(sourcePath, info, false);
   const identityConfirm = await dialog.showMessageBox(mainWindow, {
     type: 'warning',
     title: 'تأكيد استعادة نسخة احتياطية',
@@ -16281,72 +16996,12 @@ ipcMain.handle('backup:restore', async () => {
 
     throw new Error(
       'تعذر إنشاء نسخة أمان من البيانات الحالية، ' +
-      'فأُلغيت الاستعادة حفاظًا عليها: ' + error.message
+      'فأُلغيت الاستعادة حفاظًا عليها: ' +
+      userFacingError(error).message
     );
   }
 
-  // الاستعادة عبر لقطة : بدل نسخ ملف
-  // المصدر خامًا — وهو ما قد يفقد بيانات ما زالت في ملف -wal
-  // ملاصق له أو ينسخ ملفًا يُكتب لحظتها — نفتح المصدر ونأخذ
-  // منه نسخة عبر backup API إلى ملف لقطة موثّق داخل مجلد
-  // النسخ، فتُلتقط كل بياناته المتسقة بما فيها ما في -wal.
-  let snapshotPath = path.join(
-    dir,
-    'restore-snapshot-' + backupTimestamp() + '.db'
-  );
-  while (fs.existsSync(snapshotPath)) {
-    snapshotPath = snapshotPath.replace(/\.db$/,
-      '-' + Math.random().toString(36).slice(2, 6) + '.db');
-  }
-
-  let sourceDb = null;
-
-  try {
-    sourceDb = new Database(sourcePath, {
-      readonly: true,
-      fileMustExist: true
-    });
-
-    await sourceDb.backup(snapshotPath);
-  } catch (error) {
-    console.error('فشل إنشاء لقطة الاستعادة:', error);
-
-    // حذف اللقطة الناقصة وملفيها الجانبيين: بقاؤها
-    // باسم restore-snapshot-*.db كان سيجعلها تظهر في قائمة النسخ
-    // وكأنها نسخة صالحة.
-    removeTempDbFile(snapshotPath);
-
-    // ترجمة خطأ الامتلاء بدل الرسالة العامة.
-    if (isDiskFullError(error)) {
-      throw new Error(diskFullUserMessage());
-    }
-
-    throw new Error(
-      'تعذر قراءة ملف الاستعادة قراءة كاملة، ' +
-      'فأُلغيت الاستعادة حفاظًا على البيانات الحالية'
-    );
-  } finally {
-    if (sourceDb) {
-      sourceDb.close();
-    }
-  }
-
-  try {
-    const snapshotInfo = inspectDatabaseFile(snapshotPath);
-
-    if (snapshotInfo.integrity !== 'ok') {
-      throw new Error('فشل فحص سلامة لقطة الاستعادة');
-    }
-  } catch (error) {
-    // حذف اللقطة الناقصة وملفيها الجانبيين .
-    removeTempDbFile(snapshotPath);
-
-    if (isDiskFullError(error)) {
-      throw new Error(diskFullUserMessage());
-    }
-
-    throw error;
-  }
+  const snapshotPath = await createRestoreSnapshot(sourcePath, dir);
 
   // إعادة فحص الصلاحية لحظة الاستبدال الفعلي: الجلسة قد تكون
   // أُبطلت (تعطيل الحساب مثلًا) منذ بدء العملية الطويلة.
@@ -16448,30 +17103,13 @@ ipcMain.handle('backup:restore', async () => {
   // المستعادة لحظيًا ونزرع فيها صف التدقيق نفسه، فيظهر في
   // سجل العمليات بعد إعادة التشغيل. أي فشل هنا لا يمس
   // الاستعادة المكتملة (الملف النصي أعلاه أثر احتياطي).
-  try {
-    const restoredDb = new Database(dbFilePath);
-
-    try {
-      restoredDb.prepare(`
-        INSERT INTO audit_log (
-          user_id, username, action, entity, entity_id, details
-        )
-        VALUES (?, ?, 'backup_restore', 'backup', NULL, ?)
-      `).run(
-        restoringUser.id,
-        restoringUser.username,
-        'استُعيدت قاعدة البيانات من نسخة احتياطية: ' +
-          sourcePath + ' — بواسطة ' + restoringUser.username
-      );
-    } finally {
-      restoredDb.close();
-    }
-  } catch (auditError) {
-    console.error(
-      'تعذر زرع أثر الاستعادة في القاعدة المستعادة:',
-      auditError
-    );
-  }
+  plantRestoreAudit(
+    dbFilePath,
+    restoringUser.id,
+    restoringUser.username,
+    'استُعيدت قاعدة البيانات من نسخة احتياطية: ' +
+      sourcePath + ' — بواسطة ' + restoringUser.username
+  );
 
   // حذف لقطة الاستعادة وملفيها الجانبيين بعد تثبيتها
   // 11): فحص اللقطة كان يترك -wal/-shm يتيمين بجانب النسخ.
@@ -16545,29 +17183,64 @@ app.on('before-quit', (event) => {
 
   // وضع التدريب: زرع البيانات الوهمية عند أول دخول ودخول تلقائي
   // بحساب المالك التجريبي — العرض يبدأ من القائمة الرئيسية مباشرة.
+  // أي فشل في التجهيز (قرص ممتلئ لحظة الزرع أو كتابة الاسم مثلًا)
+  // كان ينهار بالعملية بلا رسالة؛ الآن حوار عربي واضح وخروج
+  // آمن: الرجوع للوضع الحقيقي بحذف العلامة وإعادة التشغيل، أو
+  // الإغلاق مع بقاء العلامة ليُعاد محاولة التدريب بعد تحرير
+  // مساحة. في الحالين لا تُفتح نافذة على قاعدة تدريب ناقصة
+  // التجهيز، وبيانات الصيدلية الحقيقية لا تُمس أصلًا.
   if (TRAINING_MODE) {
-    seedTrainingData();
-    syncTrainingPharmacyName();
     try {
+      // الوسم قبل الزرع: لو فشل الزرع بامتلاء القرص وتراجعت
+      // معاملته، تبقى قاعدة التدريب موسومة فلا تُستعاد فوق
+      // الحقيقية، ويُعاد الزرع عند الدخول التالي.
       db.prepare(
         "INSERT OR REPLACE INTO settings (key, value) " +
         "VALUES ('is_training_db', '1')"
       ).run();
-    } catch (error) {}
+      seedTrainingData();
+      syncTrainingPharmacyName();
 
-    const demoOwner = db.prepare(
-      "SELECT id, username, display_name, role FROM users " +
-      "WHERE username = 'demo'"
-    ).get();
+      const demoOwner = db.prepare(
+        "SELECT id, username, display_name, role FROM users " +
+        "WHERE username = 'demo'"
+      ).get();
 
-    if (demoOwner) {
-      currentUser = {
-        id: demoOwner.id,
-        username: demoOwner.username,
-        display_name: demoOwner.display_name,
-        role: demoOwner.role,
-        startedAt: new Date().toISOString()
-      };
+      if (demoOwner) {
+        currentUser = {
+          id: demoOwner.id,
+          username: demoOwner.username,
+          display_name: demoOwner.display_name,
+          role: demoOwner.role,
+          startedAt: new Date().toISOString()
+        };
+      }
+    } catch (trainingError) {
+      console.error('تعذر تجهيز وضع التدريب:', trainingError);
+      const choice = dialog.showMessageBoxSync({
+        type: 'error',
+        title: 'برشامة Bershama',
+        message: 'تعذر فتح وضع التدريب',
+        detail:
+          userFacingError(trainingError).message +
+          '\n\nبيانات الصيدلية الحقيقية لم تُمس. ' +
+          'تقدر ترجع للوضع الحقيقي دلوقتي، أو تغلق البرنامج ' +
+          'وتحرّر مساحة على القرص ثم تفتحه فيكمل دخول التدريب.',
+        buttons: ['الرجوع للوضع الحقيقي', 'إغلاق البرنامج'],
+        defaultId: 0,
+        cancelId: 1,
+        noLink: true
+      });
+
+      if (choice === 0) {
+        try { fs.unlinkSync(TRAINING_FLAG_PATH); } catch (e) {}
+        try { fs.unlinkSync(TRAINING_NAME_PATH); } catch (e) {}
+        app.relaunch();
+        app.exit(0);
+      } else {
+        app.quit();
+      }
+      return;
     }
   }
 

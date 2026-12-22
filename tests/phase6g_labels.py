@@ -89,17 +89,22 @@ class El {
   constructor(tag) {
     this.tagName = tag; this.children = []; this.className = '';
     this.textContent = ''; this.value = ''; this.checked = false;
-    this.id = ''; this.props = {};
+    this.id = ''; this.props = {}; this.scrollTop = 0;
+    this.clientHeight = 260; this.scrollHeight = 10000;
     this.style = { setProperty: (k, v) => { this.props[k] = v; } };
   }
-  appendChild(child) { this.children.push(child); return child; }
+  appendChild(child) {
+    if (child && child.isFragment) this.children.push(...child.children);
+    else this.children.push(child);
+    return child;
+  }
   replaceChildren() { this.children = []; }
   addEventListener() {}
 }
 const registry = {};
 ['labelsMessage', 'labelCopies', 'labelSize', 'labelsGrid',
  'labelSearch', 'labelsMedicineList', 'printLabelsBtn',
- 'labelPaper', 'labelsPrint']
+ 'labelPaper', 'labelsPrint', 'labelsListCounter']
   .forEach(id => { registry[id] = new El('div'); });
 registry.labelCopies.value = '2';
 registry.labelSize.value = 'medium';
@@ -107,11 +112,13 @@ registry.labelPaper.value = 'a4';
 const document = {
   getElementById: id => registry[id] || null,
   createElement: tag => new El(tag),
+  createDocumentFragment: () => { const f = new El('fragment'); f.isFragment = true; return f; },
   head: { appendChild: el => { registry[el.id] = el; } },
 };
 const api = { getMedicines: async () => [] };
 function normalizeArabic(t) { return String(t || ''); }
 let appSettings = { pharmacy_name: 'صيدلية الندى' };
+let trainingModeActive = false;
 let shownSection = null;
 function showPrintSection(id) { shownSection = id; }
 """ + rounding_js + labels_js + """

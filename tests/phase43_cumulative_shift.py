@@ -9,6 +9,7 @@
 مرتجع كل وسيلة صافيًا، وتقفيل متأخر لا يكسر السلسلة.
 """
 
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -58,9 +59,13 @@ check("print uses expected drawer total",
       "summary.expected_drawer_total" in INDEX_HTML)
 
 print("== C) Node battery ==")
+env = dict(os.environ)
+bs3 = Path.home() / "workspace" / "tools" / "bs3" / "node_modules"
+if bs3.exists():
+    env["NODE_PATH"] = str(bs3) + os.pathsep + env.get("NODE_PATH", "")
 result = subprocess.run(
     ["node", str(REPO / "tests" / "phase43_cumulative_shift_node.js")],
-    capture_output=True, text=True)
+    cwd=REPO, env=env, capture_output=True, text=True)
 print(result.stdout.strip())
 if result.returncode != 0:
     print(result.stderr.strip())

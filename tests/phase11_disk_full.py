@@ -115,14 +115,17 @@ check(
 )
 
 cvb_body = function_body(INDEX_JS, "async function createVerifiedBackup")
+ufe_body = function_body(INDEX_JS, "function userFacingError")
 check(
     "createVerifiedBackup deletes the partial destination (incl. "
     "sidecars, via removeTempDbFile) AND translates disk-full "
-    "errors (covers manual backup and the pre-restore safety "
-    "backup, which both go through it)",
+    "errors via the central userFacingError translator (covers "
+    "manual backup and the pre-restore safety backup, which "
+    "both go through it)",
     "removeTempDbFile(tmpPath)" in cvb_body
-    and "isDiskFullError" in cvb_body
-    and "diskFullUserMessage" in cvb_body,
+    and "throw userFacingError(error)" in cvb_body
+    and "isDiskFullError" in ufe_body
+    and "diskFullUserMessage" in ufe_body,
 )
 
 auto_body = function_body(INDEX_JS, "async function runAutoBackupInner")
@@ -136,15 +139,20 @@ check(
 )
 
 restore_body = handler_body(INDEX_JS, "backup:restore")
-snap_idx = restore_body.find("await sourceDb.backup(snapshotPath);")
-snap_segment = restore_body[snap_idx:snap_idx + 1400] if snap_idx >= 0 else ""
+# إنشاء اللقطة انتقل إلى الدالة المساعدة createRestoreSnapshot
+# (إعادة بناء الاستعادة الطارئة)؛ التنظيف عند الفشل داخلها،
+# والمعالج يستدعيها ثم ينظّف اللقطة بعد نجاح الاستعادة.
+snap_body = function_body(INDEX_JS, "async function createRestoreSnapshot")
+snap_idx = snap_body.find("await sourceDb.backup(snapshotPath);")
+snap_catch = snap_body.find("catch", snap_idx) if snap_idx >= 0 else -1
 check(
     "restore deletes a partial snapshot file when sourceDb.backup() "
     "fails (a leftover restore-snapshot-*.db would be listed as a "
     "backup by backup:listAuto)",
     snap_idx >= 0
-    and "catch" in snap_segment
-    and "removeTempDbFile(snapshotPath)" in snap_segment.split("finally")[0],
+    and snap_catch > snap_idx
+    and "removeTempDbFile(snapshotPath)" in snap_body[snap_catch:snap_catch + 600]
+    and "createRestoreSnapshot(sourcePath, dir)" in restore_body,
 )
 repl_idx = restore_body.find("فشل استبدال ملف القاعدة")
 repl_segment = restore_body[repl_idx:repl_idx + 1600] if repl_idx >= 0 else ""
@@ -155,8 +163,10 @@ check(
 )
 check(
     "restore cleans the snapshot and its sidecars after a "
-    "successful restore (removeTempDbFile on snapshotPath)",
-    restore_body.count("removeTempDbFile(snapshotPath)") >= 2,
+    "successful restore (removeTempDbFile on snapshotPath in the "
+    "handler, plus the failure-path cleanup in createRestoreSnapshot)",
+    restore_body.count("removeTempDbFile(snapshotPath)") >= 1
+    and snap_body.count("removeTempDbFile(snapshotPath)") >= 1,
 )
 
 manual_body = handler_body(INDEX_JS, "backup:createManual")

@@ -103,7 +103,7 @@ check("a realistic share of the catalog has no barcode",
 # ---------------------------------------------------------------------------
 
 norm_start = INDEX_HTML.index("function normalizeArabic(text) {")
-norm_end = INDEX_HTML.index("\n}\n", norm_start) + 3
+norm_end = INDEX_HTML.index("// تحويل الأرقام العربية", norm_start)
 normalize_js = INDEX_HTML[norm_start:norm_end]
 
 print_start = INDEX_HTML.index("const PRINT_SECTION_IDS")
@@ -130,7 +130,8 @@ class El {
     this.tagName = (tag || 'div').toUpperCase();
     this.children = []; this.className = ''; this.textContent = '';
     this.value = ''; this.checked = false; this.id = '';
-    this.props = {}; this.handlers = {};
+    this.props = {}; this.handlers = {}; this.scrollTop = 0;
+    this.clientHeight = 260; this.scrollHeight = 10000;
     const classes = new Set();
     this.classList = {
       add: c => classes.add(c),
@@ -139,7 +140,11 @@ class El {
     };
     this.style = { setProperty: (k, v) => { this.props[k] = v; } };
   }
-  appendChild(child) { this.children.push(child); return child; }
+  appendChild(child) {
+    if (child && child.isFragment) this.children.push(...child.children);
+    else this.children.push(child);
+    return child;
+  }
   replaceChildren() { this.children = []; }
   addEventListener(type, fn) { this.handlers[type] = fn; }
   scrollIntoView() {}
@@ -149,7 +154,7 @@ const registry = {};
 ['labelsMessage','labelCopies','labelSize','labelsGrid','labelSearch',
  'labelsMedicineList','printLabelsBtn','labelPaper','labelsPrint',
  'invoicePrint','purchasePrint','returnPrint','shiftPrint',
- 'reportPrint','sales','salesSearch']
+ 'reportPrint','sales','salesSearch','labelsListCounter']
   .forEach(id => { registry[id] = new El('div'); registry[id].id = id; });
 registry.labelCopies.value = '1';
 registry.labelSize.value = 'medium';
@@ -157,6 +162,7 @@ registry.labelPaper.value = 'a4';
 const document = {
   getElementById: id => registry[id] || null,
   createElement: tag => new El(tag),
+  createDocumentFragment: () => { const f = new El('fragment'); f.isFragment = true; return f; },
   head: { appendChild: el => { registry[el.id] = el; } },
   body: new El('body'),
 };
@@ -175,6 +181,7 @@ let db = FULL.slice(0, 3000).map(m => ({ ...m }));
 let reserve = FULL.slice(3000);
 const api = { getMedicines: async () => db.map(m => ({ ...m })) };
 let appSettings = { pharmacy_name: 'صيدلية الندى' };
+let trainingModeActive = false;
 """ + normalize_js + "\n" + rounding_js + "\n" + print_js + "\n" + labels_js + r"""
 
 const failures = [];

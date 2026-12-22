@@ -39,12 +39,14 @@ def check(name, condition, detail=""):
         print("FAIL:", name, detail)
 
 
-print("== Version 2.13.0 ==")
-check("package.json version 2.12.1", PACKAGE_JSON["version"] == "2.15.0")
-check("package-lock version 2.12.1", PACKAGE_LOCK["version"] == "2.15.0")
-check("package-lock root package version 2.13.0",
-      PACKAGE_LOCK["packages"][""]["version"] == "2.15.0")
-check("UI version badge is 2.12.1", "— الإصدار 2.15.0" in INDEX_HTML)
+VERSION = PACKAGE_JSON["version"]
+print("== Version consistency (derived from package.json) ==")
+check("package.json version is semver", bool(re.fullmatch(r"\d+\.\d+\.\d+", VERSION)), VERSION)
+check("package-lock version matches package.json", PACKAGE_LOCK["version"] == VERSION, PACKAGE_LOCK["version"])
+check("package-lock root version matches package.json",
+      PACKAGE_LOCK["packages"][""]["version"] == VERSION,
+      PACKAGE_LOCK["packages"][""]["version"])
+check("UI version badge matches package.json", f"— الإصدار {VERSION}" in INDEX_HTML, VERSION)
 
 print("== Item 1: purchase receiving clears everything ==")
 add_start = INDEX_HTML.index("function addPurchaseItem")

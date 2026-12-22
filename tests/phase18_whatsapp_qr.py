@@ -34,6 +34,7 @@ Run:  python3 tests/phase18_whatsapp_qr.py
 Exit code 0 = every check passed, 1 = at least one failure.
 """
 
+import json
 import os
 import subprocess
 import sys
@@ -48,6 +49,9 @@ from harness import Checks  # noqa: E402
 INDEX_JS = (ROOT / "index.js").read_text(encoding="utf-8")
 INDEX_HTML = (ROOT / "index.html").read_text(encoding="utf-8")
 PACKAGE_JSON = (ROOT / "package.json").read_text(encoding="utf-8")
+PACKAGE_LOCK = json.loads((ROOT / "package-lock.json").read_text(encoding="utf-8"))
+# الإصدار يُشتق من package.json ويُتحقق من اتساق badge/lock
+VERSION = json.loads(PACKAGE_JSON)["version"]
 QR_LIB = ROOT / "qrcode.js"
 QR_LIB_TEXT = QR_LIB.read_text(encoding="utf-8") if QR_LIB.exists() else ""
 
@@ -73,8 +77,10 @@ checks.check(
     '"qrcode.js"' in PACKAGE_JSON,
 )
 checks.check(
-    "package version is 2.13.2",
-    '"version": "2.15.0"' in PACKAGE_JSON,
+    "UI badge and package-lock match package.json version",
+    f"— الإصدار {VERSION}" in INDEX_HTML
+    and PACKAGE_LOCK["version"] == VERSION
+    and PACKAGE_LOCK["packages"][""]["version"] == VERSION,
 )
 
 # ---------------------------------------------------------------------------

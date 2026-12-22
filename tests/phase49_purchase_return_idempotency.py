@@ -20,7 +20,11 @@ def check(name, cond, detail=""):
         print("FAIL:", name, detail)
 
 
-check("version 2.14.11 badge", "الإصدار 2.15.0" in INDEX_HTML)
+import json as _json
+_VERSION = _json.loads(
+    (REPO / "package.json").read_text(encoding="utf-8"))["version"]
+check("version badge matches package.json",
+      f"الإصدار {_VERSION}" in INDEX_HTML)
 check("purchase return request key server",
       "completedPurchaseReturnRequests" in INDEX_JS)
 check("purchase return key UI",

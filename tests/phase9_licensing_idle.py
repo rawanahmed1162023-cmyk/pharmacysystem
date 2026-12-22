@@ -111,11 +111,36 @@ print("== L1) Extracted production verifier vs throwaway keypair ==")
 
 region_start = INDEX_JS.index("function normalizeMachineCode")
 region_end = INDEX_JS.index("function readStoredLicenseKey")
-verifier_region = INDEX_JS[region_start:region_end]
-checks.check(
-    "verifier region contains verifyLicenseKey",
-    "function verifyLicenseKey" in verifier_region,
+# verifyLicenseKey يستدعي effectiveNowMs (أرضية الساعة) عند فحص
+# الانتهاء، وهي خارج شريحة المدقق؛ تُستخرج حرفيًا معه حتى تعمل
+# فحوص المفاتيح المؤقتة/المنتهية فعليًا لا تنهار بـReferenceError.
+clock_start = INDEX_JS.index("function effectiveNowMs")
+clock_end = INDEX_JS.index("function readLoginLock")
+verifier_region = (
+    INDEX_JS[clock_start:clock_end]
+    + INDEX_JS[region_start:region_end]
 )
+checks.check(
+    "verifier region contains verifyLicenseKey + effectiveNowMs",
+    "function verifyLicenseKey" in verifier_region
+    and "function effectiveNowMs" in verifier_region,
+)
+# effectiveNowMs يقرأ/يكتب clock_floor_ms عبر db؛ بديل ذاكري بنفس
+# واجهة better-sqlite3 (prepare/get/run) حتى يعمل كود الإنتاج كما هو.
+DB_STUB = """
+let clockFloorValue = null;
+const db = {
+  prepare(sql) {
+    return {
+      get() {
+        return clockFloorValue === null
+          ? undefined : { value: clockFloorValue };
+      },
+      run(value) { clockFloorValue = String(value); }
+    };
+  }
+};
+"""
 
 pem_match = re.search(
     r"const LICENSE_PUBLIC_KEY_PEM = `([^`]*)`;", INDEX_JS
@@ -130,6 +155,7 @@ checks.eq(
 
 driver = (
     "const crypto = require('crypto');\n"
+    + DB_STUB
     + verifier_region
     + r"""
 const pair = crypto.generateKeyPairSync('ed25519');
@@ -197,6 +223,19 @@ out.expired = verifyLicenseKey(
   MACHINE_FORMATTED,
   pubPem
 );
+// Clock floor: a key expiring tomorrow must read 'expired' once
+// the stored floor is 2 days ahead (device clock turned back) —
+// proves effectiveNowMs is really wired into the verifier.
+clockFloorValue = String(Date.now() + 2 * 86400000);
+out.clockFloorExpired = verifyLicenseKey(
+  makeKey({
+    ...base,
+    expiresAt: new Date(Date.now() + 86400000).toISOString()
+  }),
+  MACHINE_FORMATTED,
+  pubPem
+);
+clockFloorValue = null;
 out.empty = verifyLicenseKey('', MACHINE_FORMATTED, pubPem);
 out.noDot = verifyLicenseKey('abcdef', MACHINE_FORMATTED, pubPem);
 out.threeParts = verifyLicenseKey('a.b.c', MACHINE_FORMATTED, pubPem);
@@ -283,6 +322,11 @@ for label, key in [
         "format",
     )
 checks.eq(
+    "clock floor makes a tomorrow-expiring key 'expired'",
+    results.get("clockFloorExpired", {}).get("reason"),
+    "expired",
+)
+checks.eq(
     "embedded production public key parses as Ed25519",
     results.get("prodKeyType"),
     "ed25519",
@@ -332,6 +376,7 @@ with tempfile.TemporaryDirectory() as tmp:
     public_pem = Path(tmp, "public.pem").read_text(encoding="utf-8")
     verify_driver = (
         "const crypto = require('crypto');\n"
+        + DB_STUB
         + verifier_region
         + "\nconst pub = process.env.PUB_PEM.replace(/\\\\n/g, '\\n');\n"
         + "const a = verifyLicenseKey(process.env.KEY_A, "

@@ -30,12 +30,14 @@ def check(name, cond, detail=""):
         failures += 1
         print("FAIL:", name, detail)
 
-print("== Version 2.13.0 ==")
-check("package.json version", PKG["version"] == "2.15.0")
-check("package-lock version", LOCK["version"] == "2.15.0")
-check("package-lock root version",
-      LOCK["packages"][""]["version"] == "2.15.0")
-check("UI badge", "— الإصدار 2.15.0" in H)
+VERSION = PKG["version"]
+print("== Version consistency (derived from package.json) ==")
+check("package.json version is semver", bool(re.fullmatch(r"\d+\.\d+\.\d+", VERSION)), VERSION)
+check("package-lock version matches package.json", LOCK["version"] == VERSION, LOCK["version"])
+check("package-lock root version matches package.json",
+      LOCK["packages"][""]["version"] == VERSION,
+      LOCK["packages"][""]["version"])
+check("UI version badge matches package.json", f"— الإصدار {VERSION}" in H, VERSION)
 
 print("== Outer sections shape kept (no tabs/new sections) ==")
 for g in ["شغل اليوم", "المخزون والمشتريات", "الفلوس والمراجعة",
@@ -134,7 +136,13 @@ ids = re.findall(r'\bid="([^"]+)"', H)
 # credit; +12 ids customer-statement A4 print (2.14.13);
 # 2.15.0: +8 ids (settlement/refund-method/warning fields)
 # 504 منذ 2.17.0: ورقة اختصارات F1 أضافت 5 معرّفات
-check("504 ids", len(ids) == 504, str(len(ids)))
+# 510 حاليًا: إضافات واجهة لاحقة (منها عدّاد الملصقات وحد خصم الوردية)
+check("510 ids", len(ids) == 510, str(len(ids)))
+check("current ids present", all(
+    f'id="{i}"' in H for i in [
+        "firstRunGuide", "shortcutsOverlay", "saleDiscountHint",
+        "labelsListCounter", "settingShiftDiscountCap",
+        "ownerSettlementBtn", "trainingCard"]))
 check("ids unique", len(ids) == len(set(ids)))
 
 
@@ -155,11 +163,17 @@ for kept in ["تحذير:</strong> الاستعادة تستبدل البيان�
 print("== Home card buttons unified green (2.12.1, owner order) ==")
 card_lines = [ln for ln in H.split("\n") if 'class="card' in ln]
 check("17 home cards", len(card_lines) == 17, str(len(card_lines)))
-check("no secondary button on home cards",
-      all("btn-secondary" not in ln for ln in card_lines))
-check("18 home card buttons all plain green",
-      sum(ln.count("<button onclick=") for ln in card_lines) == 18,
-      str(sum(ln.count("<button onclick=") for ln in card_lines)))
+# الاستثناء الوحيد الحالي: زر «قائمة ابدأ هنا» الثانوي على بطاقة التدريب
+secondary = [ln for ln in card_lines if "btn-secondary" in ln]
+check("only secondary home button is ابدأ هنا on training card",
+      len(secondary) == 1 and 'id="trainingCard"' in secondary[0]
+      and "قائمة ابدأ هنا" in secondary[0]
+      and secondary[0].count("btn-secondary") == 1,
+      str(len(secondary)))
+check("18 plain home card buttons + 1 secondary ابدأ هنا",
+      sum(ln.count("<button onclick=") for ln in card_lines) == 18
+      and sum(ln.count("<button") for ln in card_lines) == 19,
+      str(sum(ln.count("<button") for ln in card_lines)))
 check("card button size rule for all cards",
       ".card button { font-size: 16px; padding: 11px 22px; }" in H)
 

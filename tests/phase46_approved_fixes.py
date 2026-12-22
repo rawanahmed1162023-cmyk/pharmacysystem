@@ -20,7 +20,11 @@ def check(name, cond, detail=""):
         print("FAIL:", name, detail)
 
 
-check("version badge", "الإصدار 2.15.0" in INDEX_HTML)
+import json as _json
+_VERSION = _json.loads(
+    (REPO / "package.json").read_text(encoding="utf-8"))["version"]
+check("version badge matches package.json",
+      f"الإصدار {_VERSION}" in INDEX_HTML)
 check("directory min zero", "min_stock: 0" in INDEX_HTML or
       "min_stock: 0" in INDEX_JS)
 check("import-all count confirm",

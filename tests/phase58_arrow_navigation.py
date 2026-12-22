@@ -8,6 +8,7 @@ Enter، حبس Tab داخل نوافذ التأكيد، Alt+U بمكان الم�
 اختُبر بمحاكاة متصفح (أسهم/Enter/بيع كامل/غلطات بشر).
 """
 import json
+import re
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
@@ -27,8 +28,11 @@ def check(name, cond):
         print("FAIL:", name)
 
 
-check("version 2.16.0", PKG["version"] == "2.16.0")
-check("header version", "الإصدار 2.16.0" in HTML)
+VERSION = PKG["version"]
+check("package version is semver",
+      re.fullmatch(r"\d+\.\d+\.\d+", VERSION) is not None)
+check("header version matches package.json",
+      f"الإصدار {VERSION}" in HTML)
 check("kb handler present", "تنقل الأسهم + Enter (الإصدار 2.16.0" in HTML)
 check("scope uses ALL_SECTION_IDS", "for (const id of ALL_SECTION_IDS)" in HTML)
 check("candidates visible only", "function kbIsVisible" in HTML

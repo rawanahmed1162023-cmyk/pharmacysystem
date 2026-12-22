@@ -60,7 +60,7 @@ checks.check(
 )
 checks.check(
     "startup syncs right after seeding",
-    "seedTrainingData();\n    syncTrainingPharmacyName();" in INDEX_JS,
+    "seedTrainingData();\n      syncTrainingPharmacyName();" in INDEX_JS,
 )
 checks.check(
     "training:exit removes the sidecar",

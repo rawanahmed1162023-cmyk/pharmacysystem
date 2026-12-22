@@ -71,7 +71,10 @@ def check(name, condition, detail=""):
 
 
 print("== Static anchors ==")
-check("package version is 2.14.4", PKG["version"] == "2.15.0",
+import re as _re
+check("package version is semver and UI badge matches it",
+      _re.fullmatch(r"\d+\.\d+\.\d+", PKG["version"]) is not None
+      and f"الإصدار {PKG['version']}" in INDEX_HTML,
       PKG["version"])
 check("handler slice anchors exist",
       "const insertCashbox" in INDEX_JS

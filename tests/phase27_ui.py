@@ -112,7 +112,9 @@ check("Alt+U cycles the sale unit (ع-6)", "event.altKey" in INDEX_HTML)
 check("received/change-due fields exist (ع-8)",
       'id="saleReceived"' in INDEX_HTML and 'id="saleChangeDue"' in INDEX_HTML)
 check("F2/F9 hints are visible (ع-14)",
-      "F2 للرجوع للبحث" in INDEX_HTML and "إتمام البيع (F9)" in INDEX_HTML)
+      '<label for="salesSearch">ابحث عن الدواء بالاسم أو الباركود <small class="kb-hint">F2</small></label>' in INDEX_HTML
+      and "F2 بحث" in INDEX_HTML and "F9 إتمام" in INDEX_HTML
+      and "إتمام البيع (F9)" in INDEX_HTML)
 check("cart quantity is editable in place (و-ك1)",
       "function setCartLineQuantity" in INDEX_HTML)
 check("cancel invoice button exists (و-ك6)",
@@ -230,7 +232,10 @@ check("statement amount header explains the sign (و-ت7)",
 check("return credits labelled as deductions (و-ت7)",
       "أرصدة مرتجعات (تخصم من المستحق)" in INDEX_HTML)
 check("role field explains shift accounts (س-ت4)",
-      "وردية صباحية (صلاحيات بيع فقط)" in INDEX_HTML)
+      '<option value="morning">وردية صباحية</option>' in INDEX_HTML
+      and '<option value="evening">وردية مسائية</option>' in INDEX_HTML
+      and "صلاحيات بيع فقط" not in INDEX_HTML
+      and "يستلم مشتريات ويسدد للموردين، ويسجل حركة خزينة" in INDEX_HTML)
 check("disable-user confirm exists (و-ت16)",
       "تعطيل حساب «" in INDEX_HTML)
 check("password reset is an in-page masked panel (و-ت16)",

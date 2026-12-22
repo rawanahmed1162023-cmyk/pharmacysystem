@@ -391,6 +391,56 @@ else:
             and any(r[1] == 'Vitamin C, "1000mg" effervescent' for r in meds_csv[1:]),
         )
 
+        # --- Zero purchase_price column round trip -------------------
+        zp = R["zeroPurchase"]
+        check(
+            "zero column: sync+chunked export substitutes last positive "
+            "purchase price (40.25), empty when never purchased, "
+            "positive column unchanged",
+            zp["export"]["sync"] == {"z1": 40.25, "z2": None, "z3": 12.10}
+            and zp["export"]["chunked"] == zp["export"]["sync"],
+            f"(got {zp['export']})",
+        )
+        zp_csv = list(csv.reader(io.StringIO(
+            zp["export"]["csv"].lstrip("\ufeff"))))
+        zp_header = zp_csv[0]
+        zp_price = zp_header.index("purchase_price")
+        zp_name = zp_header.index("name")
+        zp_csv_prices = {r[zp_name]: r[zp_price] for r in zp_csv[1:]}
+        check(
+            "zero column: CSV carries 40.25 and an empty cell, never 0",
+            zp_csv_prices.get("دواء عموده صفر") == "40.25"
+            and zp_csv_prices.get("دواء بلا شراء") == "",
+            f"(got {zp_csv_prices})",
+        )
+        check(
+            "zero column: exported sheet re-imports 3/3 with no errors",
+            zp["imported"] == 3 and zp["skipped"] == 0
+            and zp["errors"] == [],
+            f"(got {zp['imported']}, errors={zp['errors']})",
+        )
+        zp_meds = {m["name"]: m for m in zp["medicines"]}
+        check(
+            "zero column: re-imported prices/barcodes/min_stock exact",
+            zp_meds["دواء عموده صفر"]["purchase_price"] == 40.25
+            and zp_meds["دواء عموده صفر"]["selling_price"] == 55.50
+            and zp_meds["دواء عموده صفر"]["barcode"] == "000622100000101"
+            and zp_meds["دواء عموده صفر"]["min_stock"] == 7
+            and zp_meds["دواء بلا شراء"]["purchase_price"] == 0
+            and zp_meds["دواء بلا شراء"]["selling_price"] == 20.00
+            and zp_meds["دواء بلا شراء"]["barcode"] == "000622100000102"
+            and zp_meds["دواء بلا شراء"]["min_stock"] == 3
+            and zp_meds["دواء عموده موجب"]["purchase_price"] == 12.10,
+            f"(got {zp['medicines']})",
+        )
+        check(
+            "explicit zero purchase price in a file is still rejected",
+            zp["explicitZero"]["inserted"] == 0
+            and len(zp["explicitZero"]["errors"]) == 1
+            and "أكبر من صفر" in zp["explicitZero"]["errors"][0]["reason"],
+            f"(got {zp['explicitZero']})",
+        )
+
         # --- Corrupt files --------------------------------------------
         for label in ["randomBytes", "truncatedZip", "zipWithoutWorkbook"]:
             entry = R["checks"].get(label, {})

@@ -317,7 +317,7 @@ SQL = {
         _S["sales_complete"], "FROM batches", "ORDER BY date(expiry_date)"
     ),
     "sale_customer_exists": _find_sql(
-        _S["sales_complete"], "SELECT id FROM customers WHERE id = ?"
+        _S["sales_complete"], "SELECT id, name FROM customers WHERE id = ?"
     ),
     "sale_insert": _find_sql(
         _S["sales_complete"],
@@ -372,7 +372,7 @@ SQL = {
     "exp_insert": _find_sql(_S["exp_add"], "INSERT INTO expenses"),
     "exp_get": _find_sql(_S["exp_delete"], "SELECT id, title, amount"),
     "exp_delete": _find_sql(_S["exp_delete"], "DELETE FROM expenses"),
-    "exp_get_upd": _find_sql(_S["exp_update"], "SELECT id, amount"),
+    "exp_get_upd": _find_sql(_S["exp_update"], "SELECT id, title, amount, category, notes"),
     "exp_update": _find_sql(_S["exp_update"], "UPDATE expenses"),
     # reports
     "profit_sales": _find_sql(_S["profit"], "COUNT(DISTINCT si.sale_id)"),

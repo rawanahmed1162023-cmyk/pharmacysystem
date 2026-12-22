@@ -40,6 +40,10 @@ check('used_recovery_codes classified non-export',
   nonExported.includes('used_recovery_codes'));
 check('login lock prefix classified non-export',
   nonExportPrefixes.includes('login_lock:'));
+check('clock_floor_ms classified non-export',
+  nonExported.includes('clock_floor_ms'));
+check('is_training_db classified non-export',
+  nonExported.includes('is_training_db'));
 
 // كل مفتاح إعدادات يظهر في الكود بسياق settings يجب أن يكون
 // مصنفًا؛ مفتاح جديد غير مصنف يفشل هنا قبل أن يصل لعميل.
@@ -130,7 +134,13 @@ function sliceBetween(s, a, b) {
   if (end < 0) throw new Error('missing slice end: ' + b);
   return s.slice(start, end);
 }
-const combined = sliceBetween(
+// Backup/restore helpers in the handler slice use the
+// Database constructor and core-table constants declared in
+// the index.js head; extract that block verbatim too.
+const headConstants = sliceBetween(
+  INDEX_JS, "const Database = require('better-sqlite3');",
+  'app.whenReady().then(() => {');
+const combined = headConstants + sliceBetween(
   INDEX_JS, 'const insertCashbox', '// نسخة تلقائية عند بدء التشغيل')
   .replace('path.join(__dirname,', 'path.join(REPO_DIR,');
 const __exports = {};
@@ -157,6 +167,8 @@ insert.run('used_recovery_codes', 'SECRET-RECOVERY-50');
 insert.run('login_lock:owner', 'SECRET-LOCK-50');
 insert.run('login_lock:pw_verify:1', 'SECRET-PW-50');
 insert.run('future_internal_key', 'SECRET-FUTURE-50');
+insert.run('clock_floor_ms', 'SECRET-CLOCK-FLOOR-50');
+insert.run('is_training_db', 'SECRET-TRAINING-50');
 
 function settingsRows(tables) {
   const t = tables.find(x => x.name === 'settings');
@@ -175,6 +187,9 @@ function assertExportClean(label, tables) {
     !keys.includes('used_recovery_codes') &&
     !keys.includes('future_internal_key') &&
     !keys.some(k => String(k).startsWith('login_lock:')));
+  check(label + ': no clock_floor_ms/is_training_db keys',
+    !keys.includes('clock_floor_ms') &&
+    !keys.includes('is_training_db'));
   check(label + ': no secret values',
     !rows.some(r => String(r.value).startsWith('SECRET-')));
 }

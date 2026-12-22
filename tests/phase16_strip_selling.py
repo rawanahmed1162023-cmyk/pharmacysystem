@@ -36,6 +36,8 @@ USER_GUIDE = (REPO / "USER_GUIDE.md").read_text(encoding="utf-8")
 SYSTEM_REPORT = (REPO / "SYSTEM_REPORT.md").read_text(encoding="utf-8")
 PACKAGE_JSON = json.loads((REPO / "package.json").read_text(encoding="utf-8"))
 PACKAGE_LOCK = json.loads((REPO / "package-lock.json").read_text(encoding="utf-8"))
+# الإصدار يُشتق من package.json ويُتحقق من اتساقه، لا يُثبَّت برقم تاريخي
+VERSION = PACKAGE_JSON["version"]
 
 checks = 0
 failures = 0
@@ -103,15 +105,15 @@ check("cart decomposes entries into boxes/strips/tablets (2.4.0 generalized)",
 check("decomposed stock label helper exists", "function decomposedLabel" in INDEX_HTML)
 check("opened counts button exists", 'id="applyOpenedCountBtn"' in INDEX_HTML)
 check("sale payload carries the unit", "unit: item.unit || 'box'" in INDEX_HTML)
-check("UI version badge is 2.12.1", "— الإصدار 2.15.0" in INDEX_HTML)
+check("UI version badge matches package.json version", f"— الإصدار {VERSION}" in INDEX_HTML)
 
 print("== E) Docs and version ==")
-check("package.json version 2.12.1", PACKAGE_JSON["version"] == "2.15.0")
-check("package-lock version 2.12.1", PACKAGE_LOCK["version"] == "2.15.0")
+check("package.json version is a release semver", re.fullmatch(r"\d+\.\d+\.\d+", VERSION) is not None)
+check("package-lock version matches package.json", PACKAGE_LOCK["version"] == VERSION and PACKAGE_LOCK["packages"][""]["version"] == VERSION)
 check("user guide documents strip selling", "البيع بالشريط" in USER_GUIDE)
 check("user guide documents the derived strip price (2.0.1)",
       "مقرّبًا **لأعلى** إلى أقرب نصف جنيه" in USER_GUIDE)
-check("system report documents current version + strip selling", "2.15.0" in SYSTEM_REPORT and "البيع بالشريط" in SYSTEM_REPORT)
+check("system report documents current version + strip selling", VERSION in SYSTEM_REPORT and "البيع بالشريط" in SYSTEM_REPORT)
 
 print("== F) Node batteries (real handlers) ==")
 for script in ["phase16_strip_selling_node.js", "phase16_pre2_backup_node.js"]:

@@ -141,7 +141,9 @@ const combined =
   sliceBetween('const insertAudit', 'function validateUserFields') +
   sliceBetween('function validateStripDefinition', 'function importMedicineRows') +
   sliceBetween('function periodFilter', "ipcMain.handle('purchases:complete'") +
-  sliceBetween('const BACKUP_CORE_TABLES', "ipcMain.handle('data:exportAll'") +
+  sliceBetween('// ===== تهيئة النسخ والطوارئ قبل بدء التشغيل =====',
+    '// ===== نهاية تهيئة النسخ والطوارئ قبل بدء التشغيل =====') +
+  sliceBetween('function backupsDir()', "ipcMain.handle('data:exportAll'") +
   licenseRegion +
   sliceBetween('const SETTINGS_KEYS', "ipcMain.handle('printers:list'") +
   sliceBetween("ipcMain.handle('medicines:getAll'", "ipcMain.handle('medicines:import'") +
@@ -243,9 +245,19 @@ async function main() {
     overDiscount, '5');
 
   asUser(owner);
-  const ownerDiscount = await call('sales:complete', {
+  // خصم 50٪ على سعر 100 وتكلفة 80 يهبط بالصافي (50) تحت
+  // التكلفة: بقرار المالك 2026-12-20 لا سقف خصم على المالك،
+  // لكن البيع تحت التكلفة يحتاج تأكيده الصريح أولًا.
+  const ownerUnconfirmed = await call('sales:complete', {
     items: [{ id: med.id, quantity: 1, unit: 'box' }],
     discount: 50
+  });
+  expectError('owner below-cost sale needs his explicit confirmation first',
+    ownerUnconfirmed, 'BELOW_COST_CONFIRM');
+  const ownerDiscount = await call('sales:complete', {
+    items: [{ id: med.id, quantity: 1, unit: 'box' }],
+    discount: 50,
+    confirmBelowCost: true
   });
   check('owner is unlimited by the discount cap',
     Number.isInteger(ownerDiscount.saleId), JSON.stringify(ownerDiscount));
@@ -256,8 +268,26 @@ async function main() {
     "ON CONFLICT(key) DO UPDATE SET value = excluded.value"
   ).run();
   asUser(shift);
-  const raised = await call('sales:complete', {
+  // على الدواء نفسه صافي 30٪ (70) تحت التكلفة (80): حتى مع
+  // رفع السقف، البيع تحت التكلفة للمالك فقط — الكاشير يُرفض.
+  const raisedBelowCost = await call('sales:complete', {
     items: [{ id: med.id, quantity: 1, unit: 'box' }],
+    discount: 30
+  });
+  expectError('raised cap still cannot let shift sell below cost',
+    raisedBelowCost, 'البيع أقل من التكلفة للمالك فقط');
+  // إثبات رفع السقف نفسه على دواء هامشه يسمح: سعر 100 وتكلفة
+  // 40، فصافي 70 فوق التكلفة ويتم البيع بنفس مبلغ الدرج (70).
+  asUser(owner);
+  const med2 = await call('medicines:add', {
+    name: 'Phase25Med2', selling_price: 100, min_stock: 0
+  });
+  check('second medicine seeded for raised-cap proof',
+    Number.isInteger(med2.id), JSON.stringify(med2));
+  addBatch(med2.id, 'B1', 50, 40, '2030-01-01');
+  asUser(shift);
+  const raised = await call('sales:complete', {
+    items: [{ id: med2.id, quantity: 1, unit: 'box' }],
     discount: 30
   });
   check('raised cap (50%) admits a 30% shift discount',

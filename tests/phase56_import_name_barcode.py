@@ -5,6 +5,7 @@
 المتخطى واضح السبب لكل صف (يتحقق منها node بالنواة
 الحقيقية)، ووسم «مسجل عندك» في الدليل بنفس القاعدة.
 """
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -41,10 +42,14 @@ check("import report lists skipped reasons",
       "تُخطي الصف " in HTML
       and "صفوف متخطاة أخرى" in HTML)
 
+env = dict(os.environ)
+bs3 = Path.home() / "workspace/tools/bs3/node_modules"
+if bs3.exists():
+    env["NODE_PATH"] = str(bs3) + os.pathsep + env.get("NODE_PATH", "")
 result = subprocess.run(
     ["node", str(REPO / "tests" /
                  "phase56_import_name_barcode_node.js")],
-    capture_output=True, text=True,
+    capture_output=True, text=True, env=env,
 )
 print(result.stdout, end="")
 if result.returncode != 0:

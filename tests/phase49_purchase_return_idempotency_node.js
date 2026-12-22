@@ -96,7 +96,13 @@ function sliceBetween(src, a, b) {
   if (end < 0) throw new Error('missing slice end: ' + b);
   return src.slice(start, end);
 }
-const combined = sliceBetween(
+// Backup/restore helpers in the handler slice use the
+// Database constructor and core-table constants declared in
+// the index.js head; extract that block verbatim too.
+const headConstants = sliceBetween(
+  INDEX_JS, "const Database = require('better-sqlite3');",
+  'app.whenReady().then(() => {');
+const combined = headConstants + sliceBetween(
   INDEX_JS, 'const insertCashbox', '// نسخة تلقائية عند بدء التشغيل')
   .replace('path.join(__dirname,', 'path.join(REPO_DIR,');
 const __exports = {};

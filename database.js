@@ -1,8 +1,16 @@
 const Database = require('better-sqlite3');
+const fs = require('fs');
 const path = require('path');
 const { app } = require('electron');
 
 const dbPath = path.join(app.getPath('userData'), 'pharmacy.db');
+
+// مجلد البيانات قد لا يوجد على بروفايل نظيف (أول إقلاع أو أول
+// تدريب)؛ إنشاؤه هنا قبل الفتح يمنع سقوطًا في حوار طوارئ بلا
+// تلف. إن تعذر الإنشاء فعلًا (قرص ممتلئ/صلاحيات) يظهر الخطأ
+// لمستدعي بدء التشغيل فيُعرض برسالة عربية مفسرة.
+fs.mkdirSync(path.dirname(dbPath), { recursive: true });
+
 const db = new Database(dbPath);
 
 db.pragma('journal_mode = WAL');
@@ -16,6 +24,13 @@ db.pragma('foreign_keys = ON');
 // اعتباره ناجحًا، بثمن أداء كتابة أقل لا يظهر عمليًا في صيدلية على
 // جهاز واحد.
 db.pragma('synchronous = FULL');
+
+// ذاكرة صفحات أكبر (64MB بدل الافتراضي ~2MB): فحص السلامة عند
+// الفتح يتنقل بين الجداول والفهارس ويعيد زيارة الصفحات، فالكاش
+// الصغير يعني إعادة قراءة من القرص مرارًا وبطء فتح يكبر مع حجم
+// القاعدة. نفس الفحص الكامل ونفس كشف التلف، بذاكرة معقولة لجهاز
+// صيدلية ضعيف، وتنفع البحث والتقارير طوال الجلسة أيضًا.
+db.pragma('cache_size = -65536');
 
 // فحص سلامة القاعدة عند كل بدء تشغيل، قبل أي إنشاء/تعديل للمخطط:
 // إن كانت القاعدة تالفة نتوقف بخطأ واضح بدل العمل عليها وزيادة
@@ -39,8 +54,10 @@ if (startupIntegrity !== 'ok') {
     startupIntegrity
   );
 
+  // نتيجة فحص السلامة سطور SQLite إنجليزية خام: مكانها سجل
+  // وحدة التحكم أعلاه فقط، لا رسالة المستخدم ولا حوار الطوارئ.
   throw new Error(
-    'قاعدة البيانات تالفة (' + startupIntegrity + '). ' +
+    'قاعدة البيانات تالفة وفشل فحص سلامتها. ' +
     'توقفت تهيئة البرنامج حفاظًا على البيانات؛ ' +
     'استعد نسخة احتياطية سليمة قبل إعادة التشغيل.'
   );
@@ -646,6 +663,9 @@ db.exec(`
 db.exec(`
   CREATE INDEX IF NOT EXISTS idx_batches_medicine_expiry
   ON batches(medicine_id, expiry_date);
+
+  CREATE INDEX IF NOT EXISTS idx_sales_created
+  ON sales(created_at);
 
   CREATE INDEX IF NOT EXISTS idx_sale_items_sale
   ON sale_items(sale_id);

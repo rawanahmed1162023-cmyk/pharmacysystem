@@ -30,6 +30,9 @@ INDEX_JS = (REPO / "index.js").read_text(encoding="utf-8")
 INDEX_HTML = (REPO / "index.html").read_text(encoding="utf-8")
 USER_GUIDE = (REPO / "USER_GUIDE.md").read_text(encoding="utf-8")
 PACKAGE_JSON = json.loads((REPO / "package.json").read_text(encoding="utf-8"))
+PACKAGE_LOCK = json.loads((REPO / "package-lock.json").read_text(encoding="utf-8"))
+# الإصدار يُشتق من package.json ويُتحقق من اتساق badge/lock، لا يُثبَّت برقم تاريخي
+VERSION = PACKAGE_JSON["version"]
 
 checks = 0
 failures = 0
@@ -85,8 +88,8 @@ check("audit wording for the interval trigger exists",
 print("== C) Retention, version, docs ==")
 check("auto backups are pruned to the newest 14", "files.slice(14)" in INDEX_JS)
 check("no stale keep-7 pruning remains", "files.slice(7)" not in INDEX_JS)
-check("package.json version 2.12.1", PACKAGE_JSON["version"] == "2.15.0")
-check("UI version badge is 2.12.1", "— الإصدار 2.15.0" in INDEX_HTML)
+check("package-lock version matches package.json", PACKAGE_LOCK["version"] == VERSION and PACKAGE_LOCK["packages"][""]["version"] == VERSION)
+check("UI version badge matches package.json version", f"— الإصدار {VERSION}" in INDEX_HTML)
 check("backup UI text states the 12h backups and the keep-14 retention",
       "كل 12 ساعة" in INDEX_HTML
       and "آخر 14 نسخة" in INDEX_HTML)

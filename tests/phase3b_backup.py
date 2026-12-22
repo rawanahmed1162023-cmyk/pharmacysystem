@@ -128,13 +128,22 @@ check(
 print("== Static checks: restore ordering and validation ==")
 
 restore_body = handler_body(INDEX_JS, "backup:restore")
+# Validation now lives in validateRestoreCandidate(), called via
+# inspectRestoreCandidate() by the handler and again on the
+# verified snapshot inside createRestoreSnapshot().
+_validate_start = INDEX_JS.index("function validateRestoreCandidate(info)")
+validate_body = INDEX_JS[
+    _validate_start:INDEX_JS.index(
+        "function inspectRestoreCandidate", _validate_start)]
+snapshot_body = INDEX_JS[
+    INDEX_JS.index("async function createRestoreSnapshot"):]
+snapshot_body = snapshot_body[:snapshot_body.index("\n}\n") + 3]
 markers = [
-    "inspectDatabaseFile(sourcePath)",
+    "inspectRestoreCandidate(sourcePath)",
     "createVerifiedBackup(safetyPath)",
-    # Five-pass review fix: the restore now installs a verified
-    # snapshot taken through the backup API (captures -wal data),
-    # never the raw source file.
-    ".backup(snapshotPath)",
+    # The restore installs a verified snapshot taken through the
+    # backup API (captures -wal data), never the raw source file.
+    "createRestoreSnapshot(sourcePath, dir)",
     "closeDatabase()",
     "fs.copyFileSync(snapshotPath, restoreTmpPath)",
     "app.relaunch()",
@@ -147,25 +156,36 @@ check(
 )
 check(
     "restore rejects a file whose user_version is newer than supported",
-    "info.userVersion > SUPPORTED_USER_VERSION" in restore_body,
+    "info.userVersion > SUPPORTED_USER_VERSION" in validate_body
+    and "validateRestoreCandidate(info)" in INDEX_JS,
 )
 check(
     "restore rejects a file missing critical columns",
-    "info.missingColumns.length > 0" in restore_body,
+    "info.missingColumns.length > 0" in validate_body,
 )
 check(
     "restore rejects a file with broken foreign keys",
-    "info.foreignKeyIssues > 0" in restore_body,
+    "info.foreignKeyIssues > 0" in validate_body,
 )
 check(
     "restore rejects a file without an active owner account",
-    "!info.hasActiveOwner" in restore_body,
+    "!info.hasActiveOwner" in validate_body,
 )
 check(
     "restore re-checks the permission right before replacing",
     "requirePermission('backup:manage')" in restore_body
     and restore_body.rfind("requirePermission('backup:manage')")
-    > restore_body.find(".backup(snapshotPath)"),
+    > restore_body.find("createRestoreSnapshot(sourcePath, dir)"),
+)
+check(
+    "restore snapshot is re-validated before it can be installed",
+    "validateRestoreCandidate(inspectDatabaseFile(snapshotPath))"
+    in snapshot_body
+    and "await sourceDb.backup(snapshotPath)" in snapshot_body,
+)
+check(
+    "restore rejects a training-mode database",
+    "info.isTrainingDb" in validate_body,
 )
 check(
     "restore writes a permanent restore-log.txt entry",
@@ -187,8 +207,8 @@ check(
     # table list (customers tables are migratable, hence not
     # required) plus a dedicated pre-users rejection.
     "restore rejects a file missing core tables",
-    "info.missingForRestore.length > 0" in restore_body
-    and "!info.hasUsersTable" in restore_body,
+    "info.missingForRestore.length > 0" in validate_body
+    and "!info.hasUsersTable" in validate_body,
 )
 check(
     "restore deletes stale -wal/-shm sidecars after replacement",

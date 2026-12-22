@@ -111,7 +111,9 @@ function sliceBetween(startMarker, endMarker) {
 const db = null; // inspectDatabaseFile يفتح الملف بنفسه؛ db الحية لا تُستخدم هنا
 const __exports = {};
 eval(
-  sliceBetween('const BACKUP_CORE_TABLES', "ipcMain.handle('data:exportAll'") +
+  sliceBetween('// ===== تهيئة النسخ والطوارئ قبل بدء التشغيل =====',
+    '// ===== نهاية تهيئة النسخ والطوارئ قبل بدء التشغيل =====') +
+  sliceBetween('function backupsDir()', "ipcMain.handle('data:exportAll'") +
   '\n;__exports.inspectDatabaseFile = inspectDatabaseFile;' +
   '\n__exports.RESTORE_REQUIRED_TABLES = RESTORE_REQUIRED_TABLES;'
 );

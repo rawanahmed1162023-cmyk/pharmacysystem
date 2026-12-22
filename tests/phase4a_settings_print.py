@@ -306,6 +306,8 @@ check(
         # v2.6.0 (ع-3/ع-4): shift discount cap % and shift
         # return limit — owner-tunable control settings.
         "shift_discount_cap_percent",
+        # Owner below-cost discount warning threshold %.
+        "owner_discount_warn_percent",
         "shift_return_limit",
         # v2.13.0: first-run guide state (pending/done/skipped).
         "first_run_guide_state",
@@ -317,15 +319,19 @@ check(
     SETTINGS_DEFAULTS.get("expiry_alert_days") == "30",
 )
 check(
-    "SETTINGS_DEFAULTS v2.6.0 control defaults are conservative",
-    SETTINGS_DEFAULTS.get("shift_discount_cap_percent") == "20"
+    "SETTINGS_DEFAULTS control defaults are conservative",
+    # Shift cap default 5% and owner warning at 25% (owner
+    # decisions); return limit kept stored for compatibility.
+    SETTINGS_DEFAULTS.get("shift_discount_cap_percent") == "5"
+    and SETTINGS_DEFAULTS.get("owner_discount_warn_percent") == "25"
     and SETTINGS_DEFAULTS.get("shift_return_limit") == "500",
 )
 check(
-    "integer-validated keys include the v2.6.0 control keys",
+    "integer-validated keys include the control keys",
     INTEGER_KEYS == [
         "low_stock_default", "expiry_alert_days",
-        "shift_discount_cap_percent", "shift_return_limit",
+        "shift_discount_cap_percent",
+        "owner_discount_warn_percent", "shift_return_limit",
     ],
 )
 check(
@@ -527,9 +533,16 @@ check(
     "savePharmacySettings writes through the API",
     "api.updateSettings" in save_fn,
 )
+durable_fn = js_function_body(INDEX_HTML, "durableAttemptKeyFor")
 check(
     "nothing writes settings to localStorage anymore",
-    "localStorage.setItem" not in INDEX_HTML,
+    # The only localStorage write left is the durable
+    # anti-duplicate attempt key (bershama-pending-attempt),
+    # never pharmacy settings.
+    INDEX_HTML.count("localStorage.setItem") == 1
+    and "localStorage.setItem" in durable_fn
+    and "'bershama-pending-attempt:' + kind" in durable_fn
+    and "localStorage.setItem('pharmacySettings'" not in INDEX_HTML,
 )
 for element_id in [
     "settingPharmacyName", "settingPharmacyAddress",

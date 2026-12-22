@@ -32,6 +32,9 @@ INDEX_HTML = (REPO / "index.html").read_text(encoding="utf-8")
 PRELOAD = (REPO / "preload.js").read_text(encoding="utf-8")
 USER_GUIDE = (REPO / "USER_GUIDE.md").read_text(encoding="utf-8")
 PACKAGE_JSON = json.loads((REPO / "package.json").read_text(encoding="utf-8"))
+PACKAGE_LOCK = json.loads((REPO / "package-lock.json").read_text(encoding="utf-8"))
+# الإصدار يُشتق من package.json ويُتحقق من اتساق badge/lock، لا يُثبَّت برقم تاريخي
+VERSION = PACKAGE_JSON["version"]
 
 checks = 0
 failures = 0
@@ -71,10 +74,10 @@ check("renderer derives the tablet price", "function derivedTabletPrice" in INDE
 check("sales unit selector offers tablets", '<option value="tablet">برشامة</option>' in INDEX_HTML)
 check("stock label decomposes three levels", "' برشامة'" in INDEX_HTML and "medicineTotalUnits" in INDEX_HTML)
 check("invoice print labels tablet lines", "item.medicine_name + ' (برشامة)'" in INDEX_HTML)
-check("UI version badge is 2.12.1", "— الإصدار 2.15.0" in INDEX_HTML)
+check("UI version badge matches package.json version", f"— الإصدار {VERSION}" in INDEX_HTML)
 
 print("== D) Docs and version ==")
-check("package.json version 2.12.1", PACKAGE_JSON["version"] == "2.15.0")
+check("package-lock version matches package.json", PACKAGE_LOCK["version"] == VERSION and PACKAGE_LOCK["packages"][""]["version"] == VERSION)
 check("user guide documents tablet selling", "البيع بالبرشامة" in USER_GUIDE)
 check("user guide documents the derived tablet price", "سعر البرشامة محسوب دائمًا" in USER_GUIDE)
 

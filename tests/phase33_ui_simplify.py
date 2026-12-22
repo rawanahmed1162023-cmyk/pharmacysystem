@@ -14,6 +14,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 H = (REPO / "index.html").read_text(encoding="utf-8")
 PKG = json.loads((REPO / "package.json").read_text(encoding="utf-8"))
+LOCK = json.loads((REPO / "package-lock.json").read_text(encoding="utf-8"))
 
 checks = 0
 failures = 0
@@ -25,9 +26,12 @@ def check(name, cond, detail=""):
         failures += 1
         print("FAIL:", name, detail)
 
-print("== Version 2.13.0 ==")
-check("package.json version 2.12.1", PKG["version"] == "2.15.0")
-check("UI badge 2.12.1", "— الإصدار 2.15.0" in H)
+VERSION = PKG["version"]
+print("== Version consistency (derived from package.json) ==")
+check("package.json version is semver", bool(re.fullmatch(r"\d+\.\d+\.\d+", VERSION)), VERSION)
+check("package-lock versions match package.json",
+      LOCK["version"] == VERSION and LOCK["packages"][""]["version"] == VERSION)
+check("UI version badge matches package.json", f"— الإصدار {VERSION}" in H, VERSION)
 
 print("== Home grouping ==")
 for g in ["شغل اليوم", "المخزون والمشتريات", "الفلوس والمراجعة", "إدارة النظام"]:

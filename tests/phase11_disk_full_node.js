@@ -161,12 +161,17 @@ const TRAINING_MODE = false;
 
 
 const combined =
+  // rounded selling/discount price helpers (owner rounding rules;
+  // sales:complete calls them, they live outside the handler slice)
+  sliceBetween('function roundedSellingPriceCents', '// نسبة الخصم المدخلة') +
   // cashbox recording (used by sales:complete)
   sliceBetween('const insertCashbox', '// ===== المرحلة 3أ') +
   // audit logging + created_by stamping (used by all three paths)
   sliceBetween('const insertAudit', 'function validateUserFields') +
   // backup constants + helpers + auto backup + close
-  sliceBetween('const BACKUP_CORE_TABLES', 'ipcMain.handle(\'backup:createManual\'') +
+  sliceBetween('// ===== تهيئة النسخ والطوارئ قبل بدء التشغيل =====',
+    '// ===== نهاية تهيئة النسخ والطوارئ قبل بدء التشغيل =====') +
+  sliceBetween('function backupsDir()', 'ipcMain.handle(\'backup:createManual\'') +
   // the three backup handlers
   sliceBetween(
     'ipcMain.handle(\'backup:createManual\'',

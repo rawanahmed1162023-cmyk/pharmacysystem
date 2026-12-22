@@ -36,6 +36,7 @@ Run:  python3 tests/phase17_training_mode.py
 Exit code 0 = every check passed, 1 = at least one failure.
 """
 
+import json
 import os
 import subprocess
 import sys
@@ -51,6 +52,9 @@ INDEX_JS = (ROOT / "index.js").read_text(encoding="utf-8")
 INDEX_HTML = (ROOT / "index.html").read_text(encoding="utf-8")
 PRELOAD_JS = (ROOT / "preload.js").read_text(encoding="utf-8")
 PACKAGE_JSON = (ROOT / "package.json").read_text(encoding="utf-8")
+PACKAGE_LOCK = json.loads((ROOT / "package-lock.json").read_text(encoding="utf-8"))
+# الإصدار يُشتق من package.json ويُتحقق من اتساق badge/lock
+VERSION = json.loads(PACKAGE_JSON)["version"]
 
 checks = Checks("phase17_training_mode")
 
@@ -90,8 +94,13 @@ checks.check(
     and "'training-mode.flag'" in INDEX_JS,
 )
 checks.check(
-    "TRAINING_MODE is decided by the flag file's existence",
-    "const TRAINING_MODE = fs.existsSync(TRAINING_FLAG_PATH);" in INDEX_JS,
+    # قرار المالك: علم التدريب ينتهي بعد 12 ساعة، فلا يبقى
+    # البرنامج في التدريب منسيًا؛ العلم الأقدم يُحذف ولا يُفعَّل.
+    "TRAINING_MODE needs a flag no older than 12 hours (expired flag deleted)",
+    "let TRAINING_MODE = false;" in INDEX_JS
+    and "fs.statSync(TRAINING_FLAG_PATH)" in INDEX_JS
+    and "Date.now() - flagStat.mtimeMs <= 12 * 60 * 60 * 1000" in INDEX_JS
+    and "fs.unlinkSync(TRAINING_FLAG_PATH);" in INDEX_JS,
 )
 checks.check(
     "userData is redirected only under TRAINING_MODE",
@@ -198,8 +207,10 @@ checks.check(
     and "api.getMode()" in INDEX_HTML,
 )
 checks.check(
-    "package version is 2.13.2",
-    '"version": "2.15.0"' in PACKAGE_JSON,
+    "UI badge and package-lock match package.json version",
+    f"— الإصدار {VERSION}" in INDEX_HTML
+    and PACKAGE_LOCK["version"] == VERSION
+    and PACKAGE_LOCK["packages"][""]["version"] == VERSION,
 )
 
 # ---------------------------------------------------------------------------

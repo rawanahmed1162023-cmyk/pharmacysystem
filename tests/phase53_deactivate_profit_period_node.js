@@ -101,7 +101,13 @@ const testPair = crypto.generateKeyPairSync('ed25519');
 const testPubPem = testPair.publicKey.export({
   type: 'spki', format: 'pem'
 });
-const combined = sliceBetween(
+// Backup/restore helpers in the handler slice use the
+// Database constructor and core-table constants declared in
+// the index.js head; extract that block verbatim too.
+const headConstants = sliceBetween(
+  INDEX_JS, "const Database = require('better-sqlite3');",
+  'app.whenReady().then(() => {');
+const combined = headConstants + sliceBetween(
   INDEX_JS, 'const insertCashbox', '// نسخة تلقائية عند بدء التشغيل')
   .replace('path.join(__dirname,', 'path.join(REPO_DIR,')
   .replace(
@@ -467,7 +473,11 @@ check('deactivated labelled in shift/audit user pickers',
   (INDEX_HTML.match(/— معطّل/g) || []).length >= 2);
 check('login_disabled has an Arabic audit label',
   INDEX_HTML.includes("login_disabled: 'محاولة دخول بحساب معطّل'"));
-check('version bumped in UI', INDEX_HTML.includes('الإصدار 2.15.0'));
+const PACKAGE = JSON.parse(
+  fs.readFileSync(path.join(REPO, 'package.json'), 'utf8'));
+check('version badge in UI matches package.json',
+  /^\d+\.\d+\.\d+$/.test(PACKAGE.version) &&
+  INDEX_HTML.includes('الإصدار ' + PACKAGE.version));
 
 console.log('phase53 node: ' + (checks - failures) + '/' + checks);
 process.exit(failures ? 1 : 0);

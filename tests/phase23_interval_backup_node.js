@@ -88,7 +88,9 @@ function sliceBetween(startMarker, endMarker) {
 
 const combined =
   sliceBetween('const insertAudit', 'function validateUserFields') +
-  sliceBetween('const BACKUP_CORE_TABLES', "ipcMain.handle('data:exportAll'");
+  sliceBetween('// ===== تهيئة النسخ والطوارئ قبل بدء التشغيل =====',
+    '// ===== نهاية تهيئة النسخ والطوارئ قبل بدء التشغيل =====') +
+  sliceBetween('function backupsDir()', "ipcMain.handle('data:exportAll'");
 
 const exported = {};
 const __exports = exported;

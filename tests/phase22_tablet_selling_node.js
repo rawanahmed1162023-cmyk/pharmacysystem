@@ -121,7 +121,9 @@ const combined =
   sliceBetween('const insertAudit', 'function validateUserFields') +
   sliceBetween('function validateStripDefinition', 'function importMedicineRows') +
   sliceBetween('function periodFilter', 'function isValidFutureExpiryDate') +
-  sliceBetween('const BACKUP_CORE_TABLES', "ipcMain.handle('data:exportAll'") +
+  sliceBetween('// ===== تهيئة النسخ والطوارئ قبل بدء التشغيل =====',
+    '// ===== نهاية تهيئة النسخ والطوارئ قبل بدء التشغيل =====') +
+  sliceBetween('function backupsDir()', "ipcMain.handle('data:exportAll'") +
   sliceBetween("ipcMain.handle('medicines:getAll'", "ipcMain.handle('medicines:import'") +
   sliceBetween("ipcMain.handle('sales:complete'", "ipcMain.handle('sales:return'") +
   sliceBetween("ipcMain.handle('sales:return'", "ipcMain.handle('sales:getAll'") +

@@ -99,7 +99,13 @@ const testPair = crypto.generateKeyPairSync('ed25519');
 const testPubPem = testPair.publicKey.export({
   type: 'spki', format: 'pem'
 });
-const combined = sliceBetween(
+// Backup/restore helpers in the handler slice use the
+// Database constructor and core-table constants declared in
+// the index.js head; extract that block verbatim too.
+const headConstants = sliceBetween(
+  INDEX_JS, "const Database = require('better-sqlite3');",
+  'app.whenReady().then(() => {');
+const combined = headConstants + sliceBetween(
   INDEX_JS, 'const insertCashbox', '// نسخة تلقائية عند بدء التشغيل')
   .replace('path.join(__dirname,', 'path.join(REPO_DIR,')
   .replace(
@@ -609,9 +615,10 @@ check('legacy migration creates supplier_payments',
   migrated.table === true);
 
 // ---------- واجهة وإصدار ----------
-check('version 2.14.13', PACKAGE.version === '2.15.0');
-check('ui version 2.14.13',
-  INDEX_HTML.includes('الإصدار 2.15.0'));
+check('package version is semver',
+  /^\d+\.\d+\.\d+$/.test(PACKAGE.version));
+check('ui version badge matches package.json',
+  INDEX_HTML.includes('الإصدار ' + PACKAGE.version));
 check('misleading on-account placeholder removed',
   !INDEX_HTML.includes('دفعة على الحساب'));
 check('purchase form paid now and live due present',

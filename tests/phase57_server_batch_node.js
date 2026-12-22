@@ -93,8 +93,13 @@ const testPair = crypto.generateKeyPairSync('ed25519');
 const testPubPem = testPair.publicKey.export({
   type: 'spki', format: 'pem'
 });
-const combined = sliceBetween(
-  INDEX_JS, 'const insertCashbox', '// نسخة تلقائية عند بدء التشغيل')
+// Database وثوابت النسخ انتقلت لرأس index.js قبل whenReady
+// بين علامتي التهيئة؛ تُستخرج وتُسبق للشريحة الرئيسية.
+const backupHeader = sliceBetween(INDEX_JS,
+  '// ===== تهيئة النسخ والطوارئ قبل بدء التشغيل =====',
+  '// ===== نهاية تهيئة النسخ والطوارئ قبل بدء التشغيل =====');
+const combined = (backupHeader + '\n' + sliceBetween(
+  INDEX_JS, 'const insertCashbox', '// نسخة تلقائية عند بدء التشغيل'))
   .replace('path.join(__dirname,', 'path.join(REPO_DIR,')
   .replace(
     /const LICENSE_PUBLIC_KEY_PEM = `[^`]*`;/,

@@ -302,6 +302,10 @@ EXPECTED_GUARDS = {
     "sales:getDetails": ("permission", "sales:view"),
     "expenses:add": ("permission", "expenses:add"),
     "expenses:getAll": ("permission", "expenses:view"),
+    # Server-side expense totals (home/expenses screens):
+    # requireAnyPermission(['expenses:view', 'expenses:manage'])
+    # in the handler — view is the shift-reachable leg.
+    "expenses:getSummary": ("permission", "expenses:view"),
     "expenses:delete": ("permission", "expenses:manage"),
     "expenses:update": ("permission", "expenses:manage"),
     "reports:getProfit": ("permission", "reports:view"),
@@ -314,12 +318,14 @@ EXPECTED_GUARDS = {
     # target to the session user unless the actor is the owner.
     "reports:shiftSummary": ("login", None),
     # Added in v2.6.0 (four-eyes review): counted shift closing
-    # is counter work for any logged-in user (the closing is
-    # always the actor's own), the closings register and the
-    # expiry-loss valuation are owner reports, the home summary
-    # is any logged-in user, and the single-sale fetch shares
-    # sales:view with the other sale reads.
-    "reports:closeShift": ("login", None),
+    # is counter work; since the 2026-12-22 audit fix it needs
+    # the existing sales:create permission (owner always has
+    # it, a no-permission or training-only account cannot plant
+    # a closing in the drawer chain). The closings register and
+    # the expiry-loss valuation are owner reports, the home
+    # summary is any logged-in user, and the single-sale fetch
+    # shares sales:view with the other sale reads.
+    "reports:closeShift": ("permission", "sales:create"),
     # getShiftClosings is login-gated like the shift summary
     # itself (shift accounts hold no reports:view); non-owners
     # are restricted to their own closings inside the handler.
@@ -424,6 +430,8 @@ SHIFT_ALLOWED_CHANNELS = {
     "sales:getReturnDetails",
     "sales:getDetails",
     "expenses:getAll",
+    # expenses:view leg of expenses:getSummary (totals only).
+    "expenses:getSummary",
     "suppliers:getAll",
     # 2.14.13: shift views supplier statement and pays dues
     # (suppliers:view + purchases:create are shift permissions).
@@ -449,6 +457,8 @@ SHIFT_ALLOWED_CHANNELS = {
     "sales:getById",
     # v2.6.0 (س-م4): reprint auditing shares sales:view too.
     "sales:logReprint",
+    # Counted closing needs sales:create, which shifts hold.
+    "reports:closeShift",
 }
 
 

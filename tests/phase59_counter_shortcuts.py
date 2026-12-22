@@ -8,6 +8,7 @@
 السلوك الحي اختُبر بمحاكاة متصفح (مفاتيح حقيقية/غلطات بشر).
 """
 import json
+import re
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
@@ -28,9 +29,13 @@ def check(name, cond):
         print("FAIL:", name)
 
 
-check("version 2.17.0", PKG["version"] == "2.17.0")
-check("header version", "الإصدار 2.17.0" in HTML)
-check("report version", "**الإصدار:** 2.17.0" in REPORT)
+VERSION = PKG["version"]
+check("package version is semver",
+      re.fullmatch(r"\d+\.\d+\.\d+", VERSION) is not None)
+check("header version matches package.json",
+      f"الإصدار {VERSION}" in HTML)
+check("report version matches package.json",
+      f"**الإصدار:** {VERSION}" in REPORT)
 check("f4 f6 f7 fields",
       "'F4', 'F6', 'F7'" in HTML
       and "'saleCustomer'" in HTML

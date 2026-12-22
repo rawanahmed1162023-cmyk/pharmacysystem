@@ -1343,7 +1343,7 @@ body:has(#home:not(.hidden)) main { padding-top: 8px; }
 </div>
 <header>
   <h1><img src="icon.png" alt="برشامة" style="width: 42px; height: 42px; border-radius: 10px; vertical-align: -10px; margin-inline-end: 10px;">برشامة Bershama</h1>
-  <p>نظام إدارة الصيدلية والمخزون — الإصدار 2.19.0</p>
+  <p>نظام إدارة الصيدلية والمخزون — الإصدار 2.19.3</p>
   <div id="userBar" class="hidden">
     <span id="currentUserLabel"></span>
     <span id="licenseStatusLabel"></span>
@@ -1877,6 +1877,7 @@ body:has(#home:not(.hidden)) main { padding-top: 8px; }
 </div>
 </div>
 
+  <div id="labelsListCounter" aria-live="polite"></div>
   <div id="labelsMedicineList" class="labels-med-list"></div>
 
   <button type="button" id="printLabelsBtn">🖨 معاينة وطباعة الملصقات</button>
@@ -2442,6 +2443,44 @@ function normalizeArabic(text) {
     .replace(/[۰-۹]/g, d => String(d.charCodeAt(0) - 0x6F0));
 }
 
+// بحث الباركود (2.19.2): المطابقة الحرفية أولًا كما كانت،
+// ثم اختلاف الأصفار البادئة فقط. قارئ قد يضيف صفرًا وإكسل قد
+// يسقطه؛ لا نحوّل الباركود المخزّن ولا نخمّن عند الالتباس.
+function barcodeZeroNormalized(value) {
+  const text = normalizeArabic(value).trim();
+  if (!text) return '';
+  return text.replace(/^0+/, '') || '0';
+}
+
+function barcodeMatchesSearch(barcode, rawQuery) {
+  const query = normalizeArabic(rawQuery).trim();
+  if (!query) return true;
+  const stored = String(barcode || '').toLowerCase();
+  if (stored.includes(query)) return true;
+  const storedKey = barcodeZeroNormalized(stored);
+  const queryKey = barcodeZeroNormalized(query);
+  if (!storedKey || !queryKey) return false;
+  if (storedKey === queryKey) return true;
+  // بحث جزئي بصفر بادئ زائد: لا نوسّعه إلا لبقية واضحة
+  // حتى لا يطابق «001» كل باركود فيه 1.
+  return query.startsWith('0') && queryKey.length >= 3 &&
+    storedKey.startsWith(queryKey);
+}
+
+function exactBarcodeMatches(medicinesList, rawQuery) {
+  const query = normalizeArabic(rawQuery).trim();
+  if (!query) return [];
+  const literal = medicinesList.filter(medicine =>
+    String(medicine.barcode || '').toLowerCase() === query
+  );
+  if (literal.length > 0) return literal;
+  const queryKey = barcodeZeroNormalized(query);
+  return medicinesList.filter(medicine =>
+    medicine.barcode &&
+    barcodeZeroNormalized(medicine.barcode) === queryKey
+  );
+}
+
 // تحويل الأرقام العربية أثناء الكتابة في الخانات النصية
 // (الإصدار 2.6.0 — و-ب5): كمية أو رقم مكتوب بلوحة عربية
 // يتحول للاتينية لحظتها بدل رفض «اكتب رقمًا صحيحًا».
@@ -2474,6 +2513,14 @@ function friendlyErrorMessage(error) {
 
   if (!raw) {
     return 'حدث خطأ غير متوقع؛ أعد المحاولة';
+  }
+
+  if (/file is not a database|not a database|database disk image is malformed|SQLITE_NOTADB|SQLITE_CORRUPT/i.test(raw)) {
+    return 'قاعدة البيانات تالفة أو الملف ليس قاعدة بيانات صالحة؛ استعد نسخة احتياطية سليمة قبل إعادة المحاولة';
+  }
+
+  if (/cannot save backup because the directory does not exist|cannot open database because the directory does not exist|directory does not exist|no such file or directory|unable to open database file|ENOENT|ENOTDIR|SQLITE_CANTOPEN/i.test(raw)) {
+    return 'المجلد أو الملف المختار غير موجود، وربما تم فصل وحدة التخزين (مثل فلاشة USB)؛ وصّلها من جديد واختر مجلدًا موجودًا ثم حاول مرة أخرى';
   }
 
   if (/SQLITE_FULL|disk is full|no space left/i.test(raw)) {
@@ -2907,17 +2954,23 @@ function renderPurchaseMedicineOptions() {
   defaultOption.textContent = 'اختر الدواء';
   select.appendChild(defaultOption);
 
+  const purchaseExact = exactBarcodeMatches(
+    purchaseMedicinesCache, rawQuery
+  );
   purchaseMedicinesCache
     .filter(medicine =>
       !query ||
       normalizeArabic(medicine.name || '').includes(query) ||
-      (medicine.barcode || '').toLowerCase()
-        .includes(rawQuery.toLowerCase())
+      barcodeMatchesSearch(medicine.barcode, rawQuery)
     )
     .forEach(medicine => {
       const option = document.createElement('option');
       option.value = medicine.id;
-      option.textContent = medicine.name;
+      option.textContent = medicine.name +
+        (purchaseExact.length > 1 &&
+         purchaseExact.some(match => match.id === medicine.id)
+          ? ' — باركود ' + medicine.barcode
+          : '');
       select.appendChild(option);
     });
 
@@ -4306,27 +4359,29 @@ document.getElementById('salesSearch').addEventListener('input', function () {
   defaultOption.textContent = 'اختار الدواء';
   select.appendChild(defaultOption);
 
+  const exactMatches = exactBarcodeMatches(medicines, rawQuery);
   medicines
     .filter(m =>
       normalizeArabic(m.name).includes(query) ||
-      (m.barcode || '').toLowerCase().includes(rawQuery)
+      barcodeMatchesSearch(m.barcode, rawQuery)
     )
     .forEach(m => {
       const option = document.createElement('option');
       option.value = m.id;
-      option.textContent = saleMedicineOptionText(m);
+      option.textContent = saleMedicineOptionText(m) +
+        (exactMatches.length > 1 &&
+         exactMatches.some(match => match.id === m.id)
+          ? ' — باركود ' + m.barcode
+          : '');
       select.appendChild(option);
     });
 
-  // باركود مطابق تمامًا (قارئ الباركود يكتبه كاملًا): اختياره تلقائيًا
-  if (rawQuery) {
-    const exact = medicines.find(
-      m => (m.barcode || '').toLowerCase() === rawQuery
-    );
-
-    if (exact) {
-      select.value = String(exact.id);
-    }
+  // باركود مطابق تمامًا (قارئ الباركود يكتبه كاملًا):
+  // الحرفي أولًا، ثم اختلاف الأصفار البادئة فقط. إن التبس
+  // أكثر من دواء بعد التطبيع تبقى النتائج ظاهرة بباركودها
+  // ولا يُختار واحد صامتًا.
+  if (exactMatches.length === 1) {
+    select.value = String(exactMatches[0].id);
   }
 
   refreshSaleUnitOptions();
@@ -4341,6 +4396,22 @@ function selectFirstSalesMatch() {
 
   if (!select || select.value) {
     return false;
+  }
+
+  // التباس باركود بعد تطبيع الأصفار (2.19.2): Enter
+  // القارئ لا يختار أول نتيجة صامتًا؛ النتائج ظاهرة
+  // بباركودها والكاشير يختار بيده.
+  const search = document.getElementById('salesSearch');
+  const rawQuery = search ? search.value.trim().toLowerCase() : '';
+  const exactMatches = exactBarcodeMatches(medicines, rawQuery);
+  if (exactMatches.length > 1) {
+    select.focus();
+    return false;
+  }
+  if (exactMatches.length === 1) {
+    select.value = String(exactMatches[0].id);
+    refreshSaleUnitOptions();
+    return true;
   }
 
   for (const option of select.options) {
@@ -7855,7 +7926,7 @@ async function loadBackups() {
       rows.appendChild(row);
     });
   } catch (error) {
-    alert('تعذر تحميل قائمة النسخ: ' + error.message);
+    alert('تعذر تحميل قائمة النسخ: ' + friendlyErrorMessage(error));
   }
 }
 
@@ -7877,7 +7948,7 @@ async function doManualBackup() {
 
     await loadBackups();
   } catch (error) {
-    message.textContent = error.message;
+    message.textContent = friendlyErrorMessage(error);
   }
 }
 
@@ -7908,7 +7979,8 @@ async function doExportAll(format) {
       result.rows + ' صفًا، إلى ' +
       (format === 'csv' ? result.directory : result.filePath);
   } catch (error) {
-    message.textContent = 'فشل التصدير الشامل: ' + error.message;
+    message.textContent =
+      'فشل التصدير الشامل: ' + friendlyErrorMessage(error);
   }
 }
 
@@ -7936,7 +8008,7 @@ async function doRestoreBackup() {
     message.textContent =
       'اكتملت الاستعادة وسيعاد تشغيل البرنامج الآن.';
   } catch (error) {
-    message.textContent = error.message;
+    message.textContent = friendlyErrorMessage(error);
   }
 }
 
@@ -8707,7 +8779,7 @@ function renderMedicines() {
 
   const filtered = medicines.filter(m =>
     normalizeArabic(m.name || '').includes(query) ||
-    (m.barcode || '').toLowerCase().includes(rawQuery)
+    barcodeMatchesSearch(m.barcode, rawQuery)
   );
 
   filtered.slice(0, 300).forEach(m => {
@@ -12871,10 +12943,18 @@ async function printShiftSummary() {
 // محفوظة أثناء البحث/التصفية حتى لا يضيع ما اختاره.
 let labelsMedicines = [];
 const selectedLabelMedicineIds = new Set();
+const LABELS_PAGE_SIZE = 300;
+let labelsFilteredMedicines = [];
+let labelsVisibleCount = LABELS_PAGE_SIZE;
+let labelsSearchTimer = null;
 
 async function loadLabelsPanel() {
   try {
     labelsMedicines = await api.getMedicines();
+    const existingIds = new Set(labelsMedicines.map(medicine => medicine.id));
+    for (const id of [...selectedLabelMedicineIds]) {
+      if (!existingIds.has(id)) selectedLabelMedicineIds.delete(id);
+    }
     renderLabelsMedicineList();
   } catch (error) {
     const message = document.getElementById('labelsMessage');
@@ -12885,57 +12965,98 @@ async function loadLabelsPanel() {
   }
 }
 
+function filteredLabelsMedicines() {
+  const rawQuery = (
+    document.getElementById('labelSearch').value || ''
+  ).trim();
+  const query = normalizeArabic(rawQuery);
+  return labelsMedicines.filter(medicine =>
+    !query ||
+    normalizeArabic(String(medicine.name || '')).includes(query) ||
+    barcodeMatchesSearch(medicine.barcode, rawQuery)
+  );
+}
+
+function updateLabelsListCounter() {
+  const counter = document.getElementById('labelsListCounter');
+  if (!counter) return;
+  const shown = Math.min(labelsVisibleCount, labelsFilteredMedicines.length);
+  const total = labelsFilteredMedicines.length;
+  const selected = labelsMedicines.filter(medicine =>
+    selectedLabelMedicineIds.has(medicine.id)
+  ).length;
+  counter.textContent =
+    'معروض ' + shown + ' من ' + total + ' دواء' +
+    ' — المختار للطباعة: ' + selected +
+    (shown < total
+      ? ' — مرّر لأسفل لعرض ' + Math.min(LABELS_PAGE_SIZE, total - shown) + ' التالية'
+      : total > 0 ? ' — وصلت لآخر القائمة' : '');
+}
+
+function appendLabelsMedicineRows(from, to) {
+  const list = document.getElementById('labelsMedicineList');
+  if (!list) return;
+  const fragment = document.createDocumentFragment();
+  labelsFilteredMedicines.slice(from, to).forEach(medicine => {
+    const row = document.createElement('label');
+    row.className = 'labels-med-row';
+
+    const checkbox = document.createElement('input');
+    checkbox.type = 'checkbox';
+    checkbox.checked = selectedLabelMedicineIds.has(medicine.id);
+    checkbox.addEventListener('change', () => {
+      if (checkbox.checked) {
+        selectedLabelMedicineIds.add(medicine.id);
+      } else {
+        selectedLabelMedicineIds.delete(medicine.id);
+      }
+      updateLabelsListCounter();
+    });
+
+    const text = document.createElement('span');
+    text.textContent =
+      medicine.name +
+      ' — ' + (medicine.barcode || 'بلا باركود') +
+      ' — ' + roundedSellingPrice(medicine.selling_price).toFixed(2) + ' جنيه';
+
+    row.appendChild(checkbox);
+    row.appendChild(text);
+    fragment.appendChild(row);
+  });
+  list.appendChild(fragment);
+}
+
 function renderLabelsMedicineList() {
   const list = document.getElementById('labelsMedicineList');
   if (!list) return;
 
-  const rawQuery = (
-    document.getElementById('labelSearch').value || ''
-  ).trim();
-  // توحيد الحروف العربية في بحث الملصقات (الإصدار 2.6.0 —
-  // س-ك3) كما في باقي البحوث، حتى لا يفشل بحث «باراسيتامول»
-  // بهمزة أو تاء مربوطة مختلفة.
-  const query = normalizeArabic(rawQuery);
-
+  labelsFilteredMedicines = filteredLabelsMedicines();
+  labelsVisibleCount = Math.min(
+    LABELS_PAGE_SIZE,
+    labelsFilteredMedicines.length
+  );
   list.replaceChildren();
+  list.scrollTop = 0;
 
-  labelsMedicines
-    .filter(medicine =>
-      !query ||
-      normalizeArabic(String(medicine.name || '')).includes(query) ||
-      String(medicine.barcode || '').includes(rawQuery)
-    )
-    .forEach(medicine => {
-      const row = document.createElement('label');
-      row.className = 'labels-med-row';
-
-      const checkbox = document.createElement('input');
-      checkbox.type = 'checkbox';
-      checkbox.checked = selectedLabelMedicineIds.has(medicine.id);
-      checkbox.addEventListener('change', () => {
-        if (checkbox.checked) {
-          selectedLabelMedicineIds.add(medicine.id);
-        } else {
-          selectedLabelMedicineIds.delete(medicine.id);
-        }
-      });
-
-      const text = document.createElement('span');
-      text.textContent =
-        medicine.name +
-        ' — ' + (medicine.barcode || 'بلا باركود') +
-        ' — ' + roundedSellingPrice(medicine.selling_price).toFixed(2) + ' جنيه';
-
-      row.appendChild(checkbox);
-      row.appendChild(text);
-      list.appendChild(row);
-    });
-
-  if (list.children.length === 0) {
+  if (labelsFilteredMedicines.length === 0) {
     const empty = document.createElement('p');
     empty.textContent = 'لا أدوية مطابقة — راجع الاسم أو الباركود.';
     list.appendChild(empty);
+  } else {
+    appendLabelsMedicineRows(0, labelsVisibleCount);
   }
+  updateLabelsListCounter();
+}
+
+function loadMoreLabelsMedicineRows() {
+  if (labelsVisibleCount >= labelsFilteredMedicines.length) return;
+  const from = labelsVisibleCount;
+  labelsVisibleCount = Math.min(
+    labelsVisibleCount + LABELS_PAGE_SIZE,
+    labelsFilteredMedicines.length
+  );
+  appendLabelsMedicineRows(from, labelsVisibleCount);
+  updateLabelsListCounter();
 }
 
 // مقاسات رول طابعات الملصقات الصغيرة الشائعة بالمللي.
@@ -13040,7 +13161,18 @@ function printSelectedLabels() {
 }
 
 document.getElementById('labelSearch')
-  .addEventListener('input', renderLabelsMedicineList);
+  .addEventListener('input', () => {
+    clearTimeout(labelsSearchTimer);
+    labelsSearchTimer = setTimeout(renderLabelsMedicineList, 150);
+  });
+
+document.getElementById('labelsMedicineList')
+  .addEventListener('scroll', (event) => {
+    const list = event.currentTarget;
+    if (list.scrollTop + list.clientHeight >= list.scrollHeight - 80) {
+      loadMoreLabelsMedicineRows();
+    }
+  });
 
 document.getElementById('printLabelsBtn')
   .addEventListener('click', printSelectedLabels);
@@ -15253,10 +15385,10 @@ document.getElementById('countOpened')
 <div class="field">
 <label>نوع الحساب:</label>
     <select id="newUserRole">
-      <option value="morning">وردية صباحية (صلاحيات بيع فقط)</option>
-      <option value="evening">وردية مسائية (صلاحيات بيع فقط)</option>
+      <option value="morning">وردية صباحية</option>
+      <option value="evening">وردية مسائية</option>
     </select>
-    <p class="hint">صلاحيات أي حساب تتظبط من زرار «الصلاحيات» جنب اسمه.</p>
+    <p class="hint">حساب الوردية يقدر يبيع ويعمل مرتجع، يستلم مشتريات ويسدد للموردين، ويسجل حركة خزينة. ويشوف الأدوية والموردين والمصروفات، ويضيف عملاء ويسجل دفعاتهم، ويضيف طلبات العملاء ويخلصها أو يلغيها. صلاحيات أي حساب تتظبط من زرار «الصلاحيات» جنب اسمه.</p>
 </div>
 </div>
 

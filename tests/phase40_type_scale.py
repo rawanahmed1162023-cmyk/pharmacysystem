@@ -23,11 +23,15 @@ def check(name, cond, detail=""):
         failures += 1
         print("FAIL:", name, detail)
 
-print("== Version 2.14.4 ==")
-check("package.json version", PKG["version"] == "2.15.0")
-check("package-lock version", LOCK["version"] == "2.15.0")
-check("package-lock root version", LOCK["packages"][""]["version"] == "2.15.0")
-check("UI badge", "— الإصدار 2.15.0" in H)
+print("== Version (derived from package.json) ==")
+check("package.json version is semver",
+      re.fullmatch(r"\d+\.\d+\.\d+", PKG["version"]) is not None)
+check("package-lock version matches package.json",
+      LOCK["version"] == PKG["version"])
+check("package-lock root version matches package.json",
+      LOCK["packages"][""]["version"] == PKG["version"])
+check("UI badge matches package.json",
+      f"— الإصدار {PKG['version']}" in H)
 
 block = H[H.index("خط موحد أصغر قليلًا"):H.index("@media (prefers-reduced-motion")]
 print("== Unified type scale ==")
@@ -91,8 +95,9 @@ order = [sales.index(f'id="{i}"') for i in
           "salesRows", "salesTotal", "saleDiscountValue", "saleNetTotal",
           "saleCustomer", "salePaidCash", "completeSaleBtn"]]
 check("sale DOM/Tab order unchanged", order == sorted(order))
-check("shortcuts hint unchanged",
-      "F2 للرجوع للبحث · F9 لإتمام البيع · Alt+U لتبديل الوحدة" in sales)
+check("shortcuts hint is the current counter hint",
+      "F1 اختصارات الشاشة · F2 بحث · F4 عميل · F6 خصم · "
+      "F7 مستلم · F9 إتمام · Esc للرئيسية" in sales)
 
 print(f"\n{checks - failures}/{checks} checks passed")
 raise SystemExit(1 if failures else 0)

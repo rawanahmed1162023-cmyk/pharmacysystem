@@ -104,11 +104,13 @@ const exportCore = new Function(
   extractFunction(INDEX_JS, 'function fsyncDirBestEffort(') +
   extractFunction(INDEX_JS, 'function writeFileAtomic(') +
   INDEX_JS.slice(exportBlockStart, exportBlockEnd) +
-  '\nreturn { EXPORT_TABLES, collectExportTables, buildCsvText, writeExportCsvFolder };'
+  '\nreturn { EXPORT_TABLES, collectExportTables, collectExportTablesChunked, buildCsvText, writeExportCsvFolder };'
 )(fs, path);
 
 const importCore = new Function(
   'db', 'readAllSettings', 'logAudit',
+  extractFunction(INDEX_JS, 'function roundedSellingPriceCents(') +
+  extractFunction(INDEX_JS, 'function roundedSellingPrice(') +
   extractFunction(INDEX_JS, 'function validateStripDefinition(') +
   extractFunction(INDEX_JS, 'function validateTabletDefinition(') +
   extractFunction(INDEX_JS, 'function importMedicineRows(') +
@@ -151,8 +153,8 @@ const seed = db.transaction(() => {
   `);
 
   const m1 = med.run('بانادول إكسترا ٥٠٠ مجم', '622100000001', 18.25, 25.50, 10).lastInsertRowid;
-  const m2 = med.run('Vitamin C, "1000mg" effervescent', '622100000002', 30, 40.75, 5).lastInsertRowid;
-  const m3 = med.run('شراب كحة للأطفال', null, 12.10, 19.99, 3).lastInsertRowid;
+  const m2 = med.run('Vitamin C, "1000mg" effervescent', '622100000002', 30, 41.00, 5).lastInsertRowid;
+  const m3 = med.run('شراب كحة للأطفال', null, 12.10, 20.00, 3).lastInsertRowid;
 
   const supplier = db.prepare(
     'INSERT INTO suppliers (name, phone, address, notes) VALUES (?, ?, ?, ?)'
@@ -366,7 +368,98 @@ result.corruptImport = {
 
 db3.close();
 
+// --- Zero purchase_price column: export must re-import -------------
+// medicines.purchase_price stays 0 in production (add/receiving do
+// not write it). Export must substitute the last positive
+// purchase_items price, or leave it empty when never purchased,
+// instead of exporting a 0 that the importer itself rejects.
+(async () => {
+  fakeUserData = fs.mkdtempSync(path.join(workdir, 'db4-'));
+  const db4 = loadDatabase();
+  const med4 = db4.prepare(
+    'INSERT INTO medicines (name, barcode, purchase_price, selling_price, min_stock) VALUES (?, ?, ?, ?, ?)'
+  );
+  const z1 = med4.run('دواء عموده صفر', '000622100000101', 0, 55.50, 7).lastInsertRowid;
+  const z2 = med4.run('دواء بلا شراء', '000622100000102', 0, 20.00, 3).lastInsertRowid;
+  const z3 = med4.run('دواء عموده موجب', '000622100000103', 12.10, 19.50, 9).lastInsertRowid;
+  const sup4 = db4.prepare(
+    "INSERT INTO suppliers (name) VALUES ('مورد مرحلة 13')"
+  ).run().lastInsertRowid;
+  const pur4 = db4.prepare(
+    "INSERT INTO purchases (supplier_id, invoice_number, total) VALUES (?, 'INV-13-Z', 0)"
+  ).run(sup4).lastInsertRowid;
+  const batch4 = db4.prepare(
+    'INSERT INTO batches (medicine_id, batch_number, quantity, purchase_price, selling_price, expiry_date) VALUES (?, ?, ?, ?, ?, ?)'
+  );
+  const zb1 = batch4.run(z1, 'Z-1', 21, 40.25, 55.50, '2027-02-28').lastInsertRowid;
+  const zb3 = batch4.run(z3, 'Z-3', 10, 99.99, 19.50, '2027-01-31').lastInsertRowid;
+  const item4 = db4.prepare(
+    'INSERT INTO purchase_items (purchase_id, medicine_id, batch_id, quantity, purchase_price, selling_price, expiry_date) VALUES (?, ?, ?, ?, ?, ?, ?)'
+  );
+  item4.run(pur4, z1, zb1, 10, 35.00, 55.50, '2027-01-31');
+  item4.run(pur4, z1, zb1, 10, 40.25, 55.50, '2027-02-28');
+  // A later zero-priced item must not hide the last POSITIVE price.
+  item4.run(pur4, z1, zb1, 1, 0, 55.50, '2027-03-31');
+  item4.run(pur4, z3, zb3, 10, 99.99, 19.50, '2027-01-31');
+
+  const syncTables = exportCore.collectExportTables(db4);
+  const chunkedTables = await exportCore.collectExportTablesChunked(db4);
+  const medSheet = (tables) => tables.find((t) => t.name === 'medicines');
+  const priceOf = (sheet, name) => {
+    const nameIdx = sheet.columns.indexOf('name');
+    const priceIdx = sheet.columns.indexOf('purchase_price');
+    const row = sheet.rows.find((r) => r[nameIdx] === name);
+    return row ? row[priceIdx] : undefined;
+  };
+  const zeroExport = {
+    sync: {
+      z1: priceOf(medSheet(syncTables), 'دواء عموده صفر'),
+      z2: priceOf(medSheet(syncTables), 'دواء بلا شراء'),
+      z3: priceOf(medSheet(syncTables), 'دواء عموده موجب')
+    },
+    chunked: {
+      z1: priceOf(medSheet(chunkedTables), 'دواء عموده صفر'),
+      z2: priceOf(medSheet(chunkedTables), 'دواء بلا شراء'),
+      z3: priceOf(medSheet(chunkedTables), 'دواء عموده موجب')
+    },
+    csv: exportCore.buildCsvText(medSheet(syncTables))
+  };
+
+  const zeroXlsx = buildXlsx(syncTables.map((t) => ({
+    name: t.name, rows: [t.columns, ...t.rows]
+  })));
+  db4.close();
+
+  fakeUserData = fs.mkdtempSync(path.join(workdir, 'db5-'));
+  const db5 = loadDatabase();
+  const import5 = importCore(db5, () => ({ low_stock_default: '10' }), () => {});
+  const zeroImport = import5(
+    mappingCore(parseXlsx(zeroXlsx)), 'Excel');
+  // Explicit zero in a file is still rejected (import not weakened).
+  const explicitZero = import5([{
+    name: 'دواء صفر صريح', barcode: '000622100000199',
+    selling_price: 10, purchase_price: 0, min_stock: 1
+  }], 'Excel');
+  result.zeroPurchase = {
+    export: zeroExport,
+    imported: zeroImport.inserted,
+    skipped: zeroImport.skipped,
+    errors: zeroImport.errors,
+    medicines: db5.prepare(
+      'SELECT name, barcode, purchase_price, selling_price, min_stock FROM medicines ORDER BY id'
+    ).all(),
+    explicitZero: {
+      inserted: explicitZero.inserted,
+      errors: explicitZero.errors
+    }
+  };
+  db5.close();
+
+  finishOpenpyxlAndPrint();
+})().catch((error) => { console.error(error); process.exit(1); });
+
 // --- openpyxl-produced file (sharedStrings style), if provided ---------
+function finishOpenpyxlAndPrint() {
 if (openpyxlFile) {
   try {
     result.openpyxlParsed = parseXlsx(fs.readFileSync(openpyxlFile));
@@ -376,3 +469,4 @@ if (openpyxlFile) {
 }
 
 console.log('RESULT_JSON ' + JSON.stringify(result));
+}

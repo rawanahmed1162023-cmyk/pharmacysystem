@@ -80,6 +80,7 @@ import math
 import os
 import re
 import sqlite3
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -371,10 +372,20 @@ check(
 
 print("== Static checks: profit year, medicine audit, deletePayment ==")
 
+# المبيعات بحدود خام مكافئة عبر salesPeriodFilter (2.19.2) بدل
+# strftime داخل المعالج؛ المصروفات/المرتجعات تبقى strftime.
+SALES_FILTER_REGION = INDEX_JS[
+    INDEX_JS.index("function salesPeriodBounds"):
+    INDEX_JS.index("function periodFilter")
+]
 check(
     "reports:getProfit supports the 'year' period",
     "period === 'year'" in PROFIT_BLOCK
-    and "strftime('%Y', s.created_at, 'localtime')" in PROFIT_BLOCK,
+    and "salesPeriodFilter('year')" in PROFIT_BLOCK
+    and "strftime('%Y', e.created_at, 'localtime')" in PROFIT_BLOCK
+    and "period === 'year'" in SALES_FILTER_REGION
+    and "new Date(now.getFullYear(), 0, 1)" in SALES_FILTER_REGION
+    and "new Date(now.getFullYear() + 1, 0, 1)" in SALES_FILTER_REGION,
 )
 check(
     "reports:getProfit refuses unknown period (2.14.12)",
@@ -440,16 +451,30 @@ check(
     "startupUserVersion > SUPPORTED_USER_VERSION" in DATABASE_JS,
 )
 RESTORE_BLOCK = BLOCKS["backup:restore"]
+# الرفض واللقطة انتقلا لدالتين مساعدتين خارج كتلة المعالج؛
+# تُستخرجان حرفيًا ويُتحقق أن المعالج يستدعيهما فعلًا.
+VALIDATE_REGION = INDEX_JS[
+    INDEX_JS.index("function validateRestoreCandidate"):
+    INDEX_JS.index("function inspectRestoreCandidate")
+]
+SNAPSHOT_REGION = INDEX_JS[
+    INDEX_JS.index("async function createRestoreSnapshot"):
+    INDEX_JS.index("function currentCoreCounts")
+]
 check(
     "restore rejects missing columns / FK issues / no active owner",
-    "info.missingColumns.length > 0" in RESTORE_BLOCK
-    and "info.foreignKeyIssues > 0" in RESTORE_BLOCK
-    and "!info.hasActiveOwner" in RESTORE_BLOCK
-    and "info.userVersion > SUPPORTED_USER_VERSION" in RESTORE_BLOCK,
+    "inspectRestoreCandidate(sourcePath)" in RESTORE_BLOCK
+    and "info.missingColumns.length > 0" in VALIDATE_REGION
+    and "info.foreignKeyIssues > 0" in VALIDATE_REGION
+    and "!info.hasActiveOwner" in VALIDATE_REGION
+    and "info.userVersion > SUPPORTED_USER_VERSION" in VALIDATE_REGION,
 )
 check(
     "restore installs a backup-API snapshot, not the raw source file",
-    ".backup(snapshotPath)" in RESTORE_BLOCK
+    "createRestoreSnapshot(sourcePath, dir)" in RESTORE_BLOCK
+    and "await sourceDb.backup(snapshotPath)" in SNAPSHOT_REGION
+    and "validateRestoreCandidate(inspectDatabaseFile(snapshotPath))"
+        in SNAPSHOT_REGION
     and "fs.copyFileSync(snapshotPath, restoreTmpPath)" in RESTORE_BLOCK
     and "fs.copyFileSync(sourcePath, restoreTmpPath)" not in RESTORE_BLOCK,
 )
@@ -877,14 +902,26 @@ conn5.execute(
     "INSERT INTO sales (total, created_at) VALUES (500, '2020-06-15 10:00:00')"
 )
 conn5.execute("INSERT INTO sales (total) VALUES (700)")
-year_fragment = (
-    "AND strftime('%Y', s.created_at, 'localtime') = "
-    "strftime('%Y', 'now', 'localtime')"
+# الفرع الحالي حدود خام [أول السنة المحلي، أول السنة التالية)
+# بصيغة UTC؛ يُنفَّذ كود الإنتاج المستخرج نفسه للحصول على الشريحة.
+year_proc = subprocess.run(
+    ["node", "-e",
+     SALES_FILTER_REGION
+     + "\nconsole.log(salesPeriodFilter('year'));"],
+    capture_output=True, text=True, timeout=60,
+    env={**os.environ, "TZ": "Africa/Cairo"},
 )
-normalised_block = " ".join(PROFIT_BLOCK.split())
+year_fragment = " ".join(year_proc.stdout.split())
 check(
     "the year fragment used here is the one in reports:getProfit",
-    " ".join(year_fragment.split()) in normalised_block,
+    year_proc.returncode == 0
+    and "salesPeriodFilter('year')" in PROFIT_BLOCK
+    and re.fullmatch(
+        r"AND s\.created_at >= '\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}' "
+        r"AND s\.created_at < '\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}'",
+        year_fragment,
+    ) is not None,
+    year_fragment or year_proc.stderr.strip()[-200:],
 )
 count = conn5.execute(
     "SELECT COUNT(*) AS c FROM sales s WHERE 1 = 1 " + year_fragment
@@ -918,8 +955,11 @@ check(
     # same way (counted/verified, not restore-required), so the
     # count became 23. v2.7.0 adaptation: shift_notes joined
     # the same way, so the current table count is 24.
-    "parsed BACKUP_CORE_TABLES has all 29 current tables",
-    len(CORE_TABLES) == 29,
+    # completed_attempt_requests (بصمة المحاولة الدائمة) آخر
+    # المنضمين، فالعدد الحالي 30.
+    "parsed BACKUP_CORE_TABLES has all 30 current tables",
+    len(CORE_TABLES) == 30
+    and "completed_attempt_requests" in CORE_TABLES,
     str(len(CORE_TABLES)),
 )
 check(

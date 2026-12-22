@@ -8,6 +8,7 @@
 phase60_guide_overrides_node.js والحي بمحاكاة متصفح.
 """
 import json
+import re
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
@@ -30,9 +31,13 @@ def check(name, cond):
         print("FAIL:", name)
 
 
-check("version 2.18.0", PKG["version"] == "2.18.0")
-check("header version", "الإصدار 2.18.0" in HTML)
-check("report version", "**الإصدار:** 2.18.0" in REPORT)
+VERSION = PKG["version"]
+check("package version is semver",
+      re.fullmatch(r"\d+\.\d+\.\d+", VERSION) is not None)
+check("header version matches package.json",
+      f"الإصدار {VERSION}" in HTML)
+check("report version matches package.json",
+      f"**الإصدار:** {VERSION}" in REPORT)
 check("guide title", "<h3>ابدأ هنا</h3>" in HTML)
 check("guide seven steps", all(t in HTML for t in [
     "اسم الصيدلية", "استيراد دليل الأدوية", "أول أصناف برصيدها",

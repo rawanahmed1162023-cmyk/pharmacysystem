@@ -130,7 +130,9 @@ const combined =
   sliceBetween('const insertAudit', 'function validateUserFields') +
   sliceBetween('function validateStripDefinition', 'function importMedicineRows') +
   sliceBetween('function periodFilter', 'function isValidFutureExpiryDate') +
-  sliceBetween('const BACKUP_CORE_TABLES', "ipcMain.handle('data:exportAll'") +
+  sliceBetween('// ===== تهيئة النسخ والطوارئ قبل بدء التشغيل =====',
+    '// ===== نهاية تهيئة النسخ والطوارئ قبل بدء التشغيل =====') +
+  sliceBetween('function backupsDir()', "ipcMain.handle('data:exportAll'") +
   sliceBetween("ipcMain.handle('medicines:getAll'", "ipcMain.handle('medicines:import'") +
   sliceBetween("ipcMain.handle('sales:complete'", "ipcMain.handle('sales:return'") +
   sliceBetween('function handleSaleReturn', "ipcMain.handle('sales:getAll'") +
@@ -336,12 +338,26 @@ async function main() {
   const pctSubtotalCents = 2 * 1100 + 1 * 5000; // شريطان + علبة عادية
   const pctDiscount = percentDiscountCents(pctSubtotalCents, 2500) / 100;
   eq('renderer converts 25% of 72.00 to 18.00', pctDiscount, 18);
-  const sale5 = await sell({
+  // خصم 25٪ يهبط بصافي الشريطين (16.50) تحت تكلفتهما (18.00):
+  // بقرار المالك 2026-12-20 البيع تحت التكلفة للمالك فقط وبعد
+  // تأكيد صريح منه؛ البائع هنا المالك، فيُرفض أولًا بطلب التأكيد
+  // ثم يتم بنفس الأرقام بعد التأكيد.
+  const sale5Unconfirmed = await sell({
     items: [
       { id: stripId, quantity: 2, unit: 'strip' },
       { id: plainId, quantity: 1, unit: 'box' }
     ],
     discount: pctDiscount, paidCash: 20, paidCard: 34
+  });
+  expectError('percent sale below cost needs owner confirmation first',
+    sale5Unconfirmed, 'BELOW_COST_CONFIRM');
+  const sale5 = await sell({
+    items: [
+      { id: stripId, quantity: 2, unit: 'strip' },
+      { id: plainId, quantity: 1, unit: 'box' }
+    ],
+    discount: pctDiscount, paidCash: 20, paidCard: 34,
+    confirmBelowCost: true
   });
   check('percent-discount sale succeeds', Number.isInteger(sale5.saleId), JSON.stringify(sale5));
   eq('percent sale net closes to the cent', sale5.total, 54);
@@ -690,7 +706,13 @@ async function main() {
 
   // ===== M) التصدير الشامل يشمل الرصيد المفتوح =====
   // v2.7.0: shift_notes joined both lists (24 / 21).
-  eq('backup core tables count is 29', __exports.BACKUP_CORE_TABLES.length, 29);
+  // لاحقًا انضم completed_attempt_requests لقائمة النسخ
+  // الاحتياطي وحدها فصار العدّ 30 بلا تكرار.
+  check('backup core tables count is 30 incl. completed_attempt_requests, no duplicates',
+    __exports.BACKUP_CORE_TABLES.length === 30 &&
+    __exports.BACKUP_CORE_TABLES.includes('completed_attempt_requests') &&
+    new Set(__exports.BACKUP_CORE_TABLES).size === 30,
+    __exports.BACKUP_CORE_TABLES.join(','));
   check('opened_stock is a backup core table', __exports.BACKUP_CORE_TABLES.includes('opened_stock'));
   eq('export tables count is 28', __exports.EXPORT_TABLES.length, 28);
   check('opened_stock is exported', __exports.EXPORT_TABLES.includes('opened_stock'));
