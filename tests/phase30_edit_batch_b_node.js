@@ -318,16 +318,16 @@ async function main() {
     auditsAfter6[2].details.includes('من 3.25') &&
     auditsAfter6[2].details.includes('إلى 4'));
 
-  // فرق كسر أصغر من قرش لا يصنع تدقيقًا وهميًا: 4.004
-  // تُقرَّب عند الإدخال إلى 4 فتطابق آخر سعر (4 من P6b؟
-  // لا — آخر بند هو P6b بسعر 3.25). نشتري بـ3.254 فتقرَّب
-  // 3.25 وتطابق.
+  // سعر شراء بأكثر من خانتين عشريتين يُرفض ولا يُقرَّب
+  // صامتًا (جزء المحاسبين 4، 2.19.10): 3.254 كانت
+  // تُقرَّب 3.25 وتطابق آخر سعر؛ الآن رفض بلا تدقيق
+  // وهمي ولا حركة درج.
   const buy7 = await purchase([
     { batch: 'P7', purchasePrice: 3.254, sellingPrice: 25 }
   ]);
-  check('sub-piaster purchase completes',
-    Number.isInteger(buy7.purchaseId), JSON.stringify(buy7));
-  eq('sub-piaster difference: no phantom audit',
+  expectError('sub-piaster purchase rejected', buy7,
+    'خانتين عشريتين');
+  eq('sub-piaster rejection: no phantom audit',
     auditRows('medicine_purchase_price_change').length, 3);
 
   // ===== (2) وسيلة دفع سداد الآجل =====
@@ -438,7 +438,8 @@ async function main() {
 
   // ملخص الوردية: سطور التسوية تجمع بيع + تحصيل، والدرج
   // المتوقع كاش فقط. مشتريات الوردية خرجت من الدرج:
-  // 25+25+30+30+32.5+72.5+32.5 = 247.5؛ داخل الدرج:
+  // 25+25+30+30+32.5+72.5 = 215 (شراء 3.254 مرفوض
+  // بجزء المحاسبين 4 فلا يخرج من الدرج)؛ داخل الدرج:
   // تحصيل كاش 6 فقط (بيع المحفظة والآجل لا يدخلان).
   const summary = await call('reports:shiftSummary', window);
   eq('summary wallet_total = wallet sale 25 + repayment 10',
@@ -464,8 +465,8 @@ async function main() {
       summary.customer_payments_wallet_total +
       summary.customer_payments_instapay_total,
     summary.customer_payments_total);
-  eq('expected drawer counts cash only (6 in - 247.5 purchases out)',
-    summary.expected_drawer_net, -241.5);
+  eq('expected drawer counts cash only (6 in - 215 purchases out)',
+    summary.expected_drawer_net, -209);
 
   // كشف العميل: كل دفعة بوسيلتها، والرصيد نقص بالكل.
   const statement = await call('customers:getStatement', {
@@ -542,8 +543,8 @@ async function main() {
   eq('wallet line back to sale only after repayment deletion',
     summary2.wallet_total, 25);
   eq('wallet count back to sale only', summary2.wallet_count, 1);
-  eq('expected drawer after cash reversal (1 in - 247.5 out)',
-    summary2.expected_drawer_net, -246.5);
+  eq('expected drawer after cash reversal (1 in - 215 out)',
+    summary2.expected_drawer_net, -214);
 
   console.log('RESULT checks=' + checks + ' failures=' + failures);
   process.exit(failures ? 1 : 0);

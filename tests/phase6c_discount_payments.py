@@ -294,7 +294,7 @@ SQL = {
     # expense-family cashbox movements (treasury timing), not
     # from the expenses table.
     "profit_expenses": _find_sql(
-        PROFIT_BLOCK, "FROM cashbox_transactions", "AS total_expenses"
+        PROFIT_BLOCK, "FROM expense_movements", "AS total_expenses"
     ).replace("${expenseDateFilter}", ""),
     "profit_returns": _find_sql(
         PROFIT_BLOCK, "SUM(sri.line_total)", "sale_return_item_batches"
@@ -771,8 +771,10 @@ def get_profit(conn, role="owner"):
         sales_report["total_sales"] - money["total_discount"] - total_returns
     )
     net_cost = sales_report["total_cost"] - total_return_cost
-    uncosted_net = (returns_report["uncosted_net_sales"]
-                    - returns_report["uncosted_returns"])
+    # Part 6 (2.19.10): displayed uncosted line is the net
+    # subtracted amount, rounded to the piaster — not gross.
+    uncosted_net = js_round2(returns_report["uncosted_net_sales"]
+                             - returns_report["uncosted_returns"])
     gross_profit = (net_sales - uncosted_net) - net_cost
 
     return {
@@ -780,7 +782,7 @@ def get_profit(conn, role="owner"):
         "total_sales": net_sales,
         "total_cost": net_cost,
         "gross_profit": gross_profit,
-        "uncosted_sales": sales_report["uncosted_sales"],
+        "uncosted_sales": uncosted_net,
         "total_returns": total_returns,
         "total_return_cost": total_return_cost,
         "total_discount": money["total_discount"],
@@ -1037,6 +1039,10 @@ conn.execute(
 )
 expense_id = conn.execute("SELECT MAX(id) x FROM expenses").fetchone()["x"]
 record_cashbox(conn, "out", "expense", expense_id, 30, "إيجار")
+conn.execute(
+    "INSERT INTO expense_movements "
+    "(expense_id, direction, amount, payment_method) "
+    "VALUES (?, 'out', 30, 'cash')", (expense_id,))
 
 print("== D) Profit report with discount & card totals ==")
 report = get_profit(conn)

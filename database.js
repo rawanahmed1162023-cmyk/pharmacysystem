@@ -701,6 +701,58 @@ db.exec(`
   ON cashbox_transactions(created_at);
 `);
 
+// وسيلة دفع المصروف: افتراضيها كاش لأن كل مصروف قديم
+// خرج من الدرج فعلًا. غير النقدي (فيزا/محفظة/إنستا باي)
+// لا يصنع حركة خزينة، لكنه مصروف حقيقي يدخل الربح وينقص
+// تسوية وسيلته. حركات المصروف سجل مستقل بوسيلته حتى يبقى
+// أثر الإضافة والتعديل والحذف بتاريخه ووسيلته، ويُرحَّل
+// القديم من حركات الخزينة مرة واحدة عند إنشاء الجدول.
+const expenseColumns = db.prepare(
+  'PRAGMA table_info(expenses)'
+).all();
+if (!expenseColumns.some(c => c.name === 'payment_method')) {
+  db.exec(
+    "ALTER TABLE expenses ADD COLUMN payment_method " +
+    "TEXT NOT NULL DEFAULT 'cash'"
+  );
+}
+const expenseMovementsExisted = db.prepare(
+  "SELECT name FROM sqlite_master WHERE type = 'table' " +
+  "AND name = 'expense_movements'"
+).get();
+db.exec(`
+  CREATE TABLE IF NOT EXISTS expense_movements (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    expense_id INTEGER NOT NULL,
+    direction TEXT NOT NULL CHECK(direction IN ('in', 'out')),
+    amount REAL NOT NULL CHECK(amount > 0),
+    payment_method TEXT NOT NULL DEFAULT 'cash'
+      CHECK(payment_method IN
+        ('cash', 'card', 'wallet', 'instapay')),
+    created_by INTEGER,
+    created_at TEXT DEFAULT CURRENT_TIMESTAMP
+  );
+  CREATE INDEX IF NOT EXISTS idx_expense_movements_created
+  ON expense_movements(created_at);
+  CREATE INDEX IF NOT EXISTS idx_expense_movements_expense
+  ON expense_movements(expense_id);
+`);
+if (!expenseMovementsExisted) {
+  db.prepare(`
+    INSERT INTO expense_movements (
+      expense_id, direction, amount, payment_method,
+      created_by, created_at
+    )
+    SELECT reference_id, direction, amount, 'cash',
+      created_by, created_at
+    FROM cashbox_transactions
+    WHERE source IN (
+      'expense', 'expense_reversal', 'expense_adjustment'
+    ) AND reference_id IS NOT NULL
+    ORDER BY id
+  `).run();
+}
+
 // جداول المرحلة 3أ: المستخدمون وسجل العمليات. الإنشاء بـ
 // CREATE TABLE IF NOT EXISTS آمن على القواعد القديمة والجديدة معًا.
 db.exec(`
@@ -1297,6 +1349,11 @@ if (!hasSettlementColumn('supplier_payments_cutoff_id')) {
 if (!hasSettlementColumn('purchase_returns_cutoff_id')) {
   db.exec(
     'ALTER TABLE owner_settlements ADD COLUMN purchase_returns_cutoff_id INTEGER'
+  );
+}
+if (!hasSettlementColumn('expense_movements_cutoff_id')) {
+  db.exec(
+    'ALTER TABLE owner_settlements ADD COLUMN expense_movements_cutoff_id INTEGER'
   );
 }
 

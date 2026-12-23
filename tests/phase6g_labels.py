@@ -121,6 +121,7 @@ let appSettings = { pharmacy_name: 'صيدلية الندى' };
 let trainingModeActive = false;
 let shownSection = null;
 function showPrintSection(id) { shownSection = id; }
+function setPrintContext() {}
 """ + rounding_js + labels_js + """
 function gridSnapshot() {
   return registry.labelsGrid.children.map(label => ({

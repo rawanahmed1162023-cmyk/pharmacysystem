@@ -80,7 +80,7 @@ check("model from displayed statement",
 check("pharmacy name from settings",
       "appSettings.pharmacy_name" in fn)
 check("print date stamped",
-      "new Date().toLocaleString()" in fn)
+      "formatLocalDateTime(new Date().toISOString())" in fn)
 
 # الشاشة والمطبوعة من دالتي خلايا مشتركتين.
 check("screen uses shared entry cells",

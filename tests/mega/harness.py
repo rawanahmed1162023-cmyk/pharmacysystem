@@ -83,6 +83,23 @@ def js_round2(value):
     return math.floor(value * 100 + 0.5) / 100
 
 
+def has_more_than_two_decimals(value):
+    """Mirror of hasMoreThanTwoDecimals() in index.js (part 4)."""
+    if not is_num(value):
+        return False
+    cents = value * 100
+    tolerance = max(1e-6, abs(value) * 1e-12)
+    return abs(cents - math.floor(cents + 0.5)) > tolerance
+
+
+def assert_two_decimals(value, label):
+    if has_more_than_two_decimals(value):
+        raise SimError(
+            label + " مكتوب بأكثر من خانتين عشريتين؛ اكتبه "
+            "بالقرش (خانتان عشريتان كحد أقصى) — لن يُقرَّب صامتًا"
+        )
+
+
 def is_int(value):
     """JS Number.isInteger (booleans are not integers)."""
     return isinstance(value, int) and not isinstance(value, bool)
@@ -1341,6 +1358,13 @@ class Sim:
                             {"row": row_number, "reason": "سعر الشراء غير صحيح"}
                         )
                         continue
+                    if has_more_than_two_decimals(purchase_price):
+                        errors.append(
+                            {"row": row_number,
+                             "reason": "سعر الشراء مكتوب بأكثر من خانتين "
+                                       "عشريتين؛ اكتبه بالقرش في الملف"}
+                        )
+                        continue
                     purchase_price = js_round2(purchase_price)
                     if purchase_price > 1e9:
                         errors.append(
@@ -2095,6 +2119,8 @@ class Sim:
                     raise SimError(
                         f"الدواء «{medicine['name']}» مؤرشف ولا يمكن شراؤه"
                     )
+                assert_two_decimals(
+                    item["purchasePrice"], "سعر شراء أحد الأصناف")
                 item["purchasePrice"] = js_round2(item["purchasePrice"])
                 item["sellingPrice"] = js_round2(item["sellingPrice"])
                 # Final-fixes mirror: the 1e9 price cap.
@@ -2116,6 +2142,7 @@ class Sim:
             elif not is_num(raw_paid) or raw_paid < 0:
                 raise SimError("المبلغ المدفوع الآن غير صحيح")
             else:
+                assert_two_decimals(raw_paid, "المبلغ المدفوع الآن")
                 paid_now = js_round2(raw_paid)
                 if paid_now > total:
                     raise SimError(
@@ -2344,6 +2371,8 @@ class Sim:
     def expenses_add(self, expense):
         self._require_permission("expenses:add")
         title = str(expense.get("title") or "").strip()
+        if is_num(expense.get("amount")):
+            assert_two_decimals(expense["amount"], "مبلغ المصروف")
         try:
             amount = js_round2(float(expense.get("amount")))
         except (TypeError, ValueError, OverflowError):
@@ -2354,6 +2383,9 @@ class Sim:
             amount = float("nan")
         category = str(expense.get("category") or "").strip()
         notes = str(expense.get("notes") or "").strip()
+        method = expense.get("payment_method") or expense.get("paymentMethod") or "cash"
+        if method not in ("cash","card","wallet","instapay"):
+            raise SimError("وسيلة دفع المصروف غير صحيحة")
         if (
             not title or not category
             or not math.isfinite(amount) or amount <= 0
@@ -2366,11 +2398,16 @@ class Sim:
 
         def work():
             cur = self.conn.execute(
-                SQL["exp_insert"], (title, amount, category, notes)
+                SQL["exp_insert"], (title, amount, category, notes, method)
             )
             expense_id = cur.lastrowid
             self._stamp("expenses", expense_id)
-            self._cashbox("out", "expense", expense_id, amount, title)
+            self.conn.execute(
+                "INSERT INTO expense_movements (expense_id, direction, amount, payment_method) VALUES (?, 'out', ?, ?)",
+                (expense_id, amount, method))
+            self._stamp("expense_movements", self.conn.execute("SELECT last_insert_rowid()").fetchone()[0])
+            if method == "cash":
+                self._cashbox("out", "expense", expense_id, amount, title)
             self._audit(
                 "expense_add", "expenses", expense_id,
                 f"مصروف: {title} — {amount}",
@@ -2394,11 +2431,16 @@ class Sim:
             cur = self.conn.execute(SQL["exp_delete"], (expense_id,))
             if cur.rowcount == 0:
                 raise SimError("المصروف غير موجود")
-            self._cashbox(
-                "in", "expense_reversal", expense_id,
-                expense["amount"],
-                "عكس مصروف محذوف: " + expense["title"],
-            )
+            method = expense["payment_method"] if "payment_method" in expense.keys() and expense["payment_method"] else "cash"
+            self.conn.execute(
+                "INSERT INTO expense_movements (expense_id, direction, amount, payment_method) VALUES (?, 'in', ?, ?)",
+                (expense_id, expense["amount"], method))
+            if method == "cash":
+                self._cashbox(
+                    "in", "expense_reversal", expense_id,
+                    expense["amount"],
+                    "عكس مصروف محذوف: " + expense["title"],
+                )
             self._audit(
                 "expense_delete", "expenses", expense_id,
                 f"حذف مصروف: {expense['title']} — {expense['amount']}",
@@ -2411,6 +2453,8 @@ class Sim:
         self._require_permission("expenses:manage")
         exp_id = int(expense["id"]) if is_num(expense.get("id")) else -1
         title = str(expense.get("title") or "").strip()
+        if is_num(expense.get("amount")):
+            assert_two_decimals(expense["amount"], "مبلغ المصروف")
         try:
             amount = js_round2(float(expense.get("amount")))
         except (TypeError, ValueError, OverflowError):
@@ -2430,10 +2474,14 @@ class Sim:
         ).fetchone()
         if not existing:
             raise SimError("المصروف غير موجود")
+        old_method = existing["payment_method"] if "payment_method" in existing.keys() and existing["payment_method"] else "cash"
+        method = expense.get("payment_method") or expense.get("paymentMethod") or old_method
+        if method not in ("cash","card","wallet","instapay"):
+            raise SimError("وسيلة دفع المصروف غير صحيحة")
 
         def work():
             cur = self.conn.execute(
-                SQL["exp_update"], (title, amount, category, notes, exp_id)
+                SQL["exp_update"], (title, amount, category, notes, method, exp_id)
             )
             if cur.rowcount == 0:
                 raise SimError("المصروف غير موجود")
@@ -2441,16 +2489,31 @@ class Sim:
             # is rounded to 2dp in production (unrounded float
             # subtraction stored sub-cent dust amounts).
             difference = js_round2(amount - existing["amount"])
-            if difference > 0:
-                self._cashbox(
-                    "out", "expense_adjustment", exp_id, difference,
-                    "تسوية زيادة مبلغ مصروف: " + title,
-                )
+            def move(direction, amt, meth):
+                self.conn.execute(
+                    "INSERT INTO expense_movements (expense_id, direction, amount, payment_method) VALUES (?, ?, ?, ?)",
+                    (exp_id, direction, amt, meth))
+            if method != old_method:
+                move("in", existing["amount"], old_method)
+                move("out", amount, method)
+                if old_method == "cash":
+                    self._cashbox("in", "expense_adjustment", exp_id, existing["amount"], "عكس وسيلة دفع مصروف: " + title)
+                if method == "cash":
+                    self._cashbox("out", "expense_adjustment", exp_id, amount, "تسوية وسيلة دفع مصروف: " + title)
+            elif difference > 0:
+                move("out", difference, method)
+                if method == "cash":
+                    self._cashbox(
+                        "out", "expense_adjustment", exp_id, difference,
+                        "تسوية زيادة مبلغ مصروف: " + title,
+                    )
             elif difference < 0:
-                self._cashbox(
-                    "in", "expense_adjustment", exp_id, -difference,
-                    "تسوية نقص مبلغ مصروف: " + title,
-                )
+                move("in", -difference, method)
+                if method == "cash":
+                    self._cashbox(
+                        "in", "expense_adjustment", exp_id, -difference,
+                        "تسوية نقص مبلغ مصروف: " + title,
+                    )
             self._audit(
                 "expense_update", "expenses", exp_id,
                 f"تعديل مصروف: {title} — {amount}",
@@ -2543,6 +2606,8 @@ class Sim:
 
     def treasury_add_manual(self, data):
         self._require_permission("treasury:manual")
+        if data and is_num(data.get("amount")):
+            assert_two_decimals(data["amount"], "مبلغ حركة الخزينة")
         amount = (
             js_round2(data["amount"]) if is_num(data.get("amount"))
             else float("nan")
@@ -2768,6 +2833,7 @@ class Sim:
             or data["amount"] <= 0
         ):
             raise SimError("بيانات الدفعة غير صحيحة")
+        assert_two_decimals(data["amount"], "مبلغ دفعة العميل")
         amount = js_round2(data["amount"])
         if amount <= 0:
             raise SimError("بيانات الدفعة غير صحيحة")
@@ -2921,7 +2987,10 @@ class Sim:
             - total_returns
         )
         net_cost = sales_report["total_cost"] - total_return_cost
-        uncosted_net = (
+        # Part 6 (2.19.10): displayed uncosted line is the net
+        # amount subtracted from profit (after invoice discount
+        # and returns), rounded to the piaster — not the gross.
+        uncosted_net = js_round2(
             returns_report["uncosted_net_sales"]
             - returns_report["uncosted_returns"]
         )
@@ -2931,7 +3000,7 @@ class Sim:
             "total_sales": net_sales,
             "total_cost": net_cost,
             "gross_profit": gross_profit,
-            "uncosted_sales": sales_report["uncosted_sales"],
+            "uncosted_sales": uncosted_net,
             "total_returns": total_returns,
             "total_return_cost": total_return_cost,
             "total_discount": sales_money["total_discount"],

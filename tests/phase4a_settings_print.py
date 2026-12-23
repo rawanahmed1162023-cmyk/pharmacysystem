@@ -710,7 +710,7 @@ check(
 purchase_details = js_function_body(INDEX_HTML, "showPurchaseDetails")
 check(
     "purchase details view wires a print button to it",
-    "showPrintablePurchase(result)" in purchase_details,
+    "api.getPurchaseDetails(result.purchase.id)" in purchase_details,
 )
 
 check(

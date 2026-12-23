@@ -147,8 +147,13 @@ check('print entries counted',
   entries['المبلغ المعدود فعليًا'] === '90.00 جنيه');
 check('print entries variance',
   entries['فرق التقفيل (معدود − الدرج)'] === '-10.00 جنيه');
-check('print uses recorded expected total',
-  INDEX_HTML.includes('summary.closing.expected'));
+// الدرج درج فترة الملخص المعروضة (يطابق هنا التقفيل
+// المسجل لأن الفترة نفسها)، لا قيمة تقفيل سابق داخل فترة
+// أوسع — انظر رحلة phase78 بأرقام كريم.
+check('drawer from displayed period not recorded closing',
+  !INDEX_HTML.includes('summary.closing.expected') &&
+  entries['الدرج'] ===
+    reloaded.expected_drawer_total.toFixed(2) + ' جنيه');
 check('print no longer relies on session closing',
   !sliceBetween(INDEX_HTML, 'async function printShiftSummary',
     '// ---------------------------------------------------------------------------\n// ملصقات الأسعار')

@@ -99,7 +99,7 @@ check("normalizeArabic converts eastern digits (و-ب5)",
           and "123" in out.get("easternDigits", "")),
       out.get("easternDigits", ""))
 check("reprint audit action has an arabic label (س-م4)",
-      out.get("reprintLabel") == "إعادة طباعة فاتورة")
+      out.get("reprintLabel") == "طلب إعادة طباعة فاتورة")
 
 print("== B) Sales screen (ع-5..ع-8، ع-14، و-ك1/6، و-ت11..13/18، س-ك1/4/5، س-ب5) ==")
 check("unit select resets to box after each add (ع-6)",
@@ -304,8 +304,9 @@ check("return confirm uses server preview split (2.13.2)",
       "previewReturnSale" in INDEX_HTML
       and "نقدًا من الدرج" in INDEX_HTML)
 check("reprint logging wired with first-print suppression (س-م4)",
-      "api.logSaleReprint" in INDEX_HTML
-      and "suppressReprintLogFor" in INDEX_HTML
+      "api.logPrintReprint" in INDEX_HTML
+      and "firstPrintPending" in INDEX_HTML
+      and "logActualPrint" in INDEX_HTML
       and "lastCompletedSalePrinted" in INDEX_HTML)
 check("top medicines custom range inputs (س-م5)",
       'id="topMedicinesFrom"' in INDEX_HTML

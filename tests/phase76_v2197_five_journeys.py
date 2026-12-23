@@ -31,11 +31,11 @@ def check(name, condition, detail=""):
         print(f"FAIL: {name} :: {detail}")
 
 
-check("version 2.19.7 consistent",
-      PACKAGE["version"] == "2.19.7"
-      and LOCK.count('"version": "2.19.7"') == 2
-      and "الإصدار 2.19.7" in INDEX_HTML
-      and "**الإصدار:** 2.19.7" in REPORT)
+check("version 2.19.10 consistent",
+      PACKAGE["version"] == "2.19.10"
+      and LOCK.count('"version": "2.19.10"') == 2
+      and "الإصدار 2.19.10" in INDEX_HTML
+      and "**الإصدار:** 2.19.10" in REPORT)
 
 # 1) البصمة على النطاق والبيانات بلا actorId
 check("fingerprint signature has no actor",
@@ -43,7 +43,7 @@ check("fingerprint signature has no actor",
 check("no fingerprint built with actorId",
       "scope: 'sale_return',\n        saleId" in INDEX_JS
       and "scope: 'purchase_return',\n        purchaseId" in INDEX_JS
-      and "{ scope, payload: copy }" in INDEX_JS)
+      and "payload: canonicalAttemptPayload(scope, data)" in INDEX_JS)
 check("stable fingerprint stringify",
       "function stableAttemptStringify" in INDEX_JS
       and "Object.keys(value).sort()" in INDEX_JS)

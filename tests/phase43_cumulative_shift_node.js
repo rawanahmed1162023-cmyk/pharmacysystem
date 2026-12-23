@@ -96,6 +96,8 @@ const combined =
   sliceBetween('let currentUser', 'const insertAudit') +
   sliceBetween('const insertCashbox', '// ===== المرحلة 3أ') +
   sliceBetween('const insertAudit', 'function validateUserFields') +
+  sliceBetween('function hasMoreThanTwoDecimals',
+    '// مبلغ الخصم نفسه') +
   sliceBetween('function shiftChainContext',
     "ipcMain.handle('reports:shiftSummary'") +
   sliceHandler('reports:shiftSummary') +

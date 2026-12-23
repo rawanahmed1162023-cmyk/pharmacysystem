@@ -220,7 +220,7 @@ SQL = {
     "purchase_return_insert": _find_sql(_PURCHASE_RETURN_BLOCK, "INSERT INTO purchase_returns (purchase_id, reason)"),
     "purchase_return_total": _find_sql(_PURCHASE_RETURN_BLOCK, "UPDATE purchase_returns", "total_refund"),
     # expenses
-    "expense_insert": _find_sql(_EXP_ADD_BLOCK, "INSERT INTO expenses (title, amount, category, notes)"),
+    "expense_insert": _find_sql(_EXP_ADD_BLOCK, "INSERT INTO expenses ("),
     "expense_get_for_delete": _find_sql(_EXP_DELETE_BLOCK, "SELECT id, title, amount"),
     "expense_delete": _find_sql(_EXP_DELETE_BLOCK, "DELETE FROM expenses"),
     "expense_get_for_update": _find_sql(_EXP_UPDATE_BLOCK, "SELECT id, title, amount, category, notes"),
@@ -329,7 +329,7 @@ def expense_add(conn, title, amount, category, notes=""):
 
     def work():
         cur = conn.execute(
-            SQL["expense_insert"], (title, amount, category, notes)
+            SQL["expense_insert"], (title, amount, category, notes, "cash")
         )
         expense_id = cur.lastrowid
         record_cashbox(conn, "out", "expense", expense_id, amount, title)
@@ -367,7 +367,7 @@ def expense_update(conn, expense_id, title, amount, category, notes=""):
 
     def work():
         cur = conn.execute(
-            SQL["expense_update"], (title, amount, category, notes, expense_id)
+            SQL["expense_update"], (title, amount, category, notes, "cash", expense_id)
         )
         if cur.rowcount == 0:
             raise HandlerError("المصروف غير موجود")
@@ -388,6 +388,13 @@ def expense_update(conn, expense_id, title, amount, category, notes=""):
 
 
 def treasury_add_manual(conn, data):
+    # Part 4 (2.19.10) mirror: >2 decimals refused, not rounded.
+    _amt = (data or {}).get("amount") if isinstance(data, dict) else None
+    if isinstance(_amt, (int, float)) and not isinstance(_amt, bool):
+        _cents = _amt * 100
+        if abs(_cents - round(_cents)) > max(1e-6, abs(_amt) * 1e-12):
+            raise HandlerError(
+                "مبلغ حركة الخزينة مكتوب بأكثر من خانتين عشريتين")
     if (
         not isinstance(data, dict)
         or data.get("direction") not in ("in", "out")
@@ -703,6 +710,11 @@ expect_reject(
     "manual movement with a bad direction is rejected",
     lambda: treasury_add_manual(conn, {"direction": "x", "amount": 10, "notes": "n"}),
     "بيانات حركة الخزينة غير صحيحة",
+)
+expect_reject(
+    "manual movement 10.007 refused (more than two decimals)",
+    lambda: treasury_add_manual(conn, {"direction": "in", "amount": 10.007, "notes": "n"}),
+    "خانتين عشريتين",
 )
 expect_reject(
     "manual movement with amount 0 is rejected",

@@ -9,8 +9,8 @@ yesterday / impossible dates / wrong formats refused at
 purchase); huge quantities and prices; barcode oddities
 (trimming, Arabic text, 200 characters, repeated NULL barcodes,
 duplicate-after-trim); min_stock and price validation edges;
-money rounding at entry for expenses, manual treasury entries
-and sub-cent customer payments.
+more-than-two-decimals money refused at entry (part 4, 2.19.10)
+for expenses, manual treasury entries and customer payments.
 """
 
 import sys
@@ -217,21 +217,31 @@ def main():
         sim.sales_complete, [{"id": 9999, "quantity": 1}],
     )
 
-    # --- money rounding at entry ---------------------------------------------------
-    exp = sim.expenses_add(
-        {"title": "مصروف كسور", "amount": 33.333, "category": "عام"}
+    # --- part 4: >2 decimals refused, never silently rounded ---------------------
+    checks.raises(
+        "expense 33.333 refused (more than two decimals)",
+        sim.expenses_add,
+        {"title": "مصروف كسور", "amount": 33.333, "category": "عام"},
     )
-    model.expense_add(exp["id"], 33.333)
+    exp = sim.expenses_add(
+        {"title": "مصروف كسور", "amount": 33.33, "category": "عام"}
+    )
+    model.expense_add(exp["id"], 33.33)
     stored = sim.conn.execute(
         "SELECT amount FROM expenses WHERE id = ?", (exp["id"],)
     ).fetchone()[0]
-    checks.money("expense amount rounded to 2dp at entry", stored, 33.33)
-    sim.treasury_add_manual(
-        {"direction": "in", "amount": 10.007, "notes": "تقريب يدوي"}
+    checks.money("expense amount stored as typed 33.33", stored, 33.33)
+    checks.raises(
+        "manual 10.007 refused (more than two decimals)",
+        sim.treasury_add_manual,
+        {"direction": "in", "amount": 10.007, "notes": "تقريب يدوي"},
     )
-    model.manual("in", 10.007)
+    sim.treasury_add_manual(
+        {"direction": "in", "amount": 10.01, "notes": "تقريب يدوي"}
+    )
+    model.manual("in", 10.01)
     last = sim.raw_cashbox_movements()[-1]
-    checks.money("manual amount rounded to 2dp", last[2], 10.01)
+    checks.money("manual amount stored as typed 10.01", last[2], 10.01)
 
     cust = sim.customers_add({"name": "عميل الكسور"})["id"]
     model.customer_add(cust)
@@ -248,15 +258,20 @@ def main():
     do_sale(sim, model, [(tiny_med, 1)],
             customerId=cust, paidCash=0, paidDeferred=0.01)
     checks.raises(
-        "sub-cent payment rounds to zero and is refused",
+        "sub-cent payment 0.004 refused (more than two decimals)",
         sim.customers_record_payment,
         {"customerId": cust, "amount": 0.004},
     )
-    sim.customers_record_payment({"customerId": cust, "amount": 0.005})
-    model.customer_payment(cust, 0.005)
+    checks.raises(
+        "half-cent payment 0.005 refused, not rounded up",
+        sim.customers_record_payment,
+        {"customerId": cust, "amount": 0.005},
+    )
+    sim.customers_record_payment({"customerId": cust, "amount": 0.01})
+    model.customer_payment(cust, 0.01)
     cust_rows = {c["id"]: c for c in sim.customers_get_all()}
     checks.money(
-        "half-cent payment rounds to one cent",
+        "one-cent payment stored as typed",
         cust_rows[cust]["total_paid"], 0.01,
     )
 

@@ -1095,6 +1095,12 @@ def customers_record_payment(conn, data, role="owner"):
             "بيانات الدفعة غير صحيحة: العميل والمبلغ (أكبر من صفر) مطلوبان"
         )
 
+    # Part 4 (2.19.10) mirror: >2 decimals refused, not rounded.
+    _cents = data["amount"] * 100
+    if abs(_cents - math.floor(_cents + 0.5)) > max(
+            1e-6, abs(data["amount"]) * 1e-12):
+        raise HandlerError(
+            "مبلغ دفعة العميل مكتوب بأكثر من خانتين عشريتين")
     amount = js_round2(data["amount"])
     if amount <= 0:
         raise HandlerError(
@@ -1167,8 +1173,10 @@ def get_profit(conn, role="owner"):
         sales_report["total_sales"] - money["total_discount"] - total_returns
     )
     net_cost = sales_report["total_cost"] - total_return_cost
-    uncosted_net = (returns_report["uncosted_net_sales"]
-                    - returns_report["uncosted_returns"])
+    # Part 6 (2.19.10): displayed uncosted line is the net
+    # subtracted amount, rounded to the piaster — not gross.
+    uncosted_net = js_round2(returns_report["uncosted_net_sales"]
+                             - returns_report["uncosted_returns"])
     gross_profit = (net_sales - uncosted_net) - net_cost
 
     return {
@@ -1176,7 +1184,7 @@ def get_profit(conn, role="owner"):
         "total_sales": net_sales,
         "total_cost": net_cost,
         "gross_profit": gross_profit,
-        "uncosted_sales": sales_report["uncosted_sales"],
+        "uncosted_sales": uncosted_net,
         "total_returns": total_returns,
         "total_return_cost": total_return_cost,
         "total_discount": money["total_discount"],
@@ -1711,6 +1719,13 @@ expect_handler_error(
         "customerId": cust_f, "paidDeferred": -5,
     }),
     "بيانات الدفع غير صحيحة",
+)
+expect_handler_error(
+    "payment 10.005 refused (more than two decimals)",
+    lambda: customers_record_payment(conn, {
+        "customerId": cust_f, "amount": 10.005,
+    }),
+    "خانتين عشريتين",
 )
 expect_handler_error(
     "payment of zero is rejected",

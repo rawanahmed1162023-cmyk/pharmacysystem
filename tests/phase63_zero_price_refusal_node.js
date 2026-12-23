@@ -192,11 +192,16 @@ const buyItem = (purchasePrice, sellingPrice) => ({
 for (const [pp, sp, label] of [
   [0, 20, 'purchase zero'], [-2, 20, 'purchase negative'],
   [10, 0, 'selling zero'], [10, -5, 'selling negative'],
-  [0.001, 20, 'purchase sub-piaster'], [10, 0.001, 'selling sub-piaster']
+  [10, 0.001, 'selling sub-piaster']
 ]) {
   expectThrow('receiving ' + label + ' refused',
     () => call('purchases:complete', buyItem(pp, sp)), 'أكبر من صفر');
 }
+// سعر شراء دون القرش بأكثر من خانتين عشريتين: رفض
+// الخانتين (جزء المحاسبين 4، 2.19.10) لا تقريب لصفر.
+expectThrow('receiving purchase sub-piaster refused',
+  () => call('purchases:complete', buyItem(0.001, 20)),
+  'خانتين عشريتين');
 near('shelf price not zeroed by refused receiving',
   med(buyId).selling_price, 20);
 check('no batches from refused receiving',

@@ -66,6 +66,12 @@ contextBridge.exposeInMainWorld('pharmacyAPI', {
   logSaleReprint: (saleId) =>
     ipcRenderer.invoke('sales:logReprint', saleId),
 
+  logPrintReprint: (kind, id) =>
+    ipcRenderer.invoke('print:logReprint', { kind, id }),
+
+  getSaleReturnPrint: (returnId) =>
+    ipcRenderer.invoke('sales:getReturnPrint', returnId),
+
   getSaleReturnDetails: (saleId) =>
     ipcRenderer.invoke('sales:getReturnDetails', saleId),
 

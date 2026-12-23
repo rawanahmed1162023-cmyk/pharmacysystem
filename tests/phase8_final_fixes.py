@@ -492,11 +492,25 @@ checks.raises(
     sim.medicines_add,
     {"name": "دواء عبثي", "selling_price": 1000000001, "min_stock": 0},
 )
-imp = sim.medicines_import([
+# Part 4 (2.19.10): imported purchase price with >2 decimals is a
+# row error, never silently rounded; corrected row then imports.
+imp_bad = sim.medicines_import([
     {"name": "دواء مستورد", "barcode": "IMP8",
      "selling_price": "20.015", "purchase_price": "7.777"},
 ])
-checks.eq("import accepts the row", imp["inserted"], 1)
+checks.eq("import rejects >2dp purchase price row",
+          imp_bad["inserted"], 0)
+checks.check(
+    "import row error names two decimals",
+    len(imp_bad["errors"]) == 1
+    and "خانتين عشريتين" in imp_bad["errors"][0]["reason"],
+    str(imp_bad),
+)
+imp = sim.medicines_import([
+    {"name": "دواء مستورد", "barcode": "IMP8",
+     "selling_price": "20.015", "purchase_price": "7.77"},
+])
+checks.eq("import accepts the corrected row", imp["inserted"], 1)
 imp_price = conn.execute(
     "SELECT selling_price FROM medicines WHERE barcode = 'IMP8'"
 ).fetchone()["selling_price"]
