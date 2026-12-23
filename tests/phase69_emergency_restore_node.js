@@ -104,6 +104,7 @@ eval(combined +
   '\n;__exports.runAutoBackup=runAutoBackup;' +
   '\n;__exports.userFacingError=userFacingError;' +
   '\n;__exports.plantRestoreAudit=plantRestoreAudit;' +
+  '\n;__exports.completeRestoreLog=completeRestoreLog;' +
   '\n;__exports.getLastAutoError=()=>lastAutoBackupError;');
 const Database = require('better-sqlite3');
 const call = (channel, ...args) => handlers[channel](null, ...args);
@@ -141,7 +142,10 @@ const call = (channel, ...args) => handlers[channel](null, ...args);
   const otherInfo = __exports.inspectRestoreCandidate(otherPharmacy);
   const identity = __exports.restoreIdentityLines(otherPharmacy, otherInfo, true).join('\n');
   check('other pharmacy identity name', identity.includes('الصيدلية: صيدلية تانية'), identity);
-  check('identity latest activity', identity.includes('2026-12-21 09:30:00'), identity);
+  // آخر نشاط مخزون UTC ويُعرض محليًا (Africa/Cairo: +2 شتاءً)
+  check('identity latest activity local time',
+    identity.includes('آخر نشاط مسجل: 2026-12-21 11:30') &&
+    !identity.includes('09:30'), identity);
   check('identity counts', identity.includes('الأدوية: 2') && identity.includes('فواتير البيع: 2'), identity);
   check('identity warning', identity.includes('كلمات المرور والصلاحيات والترخيص وسؤال الأمان'), identity);
 
@@ -203,10 +207,11 @@ const call = (channel, ...args) => handlers[channel](null, ...args);
     suspiciousMsg.includes('أسباب أمنية') &&
     !/trigger|evil/.test(suspiciousMsg), suspiciousMsg);
 
-  // زرع أثر الاستعادة: نجاحه يضيف صفًا، وتعذره لا يرمي أبدًا
-  check('plantRestoreAudit failure never throws',
-    __exports.plantRestoreAudit(
-      corruptCandidate, null, 'استعادة طوارئ', 'أثر اختبار') === false);
+  // زرع صف تدقيق الاستعادة في اللقطة: فشله يرمي فيوقف
+  // الاستعادة قبل لمس الحالية.
+  expectThrow('plantRestoreAudit failure throws',
+    () => __exports.plantRestoreAudit(
+      corruptCandidate, null, 'استعادة طوارئ', 'أثر اختبار'));
 
   // لقطة موثقة ثم تثبيت طوارئ مع حفظ التالفة
   const installDir = fs.mkdtempSync(path.join(os.tmpdir(), 'phase69-install-'));
@@ -226,9 +231,17 @@ const call = (channel, ...args) => handlers[channel](null, ...args);
   check('corrupt original preserved',
     fs.readFileSync(corruptPath, 'utf8') === 'CORRUPT-ORIGINAL' &&
     fs.readFileSync(corruptPath + '-wal', 'utf8') === 'WAL-ORIGINAL');
-  check('marker and snapshot cleaned',
-    !fs.existsSync(path.join(backupDir, 'restore-pending.json')) &&
+  // العلامة تبقى بعد التثبيت حتى إكمال سطر السجل (التدقيق
+  // مزروع في اللقطة أصلًا)، واللقطة وحدها تُنظف.
+  check('marker kept until log completion, snapshot cleaned',
+    fs.existsSync(path.join(backupDir, 'restore-pending.json')) &&
     !fs.existsSync(snapshot));
+  const installMarker = JSON.parse(fs.readFileSync(
+    path.join(backupDir, 'restore-pending.json'), 'utf8'));
+  check('log completion after install',
+    __exports.completeRestoreLog(dbPath, backupDir, installMarker)
+      === 'completed');
+  fs.unlinkSync(path.join(backupDir, 'restore-pending.json'));
 
   // فشل لحظة إعادة التسمية يرجع الأصلية كما هي
   const failDir = fs.mkdtempSync(path.join(os.tmpdir(), 'phase69-fail-'));

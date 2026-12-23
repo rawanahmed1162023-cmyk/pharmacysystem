@@ -116,7 +116,7 @@ check("password login and seller recovery reset the counter",
 print("== Item 2: security-question UI ==")
 check("login screen has forgot-password question recovery",
       'id="toggleSecurityRecoveryBtn"' in INDEX_HTML
-      and "نسيت كلمة المرور؟" in INDEX_HTML
+      and "نسيت اسم المستخدم أو كلمة المرور؟" in INDEX_HTML
       and 'id="securityQuestionText"' in INDEX_HTML
       and 'id="securityAnswer"' in INDEX_HTML
       and 'id="securityNewPassword"' in INDEX_HTML)

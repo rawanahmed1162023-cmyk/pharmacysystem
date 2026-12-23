@@ -1104,12 +1104,12 @@ def section_workflow_chaos(checks):
         {"username": "owner", "password": "ownerpass123"},
     )
     lock_row = sim_a.conn.execute(
-        "SELECT value FROM settings WHERE key = 'login_lock:owner'"
+        "SELECT value FROM settings WHERE key = 'login_lock:4c1029697ee358715d3a14a2add817c4b01651440de808371f78165ac90dc581'"
     ).fetchone()
     lock = json.loads(lock_row["value"])
     lock["lockedUntil"] = 1  # the lock's 5 minutes have passed
     sim_a.conn.execute(
-        "UPDATE settings SET value = ? WHERE key = 'login_lock:owner'",
+        "UPDATE settings SET value = ? WHERE key = 'login_lock:4c1029697ee358715d3a14a2add817c4b01651440de808371f78165ac90dc581'",
         (json.dumps(lock),),
     )
     sim_a.login({"username": "owner", "password": "ownerpass123"})
@@ -1120,7 +1120,7 @@ def section_workflow_chaos(checks):
         {"username": "owner", "password": "wrongpass"},
     )
     lock_row = sim_a.conn.execute(
-        "SELECT value FROM settings WHERE key = 'login_lock:owner'"
+        "SELECT value FROM settings WHERE key = 'login_lock:4c1029697ee358715d3a14a2add817c4b01651440de808371f78165ac90dc581'"
     ).fetchone()
     checks.eq("failure counter restarted from 1 after expiry",
               json.loads(lock_row["value"])["failures"], 1)

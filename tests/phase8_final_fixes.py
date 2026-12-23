@@ -595,7 +595,7 @@ past_ms = int(_time.time() * 1000) - 60_000
 conn.execute(
     "INSERT INTO settings (key, value) VALUES (?, ?)"
     " ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-    ("login_lock:shift8",
+    ("login_lock:250352f3a46748cef48f8f05a03efe28e32fedb178c2d853d9ec7b5f6e41a621",
      '{"failures": 5, "lockedUntil": ' + str(past_ms) + "}"),
 )
 conn.commit()
@@ -609,7 +609,7 @@ except SimError as error:
         str(error),
     )
 lock_state = conn.execute(
-    "SELECT value FROM settings WHERE key = 'login_lock:shift8'"
+    "SELECT value FROM settings WHERE key = 'login_lock:250352f3a46748cef48f8f05a03efe28e32fedb178c2d853d9ec7b5f6e41a621'"
 ).fetchone()
 checks.check(
     "expired lock: failure counter restarted at 1",

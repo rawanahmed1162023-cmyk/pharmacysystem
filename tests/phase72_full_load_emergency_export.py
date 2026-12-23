@@ -16,11 +16,12 @@ def check(name, condition, detail=""):
     if not condition:
         failures += 1
         print("FAIL: " + name + ((" :: " + str(detail)[:220]) if detail else ""))
-check("version 2.19.7 consistent",
-      '"version": "2.19.7"' in PACKAGE
-      and LOCK.count('"version": "2.19.7"') == 2
-      and "الإصدار 2.19.7" in INDEX_HTML
-      and "**الإصدار:** 2.19.7" in REPORT)
+import json as _json
+VERSION = _json.loads(PACKAGE)["version"]
+check("current version consistent across surfaces",
+      LOCK.count(f'"version": "{VERSION}"') == 2
+      and f"الإصدار {VERSION}" in INDEX_HTML
+      and f"**الإصدار:** {VERSION}" in REPORT)
 # تهيئة الطوارئ قبل whenReady: Database والثوابت تسبق تسجيل الرد
 check("emergency init before whenReady",
       INDEX_JS.index("const Database = require('better-sqlite3');")

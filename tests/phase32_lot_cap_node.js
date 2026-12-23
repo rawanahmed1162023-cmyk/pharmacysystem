@@ -153,7 +153,7 @@ const combined =
     "ipcMain.handle('reports:shiftSummary'"
   ) +
   sliceBetween(
-    'function applyOpenedStockCount',
+    'function zeroValueQuantity',
     "ipcMain.handle('batches:update'"
   );
 

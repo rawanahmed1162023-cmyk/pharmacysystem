@@ -333,6 +333,9 @@ EXPECTED_GUARDS = {
     # v2.14.4: owner settlement is login-gated at the channel
     # and owner-only inside the handler itself.
     "reports:ownerSettlement": ("login", None),
+    # v2.19.25: fresh settlement amount for the confirmation;
+    # login-gated at the channel, owner-only inside, read-only.
+    "reports:ownerSettlementPreview": ("login", None),
     # v2.8.0: reports:getExpiryLosses removed with the expiry
     # stock-value panel (owner decision 2026-12-11); near-expiry
     # alerts on Home/medicines are untouched.
@@ -346,6 +349,8 @@ EXPECTED_GUARDS = {
     # channel guarded by the signed code itself, like activate.
     "users:setPermissions": ("owner", None),
     "backup:getStatus": ("permission", "backup:manage"),
+    # v2.19.17: open backups folder shares backup:manage.
+    "backup:openFolder": ("permission", "backup:manage"),
     "auth:recoverOwnerPassword": (None, None),
     # v2.8.0: security-question recovery — question fetch and
     # answer execution are pre-login channels guarded by the

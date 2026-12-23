@@ -189,8 +189,9 @@ check(
 )
 check(
     "restore writes a permanent restore-log.txt entry",
-    "restore-log.txt" in restore_body
-    and "appendFileSync" in restore_body,
+    "completeRestoreLog(" in restore_body
+    and "restore-log.txt" in INDEX_JS
+    and "appendFileSync" in INDEX_JS,
 )
 check(
     "pre-restore safety backups are pruned to the last 3",
@@ -240,9 +241,11 @@ check(
 )
 check(
     "an incomplete file under today's name does not block a retry "
-    "(its integrity is verified before it counts as today's backup)",
-    "inspectDatabaseFile(todaysFiles[0].fullPath)" in auto_fn
-    and "newestValid" in auto_fn,
+    "(its integrity and active owner are verified before it "
+    "counts as today's backup)",
+    "inspectDatabaseFile(file.fullPath)" in auto_fn
+    and "info.hasActiveOwner" in auto_fn
+    and "todayValid" in auto_fn,
 )
 check(
     "auto backup builds under a temp name, verifies, then renames",

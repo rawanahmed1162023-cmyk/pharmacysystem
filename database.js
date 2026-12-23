@@ -925,31 +925,74 @@ db.exec(`
 // تقسيم مرتجع الشراء: قيمة المرتجع تخصم
 // مستحق فاتورته أولًا (due_offset — دين لم يعد قائمًا فلا
 // نقد يتحرك)، والفائض فوق المستحق وحده نقد داخل الدرج
-// (cash_refund) بحركة خزينة. مجموع الاثنين يساوي
+// (cash_refund) بحركة خزينة، أو بوسيلة غير نقدية في عمود
+// وسيلتها. مجموع due_offset والردود كلها يساوي
 // total_refund دائمًا. الترحيل الرجعي: مرتجعات ما قبل هذا
 // الإصدار كانت فواتيرها مدفوعة كاملة فاستُردت نقدًا كلها،
 // فتُملأ cash_refund = total_refund وdue_offset = 0 في
 // معاملة واحدة مع إضافة العمودين. وصف إجماليه موجب
-// وتقسيمه صفر حالة مستحيلة شرعيًا (انقطاع/استعادة قديمة)
-// يُعالج ذاتيًا عند كل تشغيل بنفس قاعدة الماضي: نقد كامل.
+// وتقسيمه كله صفر حالة مستحيلة شرعيًا (انقطاع/استعادة
+// قديمة) يُعالج ذاتيًا عند كل تشغيل بنفس قاعدة الماضي:
+// نقد كامل — بشرط أن تكون ردوده غير النقدية صفرًا أيضًا
+// (2.19.18): مرتجع فائضه رُدّ فيزا/محفظة/إنستا باي لفاتورة
+// مسددة كاملة تقسيمه الشرعي due_offset = cash_refund = 0
+// وردّه في عمود وسيلته، فملؤه نقدًا كان يضاعفه في الكشف
+// والمطبوعة ويصنع عجز درج وهميًا بقيمته. والصفوف التي
+// فسدت بذلك الملء قبل هذا الإصلاح تُصلح بقاعدة لا لبس
+// فيها: due_offset + الردود غير النقدية = total_refund
+// بينما cash_refund موجب زائد فوقها (المجموع الشرعي
+// due_offset + cash_refund + غير النقدي = total_refund
+// دائمًا، فلا صف شرعي يحقق الشرط) — يُصفَّر الكاش الوهمي
+// وحده، ولا حركة خزينة تقابله أصلًا فلا شيء يُعكس فيها.
+// الصف القديم الشرعي ردّه كاش فعلًا (غير النقدي صفر)
+// لا يمسّه الإصلاح.
 const purchaseReturnSplitColumns = db.prepare(
   'PRAGMA table_info(purchase_returns)'
 ).all();
 
+const hasPurchaseReturnColumn = (name) =>
+  purchaseReturnSplitColumns.some(c => c.name === name);
+
 db.transaction(() => {
   let cashRefundAdded = false;
 
-  if (!purchaseReturnSplitColumns.some(
-    column => column.name === 'due_offset'
-  )) {
+  if (!hasPurchaseReturnColumn('due_offset')) {
     db.exec('ALTER TABLE purchase_returns ADD COLUMN due_offset REAL NOT NULL DEFAULT 0');
   }
 
-  if (!purchaseReturnSplitColumns.some(
-    column => column.name === 'cash_refund'
-  )) {
+  if (!hasPurchaseReturnColumn('cash_refund')) {
     db.exec('ALTER TABLE purchase_returns ADD COLUMN cash_refund REAL NOT NULL DEFAULT 0');
     cashRefundAdded = true;
+  }
+
+  // وسيلة رد فائض مرتجع الشراء: الفائض فوق مستحق الفاتورة
+  // يرجع بالوسيلة المختارة؛ الكاش وحده في cash_refund وحركة
+  // الخزينة، وغير النقدي في عمود وسيلته فينقص تسويتها.
+  // الصفوف القديمة نقدية كما حدثت فعلًا. إنشاء الأعمدة هنا
+  // قبل المعالجة الذاتية حتى تُفحص قيمها في نفس المعاملة
+  // على قاعدة قديمة لا تعرفها بعد.
+  if (!hasPurchaseReturnColumn('refund_method')) {
+    db.exec(
+      'ALTER TABLE purchase_returns ADD COLUMN refund_method TEXT'
+    );
+  }
+  if (!hasPurchaseReturnColumn('card_refund')) {
+    db.exec(
+      'ALTER TABLE purchase_returns ' +
+      'ADD COLUMN card_refund REAL NOT NULL DEFAULT 0'
+    );
+  }
+  if (!hasPurchaseReturnColumn('wallet_refund')) {
+    db.exec(
+      'ALTER TABLE purchase_returns ' +
+      'ADD COLUMN wallet_refund REAL NOT NULL DEFAULT 0'
+    );
+  }
+  if (!hasPurchaseReturnColumn('instapay_refund')) {
+    db.exec(
+      'ALTER TABLE purchase_returns ' +
+      'ADD COLUMN instapay_refund REAL NOT NULL DEFAULT 0'
+    );
   }
 
   if (cashRefundAdded) {
@@ -958,48 +1001,29 @@ db.transaction(() => {
     );
   }
 
+  // إصلاح الصفوف الفاسدة بالملء القديم أولًا، ثم المعالجة
+  // الذاتية للتقسيم الصفري الكامل وحده.
+  db.prepare(
+    'UPDATE purchase_returns SET cash_refund = 0 ' +
+    'WHERE ROUND(total_refund * 100) > 0 ' +
+    'AND ROUND(cash_refund * 100) > 0 ' +
+    'AND ROUND(due_offset * 100) + ' +
+    'ROUND(card_refund * 100) + ' +
+    'ROUND(wallet_refund * 100) + ' +
+    'ROUND(instapay_refund * 100) = ' +
+    'ROUND(total_refund * 100)'
+  ).run();
+
   db.prepare(
     'UPDATE purchase_returns SET cash_refund = total_refund ' +
     'WHERE ROUND(total_refund * 100) > 0 ' +
     'AND ROUND(due_offset * 100) + ' +
-    'ROUND(cash_refund * 100) = 0'
+    'ROUND(cash_refund * 100) + ' +
+    'ROUND(card_refund * 100) + ' +
+    'ROUND(wallet_refund * 100) + ' +
+    'ROUND(instapay_refund * 100) = 0'
   ).run();
 })();
-
-// وسيلة رد فائض مرتجع الشراء: الفائض فوق مستحق الفاتورة
-// يرجع بالوسيلة المختارة؛ الكاش وحده في cash_refund وحركة
-// الخزينة، وغير النقدي في عمود وسيلته فينقص تسويتها.
-// الصفوف القديمة نقدية كما حدثت فعلًا.
-const purchaseReturnRefundColumns = db.prepare(
-  'PRAGMA table_info(purchase_returns)'
-).all();
-
-const hasPurchaseReturnColumn = (name) =>
-  purchaseReturnRefundColumns.some(c => c.name === name);
-
-if (!hasPurchaseReturnColumn('refund_method')) {
-  db.exec(
-    'ALTER TABLE purchase_returns ADD COLUMN refund_method TEXT'
-  );
-}
-if (!hasPurchaseReturnColumn('card_refund')) {
-  db.exec(
-    'ALTER TABLE purchase_returns ' +
-    'ADD COLUMN card_refund REAL NOT NULL DEFAULT 0'
-  );
-}
-if (!hasPurchaseReturnColumn('wallet_refund')) {
-  db.exec(
-    'ALTER TABLE purchase_returns ' +
-    'ADD COLUMN wallet_refund REAL NOT NULL DEFAULT 0'
-  );
-}
-if (!hasPurchaseReturnColumn('instapay_refund')) {
-  db.exec(
-    'ALTER TABLE purchase_returns ' +
-    'ADD COLUMN instapay_refund REAL NOT NULL DEFAULT 0'
-  );
-}
 
 // جدول طلبات العملاء: دفتر طلبات الأدوية الناقصة —
 // عميل سأل عن دواء غير متوفر فيُسجَّل طلبه، وعند وصول الصنف في
@@ -1102,6 +1126,18 @@ if (!inventoryCountColumns.some(column => column.name === 'opened_id')) {
 if (!inventoryCountColumns.some(column => column.name === 'unit')) {
   db.exec(
     'ALTER TABLE inventory_counts ADD COLUMN unit INTEGER NOT NULL DEFAULT 0'
+  );
+}
+
+// قيمة تسوية الجرد مختومة وقت الجرد بالقروش (2.19.21):
+// فائض منتهي الصلاحية قيمته صفر فلا يصنع ربحًا وهميًا،
+// وعجز المنتهي خسارة بسعر الشراء. الصفوف القديمة NULL
+// وتُحسب بالصيغة التاريخية كما كانت بلا رجعية.
+if (!inventoryCountColumns.some(
+  column => column.name === 'adjustment_value_cents'
+)) {
+  db.exec(
+    'ALTER TABLE inventory_counts ADD COLUMN adjustment_value_cents INTEGER'
   );
 }
 

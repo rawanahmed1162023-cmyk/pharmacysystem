@@ -30,11 +30,11 @@ def check(name, condition, detail=""):
         print(f"FAIL: {name} :: {detail}")
 
 
-check("version 2.19.10 consistent",
-      PACKAGE["version"] == "2.19.10"
-      and LOCK.count('"version": "2.19.10"') == 2
-      and "الإصدار 2.19.10" in HTML
-      and "**الإصدار:** 2.19.10" in REPORT
+VERSION = PACKAGE["version"]
+check("current version consistent across surfaces",
+      LOCK.count(f'"version": "{VERSION}"') == 2
+      and f"الإصدار {VERSION}" in HTML
+      and f"**الإصدار:** {VERSION}" in REPORT
       and "## إصلاحات 2.19.9 (عيوب الطباعة المؤكدة)" in REPORT)
 
 # 1 ارتفاع حراري: تخطيط شاشة=طباعة، لا حصر صامت

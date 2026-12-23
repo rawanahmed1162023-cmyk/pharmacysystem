@@ -30,11 +30,11 @@ def check(name, condition, detail=""):
         print(f"FAIL: {name} :: {detail}")
 
 
-check("version 2.19.10 consistent",
-      PACKAGE["version"] == "2.19.10"
-      and LOCK.count('"version": "2.19.10"') == 2
-      and "الإصدار 2.19.10" in INDEX_HTML
-      and "**الإصدار:** 2.19.10" in REPORT)
+VERSION = PACKAGE["version"]
+check("current version consistent across surfaces",
+      LOCK.count(f'"version": "{VERSION}"') == 2
+      and f"الإصدار {VERSION}" in INDEX_HTML
+      and f"**الإصدار:** {VERSION}" in REPORT)
 
 check("server strips confirmation fields from fingerprint",
       "ATTEMPT_CONFIRMATION_FIELDS" in INDEX_JS

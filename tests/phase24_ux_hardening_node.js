@@ -195,7 +195,10 @@ const renderer = eval(
 
   eq('license: permanent has no warning',
     JSON.stringify(renderer.licenseExpiryInfo(null, now)),
-    JSON.stringify({ permanent: true, daysLeft: null, expiringSoon: false }));
+    JSON.stringify({
+      permanent: true, expired: false,
+      daysLeft: null, expiringSoon: false
+    }));
   eq('license: far expiry -> not soon',
     renderer.licenseExpiryInfo('2027-06-01T00:00:00Z', now).expiringSoon,
     false);
@@ -209,6 +212,21 @@ const renderer = eval(
     false);
   eq('license: unparseable date treated as permanent (no false alarm)',
     renderer.licenseExpiryInfo('not-a-date', now).permanent, true);
+  eq('license: expired 3 days ago is expired, not expiring soon',
+    renderer.licenseExpiryInfo('2026-12-05T12:00:00Z', now).expired,
+    true);
+  eq('license: expired 3 days ago has no soon warning',
+    renderer.licenseExpiryInfo('2026-12-05T12:00:00Z', now).expiringSoon,
+    false);
+  eq('license: expired 1 hour ago is expired despite 0 days',
+    renderer.licenseExpiryInfo('2026-12-08T11:00:00Z', now).expired,
+    true);
+  eq('license: expiry instant itself is still valid',
+    renderer.licenseExpiryInfo('2026-12-08T12:00:00Z', now).expired,
+    false);
+  eq('license: expires in 1 hour is expiring soon',
+    renderer.licenseExpiryInfo('2026-12-08T13:00:00Z', now).expiringSoon,
+    true);
 }
 
 // --- #8: اشتقاق حالة النسخ الاحتياطي ---------------------------
@@ -245,6 +263,33 @@ const renderer = eval(
     renderer.backupStatusText(oldInfo).includes('لا توجد نسخة اليوم بعد'));
   check('backup status: old text names the last backup date',
     renderer.backupStatusText(oldInfo).includes('2026-12-06'));
+
+  const futureAndToday = renderer.backupStatusInfo([
+    { name: 'pharmacy-auto-20271208-090000.db', kind: 'auto' },
+    { name: 'pharmacy-auto-20261208-090500.db', kind: 'auto' }
+  ], now);
+  eq('backup status: future name does not hide today backup',
+    futureAndToday.state, 'today');
+  eq('backup status: today time wins over future name',
+    futureAndToday.timeText, '09:05');
+  const futureOnly = renderer.backupStatusInfo([
+    { name: 'pharmacy-auto-20271208-090000.db', kind: 'auto' }
+  ], now);
+  eq('backup status: future only is its own warning state',
+    futureOnly.state, 'future');
+  check('backup status: future only names no future last date',
+    !renderer.backupStatusText(futureOnly).includes('2027-12-08'));
+  eq('backup status: today without active owner does not count',
+    renderer.backupStatusInfo([
+      {
+        name: 'pharmacy-auto-20261208-090500.db',
+        kind: 'auto', hasActiveOwner: false
+      }
+    ], now).state, 'none');
+  eq('backup status: impossible filename date is ignored',
+    renderer.backupStatusInfo([
+      { name: 'pharmacy-auto-20261308-090500.db', kind: 'auto' }
+    ], now).state, 'none');
 }
 
 // --- #14: كشف الطابعة المحفوظة المفقودة -----------------------

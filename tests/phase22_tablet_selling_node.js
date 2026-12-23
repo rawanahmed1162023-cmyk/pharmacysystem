@@ -129,7 +129,7 @@ const combined =
   sliceBetween("ipcMain.handle('sales:return'", "ipcMain.handle('sales:getAll'") +
   sliceBetween("ipcMain.handle('sales:getReturnDetails'", "ipcMain.handle('expenses:add'") +
   sliceBetween("ipcMain.handle('reports:getProfit'", "ipcMain.handle('reports:shiftSummary'") +
-  sliceBetween('function applyOpenedStockCount', "ipcMain.handle('batches:update'") +
+  sliceBetween('function zeroValueQuantity', "ipcMain.handle('batches:update'") +
   sliceBetween("ipcMain.handle('data:exportAll'", "ipcMain.handle('backup:createManual'") +
   sliceBetween("ipcMain.handle('requests:list'", "ipcMain.handle('requests:add'");
 

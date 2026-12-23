@@ -28,11 +28,11 @@ def check(name, condition, detail=""):
         print(f"FAIL: {name} :: {detail}")
 
 
-check("version 2.19.11 consistent",
-      PACKAGE["version"] == "2.19.11"
-      and LOCK.count('"version": "2.19.11"') == 2
-      and "الإصدار 2.19.11" in HTML
-      and "**الإصدار:** 2.19.11" in REPORT
+VERSION = PACKAGE["version"]
+check("current version consistent across surfaces",
+      LOCK.count(f'"version": "{VERSION}"') == 2
+      and f"الإصدار {VERSION}" in HTML
+      and f"**الإصدار:** {VERSION}" in REPORT
       and "## إصلاحات 2.19.11" in REPORT)
 check("single cap constant",
       JS.count("const MAX_EXPIRY_YEARS_AHEAD = 10;") == 1

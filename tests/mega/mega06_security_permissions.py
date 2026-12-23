@@ -244,19 +244,19 @@ def main():
     # Simulate the 5 minutes passing: move lockedUntil into the past.
     import json as _json
     row = sim.conn.execute(
-        "SELECT value FROM settings WHERE key = 'login_lock:e6'"
+        "SELECT value FROM settings WHERE key = 'login_lock:f33422b95e3b98310adedc93655de579f6e311120ea0c27c3e2317b5116d6afb'"
     ).fetchone()
     checks.check("lock state persisted in settings", row is not None)
     state = _json.loads(row[0])
     state["lockedUntil"] = 1
     sim.conn.execute(
-        "UPDATE settings SET value = ? WHERE key = 'login_lock:e6'",
+        "UPDATE settings SET value = ? WHERE key = 'login_lock:f33422b95e3b98310adedc93655de579f6e311120ea0c27c3e2317b5116d6afb'",
         (_json.dumps(state),),
     )
     sim.login({"username": "e6", "password": "eveningpass6"})
     checks.check("login works after lock expiry", sim.current_user is not None)
     row = sim.conn.execute(
-        "SELECT value FROM settings WHERE key = 'login_lock:e6'"
+        "SELECT value FROM settings WHERE key = 'login_lock:f33422b95e3b98310adedc93655de579f6e311120ea0c27c3e2317b5116d6afb'"
     ).fetchone()
     checks.check("successful login clears the lock", row is None)
     sim.logout()

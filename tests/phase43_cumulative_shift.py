@@ -36,8 +36,9 @@ check("shiftChainContext exists",
       "function shiftChainContext" in INDEX_JS)
 check("previous closing any user by period_to",
       "ORDER BY datetime(period_to) DESC, id DESC" in INDEX_JS)
-check("summary exposes expected drawer total",
-      "expected_drawer_total: chain.expected_cents / 100" in INDEX_JS)
+check("summary exposes actual period-end drawer total",
+      "expected_drawer_total: actualChain.expected_cents / 100" in INDEX_JS
+      and "closing_variance_inside_period" in INDEX_JS)
 check("summary exposes day totals per method",
       all(k in INDEX_JS for k in (
           "day_cash_total", "day_card_total",

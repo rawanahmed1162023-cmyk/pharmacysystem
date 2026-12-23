@@ -95,6 +95,9 @@ contextBridge.exposeInMainWorld('pharmacyAPI', {
   getShiftClosings: (options) =>
     ipcRenderer.invoke('reports:getShiftClosings', options),
 
+  ownerSettlementPreview: () =>
+    ipcRenderer.invoke('reports:ownerSettlementPreview'),
+
   ownerSettlement: () =>
     ipcRenderer.invoke('reports:ownerSettlement'),
 
@@ -297,6 +300,9 @@ contextBridge.exposeInMainWorld('pharmacyAPI', {
 
  getBackupStatus: () =>
   ipcRenderer.invoke('backup:getStatus'),
+
+ openBackupsFolder: () =>
+  ipcRenderer.invoke('backup:openFolder'),
 
  getGuideStatus: () =>
   ipcRenderer.invoke('guide:getStatus'),

@@ -28,7 +28,7 @@ from harness import *  # noqa: E402,F401,F403
 
 TABLES_TO_BACKDATE = (
     "sales", "sale_returns", "cashbox_transactions",
-    "customer_payments", "expenses", "purchases",
+    "customer_payments", "expenses", "expense_movements", "purchases",
     "purchase_returns", "inventory_counts", "audit_log",
 )
 

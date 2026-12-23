@@ -33,6 +33,7 @@ check("auto integrity error recorded and cleared",
 check("old invoices permission untouched",
       "['sales:view', 'sales:return', 'sales:create']" in INDEX_JS)
 env = dict(os.environ)
+env["TZ"] = "Africa/Cairo"  # فحص الوقت المحلي يفترض توقيت القاهرة
 bs3 = Path.home() / "workspace" / "tools" / "bs3" / "node_modules"
 if bs3.exists():
     env["NODE_PATH"] = str(bs3) + os.pathsep + env.get("NODE_PATH", "")

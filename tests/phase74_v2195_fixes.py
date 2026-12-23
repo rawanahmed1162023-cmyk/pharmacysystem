@@ -34,8 +34,9 @@ def check(name, condition, detail=""):
               ((" :: " + str(detail)[:220]) if detail else ""))
 
 
-check("version 2.19.7", PACKAGE["version"] == "2.19.7"
-      and "الإصدار 2.19.7" in HTML)
+VERSION = PACKAGE["version"]
+check("current version consistent across surfaces",
+      f"الإصدار {VERSION}" in HTML)
 
 # 1+2) تجميع التخصيصات والتقريب التراكمي في الخادم
 check("return allocations grouped per lot/batch",
@@ -52,7 +53,7 @@ check("refund rounding cumulative on returned gross",
 check("print page styles cleared/set per print",
       "function clearPrintPageStyles()" in HTML
       and "function setPrintPageStyle(" in HTML
-      and "'@page { size: A4; margin: 10mm; }'" in HTML
+      and "'@page { size: A4; margin: 14mm 10mm; '" in HTML
       and "clearPrintPageStyles();" in HTML.split(
           "addEventListener('afterprint'")[1][:200])
 receipt = HTML[HTML.index("async function printReceiptDirect"):]
@@ -68,12 +69,13 @@ check("labels roll size re-set on every print",
       .split("function printReceiptDirect")[0])
 
 # 4) شاشة مرتجع الشراء كالمطبوعة: كل الوسائل
-screen = HTML[HTML.index("مرتجعات رُدت للمورد") - 600:
-              HTML.index("مرتجعات رُدت للمورد") + 900]
+screen = HTML[HTML.index("مرتجعات رُدّ من المورد") - 1500:
+              HTML.index("مرتجعات رُدّ من المورد") + 900]
 check("purchase return screen sums all refund methods",
-      "result.purchase.card_refund" in screen
-      and "result.purchase.wallet_refund" in screen
-      and "result.purchase.instapay_refund" in screen)
+      "purchaseReturnRefundBreakdown(result.purchase)" in screen
+      and "source.card_refund" in HTML
+      and "source.wallet_refund" in HTML
+      and "source.instapay_refund" in HTML)
 
 # 5) توأم باركود أصفار بادئة: إنشاء/استيراد/دليل
 check("zero-barcode twin guard on create/import/directory",

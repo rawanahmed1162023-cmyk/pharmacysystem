@@ -127,7 +127,7 @@ const combined =
   // that now precedes the recordPayment handler.
   sliceBetween('const CUSTOMER_PAYMENT_METHOD_LABELS', "ipcMain.handle('customers:deletePayment'") +
   sliceBetween("ipcMain.handle('reports:getProfit'", "ipcMain.handle('reports:shiftSummary'") +
-  sliceBetween('function applyOpenedStockCount', "ipcMain.handle('batches:update'") +
+  sliceBetween('function zeroValueQuantity', "ipcMain.handle('batches:update'") +
   sliceBetween("ipcMain.handle('data:exportAll'", "ipcMain.handle('backup:createManual'");
 const exported = {};
 const __exports = exported;

@@ -140,16 +140,19 @@ const entriesJs =
 eval(entriesJs +
   ';globalThis.shiftSummaryEntries = shiftSummaryEntries;');
 const entries = Object.fromEntries(shiftSummaryEntries(reloaded));
-check('print entries expected recorded',
-  entries['الدرج'] === '100.00 جنيه',
+check('print entries actual drawer after recorded closing',
+  entries['الدرج'] === '90.00 جنيه' &&
+  entries['فرق تقفيل داخل الفترة'] === '-10.00 جنيه',
   JSON.stringify(entries));
 check('print entries counted',
   entries['المبلغ المعدود فعليًا'] === '90.00 جنيه');
-check('print entries variance',
-  entries['فرق التقفيل (معدود − الدرج)'] === '-10.00 جنيه');
-// الدرج درج فترة الملخص المعروضة (يطابق هنا التقفيل
-// المسجل لأن الفترة نفسها)، لا قيمة تقفيل سابق داخل فترة
-// أوسع — انظر رحلة phase78 بأرقام كريم.
+check('print entries variance once, no duplicate recorded line',
+  entries['فرق تقفيل داخل الفترة'] === '-10.00 جنيه' &&
+  !('فرق التقفيل (معدود − الدرج)' in entries) &&
+  !('فرق التقفيل المسجل (معدود − المتوقع قبل التقفيل)' in entries));
+// الدرج فعلي عند نهاية فترة الملخص المعروضة: بعد تقفيل
+// متوقعه 100 ومعدوده 90 يظهر 90 وفرق داخل الفترة ‎-10،
+// لا قيمة تقفيل سابق داخل فترة أوسع — انظر phase78/94.
 check('drawer from displayed period not recorded closing',
   !INDEX_HTML.includes('summary.closing.expected') &&
   entries['الدرج'] ===

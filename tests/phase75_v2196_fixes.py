@@ -28,8 +28,9 @@ def check(name, condition, detail=""):
         print(f"FAIL: {name} :: {detail}")
 
 
-check("version 2.19.10", PACKAGE["version"] == "2.19.10"
-      and "الإصدار 2.19.10" in INDEX_HTML)
+VERSION = PACKAGE["version"]
+check("current version consistent across surfaces",
+      f"الإصدار {VERSION}" in INDEX_HTML)
 
 # 1) قائمة بيضاء حرفية لوسائل الدفع في كل المسارات
 check("payment whitelist literal",

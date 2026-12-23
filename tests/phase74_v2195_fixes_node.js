@@ -300,7 +300,7 @@ async function main() {
   db.prepare(
     "INSERT INTO settings (key, value) VALUES (?, ?) " +
     'ON CONFLICT(key) DO UPDATE SET value = excluded.value'
-  ).run('login_lock:pw_verify:1', JSON.stringify({
+  ).run('login_lock:bd0a23776dddcb7769e672b10818fe7ab52b9f115cc16e7dc951efc80d7ba66e', JSON.stringify({
     failures: 5, lockedUntil: realNow + 6 * 60000
   }));
   let lockMessage = '';
@@ -316,13 +316,13 @@ async function main() {
   db.prepare(
     "UPDATE settings SET value = ? WHERE key = ?"
   ).run(JSON.stringify({ failures: 4, lockedUntil: 0 }),
-    'login_lock:pw_verify:1');
+    'login_lock:bd0a23776dddcb7769e672b10818fe7ab52b9f115cc16e7dc951efc80d7ba66e');
   const wrong = __exports.verifyCurrentPasswordWithLimit(
     ownerUser, 'wrong-password');
   check('wrong current password refused', wrong === null);
   const lockRow = db.prepare(
     'SELECT value FROM settings WHERE key = ?'
-  ).get('login_lock:pw_verify:1');
+  ).get('login_lock:bd0a23776dddcb7769e672b10818fe7ab52b9f115cc16e7dc951efc80d7ba66e');
   const lockState = JSON.parse(lockRow.value);
   check('new lock expires from effective clock, not device clock',
     lockState.lockedUntil > realNow + 8 * 60000,

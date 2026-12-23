@@ -193,10 +193,36 @@ def _section(src, start, end):
     return src[i:j]
 
 
+def _expand_shared_sql(cand):
+    # 2.19.19: purchase-returnable components live in shared
+    # template helpers in index.js; expand their interpolations
+    # to the SQL they generate so extracted statements run as-is.
+    cand = re.sub(
+        r"\$\{purchaseNetSoldSql\('([^']+)'\)\}",
+        lambda m: (
+            "MAX(0, COALESCE((SELECT SUM(quantity) "
+            "FROM sale_item_batches WHERE batch_id = "
+            + m.group(1) + "), 0) - COALESCE((SELECT SUM(quantity) "
+            "FROM sale_return_item_batches WHERE batch_id = "
+            + m.group(1) + "), 0))"
+        ),
+        cand,
+    )
+    cand = re.sub(
+        r"\$\{purchaseOpenedSql\('([^']+)'\)\}",
+        lambda m: (
+            "(SELECT COUNT(*) FROM opened_stock "
+            "WHERE source_batch_id = " + m.group(1) + ")"
+        ),
+        cand,
+    )
+    return cand
+
+
 def _sql_candidates(block):
     out = []
     for m in re.findall(r"`([^`]*)`", block, re.S):
-        out.append(" ".join(m.split()))
+        out.append(_expand_shared_sql(" ".join(m.split())))
     for m in re.findall(r"'((?:[^'\\]|\\.)*)'", block):
         out.append(" ".join(m.split()))
     return out
@@ -466,7 +492,7 @@ SQL = {
         _S["purch_return"], "UPDATE purchase_returns", "total_refund"
     ),
     "pretdet_items": _find_sql(
-        _S["purch_return_details"], "AS returnable_quantity"
+        _S["purch_return_details"], "AS opened_quantity"
     ),
     # inventory
     "inv_get_batch": _find_sql(
@@ -930,10 +956,17 @@ class Sim:
         )
         return {"success": True, "user": self._public_user(owner)}
 
+    def _login_lock_key(self, username):
+        # Mirror: lock key is a SHA-256 fingerprint, never the
+        # typed text (a password typed in the username field
+        # must not be stored in plaintext).
+        return "login_lock:" + hashlib.sha256(
+            str(username).encode("utf-8")).hexdigest()
+
     def _read_login_lock(self, username):
         try:
             row = self.conn.execute(
-                SQL["settings_get"], ("login_lock:" + username,)
+                SQL["settings_get"], (self._login_lock_key(username),)
             ).fetchone()
             if not row or not row["value"]:
                 return {"failures": 0, "lockedUntil": 0}
@@ -946,7 +979,7 @@ class Sim:
             return {"failures": 0, "lockedUntil": 0}
 
     def _write_login_lock(self, username, state):
-        key = "login_lock:" + username
+        key = self._login_lock_key(username)
         if not state or not state.get("failures", 0) > 0:
             self.conn.execute(
                 "DELETE FROM settings WHERE key = ?", (key,)
@@ -975,14 +1008,16 @@ class Sim:
         audit_actor = (
             {"id": user["id"], "username": user["username"]}
             if user
-            else {"id": None, "username": username}
+            else {"id": None, "username": None}
         )
         attempt = self._read_login_lock(username)
         if attempt["lockedUntil"] > now_ms():
             self._audit(
                 "login_locked", "users",
                 user["id"] if user else None,
-                "محاولة دخول أثناء قفل الحساب مؤقتًا: " + username,
+                ("محاولة دخول أثناء قفل الحساب مؤقتًا: "
+                 + user["username"]) if user else
+                "محاولة دخول أثناء القفل المؤقت باسم غير موجود",
                 user=audit_actor,
             )
             raise SimError(
@@ -1014,7 +1049,9 @@ class Sim:
             self._audit(
                 "login_failed", "users",
                 user["id"] if user else None,
-                f"محاولة دخول فاشلة ({failures}): " + username,
+                (f"محاولة دخول فاشلة ({failures}): "
+                 + user["username"]) if user else
+                f"محاولة دخول فاشلة ({failures}) باسم غير موجود",
                 user=audit_actor,
             )
             raise SimError("اسم المستخدم أو كلمة المرور غير صحيحة")
@@ -1032,11 +1069,17 @@ class Sim:
         return self._public_user(self.current_user)
 
     def logout(self):
-        if self.current_user:
-            self._audit(
-                "logout", "users", self.current_user["id"], "تسجيل خروج"
-            )
-        self.current_user = None
+        # Mirror: session clears even if the audit write fails.
+        try:
+            if self.current_user:
+                self._audit(
+                    "logout", "users", self.current_user["id"],
+                    "تسجيل خروج"
+                )
+        except Exception:
+            pass
+        finally:
+            self.current_user = None
         return {"success": True}
 
     def change_password(self, data):
@@ -1143,16 +1186,23 @@ class Sim:
         )
         return {"success": True}
 
-    def audit_get_log(self, limit=None):
+    def audit_get_log(self, limit=None, offset=None):
         self._require_permission("audit:view")
         effective = 100
         if limit is not None:
             if not is_int(limit) or limit < 1:
                 raise SimError("حد عدد سجلات العمليات غير صحيح")
-            effective = min(limit, 200)
+            effective = min(limit, 500)
+        # 2.19.22 mirror: show-more offset, same filters/order.
+        effective_offset = 0
+        if offset is not None:
+            if not is_int(offset) or offset < 0:
+                raise SimError("إزاحة سجل العمليات غير صحيحة")
+            effective_offset = offset
         return [
             dict(r)
-            for r in self.conn.execute(SQL["audit_get"], (effective,))
+            for r in self.conn.execute(
+                SQL["audit_get"], (effective, effective_offset))
         ]
 
     # -- settings -----------------------------------------------------
@@ -2270,6 +2320,33 @@ class Sim:
                 ).fetchone()
                 if not batch:
                     raise SimError("تشغيلة الصنف غير موجودة")
+                # 2.19.19 mirror: returnable deducts net sold
+                # boxes and every opened box of the same batch
+                # whatever its lot remainder — complete returned,
+                # partial or consumed (purchaseReturnableQuantity).
+                sold_row = self.conn.execute(
+                    "SELECT MAX(0, COALESCE((SELECT SUM(quantity) "
+                    "FROM sale_item_batches WHERE batch_id = ?), 0) "
+                    "- COALESCE((SELECT SUM(quantity) "
+                    "FROM sale_return_item_batches "
+                    "WHERE batch_id = ?), 0)) AS net_sold, "
+                    "(SELECT COUNT(*) FROM opened_stock "
+                    "WHERE source_batch_id = ?) "
+                    "AS opened_quantity",
+                    (p_item["batch_id"],) * 3,
+                ).fetchone()
+                returnable_qty = max(0, min(
+                    remaining_qty
+                    - sold_row["net_sold"]
+                    - sold_row["opened_quantity"],
+                    batch["quantity"],
+                ))
+                if item["quantity"] > returnable_qty:
+                    raise SimError(
+                        f"لا يمكن إرجاع {item['quantity']} من "
+                        f"{p_item['medicine_name']} للمورد: "
+                        f"المتبقي القابل للإرجاع {returnable_qty} فقط"
+                    )
                 if item["quantity"] > batch["quantity"]:
                     raise SimError(
                         f"لا يمكن إرجاع {item['quantity']} من {p_item['medicine_name']} للمورد"
@@ -2365,6 +2442,17 @@ class Sim:
                 SQL["pretdet_items"], (purchase_id,)
             )
         ]
+        # 2.19.19 mirror of purchaseReturnableQuantity():
+        # remaining - net sold boxes - every opened box of
+        # the same batch whatever its lot remainder, capped
+        # by the batch quantity.
+        for item in items:
+            item["returnable_quantity"] = max(0, min(
+                item["remaining_quantity"]
+                - item["net_sold_quantity"]
+                - item["opened_quantity"],
+                item["batch_quantity"],
+            ))
         return {"purchase": dict(purchase), "items": items}
 
     # -- expenses ------------------------------------------------------------
@@ -2551,12 +2639,21 @@ class Sim:
                 raise SimError(
                     "سبب التسوية مطلوب عند وجود فرق بين العدد الفعلي وكمية النظام"
                 )
+            # 2.19.21 stamped value mirror: expired surplus 0.
+            expired = self.conn.execute(
+                "SELECT date(?) < date('now', 'localtime')",
+                (batch["expiry_date"],),
+            ).fetchone()[0] == 1
+            value_cents = (
+                0 if difference > 0 and expired
+                else difference * round(batch["purchase_price"] * 100)
+            )
             cur = self.conn.execute(
                 SQL["inv_insert_count"],
                 (
                     batch["medicine_id"], batch["id"],
                     data["countedQuantity"], system_quantity,
-                    difference, reason or None,
+                    difference, reason or None, value_cents,
                 ),
             )
             upd = self.conn.execute(
