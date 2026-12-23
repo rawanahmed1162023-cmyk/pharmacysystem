@@ -225,8 +225,8 @@ check('failed attempt does not burn key',
 
 // ---------- الواجهة ترسل المفتاح ----------
 check('UI sends purchase return request key',
-  INDEX_HTML.includes("'purchase-return-'") &&
-  INDEX_HTML.includes('requestKey'));
+  INDEX_HTML.includes(
+    "durableAttemptKeyFor('purchase-return'"));
 
 console.log(`phase49 node: ${checks - failures}/${checks}`);
 process.exit(failures ? 1 : 0);

@@ -403,7 +403,8 @@ EXPECTED_GUARDS = {
     # delete any payment (old ones need a written reason);
     # shift accounts delete only their own same-day payment,
     # enforced inside the transaction from the stored row.
-    "customers:deletePayment": ("login", None),
+    # v2.19.6: revoked customers permission blocks deletion too.
+    "customers:deletePayment": ("permission", "customers:view"),
     # Added in v1.6.0 (customer requests notebook): listing,
     # adding and fulfilling/cancelling requests are counter work
     # guarded by requests:view (shifts included, exactly like
@@ -445,6 +446,8 @@ SHIFT_ALLOWED_CHANNELS = {
     "customers:add",
     "customers:getStatement",
     "customers:recordPayment",
+    # v2.19.6: own same-day deletion, gated on customers:view.
+    "customers:deletePayment",
     # v1.6.0: requests:view channels (list/add/status change);
     # requests:delete stays owner-only via requests:manage.
     "requests:list",

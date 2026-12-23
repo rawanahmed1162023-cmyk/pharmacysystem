@@ -406,9 +406,10 @@ check(
     # an in-handler rule (managers: any payment, old ones
     # need a reason; shift accounts: only their own same-day
     # payment). The cashbox reversal contract is unchanged.
-    "customers:deletePayment exists, login-gated with the "
-    "in-handler ownership rule, reverses the cashbox",
-    "requireLogin()" in DELETE_PAYMENT_BLOCK
+    "customers:deletePayment exists, customers-permission-gated "
+    "with the in-handler ownership rule, reverses the cashbox",
+    "requireAnyPermission" in DELETE_PAYMENT_BLOCK
+    and "'customers:view'" in DELETE_PAYMENT_BLOCK
     and "hasPermission(actor, 'customers:manage')" in DELETE_PAYMENT_BLOCK
     and "recordCashbox(" in DELETE_PAYMENT_BLOCK
     and "'out'" in DELETE_PAYMENT_BLOCK

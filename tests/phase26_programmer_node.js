@@ -87,7 +87,9 @@ const ownerUser = { id: 1, username: 'owner', display_name: 'المالك', role
 const shiftUser = { id: 2, username: 'shift', display_name: 'وردية', role: 'morning' };
 let currentUser = ownerUser;
 
-function requireAnyPermission() {}
+// v2.19.6: deletePayment gates on any customers permission;
+// the harness actor is the mutable currentUser.
+function requireAnyPermission() { return currentUser; }
 function requirePermission() {
   return ownerUser;
 }

@@ -77,7 +77,7 @@ record_end = INDEX_JS.index(
     "ipcMain.handle('customers:deletePayment'", record_start)
 record_fn = INDEX_JS[record_start:record_end]
 check("recordPayment validates the method",
-      "CUSTOMER_PAYMENT_METHOD_LABELS[paymentMethod]" in record_fn
+      "isPaymentMethod(paymentMethod)" in record_fn
       and "وسيلة دفع الدفعة غير صحيحة" in record_fn)
 check("recordPayment defaults absent method to cash",
       "? 'cash'" in record_fn)

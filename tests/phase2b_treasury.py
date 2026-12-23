@@ -126,6 +126,15 @@ def fresh_db():
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     build_schema(conn, DATABASE_JS)
+    # database.js adds created_by in a loop the regex schema
+    # builder cannot see; mirror it for the tables used here.
+    for table in ("expenses", "cashbox_transactions"):
+        cols = [r[1] for r in conn.execute(
+            f"PRAGMA table_info({table})")]
+        if "created_by" not in cols:
+            conn.execute(
+                f"ALTER TABLE {table} ADD COLUMN created_by INTEGER"
+            )
     return conn
 
 

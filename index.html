@@ -225,6 +225,29 @@ body.print-thermal .invoice-print .invoice-total {
   border-bottom: none;
 }
 
+/* التضييق الحراري على الشاشة أيضًا لا في الطباعة وحدها:
+   قياس ارتفاع الإيصال قبل الطباعة المباشرة يجب أن يكون
+   بعد التضييق، وإلا قيس على عرض الشاشة الواسع فتقطع
+   الإيصال الطويل عند التفاف سطوره على 80mm. */
+body.print-thermal #invoicePrint,
+body.print-thermal #purchasePrint,
+body.print-thermal #returnPrint {
+  width: 80mm;
+  max-width: 80mm;
+  box-sizing: border-box;
+  padding: 2mm;
+  font-size: 11px;
+}
+
+body.print-thermal .invoice-print th,
+body.print-thermal .invoice-print td {
+  padding: 2px;
+}
+
+body.print-thermal .invoice-print .invoice-total {
+  font-size: 13px;
+}
+
 @media print {
   /* إخفاء كامل لباقي الشاشة: display:none يشيل المكان نفسه من
      حساب الصفحات، بدل visibility:hidden اللي كان بيخفي الشكل
@@ -1343,7 +1366,7 @@ body:has(#home:not(.hidden)) main { padding-top: 8px; }
 </div>
 <header>
   <h1><img src="icon.png" alt="برشامة" style="width: 42px; height: 42px; border-radius: 10px; vertical-align: -10px; margin-inline-end: 10px;">برشامة Bershama</h1>
-  <p>نظام إدارة الصيدلية والمخزون — الإصدار 2.19.3</p>
+  <p>نظام إدارة الصيدلية والمخزون — الإصدار 2.19.7</p>
   <div id="userBar" class="hidden">
     <span id="currentUserLabel"></span>
     <span id="licenseStatusLabel"></span>
@@ -1479,7 +1502,7 @@ body:has(#home:not(.hidden)) main { padding-top: 8px; }
       <h3 class="home-group-title">شغل اليوم</h3>
       <div class="grid">
       <div class="card card-primary" data-perm="sales:create"><h3>🛒 المبيعات</h3><p>بيع الأدوية وإصدار الفواتير</p><button onclick="openSales()">فتح القسم</button></div>
-      <div class="card card-primary"><h3>🔒 تقفيل الوردية</h3><p>ملخص الوردية ومتوقع الدرج</p><button onclick="openShiftClosing()">فتح القسم</button></div>
+      <div class="card card-primary"><h3>🔒 تقفيل الوردية</h3><p>ملخص الوردية والدرج</p><button onclick="openShiftClosing()">فتح القسم</button></div>
       <div class="card" data-perm="sales:return"><h3>↩️ مرتجعات المبيعات</h3><p>إرجاع أصناف فواتير البيع</p><button onclick="openReturns()">فتح القسم</button></div>
       <div class="card" data-perm-any="customers:view,customers:manage"><h3>📒 العملاء والآجل</h3><p>حسابات الآجل وكشوف العملاء</p><button onclick="openCustomers()">فتح القسم</button></div>
       <div class="card"><h3>🗒️ دفتر الملاحظات</h3><p>اكتب ملاحظة لمن بعدك</p><p id="homeNotesBadge" class="home-stock-alerts"></p><button onclick="openShiftNotes()">فتح القسم</button></div>
@@ -2020,6 +2043,10 @@ body:has(#home:not(.hidden)) main { padding-top: 8px; }
     <input type="text" id="supplierEditPhone" placeholder="رقم الهاتف" inputmode="tel" dir="ltr">
 </div>
 <div class="field">
+<label>العنوان</label>
+    <input type="text" id="supplierEditAddress" placeholder="العنوان">
+</div>
+<div class="field">
 <label>ملاحظات</label>
     <input type="text" id="supplierEditNotes" placeholder="ملاحظات">
 </div>
@@ -2447,7 +2474,10 @@ function normalizeArabic(text) {
 // ثم اختلاف الأصفار البادئة فقط. قارئ قد يضيف صفرًا وإكسل قد
 // يسقطه؛ لا نحوّل الباركود المخزّن ولا نخمّن عند الالتباس.
 function barcodeZeroNormalized(value) {
-  const text = normalizeArabic(value).trim();
+  // مفتاح قانوني: حالة الأحرف والمسافات والشرطات والأصفار
+  // البادئة لا تصنع باركودًا آخر (نفس قاعدة الخادم).
+  const text = normalizeArabic(value).trim()
+    .replace(/[\s\-_]+/g, '');
   if (!text) return '';
   return text.replace(/^0+/, '') || '0';
 }
@@ -2457,6 +2487,11 @@ function barcodeMatchesSearch(barcode, rawQuery) {
   if (!query) return true;
   const stored = String(barcode || '').toLowerCase();
   if (stored.includes(query)) return true;
+  const storedCompact = stored.replace(/[\s\-_]+/g, '');
+  const queryCompact = query.replace(/[\s\-_]+/g, '');
+  if (queryCompact && storedCompact.includes(queryCompact)) {
+    return true;
+  }
   const storedKey = barcodeZeroNormalized(stored);
   const queryKey = barcodeZeroNormalized(query);
   if (!storedKey || !queryKey) return false;
@@ -2471,7 +2506,13 @@ function exactBarcodeMatches(medicinesList, rawQuery) {
   const query = normalizeArabic(rawQuery).trim();
   if (!query) return [];
   const literal = medicinesList.filter(medicine =>
-    String(medicine.barcode || '').toLowerCase() === query
+    String(medicine.barcode || '').toLowerCase() === query ||
+    (medicine.barcode &&
+      barcodeZeroNormalized(medicine.barcode) ===
+        barcodeZeroNormalized(query) &&
+      String(medicine.barcode).replace(/[\s\-_]+/g, '')
+        .toLowerCase() ===
+        query.replace(/[\s\-_]+/g, ''))
   );
   if (literal.length > 0) return literal;
   const queryKey = barcodeZeroNormalized(query);
@@ -2500,6 +2541,76 @@ document.addEventListener('input', event => {
       .replace(/[۰-۹]/g, d => String(d.charCodeAt(0) - 0x6F0));
   }
 });
+
+// خانات number: المتصفح يحذف الأرقام العربية والفاصلة
+// العشرية بصمت (١٢٫٥ تختفي و12,5 تصبح 125). تُحوَّل
+// لحظة الكتابة واللصق لأرقام لاتينية ونقطة عشرية ظاهرة
+// في الخانة نفسها، والحرف غير الرقمي يُرفض بتنبيه واضح
+// في الخانة لا بصمت.
+function normalizeNumberInputText(text) {
+  return String(text || '')
+    .replace(/[٠-٩]/g, d => String(d.charCodeAt(0) - 0x660))
+    .replace(/[۰-۹]/g, d => String(d.charCodeAt(0) - 0x6F0))
+    .replace(/٫/g, '.')
+    .replace(/,/g, '.')
+    .replace(/٬/g, '')
+    .replace(/\s+/g, '');
+}
+
+function insertIntoNumberInput(el, text) {
+  el.focus();
+  if (!document.execCommand('insertText', false, text)) {
+    el.value = (el.value || '') + text;
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+}
+
+document.addEventListener('keydown', event => {
+  const el = event.target;
+  if (!el || el.tagName !== 'INPUT' || el.type !== 'number' ||
+      event.ctrlKey || event.metaKey || event.altKey ||
+      event.key.length !== 1) {
+    return;
+  }
+  const normalized = normalizeNumberInputText(event.key);
+  if (normalized !== event.key) {
+    event.preventDefault();
+    if (normalized) {
+      insertIntoNumberInput(el, normalized);
+    }
+    return;
+  }
+  if (!/[0-9.+\-eE]/.test(event.key)) {
+    event.preventDefault();
+    el.setCustomValidity('اكتب أرقامًا فقط في هذه الخانة');
+    el.reportValidity();
+    setTimeout(() => el.setCustomValidity(''), 1200);
+  }
+}, true);
+
+document.addEventListener('paste', event => {
+  const el = event.target;
+  if (!el || el.tagName !== 'INPUT' || el.type !== 'number') {
+    return;
+  }
+  const raw = event.clipboardData
+    ? event.clipboardData.getData('text') : '';
+  if (!raw) {
+    return;
+  }
+  const normalized = normalizeNumberInputText(raw);
+  if (normalized !== raw || /[^0-9.+\-eE]/.test(normalized)) {
+    event.preventDefault();
+    const clean = normalized.replace(/[^0-9.+\-eE]/g, '');
+    if (clean) {
+      insertIntoNumberInput(el, clean);
+    } else {
+      el.setCustomValidity('الملصق لا يحتوي على رقم صالح');
+      el.reportValidity();
+      setTimeout(() => el.setCustomValidity(''), 1200);
+    }
+  }
+}, true);
 
 // ترجمة رسائل الأخطاء للمستخدم (الإصدار 2.6.0 — مراجعة
 // «أربع عيون» و-ب4): رسائل طبقة التطبيق العربية تمر كما هي،
@@ -2762,6 +2873,18 @@ function showSection(id) {
     const el = document.getElementById(sectionId);
     if (el) el.classList.toggle('hidden', sectionId !== id);
   });
+
+  // معاينة طباعة مفتوحة لا تبقى فوق القسم الجديد بعد
+  // التنقل؛ تُخفى ويمسح مقاس طبعتها مع تغيير القسم.
+  ['invoicePrint', 'purchasePrint', 'returnPrint', 'shiftPrint',
+    'labelsPrint', 'reportPrint', 'customerStatementPrint']
+    .forEach(printId => {
+      const printEl = document.getElementById(printId);
+      if (printEl && printEl.style.display === 'block' &&
+          typeof hidePrintSection === 'function') {
+        hidePrintSection(printId);
+      }
+    });
 
   const target = document.getElementById(id);
   if (target) target.classList.remove('hidden');
@@ -3257,9 +3380,18 @@ async function showPurchaseDetails(purchaseId) {
           Number(result.purchase.due_offset).toFixed(2) +
           ' جنيه'
         : '') +
-      (Number(result.purchase.cash_refund || 0) > 0
+      // الشاشة كالمطبوعة: مرتجعات رُدت للمورد بكل وسائلها
+      // (كاش وفيزا ومحفظة وإنستا باي) لا الكاش وحده.
+      ((Number(result.purchase.cash_refund || 0) +
+        Number(result.purchase.card_refund || 0) +
+        Number(result.purchase.wallet_refund || 0) +
+        Number(result.purchase.instapay_refund || 0)) > 0
         ? ' — ومرتجعات رُدت للمورد: ' +
-          Number(result.purchase.cash_refund).toFixed(2) +
+          (Number(result.purchase.cash_refund || 0) +
+            Number(result.purchase.card_refund || 0) +
+            Number(result.purchase.wallet_refund || 0) +
+            Number(result.purchase.instapay_refund || 0)
+          ).toFixed(2) +
           ' جنيه'
         : '');
     container.appendChild(paidDue);
@@ -3606,7 +3738,7 @@ async function completePurchase() {
     return;
   }
 
-  purchase.attempt_key = attemptKeyFor('purchase', purchase);
+  purchase.attempt_key = durableAttemptKeyFor('purchase', purchase);
 
   submitting = true;
 
@@ -3616,7 +3748,7 @@ async function completePurchase() {
 
   try {
     const result = await api.completePurchase(purchase);
-    clearAttemptKey('purchase');
+    clearDurableAttemptKey('purchase');
 
     alert(
       'تم حفظ فاتورة الشراء بنجاح\nرقم الفاتورة: ' +
@@ -3653,12 +3785,12 @@ async function completePurchase() {
       submitting = false;
       if (completePurchaseBtn) completePurchaseBtn.disabled = false;
       purchase.confirmDuplicateInvoice = true;
-      purchase.attempt_key = attemptKeyFor('purchase', purchase);
+      purchase.attempt_key = durableAttemptKeyFor('purchase', purchase);
       submitting = true;
       if (completePurchaseBtn) completePurchaseBtn.disabled = true;
       try {
         const result = await api.completePurchase(purchase);
-        clearAttemptKey('purchase');
+        clearDurableAttemptKey('purchase');
         alert('تم حفظ فاتورة الشراء بنجاح\nرقم الفاتورة: ' +
           result.purchaseId + '\nالإجمالي: ' +
           result.total.toFixed(2) + ' جنيه' +
@@ -3992,11 +4124,11 @@ async function recordSupplierPaymentFromForm() {
     notes
   };
   paymentPayload.attempt_key =
-    attemptKeyFor('supplier-payment', paymentPayload);
+    durableAttemptKeyFor('supplier-payment', paymentPayload);
 
   try {
     const result = await api.paySupplier(paymentPayload);
-    clearAttemptKey('supplier-payment');
+    clearDurableAttemptKey('supplier-payment');
 
     if (message) {
       message.textContent =
@@ -4028,6 +4160,8 @@ function startSupplierEdit(supplier) {
     supplier.name || '';
   document.getElementById('supplierEditPhone').value =
     supplier.phone || '';
+  document.getElementById('supplierEditAddress').value =
+    supplier.address || '';
   document.getElementById('supplierEditNotes').value =
     supplier.notes || '';
   document.getElementById('supplierEditPanel')
@@ -4050,6 +4184,8 @@ async function saveSupplierEdit() {
       id: editingSupplierId,
       name: document.getElementById('supplierEditNameInput').value,
       phone: document.getElementById('supplierEditPhone').value,
+      address:
+        document.getElementById('supplierEditAddress').value,
       notes: document.getElementById('supplierEditNotes').value
     });
 
@@ -4062,6 +4198,11 @@ async function saveSupplierEdit() {
 }
 
 async function addSupplier() {
+  if (!beginCreateForm('supplier')) {
+    return;
+  }
+  let savedSupplier = false;
+  try {
   const supplier = {
     name: document.getElementById('supplierName').value,
     phone: document.getElementById('supplierPhone').value,
@@ -4069,8 +4210,16 @@ async function addSupplier() {
     notes: document.getElementById('supplierNotes').value
   };
 
+  if (!supplier.name.trim() &&
+      createFormWasJustSaved('supplier')) {
+    return;
+  }
+  supplier.attempt_key =
+    durableAttemptKeyFor('supplier-add', supplier);
   try {
     await api.addSupplier(supplier);
+    clearDurableAttemptKey('supplier-add');
+    savedSupplier = true;
 
     alert('تمت إضافة المورد.');
 
@@ -4082,6 +4231,9 @@ async function addSupplier() {
     loadSuppliers();
   } catch (error) {
     alert('تعذرت إضافة المورد: ' + error.message);
+  }
+  } finally {
+    endCreateForm('supplier', savedSupplier);
   }
 }
 
@@ -4403,6 +4555,11 @@ function selectFirstSalesMatch() {
   // بباركودها والكاشير يختار بيده.
   const search = document.getElementById('salesSearch');
   const rawQuery = search ? search.value.trim().toLowerCase() : '';
+  // بلا بحث مكتوب لا اختيار تلقائي: Enter على بحث فارغ
+  // كان يضيف أول دواء في القائمة كلها ويكرره.
+  if (!rawQuery) {
+    return false;
+  }
   const exactMatches = exactBarcodeMatches(medicines, rawQuery);
   if (exactMatches.length > 1) {
     select.focus();
@@ -4441,9 +4598,16 @@ document.getElementById('salesSearch').addEventListener('keydown', function (eve
   }
 
   event.preventDefault();
+  if (event.repeat) {
+    return;
+  }
 
-  // لا اختيار بعد (اسم مكتوب فقط): اختر أول نتيجة مطابقة
+  // لا اختيار بعد (اسم مكتوب فقط): اختر أول نتيجة مطابقة.
+  // بلا بحث وبلا اختيار صريح من القائمة لا إضافة إطلاقًا.
   if (!document.getElementById('salesMedicine').value) {
+    if (!this.value.trim()) {
+      return;
+    }
     selectFirstSalesMatch();
   }
 
@@ -4474,6 +4638,13 @@ document.getElementById('salesQty').addEventListener('keydown', function (event)
   }
 
   event.preventDefault();
+  if (event.repeat) {
+    return;
+  }
+  if (!document.getElementById('salesMedicine').value) {
+    document.getElementById('salesSearch').focus();
+    return;
+  }
 
   if (addSaleItem()) {
     document.getElementById('salesSearch').focus();
@@ -4630,8 +4801,23 @@ document.addEventListener('keydown', async function (event) {
   const shortcutsOverlay = document.getElementById('shortcutsOverlay');
   if (blocked ||
       (exitOverlay && !exitOverlay.classList.contains('hidden')) ||
-      (shortcutsOverlay && !shortcutsOverlay.classList.contains('hidden')) ||
-      (home && !home.classList.contains('hidden'))) {
+      (shortcutsOverlay && !shortcutsOverlay.classList.contains('hidden'))) {
+    return;
+  }
+
+  // معاينة طباعة مفتوحة يقفلها Esc أولًا — قبل الرجوع
+  // للرئيسية وقبل تحذير سلة البيع — ولو فوق الرئيسية نفسها.
+  const openPrintId =
+    typeof visiblePrintSectionId === 'function'
+      ? visiblePrintSectionId()
+      : null;
+  if (openPrintId) {
+    event.preventDefault();
+    hidePrintSection(openPrintId);
+    return;
+  }
+
+  if (home && !home.classList.contains('hidden')) {
     return;
   }
 
@@ -4697,6 +4883,12 @@ function kbScope() {
   for (const id of ['shortcutsOverlay', 'exitConfirmOverlay', 'editExpenseModal']) {
     const el = document.getElementById(id);
     if (el && !el.classList.contains('hidden')) return el;
+  }
+  // معاينة طباعة مفتوحة: الأسهم وTab بين أزرارها هي، لا
+  // بين خانات القسم اللي وراها.
+  if (typeof visiblePrintSectionId === 'function') {
+    const printId = visiblePrintSectionId();
+    if (printId) return document.getElementById(printId);
   }
   // أقسام كثيرة خارج <main> في بنية الصفحة الحالية، فالنطاق
   // من قائمة الأقسام المعروفة لا من أبناء main فقط.
@@ -4930,6 +5122,8 @@ function kbShortcutsFor(sectionId) {
   const general = [
     ['الأسهم الأربعة', 'التنقل بين الخانات والأزرار'],
     ['Enter', 'فتح القسم أو تفعيل الزر أو الخانة التالية'],
+    ['Ctrl + / Ctrl - / Ctrl 0',
+      'تكبير/تصغير الواجهة والحجم الافتراضي'],
     ['F1', 'ورقة اختصارات الشاشة دي']
   ];
   if (sectionId === 'sales') {
@@ -5045,6 +5239,54 @@ let submitting = false;
 // تتكرر العملية خادميًا، وأي تعديل في البيانات أو نجاح
 // العملية يبدأ مفتاحًا جديدًا للمحاولة التالية.
 const pendingAttemptKeys = {};
+
+// حارس ضغط مزدوج لنماذج الإنشاء (مورد/طلب/ملاحظة/دواء):
+// إرسال جارٍ يبتلع الضغطة الثانية، وبعد نجاح وتفريغ
+// النموذج ضغطة ثانية على الفارغ لا تمسح رسالة النجاح
+// بخطأ تحقق ولا تنشئ توأمًا — حتى يكتب المستخدم من جديد.
+const createFormInFlight = {};
+const createFormJustSaved = {};
+
+function beginCreateForm(kind) {
+  if (createFormInFlight[kind]) {
+    return false;
+  }
+  createFormInFlight[kind] = true;
+  return true;
+}
+
+function endCreateForm(kind, saved) {
+  createFormInFlight[kind] = false;
+  if (saved) {
+    createFormJustSaved[kind] = true;
+  }
+}
+
+function createFormWasJustSaved(kind) {
+  return Boolean(createFormJustSaved[kind]);
+}
+
+document.addEventListener('input', event => {
+  const el = event.target;
+  if (!el || !el.id) {
+    return;
+  }
+  const kindByField = {
+    supplierName: 'supplier', supplierPhone: 'supplier',
+    supplierAddress: 'supplier', supplierNotes: 'supplier',
+    requestCustomerName: 'request', requestPhone: 'request',
+    requestMedicineName: 'request', requestQuantity: 'request',
+    requestNotes: 'request',
+    shiftNoteText: 'note',
+    medName: 'medicine', medCode: 'medicine',
+    medSell: 'medicine', medMinStock: 'medicine',
+    medStripsPerBox: 'medicine', medTabletsPerBox: 'medicine'
+  };
+  const kind = kindByField[el.id];
+  if (kind) {
+    createFormJustSaved[kind] = false;
+  }
+}, true);
 
 function attemptKeyFor(kind, payload) {
   const fingerprint = JSON.stringify(payload);
@@ -8226,6 +8468,11 @@ function cancelMedicineEdit() {
 
 document.getElementById('medicineForm').addEventListener('submit', async function(event) {
   event.preventDefault();
+  if (!beginCreateForm('medicine')) {
+    return;
+  }
+  let savedMedicine = false;
+  try {
 
  const medicine = {
   name: document.getElementById('medName').value.trim(),
@@ -8240,7 +8487,10 @@ document.getElementById('medicineForm').addEventListener('submit', async functio
   !Number.isInteger(medicine.min_stock) ||
   medicine.min_stock < 0
  ) {
-  alert('راجع اسم الدواء وسعر البيع والحد الأدنى للمخزون.');
+  if (!(!medicine.name &&
+        createFormWasJustSaved('medicine'))) {
+    alert('راجع اسم الدواء وسعر البيع والحد الأدنى للمخزون.');
+  }
   return;
  }
 
@@ -8336,17 +8586,25 @@ document.getElementById('medicineForm').addEventListener('submit', async functio
       cancelMedicineEdit();
       await loadMedicines();
       loadLabelsPanel();
+      savedMedicine = true;
       alert('تم حفظ تعديل الدواء.');
       return;
     }
 
+    medicine.attempt_key =
+      durableAttemptKeyFor('medicine-add', medicine);
     await api.addMedicine(medicine);
+    clearDurableAttemptKey('medicine-add');
+    savedMedicine = true;
     this.reset();
     await loadMedicines();
     loadLabelsPanel();
     alert('تم حفظ الدواء.');
   } catch (error) {
     alert('تعذر حفظ الدواء. ممكن يكون الباركود مسجل قبل كده.\n' + error.message);
+  }
+  } finally {
+    endCreateForm('medicine', savedMedicine);
   }
 });
 
@@ -8407,7 +8665,11 @@ function parseCsvText(text) {
     rows.push(row);
   }
 
-  // إسقاط الصفوف الفارغة تمامًا (مثل سطر أخير زائد في نهاية الملف)
+  // إسقاط الصفوف الفارغة تمامًا مع بقاء رقم كل صف الحقيقي
+  // في الملف لرسائل أخطاء الاستيراد.
+  rows.forEach((row, index) => {
+    row.sourceRow = index + 1;
+  });
   return rows.filter(r => r.some(cell => String(cell).trim() !== ''));
 }
 
@@ -8456,6 +8718,16 @@ function csvRowsToMedicines(text) {
     );
   }
 
+  for (const aliases of Object.values(CSV_HEADER_ALIASES)) {
+    const matches = headers.filter(h => aliases.includes(h));
+    if (matches.length > 1) {
+      throw new Error(
+        'ترويسة مكررة في الملف لعمود «' + matches[0] +
+        '»؛ احذف العمود المكرر أو أعد تسميته ثم أعد الاستيراد'
+      );
+    }
+  }
+
   const cell = (cells, field) => {
     const index = columnFor[field];
 
@@ -8479,9 +8751,17 @@ function csvRowsToMedicines(text) {
   const medicines = [];
 
   for (let i = 1; i < rows.length; i += 1) {
+    // صف ترويسة مكرر وسط البيانات يُتخطى لا يدخل دواءً.
+    const nameCell = cell(rows[i], 'name').toLowerCase();
+    const priceCell = cell(rows[i], 'selling_price').toLowerCase();
+    if (CSV_HEADER_ALIASES.name.includes(nameCell) &&
+        CSV_HEADER_ALIASES.selling_price.includes(priceCell)) {
+      continue;
+    }
     const medicine = {
       name: cell(rows[i], 'name'),
-      selling_price: numericOrRaw(cell(rows[i], 'selling_price'))
+      selling_price: numericOrRaw(cell(rows[i], 'selling_price')),
+      source_row: rows[i].sourceRow || i + 1
     };
 
     const barcode = cell(rows[i], 'barcode');
@@ -8602,6 +8882,23 @@ async function showImportResult(result) {
     lines.push(
       '...و' + (result.skippedDetails.length - 5) +
       ' صفوف متخطاة أخرى لنفس الأسباب الموضحة.'
+    );
+  }
+
+  if ((result.hiddenRows || []).length > 0) {
+    lines.push(
+      'تُخطي ' + result.hiddenRows.length +
+      ' صف مخفي/مصفّى في Excel (صفوف: ' +
+      result.hiddenRows.slice(0, 10).join('، ') +
+      (result.hiddenRows.length > 10 ? '…' : '') +
+      ') — أظهرها في الملف لو عايز تستوردها.'
+    );
+  }
+
+  if ((result.repeatedHeaderRows || []).length > 0) {
+    lines.push(
+      'تُخطي صف ترويسة مكرر في الصفوف: ' +
+      result.repeatedHeaderRows.join('، ') + '.'
     );
   }
 
@@ -9050,7 +9347,7 @@ async function completeSale() {
     payload.paidDeferred = Math.round(paidDeferred * 100) / 100;
   }
 
-  payload.attempt_key = attemptKeyFor('sale', payload);
+  payload.attempt_key = durableAttemptKeyFor('sale', payload);
 
   submitting = true;
 
@@ -9059,7 +9356,7 @@ async function completeSale() {
 
   try {
     const result = await api.completeSale(payload);
-    clearAttemptKey('sale');
+    clearDurableAttemptKey('sale');
 
     // نتيجة البيع تظهر في مكانها بجوار زر طباعة الفاتورة
     // (الإصدار 2.5.0) بدل تنبيه نافذة كان يعرض سطور «+» زائدة
@@ -9109,13 +9406,13 @@ async function completeSale() {
         submitting = false;
         if (completeSaleBtn) completeSaleBtn.disabled = false;
         payload.confirmBelowCost = true;
-        clearAttemptKey('sale');
-        payload.attempt_key = attemptKeyFor('sale', payload);
+        clearDurableAttemptKey('sale');
+        payload.attempt_key = durableAttemptKeyFor('sale', payload);
         submitting = true;
         if (completeSaleBtn) completeSaleBtn.disabled = true;
         try {
           const result = await api.completeSale(payload);
-          clearAttemptKey('sale');
+          clearDurableAttemptKey('sale');
           window.lastCompletedSaleId = result.saleId;
           const printSaleButton =
             document.getElementById('printLastSaleBtn');
@@ -10043,11 +10340,11 @@ async function recordCustomerPaymentFromForm() {
     notes: document.getElementById('customerPaymentNotes').value.trim()
   };
   paymentPayload.attempt_key =
-    attemptKeyFor('customer-payment', paymentPayload);
+    durableAttemptKeyFor('customer-payment', paymentPayload);
 
   try {
     await api.recordCustomerPayment(paymentPayload);
-    clearAttemptKey('customer-payment');
+    clearDurableAttemptKey('customer-payment');
 
     message.textContent = 'تم تسجيل الدفعة.';
     document.getElementById('customerPaymentAmount').value = '';
@@ -10216,23 +10513,38 @@ async function loadShiftNotes() {
 }
 
 async function addShiftNoteFromForm() {
+  if (!beginCreateForm('note')) {
+    return;
+  }
+  let savedNote = false;
+  try {
   const message = document.getElementById('shiftNotesMessage');
   const textEl = document.getElementById('shiftNoteText');
   const text = textEl.value.trim();
 
   if (!text) {
-    message.textContent = 'اكتب نص الملاحظة أولًا';
+    if (!createFormWasJustSaved('note')) {
+      message.textContent = 'اكتب نص الملاحظة أولًا';
+    }
     return;
   }
 
+  const notePayload = { text };
+  notePayload.attempt_key =
+    durableAttemptKeyFor('shift-note-add', notePayload);
   try {
-    await api.addShiftNote({ text });
+    await api.addShiftNote(notePayload);
+    clearDurableAttemptKey('shift-note-add');
+    savedNote = true;
     textEl.value = '';
     message.textContent = 'تمت إضافة الملاحظة';
     await loadShiftNotes();
     loadHomeBadges();
   } catch (error) {
     message.textContent = friendlyErrorMessage(error);
+  }
+  } finally {
+    endCreateForm('note', savedNote);
   }
 }
 
@@ -10405,12 +10717,19 @@ async function loadRequests() {
 }
 
 async function addRequestFromForm() {
+  if (!beginCreateForm('request')) {
+    return;
+  }
+  let savedRequest = false;
+  try {
   const message = document.getElementById('requestsMessage');
   const customerName =
     document.getElementById('requestCustomerName').value.trim();
 
   if (!customerName) {
-    message.textContent = 'اكتب اسم العميل أولًا';
+    if (!createFormWasJustSaved('request')) {
+      message.textContent = 'اكتب اسم العميل أولًا';
+    }
     return;
   }
 
@@ -10423,15 +10742,20 @@ async function addRequestFromForm() {
     return;
   }
 
+  const requestPayload = {
+    customerName,
+    phone: document.getElementById('requestPhone').value.trim(),
+    medicineId: medicineId ? Number(medicineId) : null,
+    medicineName,
+    quantity: Number(document.getElementById('requestQuantity').value),
+    notes: document.getElementById('requestNotes').value.trim()
+  };
+  requestPayload.attempt_key =
+    durableAttemptKeyFor('customer-request-add', requestPayload);
   try {
-    await api.addCustomerRequest({
-      customerName,
-      phone: document.getElementById('requestPhone').value.trim(),
-      medicineId: medicineId ? Number(medicineId) : null,
-      medicineName,
-      quantity: Number(document.getElementById('requestQuantity').value),
-      notes: document.getElementById('requestNotes').value.trim()
-    });
+    await api.addCustomerRequest(requestPayload);
+    clearDurableAttemptKey('customer-request-add');
+    savedRequest = true;
 
     message.textContent = 'تم حفظ الطلب.';
     document.getElementById('requestCustomerName').value = '';
@@ -10444,6 +10768,9 @@ async function addRequestFromForm() {
     await loadRequests();
   } catch (error) {
     message.textContent = error.message;
+  }
+  } finally {
+    endCreateForm('request', savedRequest);
   }
 }
 
@@ -11307,11 +11634,50 @@ function fillPrintHeader(section) {
 
 const PRINT_SECTION_IDS = ['invoicePrint', 'purchasePrint', 'returnPrint', 'shiftPrint', 'labelsPrint', 'reportPrint', 'customerStatementPrint'];
 
+// مقاس كل طبعة يُضبط لحظتها ويُمسح بعدها: @page حراري أو
+// رول ملصقات لا يتسرب لطبعة A4 تالية ولا العكس.
+function clearPrintPageStyles() {
+  ['thermalPageStyle', 'labelsPageStyle', 'a4PageStyle']
+    .forEach(styleId => {
+      const style = document.getElementById(styleId);
+      if (style) style.textContent = '';
+    });
+}
+
+function setPrintPageStyle(styleId, cssText) {
+  clearPrintPageStyles();
+  let style = document.getElementById(styleId);
+  if (!style) {
+    style = document.createElement('style');
+    style.id = styleId;
+    document.head.appendChild(style);
+  }
+  style.textContent = cssText;
+}
+
+function visiblePrintSectionId() {
+  return PRINT_SECTION_IDS.find(sectionId => {
+    const el = document.getElementById(sectionId);
+    return el && el.style.display === 'block';
+  }) || null;
+}
+
+// ارتفاع الإيصال بعد التضييق الحراري على الشاشة (كلاس
+// print-thermal مضاف قبل القياس) حتى لا يتقطع الطويل.
+function measureThermalHeightMicrons(section) {
+  const heightPx = section
+    ? Math.max(section.scrollHeight || 0,
+        section.offsetHeight || 0)
+    : 0;
+  return Math.round((heightPx * 25400 / 96) + 10000);
+}
+
 function showPrintSection(id) {
   PRINT_SECTION_IDS.forEach(sectionId => {
     const el = document.getElementById(sectionId);
     if (el && sectionId !== id) el.style.display = 'none';
   });
+  document.body.classList.remove('print-thermal');
 
   const target = document.getElementById(id);
 
@@ -11320,6 +11686,9 @@ function showPrintSection(id) {
     target.style.visibility = 'visible';
     target.style.opacity = '1';
     target.scrollIntoView({ behavior: 'smooth' });
+    // بلا تركيز تلقائي على زر طباعة: قارئ الباركود يختم
+    // بـEnter فكان سيطبع من جديد. الأسهم تصل لأزرار
+    // المعاينة عبر kbScope وEsc يقفلها.
   }
 }
 
@@ -11327,11 +11696,8 @@ function hidePrintSection(id) {
   const el = document.getElementById(id);
   if (el) el.style.display = 'none';
 
-  // مقاس صفحة رول الملصقات لا يسرّي لطباعة تانية بعد الإغلاق.
-  if (id === 'labelsPrint') {
-    const pageStyle = document.getElementById('labelsPageStyle');
-    if (pageStyle) pageStyle.textContent = '';
-  }
+  // مقاس أي طبعة سابقة لا يسرّي لطباعة تانية بعد الإغلاق.
+  clearPrintPageStyles();
   document.body.classList.remove('print-thermal');
 
   // بعد إغلاق معاينة فاتورة البيع يرجع التركيز لبحث المبيعات
@@ -11347,39 +11713,102 @@ function hidePrintSection(id) {
 }
 
 function printDocument(size) {
-  document.body.classList.toggle('print-thermal', size === 'thermal');
+  const visibleId = visiblePrintSectionId();
+  const labelsSection = document.getElementById('labelsPrint');
+
+  // رول الملصقات: مقاسه من اختيار الورق نفسه يُعاد ضبطه
+  // كل طبعة (حتى لو مسحه afterprint من الطبعة السابقة).
+  if (visibleId === 'labelsPrint' && labelsSection &&
+      (labelsSection.classList.contains('labels-roll') ||
+        String(labelsSection.className || '')
+          .includes('labels-roll'))) {
+    const paperSelect = document.getElementById('labelPaper');
+    const datasetRoll = labelsSection.dataset &&
+      Number(labelsSection.dataset.rollW) > 0
+      ? {
+          w: Number(labelsSection.dataset.rollW),
+          h: Number(labelsSection.dataset.rollH)
+        }
+      : null;
+    const roll = datasetRoll || (paperSelect &&
+      typeof LABEL_ROLL_SIZES !== 'undefined'
+      ? LABEL_ROLL_SIZES[paperSelect.value]
+      : null);
+    document.body.classList.remove('print-thermal');
+    if (roll) {
+      setPrintPageStyle(
+        'labelsPageStyle',
+        '@page { size: ' + roll.w + 'mm ' + roll.h +
+          'mm; margin: 0; }'
+      );
+    } else {
+      clearPrintPageStyles();
+    }
+    window.print();
+    return;
+  }
+
+  if (size === 'thermal') {
+    document.body.classList.add('print-thermal');
+    const section = visibleId
+      ? document.getElementById(visibleId)
+      : null;
+    const heightMicrons = measureThermalHeightMicrons(section);
+    setPrintPageStyle(
+      'thermalPageStyle',
+      '@page { size: 80mm ' +
+        Math.max(30, Math.ceil(heightMicrons / 1000)) +
+        'mm; margin: 0; }'
+    );
+  } else {
+    document.body.classList.remove('print-thermal');
+    setPrintPageStyle(
+      'a4PageStyle',
+      '@page { size: A4; margin: 10mm; }'
+    );
+  }
   window.print();
 }
 
 // طباعة مباشرة للإيصال الحراري على الطابعة المختارة في الإعدادات
 // (receipt_printer): فورًا وبلا نافذة طباعة. عند غياب الاختيار أو
 // فشل الطباعة المباشرة نرجع لنافذة الطباعة بالمقاس الحراري.
+let receiptPrintInFlight = false;
+
 async function printReceiptDirect(sectionId) {
+  // ضغطة مزدوجة أو طباعة تلقائية مع يدوية لا تطبع مرتين:
+  // الحارس حتى تنتهي الطبعة الجارية، وبعدها نسخة ثانية
+  // مقصودة مسموحة كالمعتاد.
+  if (receiptPrintInFlight) {
+    return;
+  }
+  receiptPrintInFlight = true;
+  try {
+    await printReceiptDirectInner(sectionId);
+  } finally {
+    receiptPrintInFlight = false;
+  }
+}
+
+async function printReceiptDirectInner(sectionId) {
   const printer =
     appSettings && appSettings.receipt_printer
       ? appSettings.receipt_printer
       : '';
   const section = document.getElementById(sectionId);
-  const heightPx = section
-    ? Math.max(section.scrollHeight, section.offsetHeight)
-    : 0;
-  const heightMicrons = Math.round(
-    (heightPx * 25400 / 96) + 10000
-  );
 
+  // التضييق الحراري أولًا ثم القياس على العرض الحقيقي
+  // للإيصال، فلا يتقطع الإيصال الطويل عند الطباعة.
   document.body.classList.add('print-thermal');
+  const heightMicrons = measureThermalHeightMicrons(section);
 
   const printThermalDialog = () => {
-    let style = document.getElementById('thermalPageStyle');
-    if (!style) {
-      style = document.createElement('style');
-      style.id = 'thermalPageStyle';
-      document.head.appendChild(style);
-    }
-    style.textContent =
+    setPrintPageStyle(
+      'thermalPageStyle',
       '@page { size: 80mm ' +
-      Math.max(30, Math.ceil(heightMicrons / 1000)) +
-      'mm; margin: 0; }';
+        Math.max(30, Math.ceil(heightMicrons / 1000)) +
+        'mm; margin: 0; }'
+    );
     window.print();
   };
 
@@ -11479,6 +11908,7 @@ function renderInvoiceWhatsAppQr() {
 
 window.addEventListener('afterprint', () => {
   document.body.classList.remove('print-thermal');
+  clearPrintPageStyles();
 });
 
 async function printSaleById(saleId) {
@@ -12513,7 +12943,7 @@ function shiftSummaryEntries(summary) {
     // الورديات لكل وسيلة.
     ['رصيد أول الفترة (معدود التقفيل السابق)',
       Number(summary.opening_counted || 0).toFixed(2) + ' جنيه'],
-    ['متوقع الدرج عند التقفيل',
+    ['الدرج',
       Number(
         summary.expected_drawer_total ??
           summary.expected_drawer_net
@@ -12539,11 +12969,11 @@ function shiftSummaryEntries(summary) {
           formatLocalDateTime(summary.closing.to)],
       ['وقت التقفيل المسجل',
         formatLocalDateTime(summary.closing.created_at)],
-      ['متوقع الدرج في التقفيل المسجل',
+      ['الدرج',
         Number(summary.closing.expected).toFixed(2) + ' جنيه'],
       ['المبلغ المعدود فعليًا',
         Number(summary.closing.counted).toFixed(2) + ' جنيه'],
-      ['فرق التقفيل (معدود − متوقع)',
+      ['فرق التقفيل (معدود − الدرج)',
         Number(summary.closing.variance).toFixed(2) + ' جنيه']
     );
   }
@@ -12554,8 +12984,7 @@ function shiftSummaryEntries(summary) {
     entries.push([
       '⚠ حركات خزينة بلا منفّذ مسجل',
       summary.unattributed_count +
-        ' حركة في الفترة (سُجلت قبل ختم المنفّذ) — تدخل متوقع ' +
-        'الدرج ولا تُنسب لمستخدم'
+        ' حركة في الفترة (سُجلت قبل ختم المنفّذ) — تدخل الدرج ولا تُنسب لمستخدم'
     ]);
   }
 
@@ -12708,7 +13137,7 @@ async function closeShiftCounted() {
     const variance = Number(closing.variance);
 
     resultEl.textContent =
-      'تم تقفيل الوردية: المتوقع ' +
+      'تم تقفيل الوردية: الدرج ' +
       Number(closing.expected).toFixed(2) + ' جنيه — المعدود ' +
       Number(closing.counted).toFixed(2) + ' جنيه — الفرق ' +
       (variance > 0 ? 'زيادة +' : variance < 0 ? 'عجز ' : '') +
@@ -13117,6 +13546,10 @@ function printSelectedLabels() {
     pageStyle.textContent =
       '@page { size: ' + roll.w + 'mm ' + roll.h + 'mm; margin: 0; }';
     section.className = 'labels-print labels-roll';
+    if (section.dataset) {
+      section.dataset.rollW = String(roll.w);
+      section.dataset.rollH = String(roll.h);
+    }
     grid.className =
       'labels-grid labels-roll labels-roll-' + roll.w;
     grid.style.setProperty('--label-w', roll.w + 'mm');
@@ -13124,6 +13557,10 @@ function printSelectedLabels() {
   } else {
     pageStyle.textContent = '';
     section.className = 'labels-print';
+    if (section.dataset) {
+      delete section.dataset.rollW;
+      delete section.dataset.rollH;
+    }
     grid.className = 'labels-grid labels-size-' + size;
   }
 
@@ -13532,18 +13969,18 @@ async function completeReturnInner() {
 
   if (!confirmed) return;
 
-  const requestKey =
-    'sale-return-' + Date.now() + '-' +
-    Math.random().toString(36).slice(2);
+  const returnPayload = {
+    saleId: result.sale.id,
+    items,
+    reason,
+    excessRefundMethod
+  };
+  returnPayload.attempt_key =
+    durableAttemptKeyFor('sale-return', returnPayload);
 
   try {
-    const response = await api.returnSale({
-      saleId: result.sale.id,
-      items,
-      reason,
-      excessRefundMethod,
-      requestKey
-    });
+    const response = await api.returnSale(returnPayload);
+    clearDurableAttemptKey('sale-return');
 
     // طباعة المرتجع: بيانات المطبوعة من رد الخادم الفعلي
     // (دفعة إصلاحات المراجعة) — بنود بقيمها المستردة الحقيقية
@@ -13842,20 +14279,20 @@ async function completePurchaseReturnInner() {
 
   const reason = document.getElementById('purchaseReturnReason').value;
 
-  // مفتاح محاولة واحد لكل تأكيد (2.14.9): إعادة إرسال
-  // الطلب نفسه تعيد النتيجة خادميًا بلا تنفيذ ثانٍ.
-  const requestKey =
-    'purchase-return-' + Date.now() + '-' +
-    Math.random().toString(36).slice(2);
+  // مفتاح محاولة دائم لنفس الطلب حرفيًا: قطع الكهرباء بعد
+  // التزام الخادم وقبل الرد لا يكرر المرتجع عند إعادة الإدخال.
+  const returnPayload = {
+    purchaseId: result.purchase.id,
+    items,
+    reason,
+    refund_method: refundMethod
+  };
+  returnPayload.attempt_key =
+    durableAttemptKeyFor('purchase-return', returnPayload);
 
   try {
-    const response = await api.returnPurchase({
-      purchaseId: result.purchase.id,
-      items,
-      reason,
-      requestKey,
-      refund_method: refundMethod
-    });
+    const response = await api.returnPurchase(returnPayload);
+    clearDurableAttemptKey('purchase-return');
 
     document.getElementById('purchaseReturnReason').value = '';
 
@@ -14660,7 +15097,7 @@ document.getElementById('countOpened')
   </table>
 
   <div class="invoice-total">
-    متوقع الدرج عند التقفيل: <span id="printShiftDrawerNet">0.00</span> جنيه
+    الدرج: <span id="printShiftDrawerNet">0.00</span> جنيه
   </div>
 
   <p style="margin-top: 40px;">
@@ -14965,7 +15402,7 @@ document.getElementById('countOpened')
     </table>
 
     <h3>تقفيل الوردية بالمبلغ المعدود</h3>
-    <p>عُدّ نقد الدرج واكتب المبلغ — الفرق عن المتوقع بيتحفظ باسمك في سجل التقفيلات.</p>
+    <p>عُدّ نقد الدرج واكتب المبلغ — الفرق عن الدرج بيتحفظ باسمك في سجل التقفيلات.</p>
 
     <label for="shiftCountedAmount">المبلغ المعدود في الدرج (جنيه):</label>
     <input id="shiftCountedAmount" type="number" min="0" step="0.01" inputmode="decimal" placeholder="مثال: 1250.50">
@@ -14984,7 +15421,7 @@ document.getElementById('countOpened')
             <th>المستخدم</th>
             <th>من</th>
             <th>إلى</th>
-            <th>المتوقع (جنيه)</th>
+            <th>الدرج (جنيه)</th>
             <th>المعدود (جنيه)</th>
             <th>الفرق (جنيه)</th>
             <th>وقت التقفيل</th>

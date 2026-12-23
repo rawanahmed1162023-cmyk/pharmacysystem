@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""تحميل كامل لاسترجاع الطوارئ والتعافي ورسائل النسخ وجولة التصدير (2.19.3)."""
+"""تحميل كامل لاسترجاع الطوارئ والتعافي ورسائل النسخ وجولة التصدير (2.19.5)."""
 import os, subprocess, sys
 from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
@@ -16,11 +16,11 @@ def check(name, condition, detail=""):
     if not condition:
         failures += 1
         print("FAIL: " + name + ((" :: " + str(detail)[:220]) if detail else ""))
-check("version 2.19.3 consistent",
-      '"version": "2.19.3"' in PACKAGE
-      and LOCK.count('"version": "2.19.3"') == 2
-      and "الإصدار 2.19.3" in INDEX_HTML
-      and "**الإصدار:** 2.19.3" in REPORT)
+check("version 2.19.7 consistent",
+      '"version": "2.19.7"' in PACKAGE
+      and LOCK.count('"version": "2.19.7"') == 2
+      and "الإصدار 2.19.7" in INDEX_HTML
+      and "**الإصدار:** 2.19.7" in REPORT)
 # تهيئة الطوارئ قبل whenReady: Database والثوابت تسبق تسجيل الرد
 check("emergency init before whenReady",
       INDEX_JS.index("const Database = require('better-sqlite3');")

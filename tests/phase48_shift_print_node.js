@@ -141,12 +141,12 @@ eval(entriesJs +
   ';globalThis.shiftSummaryEntries = shiftSummaryEntries;');
 const entries = Object.fromEntries(shiftSummaryEntries(reloaded));
 check('print entries expected recorded',
-  entries['متوقع الدرج في التقفيل المسجل'] === '100.00 جنيه',
+  entries['الدرج'] === '100.00 جنيه',
   JSON.stringify(entries));
 check('print entries counted',
   entries['المبلغ المعدود فعليًا'] === '90.00 جنيه');
 check('print entries variance',
-  entries['فرق التقفيل (معدود − متوقع)'] === '-10.00 جنيه');
+  entries['فرق التقفيل (معدود − الدرج)'] === '-10.00 جنيه');
 check('print uses recorded expected total',
   INDEX_HTML.includes('summary.closing.expected'));
 check('print no longer relies on session closing',

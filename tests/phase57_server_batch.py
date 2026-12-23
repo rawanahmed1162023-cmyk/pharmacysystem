@@ -4,6 +4,7 @@
 (قناة التصدير المجزأ وذرية الترخيص)، ثم بطارية node
 بالمعالجات الحقيقية على قاعدة حقيقية.
 """
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -57,10 +58,14 @@ check("1c cutoff columns migrated",
 check("4c owner_settlements exported and backed up",
       JS.count("'owner_settlements'") >= 2)
 
+env = dict(os.environ)
+bs3 = Path.home() / "workspace" / "tools" / "bs3" / "node_modules"
+if bs3.exists():
+    env["NODE_PATH"] = str(bs3) + os.pathsep + env.get("NODE_PATH", "")
 result = subprocess.run(
     ["node", str(REPO / "tests" /
                  "phase57_server_batch_node.js")],
-    capture_output=True, text=True,
+    env=env, capture_output=True, text=True,
 )
 print(result.stdout, end="")
 if result.returncode != 0:

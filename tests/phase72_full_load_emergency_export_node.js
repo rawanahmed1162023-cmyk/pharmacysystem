@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Phase 72 — Full-load emergency restore + backup messages + export
-// round trip (2.19.3).
+// round trip (2.19.4).
 //
 // Unlike phase69/mega07 (which slice/eval parts of index.js), every
 // scenario here loads index.js COMPLETE in a fresh child process
@@ -78,7 +78,7 @@ if (process.argv[2] === '--child') {
   const app = {
     getPath: (name) => paths[name] || config.appData,
     setPath: (name, value) => { paths[name] = value; },
-    getVersion: () => '2.19.3-test',
+    getVersion: () => '2.19.4-test',
     isPackaged: true,
     on: () => {},
     whenReady: () => Promise.resolve(),

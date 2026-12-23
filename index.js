@@ -8,7 +8,7 @@ const os = require('os');
 const zlib = require('zlib');
 const { execFileSync } = require('child_process');
 // وحدة Excel النقية بناء/قراءة xlsx بمكتبات Node فقط.
-const { buildXlsx, parseXlsx } = require('./xlsx');
+const { buildXlsx, parseXlsx, parseXlsxRows } = require('./xlsx');
 
 let db;
 let mainWindow = null;
@@ -175,20 +175,51 @@ app.on('second-instance', () => {
   }
 });
 
-// قائمة تحرير عربية فقط: لا View ولا Reload ولا
-// DevTools في نسخة العميل، واختصارات النسخ واللصق باقية.
-Menu.setApplicationMenu(Menu.buildFromTemplate([{
-  label: 'تحرير',
-  submenu: [
-    { role: 'undo', label: 'تراجع' },
-    { role: 'redo', label: 'إعادة' },
-    { type: 'separator' },
-    { role: 'cut', label: 'قص' },
-    { role: 'copy', label: 'نسخ' },
-    { role: 'paste', label: 'لصق' },
-    { role: 'selectAll', label: 'تحديد الكل' }
-  ]
-}]));
+// قائمتا تحرير وعرض بالعربية: لا Reload ولا DevTools في
+// نسخة العميل، واختصارات النسخ واللصق باقية. زوم الواجهة
+// بأدوار Electron القياسية (Ctrl + / Ctrl - / Ctrl 0)
+// يخص عرض الشاشة وحده؛ الطباعة بمقاساتها المضبوطة كما هي.
+Menu.setApplicationMenu(Menu.buildFromTemplate([
+  {
+    label: 'تحرير',
+    submenu: [
+      { role: 'undo', label: 'تراجع' },
+      { role: 'redo', label: 'إعادة' },
+      { type: 'separator' },
+      { role: 'cut', label: 'قص' },
+      { role: 'copy', label: 'نسخ' },
+      { role: 'paste', label: 'لصق' },
+      { role: 'selectAll', label: 'تحديد الكل' }
+    ]
+  },
+  {
+    label: 'عرض',
+    submenu: [
+      {
+        role: 'zoomIn',
+        label: 'تكبير الواجهة',
+        accelerator: 'CommandOrControl+Plus'
+      },
+      // Ctrl مع مفتاح = نفسه بلا Shift على لوحات كثيرة.
+      {
+        role: 'zoomIn',
+        label: 'تكبير الواجهة',
+        accelerator: 'CommandOrControl+=',
+        visible: false
+      },
+      {
+        role: 'zoomOut',
+        label: 'تصغير الواجهة',
+        accelerator: 'CommandOrControl+-'
+      },
+      {
+        role: 'resetZoom',
+        label: 'الحجم الافتراضي',
+        accelerator: 'CommandOrControl+0'
+      }
+    ]
+  }
+]));
 
 function createWindow() {
   const win = new BrowserWindow({
@@ -325,6 +356,66 @@ const BACKUP_REQUIRED_COLUMNS = {
 const SUPPORTED_USER_VERSION = 1;
 
 // ===== نهاية تهيئة النسخ والطوارئ قبل بدء التشغيل =====
+// قاعدة صفرية/مفقودة/بلا جداول مع نسخة سابقة صالحة في
+// مجلد النسخ: لا تُفتح فارغة بصمت (كان الإغلاق بعدها يمسح
+// نسخة اليوم السليمة بنسخة الفارغة). حوار الطوارئ إجباري
+// قبل require('./database') الذي كان سينشئ مخططًا فارغًا.
+// بلا نسخة صالحة للاستعادة (أول تشغيل حقيقي) البدء طبيعي.
+function emptyDatabaseWithValidBackup() {
+  if (TRAINING_MODE) {
+    return false;
+  }
+  const userData = app.getPath('userData');
+  const dbPath = path.join(userData, 'pharmacy.db');
+  let empty = false;
+  try {
+    const stat = fs.statSync(dbPath);
+    if (stat.size === 0) {
+      empty = true;
+    } else if (stat.size < 8192) {
+      // ملف صغير جدًا فقط يستحق الفحص؛ قاعدة حقيقية بمخططها
+      // أكبر من ذلك بكثير، فلا فحص سلامة إضافي كل بدء تشغيل.
+      const info = inspectDatabaseFile(dbPath);
+      empty = !info.tables || info.tables.length === 0;
+    }
+  } catch (error) {
+    // مفقودة أو غير قابلة للفحص: الفحص التالي للنسخ يحسم،
+    // وقاعدة تالفة فعلًا يعالجها مسار خطأ الفتح المعتاد إن
+    // لم توجد نسخة صالحة.
+    empty = !fs.existsSync(dbPath);
+    if (!empty) {
+      return false;
+    }
+  }
+  if (!empty) {
+    return false;
+  }
+  const backupDir = path.join(userData, 'backups');
+  let candidates = [];
+  try {
+    candidates = fs.readdirSync(backupDir)
+      .filter((name) => name.endsWith('.db'))
+      .map((name) => path.join(backupDir, name))
+      .sort((a, b) =>
+        backupFileMtimeMs(b) - backupFileMtimeMs(a))
+      .slice(0, 20);
+  } catch (error) {
+    return false;
+  }
+  for (const candidate of candidates) {
+    try {
+      if (fs.statSync(candidate).size === 0) {
+        continue;
+      }
+      validateRestoreCandidate(
+        inspectDatabaseFile(candidate)
+      );
+      return true;
+    } catch (error) { /* نسخة غير صالحة، جرّب التالية */ }
+  }
+  return false;
+}
+
 app.whenReady().then(() => {
   if (!gotSingleInstanceLock) {
     return;
@@ -335,6 +426,37 @@ app.whenReady().then(() => {
     // ممنوع require('./database') هنا: لو القاعدة مفقودة سينشئ
     // ملفًا فاضيًا ويضيع أثر الاستعادة المنقطعة ولقطتها.
     runEmergencyRestore(recovery.error)
+      .then((restored) => {
+        if (restored) {
+          app.relaunch();
+          app.exit(0);
+        } else {
+          app.quit();
+        }
+      })
+      .catch((restoreError) => {
+        console.error('تعذرت استعادة الطوارئ:', restoreError);
+        dialog.showMessageBoxSync({
+          type: 'error',
+          title: 'برشامة Bershama',
+          message: 'تعذرت الاستعادة',
+          detail:
+            userFacingError(restoreError).message +
+            '\n\nالبيانات الحالية لم تُستبدل بنسخة ناقصة.',
+          buttons: ['إغلاق'],
+          noLink: true
+        });
+        app.quit();
+      });
+    return;
+  }
+
+  if (emptyDatabaseWithValidBackup()) {
+    runEmergencyRestore(new Error(
+      'ملف قاعدة البيانات مفقود أو فارغ، لكن توجد نسخة ' +
+      'احتياطية سابقة سليمة؛ لن يبدأ البرنامج بقاعدة فارغة ' +
+      'تمسح بيانات الصيدلية'
+    ))
       .then((restored) => {
         if (restored) {
           app.relaunch();
@@ -515,7 +637,23 @@ let currentUser = null;
 let sessionReadOnly = false;
 let sessionLicenseTracked = false;
 
+// تجميد كتابة مؤقت أثناء الاستعادة والتصدير الشامل: كتابة
+// أثناء الاستعادة تضيع عند استبدال الملف، وكتابة أثناء
+// تصدير مجزأ تنضم لمعاملة قراءته فلا تثبت على القرص حتى
+// ينتهي وتختل لقطة الجداول. القراءة والطباعة باقيتان.
+let writesFrozenReason = null;
+
+function assertNotFrozen() {
+  if (writesFrozenReason) {
+    throw new Error(
+      'جارٍ ' + writesFrozenReason +
+      ' دلوقتي؛ انتظر لما يخلص وحاول تاني حتى لا تضيع العملية'
+    );
+  }
+}
+
 function assertWritable() {
+  assertNotFrozen();
   // الترخيص يتبع الجلسة: إعادة حساب عند كل كتابة،
   // فانتهاء أثناء جلسة مفتوحة يوقف الكتابة، وتفعيل جديد
   // أثناء وضع القراءة يعيدها دون إعادة دخول.
@@ -751,9 +889,12 @@ function requireLicenseForRecovery() {
   return status;
 }
 
-// أرضية ساعة: تأخير ساعة الجهاز لا يحيي ترخيصًا أو كود
-// بائع منتهيًا ولا يفك قفل دخول. أرضية أبعد من 30 يومًا
-// (ساعة قُدمت ثم صُححت) تُشفى حتى لا تقفل البرنامج للأبد.
+// أرضية ساعة رتيبة لا تنزل أبدًا: تأخير ساعة الجهاز —
+// ولو أكثر من 30 يومًا — لا يحيي ترخيصًا أو كود بائع
+// منتهيًا ولا يفك قفل دخول. لا شفاء نزولًا تلقائيًا لأن
+// البرنامج لا يميّز ساعة قُدّمت بالغلط ثم صُححت من تأخير
+// مقصود لإحياء ترخيص؛ من قدّم ساعته بالغلط يطلب مفتاحًا
+// جديدًا من البائع بمدة تتجاوز الأرضية.
 function effectiveNowMs() {
   const realNow = Date.now();
   try {
@@ -761,7 +902,6 @@ function effectiveNowMs() {
       "SELECT value FROM settings WHERE key = 'clock_floor_ms'"
     ).get();
     let floor = row ? Number(row.value) || 0 : 0;
-    if (floor > realNow + 30 * 24 * 60 * 60 * 1000) floor = realNow;
     if (realNow > floor + 60000) {
       db.prepare(
         "INSERT INTO settings (key, value) VALUES ('clock_floor_ms', ?) " +
@@ -1252,16 +1392,21 @@ function ownerDiscountWarnPercent() {
     ? warn : 25;
 }
 
+function ownLabel(labels, key) {
+  return Object.prototype.hasOwnProperty.call(labels, key)
+    ? labels[key] : key;
+}
+
 function auditActionLabel(action) {
-  return AUDIT_ACTION_LABELS[action] || action;
+  return ownLabel(AUDIT_ACTION_LABELS, action);
 }
 
 function auditEntityLabel(entity) {
-  return AUDIT_ENTITY_LABELS[entity] || entity;
+  return ownLabel(AUDIT_ENTITY_LABELS, entity);
 }
 
 function cashboxSourceLabel(source) {
-  return CASHBOX_SOURCE_LABELS[source] || source;
+  return ownLabel(CASHBOX_SOURCE_LABELS, source);
 }
 
 // منع تكرار الإرسال بمفتاح محاولة (attempt_key، ويُقبل
@@ -1271,6 +1416,23 @@ function cashboxSourceLabel(source) {
 // لأن الحفظ بعد النجاح فقط. بلا مفتاح السلوك كما كان.
 // الذاكرة قصيرة العمر ومحدودة الحجم كنظيرتها في المرتجعات.
 const completedAttemptRequests = new Map();
+
+// قائمة وسائل الدفع البيضاء حرفيًا: الفحص بعضوية Set لا
+// ببحث في كائن تسميات، لأن بحث الكائن يرث خصائص النموذج
+// الأولي (constructor/toString/__proto__...) فكانت وسيلة
+// وهمية تعدّي التحقق وتختفي فلوسها من الدرج والتسوية معًا.
+const PAYMENT_METHODS = new Set([
+  'cash', 'card', 'wallet', 'instapay'
+]);
+
+function isPaymentMethod(method) {
+  return typeof method === 'string' &&
+    PAYMENT_METHODS.has(method);
+}
+
+function paymentMethodLabel(labels, method) {
+  return isPaymentMethod(method) ? labels[method] : method;
+}
 
 function attemptKeyOf(data) {
   if (!data || typeof data !== 'object' || Array.isArray(data)) {
@@ -1287,19 +1449,87 @@ function attemptKeyOf(data) {
     return null;
   }
 
-  if (typeof raw !== 'string' || !raw.trim()) {
+  if (typeof raw !== 'string' || !raw.trim() ||
+      raw.trim().length > 128) {
     throw new Error('مفتاح محاولة العملية غير صحيح');
   }
 
-  return raw.trim().slice(0, 128);
+  return raw.trim();
 }
 
-function attemptFingerprint(scope, actorId, data) {
+// بصمة مستقرة: مفاتيح الكائنات مرتبة أبجديًا في كل مستوى،
+// فإعادة بناء الطلب نفسه بترتيب حقول مختلف لا تصنع بصمة
+// مختلفة. المصفوفات بترتيبها كما هي لأن ترتيب البنود جزء
+// من الطلب المرسل.
+function stableAttemptStringify(value) {
+  if (value === null || typeof value !== 'object') {
+    return JSON.stringify(value === undefined ? null : value);
+  }
+  if (Array.isArray(value)) {
+    return '[' + value.map(item =>
+      stableAttemptStringify(
+        item === undefined ? null : item
+      )
+    ).join(',') + ']';
+  }
+  const parts = [];
+  for (const key of Object.keys(value).sort()) {
+    const item = value[key];
+    if (item === undefined || typeof item === 'function' ||
+        typeof item === 'symbol') {
+      continue;
+    }
+    parts.push(
+      JSON.stringify(key) + ':' + stableAttemptStringify(item)
+    );
+  }
+  return '{' + parts.join(',') + '}';
+}
+
+// البصمة على النطاق وبيانات الطلب فقط، بلا actorId: قطع
+// الكهرباء بعد الحفظ وقبل الرد قد يعيد الإدخال بمستخدم آخر
+// (وردية تالية)، فربط البصمة بالمنفّذ كان يرفض الإعادة
+// الصحيحة ويدفع لتغيير ملحوظة فتتكرر الفاتورة. المنفّذ
+// الأول يبقى محفوظًا في actor_id وفي التدقيق الأصلي،
+// والإعادة ترجع النتيجة الأولى بلا حركة أو تدقيق ثانٍ.
+// نفس المفتاح ببيانات مختلفة ما زال مرفوضًا.
+function attemptFingerprint(scope, data) {
   const copy = { ...(data || {}) };
   delete copy.attempt_key;
   delete copy.attemptKey;
   delete copy.requestKey;
-  return JSON.stringify({ scope, actorId, payload: copy });
+  return stableAttemptStringify({ scope, payload: copy });
+}
+
+// بصمات ما قبل هذا الإصدار حملت actorId (والمرتجعات بلا
+// scope صريح): تُطبَّع بحذف المنفّذ وإضافة النطاق الضمني
+// قبل المقارنة، فإعادة عملية حُفظت قبل التحديث — ولو
+// بمستخدم آخر — ترجع نتيجتها الأولى ولا تُرفض ولا تتكرر.
+function normalizedAttemptFingerprint(fingerprint) {
+  let parsed = null;
+  try {
+    parsed = JSON.parse(fingerprint);
+  } catch (error) {
+    return fingerprint;
+  }
+  if (!parsed || typeof parsed !== 'object' ||
+      Array.isArray(parsed)) {
+    return fingerprint;
+  }
+  const copy = { ...parsed };
+  delete copy.actorId;
+  if (!copy.scope && copy.saleId !== undefined) {
+    copy.scope = 'sale_return';
+  }
+  if (!copy.scope && copy.purchaseId !== undefined) {
+    copy.scope = 'purchase_return';
+  }
+  return stableAttemptStringify(copy);
+}
+
+function attemptFingerprintsMatch(stored, fingerprint) {
+  return normalizedAttemptFingerprint(stored) ===
+    normalizedAttemptFingerprint(fingerprint);
 }
 
 function beginAttempt(scope, actor, data) {
@@ -1309,9 +1539,7 @@ function beginAttempt(scope, actor, data) {
     return null;
   }
 
-  const fingerprint = attemptFingerprint(
-    scope, actor ? actor.id : null, data
-  );
+  const fingerprint = attemptFingerprint(scope, data);
   const now = Date.now();
 
   for (const [oldKey, entry] of completedAttemptRequests) {
@@ -1323,7 +1551,9 @@ function beginAttempt(scope, actor, data) {
   const previous = completedAttemptRequests.get(key);
 
   if (previous) {
-    if (previous.fingerprint !== fingerprint) {
+    if (!attemptFingerprintsMatch(
+      previous.fingerprint, fingerprint
+    )) {
       throw new Error(
         'مفتاح محاولة العملية مستخدم لطلب مختلف؛ ' +
         'أعد فتح العملية وحاول من جديد'
@@ -1332,12 +1562,101 @@ function beginAttempt(scope, actor, data) {
     return {
       key,
       fingerprint,
+      scope,
+      actorId: actor ? actor.id : null,
       previousResult:
         JSON.parse(JSON.stringify(previous.result))
     };
   }
 
-  return { key, fingerprint, previousResult: null };
+  // النتيجة الدائمة من عملية سابقة انقطعت قبل وصول الرد:
+  // نفس المفتاح ونفس الطلب يرجعانها بلا تنفيذ ثانٍ، ولو
+  // بعد إعادة تشغيل البرنامج كله.
+  const durable = durableAttemptLookup(key, fingerprint, scope);
+  if (durable) {
+    return {
+      key,
+      fingerprint,
+      scope,
+      actorId: actor ? actor.id : null,
+      previousResult: durable
+    };
+  }
+
+  return {
+    key,
+    fingerprint,
+    scope,
+    actorId: actor ? actor.id : null,
+    previousResult: null
+  };
+}
+
+function durableAttemptLookup(key, fingerprint, scope) {
+  let previous = null;
+  try {
+    previous = db.prepare(`
+      SELECT scope, fingerprint, result_json
+      FROM completed_attempt_requests
+      WHERE attempt_key = ?
+    `).get(key);
+  } catch (error) {
+    // جدول غير موجود في قاعدة أقدم لم تُرحَّل بعد: الذاكرة
+    // وحدها كما كانت، ولا ينهار الطلب.
+    return null;
+  }
+  if (!previous) {
+    return null;
+  }
+  // البحث على النطاق والبيانات معًا: مفتاح محفوظ لنطاق آخر
+  // أو لبيانات مختلفة طلب مختلف يُرفض، ولو تشابهت البيانات.
+  if ((scope && previous.scope && previous.scope !== scope) ||
+      !attemptFingerprintsMatch(
+        previous.fingerprint, fingerprint
+      )) {
+    throw new Error(
+      'مفتاح محاولة العملية مستخدم لطلب مختلف؛ ' +
+      'أعد فتح العملية وحاول من جديد'
+    );
+  }
+  return JSON.parse(previous.result_json);
+}
+
+function insertDurableAttempt(attempt, result) {
+  db.prepare(`
+    INSERT INTO completed_attempt_requests (
+      attempt_key, scope, actor_id, fingerprint, result_json
+    ) VALUES (?, ?, ?, ?, ?)
+  `).run(
+    attempt.key, attempt.scope, attempt.actorId,
+    attempt.fingerprint, JSON.stringify(result)
+  );
+}
+
+// تنفيذ العملية وحفظ مفتاح محاولتها ونتيجتها في معاملة
+// واحدة: قطع الكهرباء قبل الالتزام يلغي الاثنين معًا،
+// وبعده تبقى النتيجة محفوظة فإعادة الإدخال بنفس المفتاح
+// والطلب ترجعها بلا حركة ثانية. المعاملة الداخلية للعملية
+// نفسها تصبح نقطة حفظ داخل هذه المعاملة.
+function executeDurableAttempt(attempt, execute) {
+  if (!attempt) {
+    return execute();
+  }
+  if (attempt.previousResult) {
+    return attempt.previousResult;
+  }
+  return db.transaction(() => {
+    const durable = durableAttemptLookup(
+      attempt.key, attempt.fingerprint, attempt.scope
+    );
+    if (durable) {
+      return durable;
+    }
+    const result = execute();
+    insertDurableAttempt(attempt, result);
+    rememberAttempt(attempt, result);
+    return result;
+  })();
 }
 
 function rememberAttempt(attempt, result) {
@@ -1360,17 +1679,10 @@ function rememberAttempt(attempt, result) {
 
 function runWithAttemptKey(scope, actor, data, execute) {
   const attempt = beginAttempt(scope, actor, data);
-
-  if (attempt && attempt.previousResult) {
-    return attempt.previousResult;
-  }
-
-  const result = execute();
-  rememberAttempt(attempt, result);
-  return result;
+  return executeDurableAttempt(attempt, execute);
 }
 
-// نسخة دائمة لحركتي الخزينة اليدوية والمصروف فقط: المفتاح
+// نسخة دائمة لكل العمليات المالية والإنشائية: المفتاح
 // والبصمة والنتيجة في جدول completed_attempt_requests،
 // والحفظ داخل معاملة واحدة مع الحركة نفسها. قطع الكهرباء
 // قبل الالتزام يلغي الاثنين معًا، وبعده تبقى النتيجة
@@ -1398,40 +1710,15 @@ function runWithDurableAttemptKey(scope, actor, data, execute) {
     return execute();
   }
 
-  const fingerprint = attemptFingerprint(
-    scope, actor ? actor.id : null, data
-  );
+  const fingerprint = attemptFingerprint(scope, data);
 
-  return db.transaction(() => {
-    const previous = db.prepare(`
-      SELECT fingerprint, result_json
-      FROM completed_attempt_requests
-      WHERE attempt_key = ?
-    `).get(key);
-
-    if (previous) {
-      if (previous.fingerprint !== fingerprint) {
-        throw new Error(
-          'مفتاح محاولة العملية مستخدم لطلب مختلف؛ ' +
-          'أعد فتح العملية وحاول من جديد'
-        );
-      }
-      return JSON.parse(previous.result_json);
-    }
-
-    const result = execute();
-
-    db.prepare(`
-      INSERT INTO completed_attempt_requests (
-        attempt_key, scope, actor_id, fingerprint, result_json
-      ) VALUES (?, ?, ?, ?, ?)
-    `).run(
-      key, scope, actor ? actor.id : null, fingerprint,
-      JSON.stringify(result)
-    );
-
-    return result;
-  })();
+  return executeDurableAttempt({
+    key,
+    fingerprint,
+    scope,
+    actorId: actor ? actor.id : null,
+    previousResult: null
+  }, execute);
 }
 
 // ختم صف منشأ حديثًا بمعرف المستخدم الحالي في عمود created_by.
@@ -2608,6 +2895,7 @@ ipcMain.handle('license:getStatus', () => {
 });
 
 ipcMain.handle('license:activate', (event, data) => {
+  assertNotFrozen();
   const key =
     data && typeof data.key === 'string' ? data.key.trim() : '';
 
@@ -3117,10 +3405,13 @@ ipcMain.handle('auth:getSecurityQuestionStatus', () => {
 function verifyCurrentPasswordWithLimit(user, password) {
   const key = 'pw_verify:' + user.id;
   const lock = readLoginLock(key);
-  if (lock.lockedUntil > Date.now()) {
+  // أرضية الساعة كباقي الأقفال: تأخير ساعة الجهاز لا يفك
+  // قفل تخمين كلمة المرور الحالية قبل مدته.
+  const nowMs = effectiveNowMs();
+  if (lock.lockedUntil > nowMs) {
     throw new Error(
       'محاولات خاطئة كثيرة؛ انتظر نحو ' +
-      Math.ceil((lock.lockedUntil - Date.now()) / 60000) +
+      Math.ceil((lock.lockedUntil - nowMs) / 60000) +
       ' دقيقة ثم حاول من جديد'
     );
   }
@@ -3132,7 +3423,7 @@ function verifyCurrentPasswordWithLimit(user, password) {
     writeLoginLock(key, {
       failures,
       lockedUntil: failures >= LOGIN_MAX_FAILURES
-        ? Date.now() + LOGIN_LOCK_MS
+        ? nowMs + LOGIN_LOCK_MS
         : 0
     });
     logAudit(
@@ -3807,8 +4098,26 @@ ipcMain.handle('printers:list', async (event) => {
   }));
 });
 
+let directPrintInFlight = false;
+
 ipcMain.handle('print:direct', async (event, data) => {
   requireLogin();
+
+  // حارس خادمي للطباعة المباشرة: طلب متزامن ثانٍ هو نفس
+  // الطبعة لا نسخة مقصودة، فيُبتلع بنجاح حتى لا تفتح
+  // الواجهة نافذة طباعة بديلة وتطبع ثانية.
+  if (directPrintInFlight) {
+    return true;
+  }
+  directPrintInFlight = true;
+  try {
+    return await printDirectInner(event, data);
+  } finally {
+    directPrintInFlight = false;
+  }
+});
+
+async function printDirectInner(event, data) {
 
   const deviceName =
     data && typeof data.deviceName === 'string'
@@ -3860,7 +4169,8 @@ ipcMain.handle('print:direct', async (event, data) => {
   }
 
   return true;
-});
+}
+
 
 // قائمة «ابدأ هنا» (2.18.0): كل خطوة تُحسب من بيانات النظام
 // نفسها خادميًا، للمالك وحده، فلا علامة يدوية ولا ظهور لشيفت.
@@ -4475,8 +4785,17 @@ function assertPackagingDefinitionChangeable(
 }
 
 ipcMain.handle('medicines:add', (event, medicine) => {
-  requirePermission('medicines:add');
+  const medicineActor = requirePermission('medicines:add');
   assertWritable();
+
+  // إعادة نفس الطلب بمفتاحه ترجع النتيجة الأولى قبل فحص
+  // الباركود المكرر، وإلا اصطدمت الإعادة بنفسها.
+  const medicineAttempt = beginAttempt(
+    'medicine-add', medicineActor, medicine
+  );
+  if (medicineAttempt && medicineAttempt.previousResult) {
+    return medicineAttempt.previousResult;
+  }
 
   if (
     !medicine ||
@@ -4561,6 +4880,17 @@ ipcMain.handle('medicines:add', (event, medicine) => {
         'هذا الباركود مسجل مسبقًا لدواء آخر؛ راجع قائمة الأدوية'
       );
     }
+
+    const twin = typeof findZeroBarcodeTwin === 'function'
+      ? findZeroBarcodeTwin(medicine.name, barcode, null) : null;
+    if (twin) {
+      throw new Error(
+        'يوجد دواء بباركود لا يفرق عن هذا إلا بحالة الأحرف ' +
+        'أو المسافات أو الشرطات أو الأصفار البادئة (' +
+        twin.barcode + ')؛ لا يُنشأ توأمًا ' +
+        'يلتبس عند المسح — راجع قائمة الأدوية'
+      );
+    }
   }
 
   // معاملة واحدة لكل كتابات الإضافة
@@ -4637,7 +4967,9 @@ ipcMain.handle('medicines:add', (event, medicine) => {
   return { id: newId };
   });
 
-  return addMedicine();
+  return executeDurableAttempt(
+    medicineAttempt, () => addMedicine()
+  );
 });
 
 // تعديل دواء قائم : الاسم والباركود
@@ -4775,6 +5107,21 @@ ipcMain.handle('medicines:update', (event, data) => {
     }
   }
 
+  // تغيير الباركود لا يصنع توأمًا قانونيًا؛ تعديل آخر
+  // لتوأم قديم قائم بباركوده نفسه لا يُحبس به.
+  if (barcode !== null && barcode !== existing.barcode) {
+    const twin = typeof findZeroBarcodeTwin === 'function'
+      ? findZeroBarcodeTwin(data.name, barcode, data.id) : null;
+    if (twin) {
+      throw new Error(
+        'يوجد دواء بباركود لا يفرق عن هذا إلا ' +
+        'بحالة الأحرف أو المسافات أو الشرطات أو الأصفار ' +
+        'البادئة (' + twin.barcode + ')؛ لا يُصنع توأمًا ' +
+        'يلتبس عند المسح — راجع قائمة الأدوية'
+      );
+    }
+  }
+
   // معاملة واحدة لكل كتابات التعديل
   // كما في الإضافة: التحديث الأساسي وتحديثا التعريف والتدقيق
   // ينجحون معًا أو يفشلون معًا.
@@ -4880,6 +5227,34 @@ ipcMain.handle('medicines:import', (event, rows) => {
 // حرفيًا، مُستخرجًا إلى دالة واحدة حتى يمر عليه مسارا CSV (من
 // الواجهة) وExcel (medicines:importXlsx) معًا دون أي تكرار.
 // sourceLabel يظهر في تفاصيل سجل التدقيق فقط ('CSV' أو 'Excel').
+// فك صيغة علمية لعدد صحيح بنصها: 6.220123456789E+12 ←
+// 6220123456789 بلا فقد دقة فاصلة عائمة. غير الصحيح null.
+function expandScientificInteger(text) {
+  const match = /^([+-]?)(\d+)(?:\.(\d+))?[eE]([+-]?\d+)$/
+    .exec(String(text).trim());
+  if (!match) {
+    return null;
+  }
+  const sign = match[1] === '-' ? '-' : '';
+  const digits = match[2] + (match[3] || '');
+  const exponent = Number(match[4]);
+  const point = match[2].length + exponent;
+  if (point <= 0) {
+    return /^0+$/.test(digits) ? '0' : null;
+  }
+  if (point >= digits.length) {
+    if (point - digits.length > 30) {
+      return null;
+    }
+    return sign + digits + '0'.repeat(point - digits.length);
+  }
+  const fraction = digits.slice(point);
+  if (!/^0+$/.test(fraction)) {
+    return null;
+  }
+  return sign + digits.slice(0, point);
+}
+
 function importMedicineRows(rows, sourceLabel, options) {
   const normalizeName =
     typeof normalizeDirectoryName === 'function'
@@ -4927,19 +5302,32 @@ function importMedicineRows(rows, sourceLabel, options) {
       ? parsedDefault
       : 10;
 
+  const zeroBarcodeKey =
+    typeof barcodeZeroNormalized === 'function'
+      ? barcodeZeroNormalized
+      : (value) => {
+          const text = normalizeName(value)
+            .replace(/[\s\-_]+/g, '');
+          return text ? text.replace(/^0+/, '') || '0' : '';
+        };
   const existingRows = db.prepare(
     'SELECT name, barcode FROM medicines'
   ).all();
   // الاسم بعد توحيد الحروف العربية والأرقام، مقترنًا
-  // بباركوده: الهوية زوج (اسم، باركود) لا اسم وحده.
+  // بباركوده مطبع الأصفار البادئة: الهوية زوج (اسم،
+  // باركود) لا اسم وحده، ونفس الاسم بباركود يفرق بأصفار
+  // بادئة فقط توأم يُتخطى؛ اسم مختلف به يبقى صنفًا شرعيًا.
   const existingPairs = new Set(existingRows.map((row) =>
-    normalizeName(row.name) + '\u0000' + (row.barcode || '')));
+    normalizeName(row.name) + '\u0000' +
+    (row.barcode ? zeroBarcodeKey(row.barcode) : '')));
   const existingNames = new Set(existingRows.map((row) =>
     normalizeName(row.name)));
   const existingBarcodeNames = new Map(
     existingRows
       .filter((row) => row.barcode)
-      .map((row) => [row.barcode, normalizeName(row.name)])
+      .map((row) => [
+        zeroBarcodeKey(row.barcode), normalizeName(row.name)
+      ])
   );
   const seenPairsInFile = new Set();
   const seenNamesInFile = new Set();
@@ -4981,7 +5369,10 @@ function importMedicineRows(rows, sourceLabel, options) {
 
   const importAll = db.transaction(() => {
     rows.forEach((row, index) => {
-      const rowNumber = index + 2;
+      const rowNumber = row &&
+        Number.isInteger(row.source_row) && row.source_row > 0
+        ? row.source_row
+        : index + 2;
 
       if (!row || typeof row !== 'object' || Array.isArray(row)) {
         errors.push({ row: rowNumber, reason: 'صف غير صالح' });
@@ -5143,11 +5534,28 @@ function importMedicineRows(rows, sourceLabel, options) {
       }
 
       const nameKey = normalizeName(name);
-      const barcode = typeof row.barcode === 'string'
+      let barcode = typeof row.barcode === 'string'
         ? row.barcode.trim() || null
         : typeof row.barcode === 'number'
           ? String(row.barcode)
           : null;
+
+      // باركود بصيغة علمية (6.22E+12 من Excel): يُفك لرقمه
+      // الصحيح الكامل بنصه لا بفاصلة عائمة، وإن لم يكن
+      // عددًا صحيحًا يُرفض الصف بوضوح بدل تخزين باركود
+      // لا يطابق المسح أبدًا.
+      if (barcode && /^[+-]?\d+(\.\d+)?[eE][+-]?\d+$/.test(barcode)) {
+        const expanded = expandScientificInteger(barcode);
+        if (!expanded) {
+          errors.push({
+            row: rowNumber,
+            reason: 'الباركود مكتوب بصيغة علمية غير صحيحة (' +
+              barcode + ')؛ اكتبه كنص كامل في الملف'
+          });
+          return;
+        }
+        barcode = expanded;
+      }
 
       if (barcode && barcode.length > 100) {
         errors.push({
@@ -5156,7 +5564,8 @@ function importMedicineRows(rows, sourceLabel, options) {
         });
         return;
       }
-      const pairKey = nameKey + '\u0000' + (barcode || '');
+      const pairKey = nameKey + '\u0000' +
+        (barcode ? zeroBarcodeKey(barcode) : '');
 
       // التخطي للاسم والباركود معًا: نفس الزوج مسجل أو
       // سبق في الملف نفسه.
@@ -5168,12 +5577,12 @@ function importMedicineRows(rows, sourceLabel, options) {
           reason: seenPairsInFile.has(pairKey) &&
               !existingPairs.has(pairKey)
             ? (barcode
-              ? 'نفس الاسم والباركود مكرران داخل الملف: «' +
+              ? 'نفس الاسم والباركود مكرران داخل الملف (ولو باختلاف أصفار بادئة): «' +
                 name + '» (' + barcode + ')'
               : 'الاسم مكرر داخل الملف بلا باركود: «' + name +
                 '» — لا يُدخَل توأمًا')
             : (barcode
-              ? 'نفس الاسم والباركود مسجلان مسبقًا: «' + name +
+              ? 'نفس الاسم والباركود مسجلان مسبقًا (ولو باختلاف أصفار بادئة): «' + name +
                 '» (' + barcode + ')'
               : 'الاسم مسجل مسبقًا بلا باركود: «' + name +
                 '» — إعادة الاستيراد لا تصنع توأمًا')
@@ -5184,7 +5593,7 @@ function importMedicineRows(rows, sourceLabel, options) {
       if (barcode !== null) {
         // باركود مسجل لاسم مختلف: الباركود هوية فريدة في
         // قاعدة البيانات فلا يدخل، ويُقال سببه بوضوح.
-        if (existingBarcodeNames.has(barcode)) {
+        if (existingBarcodeNames.has(zeroBarcodeKey(barcode))) {
           skipped += 1;
           skippedDetails.push({
             row: rowNumber,
@@ -5194,12 +5603,13 @@ function importMedicineRows(rows, sourceLabel, options) {
           return;
         }
 
-        if (seenBarcodeNamesInFile.has(barcode)) {
+        if (seenBarcodeNamesInFile.has(zeroBarcodeKey(barcode))) {
           skipped += 1;
           skippedDetails.push({
             row: rowNumber,
-            reason: seenBarcodeNamesInFile.get(barcode) === nameKey
-              ? 'نفس الاسم والباركود مكرران داخل الملف: «' +
+            reason: seenBarcodeNamesInFile.get(
+                zeroBarcodeKey(barcode)) === nameKey
+              ? 'نفس الاسم والباركود مكرران داخل الملف (ولو باختلاف أصفار بادئة): «' +
                 name + '» (' + barcode + ')'
               : 'الباركود ' + barcode +
                 ' مكرر داخل الملف باسم مختلف عن «' + name + '»'
@@ -5222,7 +5632,9 @@ function importMedicineRows(rows, sourceLabel, options) {
       seenPairsInFile.add(pairKey);
       seenNamesInFile.add(nameKey);
       if (barcode !== null) {
-        seenBarcodeNamesInFile.set(barcode, nameKey);
+        seenBarcodeNamesInFile.set(
+          zeroBarcodeKey(barcode), nameKey
+        );
       }
 
       insertMedicine.run(
@@ -5287,28 +5699,80 @@ function medicineObjectsFromTableRows(rows) {
     );
   }
 
-  if (!Array.isArray(rows[0]) || rows[0].length > 50) {
-    throw new Error('ترويسات الملف غير صحيحة');
-  }
+  // صفوف بأرقامها الحقيقية وعلم إخفائها (parseXlsxRows)،
+  // أو مصفوفات عادية كما كانت: تُطبَّع لشكل واحد هنا.
+  const tableRows = rows.map((row, index) => {
+    if (Array.isArray(row)) {
+      return { rowNumber: index + 1, hidden: false, cells: row };
+    }
+    return {
+      rowNumber: Number.isInteger(row.rowNumber)
+        ? row.rowNumber : index + 1,
+      hidden: Boolean(row.hidden),
+      cells: Array.isArray(row.cells) ? row.cells : []
+    };
+  });
 
   const normalizeHeader = (value) =>
     String(value || '').trim().toLowerCase().replace(/\s+/g, ' ');
 
-  const headers = rows[0].map(normalizeHeader);
-  const columnFor = {};
+  const headerFieldFor = (headers) => {
+    const columnFor = {};
+    Object.entries(MEDICINE_IMPORT_HEADER_ALIASES)
+      .forEach(([field, aliases]) => {
+        const index = headers.findIndex(
+          (h) => aliases.includes(h)
+        );
+        if (index >= 0) {
+          columnFor[field] = index;
+        }
+      });
+    return columnFor;
+  };
 
-  Object.entries(MEDICINE_IMPORT_HEADER_ALIASES).forEach(([field, aliases]) => {
-    const index = headers.findIndex((h) => aliases.includes(h));
-
-    if (index >= 0) {
-      columnFor[field] = index;
+  // الترويسة قد لا تكون أول صف (عنوان فوقها): أول صف ظاهر
+  // فيه عمودا الاسم وسعر البيع معًا هو الترويسة.
+  let headerIndex = -1;
+  let headers = null;
+  let columnFor = null;
+  for (let i = 0; i < Math.min(tableRows.length, 10); i += 1) {
+    if (tableRows[i].hidden) {
+      continue;
     }
-  });
+    if (tableRows[i].cells.length > 50) {
+      throw new Error('ترويسات الملف غير صحيحة');
+    }
+    const candidate = tableRows[i].cells.map(normalizeHeader);
+    const fields = headerFieldFor(candidate);
+    if (fields.name !== undefined &&
+        fields.selling_price !== undefined) {
+      headerIndex = i;
+      headers = candidate;
+      columnFor = fields;
+      break;
+    }
+  }
 
-  if (columnFor.name === undefined || columnFor.selling_price === undefined) {
+  if (headerIndex < 0) {
     throw new Error(
       'ترويسات الملف غير مكتملة: عمودا الاسم وسعر البيع مطلوبان'
     );
+  }
+
+  // ترويسة مكررة لنفس الحقل: اختيار أول عمود بصمت كان
+  // يضيّع بيانات العمود الثاني؛ تُرفض بوضوح ليُصلح الملف.
+  for (const [field, aliases] of
+    Object.entries(MEDICINE_IMPORT_HEADER_ALIASES)) {
+    const matches = headers.filter(
+      (h) => aliases.includes(h)
+    );
+    if (matches.length > 1) {
+      throw new Error(
+        'ترويسة مكررة في الملف لعمود «' + matches[0] +
+        '»؛ احذف العمود المكرر أو أعد تسميته ثم أعد الاستيراد'
+      );
+    }
+    void field;
   }
 
   const cell = (cells, field) => {
@@ -5332,38 +5796,71 @@ function medicineObjectsFromTableRows(rows) {
   };
 
   const medicines = [];
+  const hiddenRows = [];
+  const repeatedHeaderRows = [];
 
-  for (let i = 1; i < rows.length; i += 1) {
+  for (let i = headerIndex + 1; i < tableRows.length; i += 1) {
+    const tableRow = tableRows[i];
+
+    // صف مخفي/مصفّى في Excel لا يُستورد بصمت ولا يختفي
+    // بصمت: يُتخطى ويُبلَّغ برقمه في نتيجة الاستيراد.
+    if (tableRow.hidden) {
+      hiddenRows.push(tableRow.rowNumber);
+      continue;
+    }
+
+    // صف ترويسة مكرر وسط البيانات (طباعة صفحات): يُتخطى
+    // ويُبلَّغ، لا يدخل دواءً اسمه name ولا خطأ سعر.
+    const nameCell = normalizeHeader(cell(tableRow.cells, 'name'));
+    const priceCell = normalizeHeader(
+      cell(tableRow.cells, 'selling_price')
+    );
+    if (MEDICINE_IMPORT_HEADER_ALIASES.name.includes(nameCell) &&
+        MEDICINE_IMPORT_HEADER_ALIASES.selling_price
+          .includes(priceCell)) {
+      repeatedHeaderRows.push(tableRow.rowNumber);
+      continue;
+    }
+
     const medicine = {
-      name: cell(rows[i], 'name'),
-      selling_price: numericOrRaw(cell(rows[i], 'selling_price'))
+      name: cell(tableRow.cells, 'name'),
+      selling_price: numericOrRaw(
+        cell(tableRow.cells, 'selling_price')
+      ),
+      source_row: tableRow.rowNumber
     };
 
-    const barcode = cell(rows[i], 'barcode');
+    const barcode = cell(tableRow.cells, 'barcode');
 
     if (barcode !== '') {
       medicine.barcode = barcode;
     }
 
-    const purchasePrice = numericOrRaw(cell(rows[i], 'purchase_price'));
+    const purchasePrice = numericOrRaw(
+      cell(tableRow.cells, 'purchase_price')
+    );
 
     if (purchasePrice !== undefined) {
       medicine.purchase_price = purchasePrice;
     }
 
-    const minStock = numericOrRaw(cell(rows[i], 'min_stock'));
+    const minStock = numericOrRaw(cell(tableRow.cells, 'min_stock'));
 
     if (minStock !== undefined) {
       medicine.min_stock = minStock;
     }
 
-    const stripsPerBox = numericOrRaw(cell(rows[i], 'strips_per_box'));
+    const stripsPerBox = numericOrRaw(
+      cell(tableRow.cells, 'strips_per_box')
+    );
 
     if (stripsPerBox !== undefined) {
       medicine.strips_per_box = stripsPerBox;
     }
 
-    const tabletsPerBox = numericOrRaw(cell(rows[i], 'tablets_per_box'));
+    const tabletsPerBox = numericOrRaw(
+      cell(tableRow.cells, 'tablets_per_box')
+    );
 
     if (tabletsPerBox !== undefined) {
       medicine.tablets_per_box = tabletsPerBox;
@@ -5372,6 +5869,8 @@ function medicineObjectsFromTableRows(rows) {
     medicines.push(medicine);
   }
 
+  medicines.hiddenRows = hiddenRows;
+  medicines.repeatedHeaderRows = repeatedHeaderRows;
   return medicines;
 }
 
@@ -5394,14 +5893,18 @@ ipcMain.handle('medicines:importXlsx', (event, base64) => {
     throw new Error('ملف Excel أكبر من الحد المسموح لملفات الاستيراد');
   }
 
-  const rows = parseXlsx(Buffer.from(base64, 'base64'));
+  const rows = parseXlsxRows(Buffer.from(base64, 'base64'));
   const medicines = medicineObjectsFromTableRows(rows);
 
   if (medicines.length === 0) {
     throw new Error('الملف لا يحتوي على صفوف بيانات');
   }
 
-  return importMedicineRows(medicines, 'Excel');
+  const result = importMedicineRows(medicines, 'Excel');
+  result.hiddenRows = medicines.hiddenRows || [];
+  result.repeatedHeaderRows =
+    medicines.repeatedHeaderRows || [];
+  return result;
 });
 
 
@@ -5430,12 +5933,35 @@ function normalizeDirectoryName(text) {
     .trim();
 }
 
-// بحث باركود الدليل (2.19.2): نفس قاعدة الواجهة — حرفي
-// أولًا داخل searchKey، ثم اختلاف الأصفار البادئة فقط.
+// مفتاح باركود قانوني واحد للإنشاء والبحث والاستيراد:
+// حالة الأحرف والمسافات والشرطات والشرطة السفلية والأصفار
+// البادئة والأرقام العربية لا تصنع باركودًا آخر. ABC-123
+// وabc 123 وabc123 و0123/123 كلها مفتاح واحد، لأن بحث
+// الكاونتر يعاملها واحدًا فإنشاؤها أصنافًا يصنع توأمًا
+// يلتبس عند المسح أو الكتابة اليدوية.
 function barcodeZeroNormalized(value) {
-  const text = normalizeDirectoryName(value);
+  const text = normalizeDirectoryName(value)
+    .replace(/[\s\-_]+/g, '');
   if (!text) return '';
   return text.replace(/^0+/, '') || '0';
+}
+
+// توأم باركود قانوني: باركود مسجل لا يفرق عن الجديد إلا
+// بالحالة/المسافات/الشرطات/الأصفار البادئة — بأي اسم،
+// لأن الباركود هوية فريدة لا زوج (اسم، باركود).
+function findZeroBarcodeTwin(name, barcode, excludeId) {
+  if (!barcode) return null;
+  const barcodeKey = barcodeZeroNormalized(barcode);
+  if (!barcodeKey) return null;
+  const rows = db.prepare(
+    'SELECT id, name, barcode FROM medicines ' +
+    'WHERE barcode IS NOT NULL'
+  ).all();
+  return rows.find((row) =>
+    row.id !== excludeId &&
+    row.barcode !== barcode &&
+    barcodeZeroNormalized(row.barcode) === barcodeKey
+  ) || null;
 }
 
 function directoryBarcodeMatchesSearch(barcode, wanted) {
@@ -5493,12 +6019,12 @@ ipcMain.handle('medicines:directorySearch', (event, query) => {
   ).all();
   const existingPairs = new Set(existingRows.map((row) =>
     normalizeDirectoryName(row.name) + '\u0000' +
-    (row.barcode || '')));
+    (row.barcode ? barcodeZeroNormalized(row.barcode) : '')));
   const existingNames = new Set(existingRows.map((row) =>
     normalizeDirectoryName(row.name)));
   const existingBarcodes = new Set(existingRows
     .filter((row) => row.barcode)
-    .map((row) => row.barcode));
+    .map((row) => barcodeZeroNormalized(row.barcode)));
 
   const matches = wanted
     ? directory.filter((item) =>
@@ -5523,10 +6049,12 @@ ipcMain.handle('medicines:directorySearch', (event, query) => {
       // بباركود مختلف صنف جديد لا يُوسم موجودًا.
       exists: existingPairs.has(
           normalizeDirectoryName(item.name) + '\u0000' +
-          (item.barcode || '')
+          (item.barcode
+            ? barcodeZeroNormalized(item.barcode) : '')
         ) ||
         (item.barcode !== null &&
-          existingBarcodes.has(item.barcode)) ||
+          existingBarcodes.has(
+            barcodeZeroNormalized(item.barcode))) ||
         (item.barcode === null &&
           existingNames.has(normalizeDirectoryName(item.name)))
     }))
@@ -6942,9 +7470,9 @@ ipcMain.handle('sales:complete', (event, payload) => {
     // (SQLITE_FULL: database or disk is full) كان يصل إلى الواجهة
     // كما هو وتعرضه للمستخدم؛ هنا يُترجم لرسالة عربية واضحة.
     try {
-      const saleResult = completeSale();
-      rememberAttempt(saleAttempt, saleResult);
-      return saleResult;
+      return executeDurableAttempt(
+        saleAttempt, () => completeSale()
+      );
     } catch (error) {
       if (isDiskFullError(error)) {
         throw new Error(diskFullUserMessage());
@@ -7051,7 +7579,7 @@ function handleSaleReturn(data, previewOnly) {
       ? defaultExcessRefundMethod
       : data.excessRefundMethod;
 
-  if (!REFUND_METHOD_LABELS[excessRefundMethod]) {
+  if (!isPaymentMethod(excessRefundMethod)) {
     throw new Error(
       'وسيلة رد المرتجع غير صحيحة؛ اختر كاش أو فيزا/كارت ' +
       'أو محفظة إلكترونية أو إنستا باي'
@@ -7060,8 +7588,8 @@ function handleSaleReturn(data, previewOnly) {
 
   const requestKey = previewOnly ? null : attemptKeyOf(data);
   const requestFingerprint = requestKey
-    ? JSON.stringify({
-        actorId: returnActor.id,
+    ? stableAttemptStringify({
+        scope: 'sale_return',
         saleId: data.saleId,
         items: data.items,
         reason: returnReason,
@@ -7079,12 +7607,20 @@ function handleSaleReturn(data, previewOnly) {
 
     const previous = completedSaleReturnRequests.get(requestKey);
     if (previous) {
-      if (previous.fingerprint !== requestFingerprint) {
+      if (!attemptFingerprintsMatch(
+        previous.fingerprint, requestFingerprint
+      )) {
         throw new Error(
           'مفتاح محاولة المرتجع مستخدم لطلب مختلف؛ أعد فتح المرتجع وحاول من جديد'
         );
       }
       return JSON.parse(JSON.stringify(previous.result));
+    }
+    const durable = durableAttemptLookup(
+      requestKey, requestFingerprint, 'sale_return'
+    );
+    if (durable) {
+      return durable;
     }
   }
 
@@ -7132,6 +7668,18 @@ function handleSaleReturn(data, previewOnly) {
       WHERE sale_id = ?
     `).get(data.saleId).refunded;
 
+    // إجمالي قيمة ما سبق إرجاعه قبل الخصم (كمية × سعر البند
+    // المحفوظ): أساس التقريب التراكمي أدناه، حتى يمتص آخر
+    // بند باقي تقريب البنود السابقة ويغلق إرجاع الفاتورة
+    // كلها على صافي المدفوع بالضبط لا ينقص قرشًا.
+    const previouslyReturnedGross = db.prepare(`
+      SELECT COALESCE(SUM(sri.quantity * sri.unit_price), 0)
+        AS gross
+      FROM sale_return_items sri
+      JOIN sale_returns sr ON sr.id = sri.sale_return_id
+      WHERE sr.sale_id = ?
+    `).get(data.saleId).gross;
+
     const discountFactor = itemsSubtotal > 0
       ? sale.total / itemsSubtotal
       : 1;
@@ -7177,6 +7725,20 @@ function handleSaleReturn(data, previewOnly) {
       Math.round((sale.total - previouslyRefunded) * 100) / 100
     );
 
+    // حالة التقريب التراكمي: قيمة المرتجع قبل الخصم حتى
+    // الآن (سابق + بنود هذا الطلب) وما استُرد فعليًا حتى
+    // الآن؛ نصيب كل بند هو فرق الهدف التراكمي المقرب،
+    // فيتوزع باقي التقريب على البنود ولا يضيع قرش عند
+    // إرجاع الكل، ولا يتجاوز جزئيٌّ هدفه التراكمي.
+    let cumulativeGrossCents = Math.max(
+      0, Math.round(previouslyReturnedGross * 100)
+    );
+    let cumulativeRefundedCents = Math.max(
+      0, Math.round(previouslyRefunded * 100)
+    );
+    let cumulativeGross = Math.max(0, previouslyReturnedGross);
+    let cumulativeRefunded = Math.max(0, previouslyRefunded);
+
     const returnedIds = new Set();
     let totalRefund = 0;
     // بنود المرتجع بقيمها المستردة الفعلية بندًا بندًا (بعد
@@ -7202,23 +7764,31 @@ function handleSaleReturn(data, previewOnly) {
       WHERE id = ? AND sale_id = ?
     `);
 
+    // تخصيصات مكررة لنفس الدفعة داخل بند واحد (علبة امتدت
+    // على دفعات فرط جزئية فعادت الدفعة نفسها في العلبة
+    // التالية) تُجمَع أولًا: المرتجعات السابقة تُخصم مرة
+    // واحدة من مجموع الدفعة، لا من كل صف على حدة — وإلا
+    // استحال مرتجع العلبة الثانية ولو كانت شرائطها باقية.
     const getAllocations = db.prepare(`
       SELECT
-        sib.id,
+        MIN(sib.id) AS id,
         sib.batch_id,
-        sib.quantity,
-        sib.unit_cost,
-        sib.quantity - COALESCE((
+        SUM(sib.quantity) AS quantity,
+        CASE WHEN COUNT(*) = 1 THEN MIN(sib.unit_cost)
+          ELSE SUM(sib.quantity * sib.unit_cost) /
+            SUM(sib.quantity) END AS unit_cost,
+        SUM(sib.quantity) - COALESCE((
           SELECT SUM(srib.quantity)
           FROM sale_return_item_batches srib
           JOIN sale_return_items sri
             ON sri.id = srib.sale_return_item_id
-          WHERE sri.sale_item_id = sib.sale_item_id
+          WHERE sri.sale_item_id = MAX(sib.sale_item_id)
             AND srib.batch_id = sib.batch_id
         ), 0) AS remaining_quantity
       FROM sale_item_batches sib
       WHERE sib.sale_item_id = ?
-      ORDER BY sib.id ASC
+      GROUP BY sib.batch_id
+      ORDER BY MIN(sib.id) ASC
     `);
 
     // البيع بالشريط: تخصيصات الفرط لبند البيع
@@ -7227,18 +7797,18 @@ function handleSaleReturn(data, previewOnly) {
     // الدفعات نفسها التي خرجت منها.
     const getOpenedAllocations = db.prepare(`
       SELECT
-        sio.id,
+        MIN(sio.id) AS id,
         sio.opened_id,
-        sio.quantity,
-        sio.total_cost,
-        sio.strips_per_box,
-        sio.tablets_per_strip,
-        sio.quantity - COALESCE((
+        SUM(sio.quantity) AS quantity,
+        SUM(sio.total_cost) AS total_cost,
+        MIN(sio.strips_per_box) AS strips_per_box,
+        MIN(sio.tablets_per_strip) AS tablets_per_strip,
+        SUM(sio.quantity) - COALESCE((
           SELECT SUM(srio.quantity)
           FROM sale_return_item_opened srio
           JOIN sale_return_items sri
             ON sri.id = srio.sale_return_item_id
-          WHERE sri.sale_item_id = sio.sale_item_id
+          WHERE sri.sale_item_id = MAX(sio.sale_item_id)
             AND srio.opened_id = sio.opened_id
         ), 0) AS remaining_quantity,
         COALESCE((
@@ -7246,12 +7816,13 @@ function handleSaleReturn(data, previewOnly) {
           FROM sale_return_item_opened srio
           JOIN sale_return_items sri
             ON sri.id = srio.sale_return_item_id
-          WHERE sri.sale_item_id = sio.sale_item_id
+          WHERE sri.sale_item_id = MAX(sio.sale_item_id)
             AND srio.opened_id = sio.opened_id
         ), 0) AS returned_cost
       FROM sale_item_opened sio
       WHERE sio.sale_item_id = ?
-      ORDER BY sio.id ASC
+      GROUP BY sio.opened_id
+      ORDER BY MIN(sio.id) ASC
     `);
 
     const insertReturnItem = db.prepare(`
@@ -7489,30 +8060,52 @@ function handleSaleReturn(data, previewOnly) {
         );
       }
 
-      // قيمة الصنف المسترد نقدًا: قيمته الأصلية بمعامل الخصم،
-      // مقربة لخانتين، وبما لا يتجاوز السقف المتبقي للفاتورة.
+      // قيمة الصنف المسترد نقدًا: الهدف التراكمي المقرب
+      // لقيمة كل ما أُرجع حتى هذا البند بمعامل الخصم، مطروحًا
+      // منه ما استُرد فعليًا قبلًا — لا تقريب كل بند وحده،
+      // فبنود 1+2+7.50 بخصم 0.50 كانت ترجع 9.99 لا 10.
       // التقريب بعدّ قروش صحيح (انظر تعريف useCentsMath أعلاه)
-      // حتى لا ينقص الاسترداد قرشًا عند وقوع الناتج الدقيق
-      // على نصف قرش.
+      // وبسقف المتبقي من صافي الفاتورة، فلا يتجاوز جزئيٌّ
+      // المدفوع ولا ينقص الكامل عنه.
       const grossLineTotal = item.quantity * saleItem.unit_price;
       let factoredLineTotal;
 
       if (useCentsMath && subtotalCentsTotal > 0) {
         const grossCents = Math.round(grossLineTotal * 100);
-
-        factoredLineTotal = Math.floor(
-          (2 * grossCents * netCentsTotal + subtotalCentsTotal) /
+        cumulativeGrossCents = Math.min(
+          subtotalCentsTotal,
+          cumulativeGrossCents + grossCents
+        );
+        const cumulativeTargetCents = Math.floor(
+          (2 * cumulativeGrossCents * netCentsTotal +
+            subtotalCentsTotal) /
             (2 * subtotalCentsTotal)
+        );
+        factoredLineTotal = Math.max(
+          0,
+          cumulativeTargetCents - cumulativeRefundedCents
         ) / 100;
       } else {
-        factoredLineTotal =
-          Math.round(grossLineTotal * discountFactor * 100) / 100;
+        cumulativeGross = Math.min(
+          itemsSubtotal, cumulativeGross + grossLineTotal
+        );
+        const cumulativeTarget =
+          Math.round(cumulativeGross * discountFactor * 100) / 100;
+        factoredLineTotal = Math.max(
+          0,
+          Math.round(
+            (cumulativeTarget - cumulativeRefunded) * 100
+          ) / 100
+        );
       }
       const lineTotal = Math.max(
         0,
         Math.min(factoredLineTotal, refundAllowance)
       );
 
+      cumulativeRefundedCents += Math.round(lineTotal * 100);
+      cumulativeRefunded =
+        Math.round((cumulativeRefunded + lineTotal) * 100) / 100;
       refundAllowance =
         Math.round((refundAllowance - lineTotal) * 100) / 100;
 
@@ -7984,10 +8577,13 @@ function handleSaleReturn(data, previewOnly) {
         '، تخفيض دين العميل ' + deferredCredit +
         (deferredExcess > 0
           ? '، فائض فوق الدين رُد ' + deferredExcess +
-            ' بوسيلة: ' + REFUND_METHOD_LABELS[excessRefundMethod] +
+            ' بوسيلة: ' +
+        paymentMethodLabel(REFUND_METHOD_LABELS, excessRefundMethod) +
             (excessRefundMethod !== defaultExcessRefundMethod
               ? ' (مختلفة عن وسيلة الدفع الأصلية: ' +
-                REFUND_METHOD_LABELS[defaultExcessRefundMethod] + ')'
+                paymentMethodLabel(
+                  REFUND_METHOD_LABELS, defaultExcessRefundMethod
+                ) + ')'
               : '')
           : '') +
         (lotSettlementNotes.length > 0
@@ -8021,7 +8617,16 @@ function handleSaleReturn(data, previewOnly) {
     return result;
   });
 
-  const result = completeReturn();
+  const result = executeDurableAttempt(
+    requestKey ? {
+      key: requestKey,
+      fingerprint: requestFingerprint,
+      scope: 'sale_return',
+      actorId: returnActor.id,
+      previousResult: null
+    } : null,
+    () => completeReturn()
+  );
 
   if (requestKey) {
     completedSaleReturnRequests.set(requestKey, {
@@ -8184,6 +8789,7 @@ ipcMain.handle('sales:getById', (event, saleId) => {
 // هذا المعالج من مسار عرض الفاتورة للطباعة عندما لا تكون
 // هي الطبعة الأولى للفاتورة المكتملة توًا.
 ipcMain.handle('sales:logReprint', (event, saleId) => {
+  assertNotFrozen();
   requireAnyPermission(['sales:view', 'sales:create']);
 
   if (!Number.isInteger(saleId) || saleId < 1) {
@@ -8404,7 +9010,7 @@ ipcMain.handle('expenses:delete', (event, id) => {
   }
 
   const expense = db.prepare(`
-    SELECT id, title, amount
+    SELECT id, title, amount, created_by
     FROM expenses
     WHERE id = ?
   `).get(expenseId);
@@ -8426,12 +9032,15 @@ ipcMain.handle('expenses:delete', (event, id) => {
     // قرار خزينة: لا تُحذف حركة الخزينة الأصلية الخاصة بالمصروف؛
     // يُسجَّل بدلًا منها حركة عكسية (in) بنفس المبلغ لتصحيح الرصيد
     // مع بقاء السجل التاريخي كاملًا وقابلًا للتدقيق.
+    // العكس يُنسب لصاحب المصروف الأصلي لا للحاذف، فيبقى
+    // ملخص ورديته متسقًا كما في عكس دفعة العميل.
     recordCashbox(
       'in',
       'expense_reversal',
       expenseId,
       expense.amount,
-      'عكس مصروف محذوف: ' + expense.title
+      'عكس مصروف محذوف: ' + expense.title,
+      expense.created_by
     );
 
     logAudit(
@@ -8488,7 +9097,7 @@ ipcMain.handle('expenses:update', (event, expense) => {
   }
 
   const existing = db.prepare(`
-    SELECT id, title, amount, category, notes
+    SELECT id, title, amount, category, notes, created_by
     FROM expenses
     WHERE id = ?
   `).get(id);
@@ -8526,7 +9135,8 @@ ipcMain.handle('expenses:update', (event, expense) => {
         'expense_adjustment',
         id,
         difference,
-        'تسوية زيادة مبلغ مصروف: ' + title
+        'تسوية زيادة مبلغ مصروف: ' + title,
+        existing.created_by
       );
     } else if (difference < 0) {
       recordCashbox(
@@ -8534,7 +9144,8 @@ ipcMain.handle('expenses:update', (event, expense) => {
         'expense_adjustment',
         id,
         -difference,
-        'تسوية نقص مبلغ مصروف: ' + title
+        'تسوية نقص مبلغ مصروف: ' + title,
+        existing.created_by
       );
     }
 
@@ -9736,13 +10347,14 @@ function shiftChainContext(fromIso, toIso, options) {
   const openingCents = settlementCuts
     ? 0
     : previous ? previous.counted_cents : 0;
+  // بلا تقفيل سابق ولا تسوية قاطعة: مرساة السلسلة بداية
+  // التشغيل كلها لا بداية فترة هذا التقفيل، فأول تقفيل
+  // بفترة تبدأ بعد بيع لا يمسح كاش ما قبل فترته من الدرج.
   const chainFromIso = settlementCuts
     ? settlement.created_at
     : previous
       ? previous.period_to
-      : forSettlement
-        ? '1970-01-01T00:00:00.000Z'
-        : fromIso;
+      : '1970-01-01T00:00:00.000Z';
   const cutoffId = settlementCuts
     ? settlement.cashbox_cutoff_id
     : previous
@@ -10721,7 +11333,7 @@ ipcMain.handle('reports:closeShift', (event, payload) => {
         ? ' عن فترة ماضية (' + fromIso + ' إلى ' + toIso + ')'
         : '') +
       ': أول الفترة ' + (openingCents / 100) +
-      ' جنيه، المتوقع ' + (expectedCents / 100) +
+      ' جنيه، الدرج ' + (expectedCents / 100) +
       ' جنيه، المعدود ' + (countedCents / 100) +
       ' جنيه، الفرق ' + (varianceCents / 100) + ' جنيه'
   );
@@ -10905,7 +11517,7 @@ ipcMain.handle('reports:ownerSettlement', (event, payload) => {
           settlementId,
           'تسوية المالك واستلام الدرج: ' +
             (amountCents / 100) +
-            ' جنيه (متوقع الدرج ' + (expectedCents / 100) +
+            ' جنيه (الدرج ' + (expectedCents / 100) +
             ' جنيه) — الوردية التالية تبدأ من صفر'
         );
 
@@ -11059,7 +11671,7 @@ function parseSupplierPaymentMethod(value) {
       ? 'cash'
       : value;
 
-  if (!SUPPLIER_PAYMENT_METHOD_LABELS[method]) {
+  if (!isPaymentMethod(method)) {
     throw new Error(
       'وسيلة الدفع غير صحيحة؛ اختر كاش أو فيزا/كارت ' +
       'أو محفظة إلكترونية أو إنستا باي'
@@ -11283,8 +11895,15 @@ ipcMain.handle('suppliers:getAll', () => {
 });
 
 ipcMain.handle('suppliers:add', (event, supplier) => {
-  requirePermission('suppliers:add');
+  const supplierActor = requirePermission('suppliers:add');
   assertWritable();
+
+  const supplierAttempt = beginAttempt(
+    'supplier-add', supplierActor, supplier
+  );
+  if (supplierAttempt && supplierAttempt.previousResult) {
+    return supplierAttempt.previousResult;
+  }
 
   // تحقق نوع/طول على نمط requests:add
   // الاسم كان يُفحص بـtrim
@@ -11318,7 +11937,7 @@ ipcMain.handle('suppliers:add', (event, supplier) => {
 
   let supplierId = null;
 
-  db.transaction(() => {
+  const addSupplier = db.transaction(() => {
     const result = db.prepare(`
       INSERT INTO suppliers (name, phone, address, notes)
       VALUES (?, ?, ?, ?)
@@ -11337,17 +11956,18 @@ ipcMain.handle('suppliers:add', (event, supplier) => {
       supplierId,
       'إضافة مورد: ' + supplier.name.trim()
     );
-  })();
+  });
 
-  return {
-    success: true,
-    id: supplierId
-  };
+  return executeDurableAttempt(supplierAttempt, () => {
+    addSupplier();
+    return { success: true, id: supplierId };
+  });
 });
 
-// تعديل مورد : الاسم والهاتف
-// والملاحظات بصلاحية إضافة المورد نفسها (المالك)، مع تدقيق
-// يحفظ القيم القديمة والجديدة.
+// تعديل مورد: الاسم والهاتف والعنوان والملاحظات بصلاحية
+// إضافة المورد نفسها (المالك)، مع تدقيق يحفظ القيم
+// القديمة والجديدة. العنوان كان يُدخل عند الإضافة فقط
+// ولا سبيل لتصحيحه بعدها.
 ipcMain.handle('suppliers:update', (event, data) => {
   requirePermission('suppliers:add');
   assertWritable();
@@ -11367,20 +11987,37 @@ ipcMain.handle('suppliers:update', (event, data) => {
     throw new Error('اسم المورد أطول من اللازم (200 حرف كحد أقصى)');
   }
 
-  const phone = typeof data.phone === 'string'
-    ? data.phone.trim() || null
-    : null;
-  const notes = typeof data.notes === 'string'
-    ? data.notes.trim() || null
-    : null;
+  // حقل غائب (undefined) يعني «اتركه كما هو» فلا يمسح
+  // تعديل جزئي بيانات محفوظة، ونص فارغ يعني مسحًا مقصودًا،
+  // وقيمة غير نصية تُرفض بدل أن تمسح الحقل بصمت.
+  const cleanUpdateField = (value, label, max) => {
+    if (value === undefined) {
+      return undefined;
+    }
+    if (value === null) {
+      return null;
+    }
+    if (typeof value !== 'string') {
+      throw new Error(label + ' يجب أن يكون نصًا');
+    }
+    const trimmed = value.trim();
+    if (trimmed.length > max) {
+      throw new Error(
+        label + ' أطول من اللازم (' + max + ' حرفًا كحد أقصى)'
+      );
+    }
+    return trimmed || null;
+  };
 
-  if (phone && phone.length > 50) {
-    throw new Error('رقم تليفون المورد أطول من اللازم (50 حرفًا كحد أقصى)');
-  }
-
-  if (notes && notes.length > 500) {
-    throw new Error('ملاحظات المورد أطول من اللازم (500 حرفًا كحد أقصى)');
-  }
+  const phoneInput = cleanUpdateField(
+    data.phone, 'رقم تليفون المورد', 50
+  );
+  const addressInput = cleanUpdateField(
+    data.address, 'عنوان المورد', 200
+  );
+  const notesInput = cleanUpdateField(
+    data.notes, 'ملاحظات المورد', 500
+  );
 
   const existing = db.prepare(
     'SELECT * FROM suppliers WHERE id = ?'
@@ -11390,12 +12027,19 @@ ipcMain.handle('suppliers:update', (event, data) => {
     throw new Error('المورد غير موجود');
   }
 
+  const phone = phoneInput === undefined
+    ? existing.phone : phoneInput;
+  const address = addressInput === undefined
+    ? existing.address : addressInput;
+  const notes = notesInput === undefined
+    ? existing.notes : notesInput;
+
   db.transaction(() => {
     db.prepare(`
       UPDATE suppliers
-      SET name = ?, phone = ?, notes = ?
+      SET name = ?, phone = ?, address = ?, notes = ?
       WHERE id = ?
-    `).run(data.name.trim(), phone, notes, data.id);
+    `).run(data.name.trim(), phone, address, notes, data.id);
 
     logAudit(
       'supplier_update',
@@ -11403,7 +12047,10 @@ ipcMain.handle('suppliers:update', (event, data) => {
       data.id,
       'تعديل مورد: الاسم «' + existing.name + '» ← «' +
         data.name.trim() + '»، الهاتف «' + (existing.phone || '—') +
-        '» ← «' + (phone || '—') + '»'
+        '» ← «' + (phone || '—') + '»، العنوان «' +
+        (existing.address || '—') + '» ← «' +
+        (address || '—') + '»، الملاحظات «' +
+        (existing.notes || '—') + '» ← «' + (notes || '—') + '»'
     );
   })();
 
@@ -11768,9 +12415,9 @@ ipcMain.handle('suppliers:pay', (event, data) => {
     };
   });
 
-  const supplierPaymentResult = recordPayment();
-  rememberAttempt(supplierPayAttempt, supplierPaymentResult);
-  return supplierPaymentResult;
+  return executeDurableAttempt(
+    supplierPayAttempt, () => recordPayment()
+  );
 });
 
 // تاريخ صلاحية صالح للتشغيلات: صيغة YYYY-MM-DD حقيقية (شهر/يوم
@@ -12318,17 +12965,17 @@ ipcMain.handle('purchases:complete', (event, purchase) => {
     };
   });
 
-  const result = completePurchase();
+  return executeDurableAttempt(purchaseAttempt, () => {
+    const result = completePurchase();
 
-  // تنبيه طلبات العملاء: هل وصل صنف كان مطلوبًا؟
-  const purchaseResult = {
-    ...result,
-    requestAlerts: pendingRequestAlerts(
-      purchase.items.map((item) => item.medicineId)
-    )
-  };
-  rememberAttempt(purchaseAttempt, purchaseResult);
-  return purchaseResult;
+    // تنبيه طلبات العملاء: هل وصل صنف كان مطلوبًا؟
+    return {
+      ...result,
+      requestAlerts: pendingRequestAlerts(
+        purchase.items.map((item) => item.medicineId)
+      )
+    };
+  });
 });
 
 ipcMain.handle('purchases:getAll', (event, options) => {
@@ -12498,7 +13145,7 @@ ipcMain.handle('purchases:return', (event, data) => {
   if (refundMethod === 'visa') {
     refundMethod = 'card';
   }
-  if (!SUPPLIER_PAYMENT_METHOD_LABELS[refundMethod]) {
+  if (!isPaymentMethod(refundMethod)) {
     throw new Error(
       'وسيلة رد مرتجع الشراء غير صحيحة؛ اختر كاش أو ' +
       'فيزا/كارت أو محفظة إلكترونية أو إنستا باي'
@@ -12507,8 +13154,8 @@ ipcMain.handle('purchases:return', (event, data) => {
 
   const requestKey = attemptKeyOf(data);
   const requestFingerprint = requestKey
-    ? JSON.stringify({
-        actorId: returnActor.id,
+    ? stableAttemptStringify({
+        scope: 'purchase_return',
         purchaseId: data.purchaseId,
         items: data.items,
         reason: returnReason,
@@ -12526,13 +13173,21 @@ ipcMain.handle('purchases:return', (event, data) => {
 
     const previous = completedPurchaseReturnRequests.get(requestKey);
     if (previous) {
-      if (previous.fingerprint !== requestFingerprint) {
+      if (!attemptFingerprintsMatch(
+        previous.fingerprint, requestFingerprint
+      )) {
         throw new Error(
           'مفتاح محاولة مرتجع الشراء مستخدم لطلب مختلف؛ ' +
           'أعد فتح المرتجع وحاول من جديد'
         );
       }
       return JSON.parse(JSON.stringify(previous.result));
+    }
+    const durable = durableAttemptLookup(
+      requestKey, requestFingerprint, 'purchase_return'
+    );
+    if (durable) {
+      return durable;
     }
   }
 
@@ -12779,7 +13434,16 @@ ipcMain.handle('purchases:return', (event, data) => {
     };
   });
 
-  const result = completePurchaseReturn();
+  const result = executeDurableAttempt(
+    requestKey ? {
+      key: requestKey,
+      fingerprint: requestFingerprint,
+      scope: 'purchase_return',
+      actorId: returnActor.id,
+      previousResult: null
+    } : null,
+    () => completePurchaseReturn()
+  );
 
   if (requestKey) {
     completedPurchaseReturnRequests.set(requestKey, {
@@ -13306,7 +13970,7 @@ ipcMain.handle('batches:update', (event, data) => {
       'batches',
       data.batchId,
       'تعديل تشغيلة: الرقم «' + batch.batch_number + '» ← «' +
-        '»، الصلاحية ' + batch.expiry_date + ' ← ' +
+        batchNumber + '»، الصلاحية ' + batch.expiry_date + ' ← ' +
         expiryDate
     );
   })();
@@ -14246,7 +14910,7 @@ ipcMain.handle('customers:recordPayment', (event, data) => {
       ? 'cash'
       : data.paymentMethod;
 
-  if (!CUSTOMER_PAYMENT_METHOD_LABELS[paymentMethod]) {
+  if (!isPaymentMethod(paymentMethod)) {
     throw new Error(
       'وسيلة دفع الدفعة غير صحيحة؛ اختر كاش أو فيزا/كارت ' +
       'أو محفظة إلكترونية أو إنستا باي'
@@ -14327,15 +14991,17 @@ ipcMain.handle('customers:recordPayment', (event, data) => {
       'دفعة آجل من العميل ' + customer.name +
         ' بمبلغ ' + amount +
         ' بوسيلة دفع: ' +
-        CUSTOMER_PAYMENT_METHOD_LABELS[paymentMethod]
+        paymentMethodLabel(
+          CUSTOMER_PAYMENT_METHOD_LABELS, paymentMethod
+        )
     );
 
     return { success: true, id: paymentId, paymentMethod };
   });
 
-  const paymentResult = recordPayment();
-  rememberAttempt(paymentAttempt, paymentResult);
-  return paymentResult;
+  return executeDurableAttempt(
+    paymentAttempt, () => recordPayment()
+  );
 });
 
 // حذف دفعة عميل : للمالك فقط. حذف صف
@@ -14351,7 +15017,11 @@ ipcMain.handle('customers:deletePayment', (event, data) => {
   // ورديته دون انتظار المالك، ودفعات غيره أو الأيام
   // السابقة تبقى للمالك. الفحص الفعلي داخل المعاملة بعد
   // جلب الدفعة (صاحبها ويومها من القاعدة لا من الطلب).
-  const actor = requireLogin();
+  // سحب صلاحية العملاء يسري فورًا: بلا customers:view أو
+  // customers:manage لا حذف ولو لدفعته هو بتاعة النهاردة.
+  const actor = requireAnyPermission([
+    'customers:view', 'customers:manage'
+  ]);
   assertWritable();
 
   if (
@@ -14456,8 +15126,9 @@ ipcMain.handle('customers:deletePayment', (event, data) => {
       'حذف دفعة عميل ' + payment.customer_name +
         ' بمبلغ ' + payment.amount +
         ' بوسيلة دفع: ' +
-        (CUSTOMER_PAYMENT_METHOD_LABELS[paymentMethod] ||
-          paymentMethod) +
+        paymentMethodLabel(
+          CUSTOMER_PAYMENT_METHOD_LABELS, paymentMethod
+        ) +
         (paymentMethod === 'cash'
           ? ' (عُكست حركتها في الخزينة)'
           : ' (غير نقدية — لم تمس الخزينة)') +
@@ -14623,8 +15294,15 @@ ipcMain.handle('requests:list', (event, data) => {
 });
 
 ipcMain.handle('requests:add', (event, data) => {
-  requirePermission('requests:view');
+  const requestActor = requirePermission('requests:view');
   assertWritable();
+
+  const requestAttempt = beginAttempt(
+    'customer-request-add', requestActor, data
+  );
+  if (requestAttempt && requestAttempt.previousResult) {
+    return requestAttempt.previousResult;
+  }
 
   const customerName = data && typeof data.customerName === 'string'
     ? data.customerName.trim()
@@ -14701,7 +15379,7 @@ ipcMain.handle('requests:add', (event, data) => {
     }
   }
 
-  const requestId = db.transaction(() => {
+  const addRequest = db.transaction(() => {
     const result = db.prepare(`
       INSERT INTO customer_requests (
         customer_name, phone, medicine_id, medicine_name,
@@ -14726,9 +15404,11 @@ ipcMain.handle('requests:add', (event, data) => {
     );
 
     return createdId;
-  })();
+  });
 
-  return { success: true, id: requestId };
+  return executeDurableAttempt(requestAttempt, () => ({
+    success: true, id: addRequest()
+  }));
 });
 
 ipcMain.handle('requests:setStatus', (event, data) => {
@@ -14871,6 +15551,13 @@ ipcMain.handle('notes:add', (event, data) => {
   const actor = requireLogin();
   assertWritable();
 
+  const noteAttempt = beginAttempt(
+    'shift-note-add', actor, data
+  );
+  if (noteAttempt && noteAttempt.previousResult) {
+    return noteAttempt.previousResult;
+  }
+
   const text = data && typeof data.text === 'string'
     ? data.text.trim()
     : '';
@@ -14883,7 +15570,7 @@ ipcMain.handle('notes:add', (event, data) => {
     throw new Error('الملاحظة أطول من اللازم (1000 حرف كحد أقصى)');
   }
 
-  const noteId = db.transaction(() => {
+  const addNote = db.transaction(() => {
     const result = db.prepare(`
       INSERT INTO shift_notes (text, created_by, author_name)
       VALUES (?, ?, ?)
@@ -14903,9 +15590,11 @@ ipcMain.handle('notes:add', (event, data) => {
     );
 
     return createdId;
-  })();
+  });
 
-  return { success: true, id: noteId };
+  return executeDurableAttempt(noteAttempt, () => ({
+    success: true, id: addNote()
+  }));
 });
 
 ipcMain.handle('notes:setDone', (event, data) => {
@@ -16142,8 +16831,18 @@ async function createVerifiedBackup(destPath) {
   }
 }
 
-// ملفات النسخ التلقائية فقط (pharmacy-auto-YYYYMMDD-HHmmss.db)
-// مرتبة من الأحدث إلى الأقدم — ترتيب الاسم نفسه زمني.
+function backupFileMtimeMs(fullPath) {
+  try {
+    return fs.statSync(fullPath).mtimeMs;
+  } catch (error) {
+    return 0;
+  }
+}
+
+// ملفات النسخ التلقائية فقط مرتبة بوقت التعديل الفعلي لا
+// بالاسم: نسخ مؤرخة في المستقبل (ساعة قُدّمت ثم صُححت)
+// كانت تتصدر ترتيب الاسم فتطرد نسخة اليوم الحقيقية عند
+// التقليم وتبدو هي الأحدث في الحالة.
 function autoBackupFiles(dir) {
   return fs
     .readdirSync(dir)
@@ -16151,13 +16850,67 @@ function autoBackupFiles(dir) {
       const match = name.match(
         /^pharmacy-auto-(\d{8})-\d{6}\.db$/
       );
-
-      return match
-        ? { name, date: match[1], fullPath: path.join(dir, name) }
-        : null;
+      if (!match) {
+        return null;
+      }
+      const fullPath = path.join(dir, name);
+      return {
+        name,
+        date: match[1],
+        fullPath,
+        mtimeMs: backupFileMtimeMs(fullPath)
+      };
     })
     .filter(Boolean)
-    .sort((a, b) => b.name.localeCompare(a.name));
+    .sort((a, b) =>
+      b.mtimeMs - a.mtimeMs ||
+      b.name.localeCompare(a.name));
+}
+
+// بقايا يتيمة في مجلد النسخ: ملفات مؤقتة من انقطاع أثناء
+// نسخ/استعادة، لقطات استعادة لا تشير إليها علامة معلقة،
+// وملفات جانبية بلا قاعدة. تُنظَّف تحت قفل النسخ حتى لا
+// تتراكم حتى يمتلئ القرص؛ نسخ الأمان والتالفة المحفوظة
+// جانبًا لا تُمس هنا.
+function cleanupOrphanBackupFiles(dir) {
+  let names;
+  try {
+    names = fs.readdirSync(dir);
+  } catch (error) {
+    return;
+  }
+  let referencedSnapshot = null;
+  try {
+    const marker = JSON.parse(fs.readFileSync(
+      path.join(dir, 'restore-pending.json'), 'utf8'
+    ));
+    if (marker && marker.safetyPath) {
+      referencedSnapshot = path.basename(marker.safetyPath);
+    }
+  } catch (error) { /* لا علامة معلقة */ }
+
+  for (const name of names) {
+    const fullPath = path.join(dir, name);
+    const isTmp = name.includes('.tmp-') ||
+      name.endsWith('.tmp');
+    const isSnapshot = /^restore-snapshot-.*\.db$/.test(name) &&
+      name !== referencedSnapshot;
+    const sidecarBase = name.replace(/-(wal|shm)$/, '');
+    const isOrphanSidecar = sidecarBase !== name &&
+      !fs.existsSync(path.join(dir, sidecarBase));
+    if (!isTmp && !isSnapshot && !isOrphanSidecar) {
+      continue;
+    }
+    try {
+      if (isSnapshot) {
+        removeTempDbFile(fullPath);
+      } else {
+        fs.unlinkSync(fullPath);
+      }
+    } catch (error) {
+      console.error('تعذر حذف بقايا نسخ يتيمة:', fullPath, error);
+    }
+  }
 }
 
 // الاحتفاظ بآخر 14 نسخة تلقائية وحذف ما عداها: بمعدل نسختين
@@ -16206,6 +16959,7 @@ async function runAutoBackupInner(reason) {
 
   try {
     const dir = backupsDir();
+    cleanupOrphanBackupFiles(dir);
     const today = backupTimestamp().slice(0, 8);
     const todaysFiles = autoBackupFiles(dir).filter(
       (file) => file.date === today
@@ -16284,6 +17038,35 @@ async function runAutoBackupInner(reason) {
       );
 
       return false;
+    }
+
+    // حماية نسخة اليوم: قاعدة فارغة بلا مالك (فُتحت مكان
+    // مفقودة/صفرية) لا تستبدل نسخة اليوم السليمة عند
+    // الإغلاق ولا تحذفها؛ تبقى السليمة هي نسخة اليوم.
+    if (!info.hasActiveOwner && todaysFiles.length > 0) {
+      let todayHasOwner = false;
+      for (const file of todaysFiles) {
+        try {
+          const todayInfo = inspectDatabaseFile(file.fullPath);
+          if (todayInfo.integrity === 'ok' &&
+              todayInfo.hasActiveOwner) {
+            todayHasOwner = true;
+            break;
+          }
+        } catch (inspectError) { /* نسخة يوم ناقصة */ }
+      }
+      if (todayHasOwner) {
+        removeTempDbFile(tmpPath);
+        autoTmpPath = null;
+        lastAutoBackupError = {
+          at: new Date().toISOString(),
+          message:
+            'القاعدة الحالية فارغة بلا حساب مالك، فلم تُستبدل ' +
+            'نسخة اليوم السليمة بها؛ استعد النسخة السليمة'
+        };
+        console.error(lastAutoBackupError.message);
+        return false;
+      }
     }
 
     fsyncFile(tmpPath);
@@ -16367,11 +17150,17 @@ function runAutoBackup(reason) {
 // الاحتفاظ بآخر 3 فقط، فلا تتراكم نسخة كاملة من القاعدة مع كل
 // استعادة حتى يمتلئ القرص. الترتيب بالاسم زمني كالنسخ التلقائية.
 function prunePreRestoreBackups(dir) {
+  // الصورة ذات لاحقة عشوائية عند تصادم الثانية نفسها
+  // (pre-restore-...-ab12.db) تدخل التقليم أيضًا وبوقت
+  // التعديل لا بالاسم.
   const files = fs
     .readdirSync(dir)
-    .filter((name) => /^pre-restore-\d{8}-\d{6}\.db$/.test(name))
-    .sort()
-    .reverse();
+    .filter((name) =>
+      /^pre-restore-\d{8}-\d{6}(-[a-z0-9]+)?\.db$/.test(name))
+    .sort((a, b) =>
+      backupFileMtimeMs(path.join(dir, b)) -
+        backupFileMtimeMs(path.join(dir, a)) ||
+      b.localeCompare(a));
 
   for (const name of files.slice(3)) {
     try {
@@ -16700,7 +17489,23 @@ async function handleExportAll(event, format) {
   assertNotTraining('التصدير الشامل');
   return withBackupLock(async () => {
 
-  const tables = await collectExportTablesChunked(db);
+  // لقطة واحدة متسقة: معاملة قراءة حول جمع كل الجداول مع
+  // تجميد الكتابة، فلا فاتورة بلا بنودها ولا كتابة تنضم
+  // للمعاملة وتتأخر ثباتها. التجميد يرفع قبل حوار الحفظ.
+  writesFrozenReason = 'تصدير البيانات';
+  let tables;
+  try {
+    db.exec('BEGIN DEFERRED');
+    try {
+      tables = await collectExportTablesChunked(db);
+      db.exec('COMMIT');
+    } catch (collectError) {
+      try { db.exec('ROLLBACK'); } catch (e) { /* لا شيء */ }
+      throw collectError;
+    }
+  } finally {
+    writesFrozenReason = null;
+  }
   const totalRows = tables.reduce((sum, t) => sum + t.rows.length, 0);
 
   if (format === 'csv') {
@@ -16867,7 +17672,9 @@ ipcMain.handle('backup:listAuto', () => {
         modifiedAt: stat.mtime.toISOString()
       };
     })
-    .sort((a, b) => b.name.localeCompare(a.name));
+    .sort((a, b) =>
+      String(b.modifiedAt).localeCompare(String(a.modifiedAt)) ||
+      b.name.localeCompare(a.name));
 });
 
 // حالة النسخ الاحتياطي للمالك
@@ -16885,15 +17692,10 @@ ipcMain.handle('backup:getStatus', () => {
 
   try {
     const dir = backupsDir();
-    const autoFiles = fs
-      .readdirSync(dir)
-      .filter((name) =>
-        name.startsWith('pharmacy-auto-') && name.endsWith('.db')
-      )
-      .sort();
+    const autoFiles = autoBackupFiles(dir);
 
     if (autoFiles.length > 0) {
-      const latest = autoFiles[autoFiles.length - 1];
+      const latest = autoFiles[0].name;
       const stat = fs.statSync(path.join(dir, latest));
 
       lastAuto = {
@@ -16977,6 +17779,10 @@ ipcMain.handle('backup:restore', async () => {
     return { canceled: true };
   }
 
+  // من التأكيد حتى الاستبدال الكتابة مجمدة: بيع يُسجل
+  // أثناء تجهيز اللقطة كان يضيع عند استبدال الملف.
+  writesFrozenReason = 'استعادة نسخة احتياطية';
+
   // نسخة أمان موثقة من القاعدة الحالية قبل أي استبدال، حتى يمكن
   // الرجوع إليها إن حدث أي خطأ لاحق.
   const dir = backupsDir();
@@ -16992,6 +17798,7 @@ ipcMain.handle('backup:restore', async () => {
   try {
     await createVerifiedBackup(safetyPath);
   } catch (error) {
+    writesFrozenReason = null;
     console.error('فشل إنشاء نسخة الأمان قبل الاستعادة:', error);
 
     throw new Error(
@@ -17001,11 +17808,21 @@ ipcMain.handle('backup:restore', async () => {
     );
   }
 
-  const snapshotPath = await createRestoreSnapshot(sourcePath, dir);
+  let snapshotPath;
+  let restoringUser;
+  try {
+    snapshotPath = await createRestoreSnapshot(sourcePath, dir);
 
-  // إعادة فحص الصلاحية لحظة الاستبدال الفعلي: الجلسة قد تكون
-  // أُبطلت (تعطيل الحساب مثلًا) منذ بدء العملية الطويلة.
-  const restoringUser = requirePermission('backup:manage');
+    // إعادة فحص الصلاحية لحظة الاستبدال الفعلي: الجلسة قد تكون
+    // أُبطلت (تعطيل الحساب مثلًا) منذ بدء العملية الطويلة.
+    restoringUser = requirePermission('backup:manage');
+  } catch (error) {
+    writesFrozenReason = null;
+    if (snapshotPath) {
+      removeTempDbFile(snapshotPath);
+    }
+    throw error;
+  }
 
   logAudit(
     'backup_restore',

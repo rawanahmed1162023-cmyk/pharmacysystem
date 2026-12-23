@@ -87,7 +87,8 @@ const REAL_USER_DATA_PATH = tempDir;
 const TRAINING_FLAG_PATH = path.join(tempDir, 'training-mode.flag');
 const TRAINING_NAME_PATH =
   path.join(tempDir, 'training-pharmacy-name.txt');
-const { buildXlsx, parseXlsx } = require(path.join(REPO, 'xlsx.js'));
+const { buildXlsx, parseXlsx, parseXlsxRows } =
+  require(path.join(REPO, 'xlsx.js'));
 
 function sliceBetween(src, a, b) {
   const start = src.indexOf(a);
@@ -254,7 +255,7 @@ check('new key partial return still works',
 check('UI return guard before preview',
   INDEX_HTML.indexOf('async function completeReturn()') <
     INDEX_HTML.indexOf('async function completeReturnInner()') &&
-  INDEX_HTML.includes('requestKey'));
+  INDEX_HTML.includes("durableAttemptKeyFor('sale-return'"));
 
 // ---------- ٦: سداد أكبر من الرصيد رفض كامل ----------
 // آجل 100، مرتجعان خفضا الآجل 25+25 => الرصيد 50.

@@ -50,7 +50,7 @@ check("opening_cents migration",
 print("== B) Screen and print lines ==")
 entries_start = INDEX_HTML.index("function shiftSummaryEntries")
 entries = INDEX_HTML[entries_start:entries_start + 9000]
-for label in ("رصيد أول الفترة", "متوقع الدرج عند التقفيل",
+for label in ("رصيد أول الفترة", "الدرج",
               "إجمالي اليوم — كاش", "إجمالي اليوم — فيزا/كارت",
               "إجمالي اليوم — محفظة إلكترونية",
               "إجمالي اليوم — إنستا باي"):

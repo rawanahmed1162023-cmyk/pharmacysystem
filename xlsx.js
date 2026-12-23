@@ -499,20 +499,30 @@ function firstSheetPath(files) {
   return null;
 }
 
-function parseSheetRows(xml, sharedStrings) {
+function parseSheetRows(xml, sharedStrings, withMeta) {
   const rows = [];
-  const rowRegex = /<row\b[^>]*>([\s\S]*?)<\/row>/g;
+  const rowRegex =
+    /<row\b([^>]*?)(?:\/>|>([\s\S]*?)<\/row>)/g;
   let rowMatch;
+  let sequentialRow = 0;
 
   while ((rowMatch = rowRegex.exec(xml)) !== null) {
     if (rows.length >= 200000) {
       throw new Error('الملف فيه صفوف أكثر من المعقول — راجع الملف');
     }
+    sequentialRow += 1;
+    const rowAttrs = rowMatch[1] || '';
+    const declaredRow = Number(
+      (rowAttrs.match(/\br="(\d+)"/) || [])[1]
+    );
+    const rowNumber = Number.isInteger(declaredRow) &&
+      declaredRow > 0 ? declaredRow : sequentialRow;
+    const hidden = /\bhidden="(?:1|true)"/.test(rowAttrs);
     const cells = [];
     const cellRegex = /<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g;
     let cellMatch;
 
-    while ((cellMatch = cellRegex.exec(rowMatch[1])) !== null) {
+    while ((cellMatch = cellRegex.exec(rowMatch[2] || '')) !== null) {
       const attrs = cellMatch[1] || '';
       const inner = cellMatch[2] || '';
       const ref = (attrs.match(/r="([A-Z]+)\d+"/) || [])[1];
@@ -558,7 +568,18 @@ function parseSheetRows(xml, sharedStrings) {
       cells[col] = value;
     }
 
-    rows.push(cells);
+    if (withMeta) {
+      rows.push({ rowNumber, hidden, cells });
+    } else {
+      rows.push(cells);
+    }
+  }
+
+  if (withMeta) {
+    // الصفوف الفارغة تسقط لكن أرقام الباقية الحقيقية تبقى،
+    // والمخفية موسومة ليقرر المستورد تخطيها والإبلاغ عنها.
+    return rows.filter((row) =>
+      row.cells.some((cell) => String(cell).trim() !== ''));
   }
 
   // نفس شكل مخرجات محلل CSV في الواجهة: إسقاط الصفوف الفارغة تمامًا.
@@ -567,7 +588,17 @@ function parseSheetRows(xml, sharedStrings) {
 
 // parseXlsx(buffer): يقرأ أول ورقة عمل ويعيد rows كمصفوفة مصفوفات
 // نصية. ملف فاسد/مقطوع/ليس ZIP يرمي خطأً عربيًا واضحًا.
+// parseXlsxRows: نفس القراءة مع رقم الصف الحقيقي في الورقة
+// وعلم إخفائه لكل صف، لرسائل أخطاء الاستيراد الصحيحة.
+function parseXlsxRows(buffer) {
+  return parseXlsxInternal(buffer, true);
+}
+
 function parseXlsx(buffer) {
+  return parseXlsxInternal(buffer, false);
+}
+
+function parseXlsxInternal(buffer, withMeta) {
   const files = unzipEntries(buffer);
 
   if (!files.has('xl/workbook.xml')) {
@@ -586,7 +617,11 @@ function parseXlsx(buffer) {
     throw new Error('الملف ليس ملف Excel صالحًا: لا توجد ورقة عمل قابلة للقراءة');
   }
 
-  return parseSheetRows(files.get(sheetPath).toString('utf8'), sharedStrings);
+  return parseSheetRows(
+    files.get(sheetPath).toString('utf8'), sharedStrings, withMeta
+  );
 }
 
-module.exports = { buildXlsx, parseXlsx, crc32 };
+module.exports = {
+  buildXlsx, parseXlsx, parseXlsxRows, crc32, buildZip
+};

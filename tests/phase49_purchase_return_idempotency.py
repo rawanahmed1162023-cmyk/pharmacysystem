@@ -28,7 +28,7 @@ check("version badge matches package.json",
 check("purchase return request key server",
       "completedPurchaseReturnRequests" in INDEX_JS)
 check("purchase return key UI",
-      "'purchase-return-'" in INDEX_HTML)
+      "durableAttemptKeyFor('purchase-return'" in INDEX_HTML)
 
 env = dict(os.environ)
 env.setdefault("NODE_PATH", "/tmp/bs3/node_modules")

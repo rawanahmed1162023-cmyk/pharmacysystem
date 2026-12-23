@@ -143,6 +143,8 @@ const combined =
   sliceBetween("ipcMain.handle('requests:list'", "ipcMain.handle('requests:add'");
 
 const TRAINING_MODE = false;
+// v2.19.6: export freezes writes; declaration outside slices.
+let writesFrozenReason = null;
 const exported = {};
 const __exports = exported;
 eval(

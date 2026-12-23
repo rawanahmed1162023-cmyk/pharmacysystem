@@ -397,8 +397,11 @@ check(
 )
 check(
     "closing labels preview clears the roll @page",
-    "id === 'labelsPrint'" in INDEX_HTML
-    and "pageStyle.textContent = ''" in INDEX_HTML,
+    "function hidePrintSection(id)" in INDEX_HTML
+    and "clearPrintPageStyles();" in INDEX_HTML.split(
+        "function hidePrintSection(id)")[1].split(
+        "function printDocument")[0]
+    and "'labelsPageStyle'" in INDEX_HTML,
 )
 check(
     "copies input defaults to 1",

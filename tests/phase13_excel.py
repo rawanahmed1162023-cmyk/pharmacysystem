@@ -116,8 +116,8 @@ check(
     "requirePermission('medicines:add')" in xlsx_import_block,
 )
 check(
-    "medicines:importXlsx parses with parseXlsx and reuses the import core",
-    "parseXlsx(" in xlsx_import_block
+    "medicines:importXlsx parses with parseXlsxRows and reuses the import core",
+    "parseXlsxRows(" in xlsx_import_block
     and "importMedicineRows(medicines, 'Excel')" in xlsx_import_block,
 )
 check(

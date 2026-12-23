@@ -8,6 +8,7 @@
 بالـ Handlers الحقيقية لحالة بدء التشغيل."""
 import json
 import re
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -124,9 +125,13 @@ check("current ids present", all(
         "ownerSettlementBtn", "trainingCard"]))
 
 print("== Node battery (real handlers) ==")
+env = dict(os.environ)
+bs3 = Path.home() / "workspace" / "tools" / "bs3" / "node_modules"
+if bs3.exists():
+    env["NODE_PATH"] = str(bs3) + os.pathsep + env.get("NODE_PATH", "")
 result = subprocess.run(
     ["node", str(REPO / "tests" / "phase37_sale_firstrun_node.js")],
-    capture_output=True, text=True, timeout=600)
+    env=env, capture_output=True, text=True, timeout=600)
 sys.stdout.write(result.stdout)
 sys.stderr.write(result.stderr)
 node_checks = 0

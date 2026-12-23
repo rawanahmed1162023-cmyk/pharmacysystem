@@ -71,10 +71,13 @@ function extractFunction(source, name) {
 
 // --- بيئة الواجهة: document وهمي لاختيار أول نتيجة -----------
 let fakeSalesSelect = null;
+let fakeSalesSearch = { value: '' };
 let unitRefreshCount = 0;
 
 global.document = {
-  getElementById: (id) => (id === 'salesMedicine' ? fakeSalesSelect : null)
+  getElementById: (id) => (id === 'salesMedicine'
+    ? fakeSalesSelect
+    : (id === 'salesSearch' ? fakeSalesSearch : null))
 };
 global.refreshSaleUnitOptions = () => { unitRefreshCount++; };
 // selectFirstSalesMatch يقرأ قائمة الأدوية العامة ويتحقق من
@@ -135,6 +138,7 @@ const renderer = eval(
 // --- #1: Enter يختار أول نتيجة مطابقة -------------------------
 {
   unitRefreshCount = 0;
+  fakeSalesSearch = { value: 'بانادول' };
   fakeSalesSelect = {
     value: '',
     options: [{ value: '' }, { value: '7' }, { value: '9' }]
@@ -155,6 +159,17 @@ const renderer = eval(
   fakeSalesSelect = { value: '', options: [{ value: '' }] };
   eq('enter-pick: no matches -> false, nothing breaks',
     renderer.selectFirstSalesMatch(), false);
+
+  // v2.19.6: Enter على بحث فارغ لا يختار أول دواء أبدًا.
+  fakeSalesSearch = { value: '' };
+  fakeSalesSelect = {
+    value: '',
+    options: [{ value: '' }, { value: '7' }]
+  };
+  eq('enter-pick: empty search picks nothing',
+    renderer.selectFirstSalesMatch(), false);
+  eq('enter-pick: empty search leaves selection empty',
+    fakeSalesSelect.value, '');
 }
 
 // --- #3: تفكيك المتاح في رسالة تجاوز المخزون ------------------

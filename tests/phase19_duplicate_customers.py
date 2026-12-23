@@ -29,6 +29,7 @@ Run:  python3 tests/phase19_duplicate_customers.py
 Exit code 0 = every check passed, 1 = at least one failure.
 """
 
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -77,9 +78,13 @@ checks.check(
 print("== S2) Runtime: real guard against a real database (Node) ==")
 # ---------------------------------------------------------------------------
 
+env = dict(os.environ)
+bs3 = Path.home() / "workspace" / "tools" / "bs3" / "node_modules"
+if bs3.exists():
+    env["NODE_PATH"] = str(bs3) + os.pathsep + env.get("NODE_PATH", "")
 proc = subprocess.run(
     ["node", str(HERE / "phase19_duplicate_customers_node.js")],
-    capture_output=True, text=True, timeout=120, cwd=str(ROOT),
+    env=env, capture_output=True, text=True, timeout=120, cwd=str(ROOT),
 )
 
 passes = 0

@@ -158,6 +158,9 @@ function userFacingError(error) { return error; }
 // declaration lives at the top of index.js, outside the slices.
 let internalQuit = false;
 const TRAINING_MODE = false;
+// v2.19.6: restore/export freeze writes; declaration lives
+// with assertWritable, outside the backup slices.
+let writesFrozenReason = null;
 
 
 const combined =

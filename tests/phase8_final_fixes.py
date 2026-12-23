@@ -671,7 +671,7 @@ for fn_name, channel in [
 sup_block = handler_block(INDEX_JS, "suppliers:update")
 conn.execute(
     find_update_sql(sup_block, "suppliers"),
-    ("مورد معدل", "0100", "ملحوظة", supplier),
+    ("مورد معدل", "0100", "عنوان معدل", "ملحوظة", supplier),
 )
 checks.eq(
     "suppliers:update SQL renames the supplier",
