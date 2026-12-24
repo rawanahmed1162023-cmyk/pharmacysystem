@@ -135,6 +135,13 @@ async function main() {
     failures: 5,
     lockedUntil: Date.now() + 5 * 60 * 1000
   }));
+  db.prepare(
+    'INSERT INTO settings (key, value) VALUES (?, ?) ' +
+    'ON CONFLICT(key) DO UPDATE SET value = excluded.value'
+  ).run(lockKey('pw_verify:' + owner.id), JSON.stringify({
+    failures: 25,
+    lockedUntil: Date.now() + 60 * 60 * 1000
+  }));
 
   // قبل إثبات الهوية: السؤال يظهر والاسم لا يظهر.
   const info = await call('auth:getSecurityQuestion');
@@ -178,6 +185,9 @@ async function main() {
   check('login lock cleared by recovery',
     !one('SELECT value FROM settings WHERE key = ?',
       lockKey(username)));
+  check('current-password lock cleared by recovery',
+    !one('SELECT value FROM settings WHERE key = ?',
+      lockKey('pw_verify:' + owner.id)));
 
   // الدخول على طول بالاسم المرجع وكلمة السر الجديدة.
   const login = await call('auth:login', {

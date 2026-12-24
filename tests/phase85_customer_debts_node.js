@@ -198,6 +198,7 @@ async function main() {
     items: [{ saleItemId: saleItemOf(sale.saleId), quantity: 1 }],
     reason: 'مرتجع فائض 85',
     excessRefundMethod: 'wallet',
+    recipientNumber: '01008508508',
     requestKey: 'p85-return-1'
   });
   check('return succeeds', ret.success !== false,
@@ -240,7 +241,11 @@ async function main() {
   const cellsEnd = html.indexOf(
     'function customerStatementOpenDebtCells', labelsStart);
   check('ui cells slice exists', labelsStart >= 0 && cellsEnd > labelsStart);
+  const fmtStart = html.indexOf('function formatMoney(value) {');
+  const fmtEnd = html.indexOf('// تأكيد حذف دفعة عميل', fmtStart);
   const ui = { formatLocalDateTime: (v) => String(v) };
+  vm.runInNewContext(html.slice(fmtStart, fmtEnd) +
+    '\nthis.formatMoney = formatMoney;', ui);
   vm.runInNewContext(
     html.slice(labelsStart, cellsEnd) +
     '\nthis.cells = customerStatementEntryCells;',
@@ -257,7 +262,8 @@ async function main() {
     'async function printCustomerStatement', modelStart);
   const ui2 = {
     customerStatementOpenDebtCells: () => [],
-    customerStatementEntryCells: ui.cells
+    customerStatementEntryCells: ui.cells,
+    formatMoney: ui.formatMoney
   };
   vm.runInNewContext(
     html.slice(modelStart, modelEnd) +

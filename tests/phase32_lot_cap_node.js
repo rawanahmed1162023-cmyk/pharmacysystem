@@ -224,6 +224,7 @@ async function main() {
   // 6 شرائط رجعوا على الرف بلا تسجيل مرتجع؛ الجرد يجدهم.
   const countA = await call('inventory:adjust', {
     openedId: lots[0].id, countedQuantity: 6,
+    expectedSystemQuantity: 0,
     reason: 'شرائط على الرف غير مسجلة'
   });
   check('A: opened-lot count completes',
@@ -236,7 +237,8 @@ async function main() {
 
   // الجرد فوق إجمالي العلبة مرفوض أصلًا (باب الجرد نفسه مقصوص).
   const countOver = await call('inventory:adjust', {
-    openedId: lots[0].id, countedQuantity: 11, reason: 'اختبار'
+    openedId: lots[0].id, countedQuantity: 11,
+    expectedSystemQuantity: 6, reason: 'اختبار'
   });
   expectError('A: count above the box total is refused',
     countOver, 'أكبر من عدد');
@@ -334,6 +336,7 @@ async function main() {
 
   const countC = await call('inventory:adjust', {
     openedId: lots[0].id, countedQuantity: 17,
+    expectedSystemQuantity: 0,
     reason: 'برشامات على الرف غير مسجلة'
   });
   check('C: tablet-lot count completes',
@@ -374,6 +377,7 @@ async function main() {
   lots = lotOf(medD.id);
   await call('inventory:adjust', {
     openedId: lots[0].id, countedQuantity: 6,
+    expectedSystemQuantity: 0,
     reason: 'شرائط على الرف غير مسجلة'
   });
 

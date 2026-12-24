@@ -175,7 +175,7 @@ check('csv reimport no twins', csvAgain.inserted === 0 &&
 check('csv skipped report clear',
   csvAgain.skippedDetails.length === 3 &&
   csvAgain.skippedDetails.every(d =>
-    d.reason.includes('مسجل مسبقًا')));
+    d.reason.includes('مسجلة مسبقًا')));
 check('csv existing price untouched',
   one("SELECT selling_price AS p FROM medicines WHERE name = 'دواء الأمل'").p === 50);
 const xlsxBuffer = buildXlsx([{

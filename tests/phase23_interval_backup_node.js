@@ -18,6 +18,10 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+// spawn كما في index.js الحقيقي: inspectBackupFile تفحص
+// في عملية وليدة، وبلاها يسقط السائق صامتًا للبديل
+// المتزامن فلا تُختبر الآلية الجديدة أصلًا.
+const { spawn } = require('child_process');
 
 const REPO = path.resolve(__dirname, '..');
 const INDEX_JS = fs.readFileSync(path.join(REPO, 'index.js'), 'utf8');
@@ -101,6 +105,7 @@ eval(
   '\n__exports.pruneAutoBackups = pruneAutoBackups;' +
   '\n__exports.autoBackupFiles = autoBackupFiles;' +
   '\n__exports.inspectDatabaseFile = inspectDatabaseFile;' +
+  '\n__exports.inspectBackupFile = inspectBackupFile;' +
   '\n__exports.closeDatabase = closeDatabase;' +
   '\n__exports.backupsDir = backupsDir;'
 );
@@ -111,7 +116,7 @@ db.prepare(
 
 async function main() {
   const { runAutoBackup, pruneAutoBackups, autoBackupFiles,
-    inspectDatabaseFile, closeDatabase, backupsDir } = exported;
+    inspectBackupFile, closeDatabase, backupsDir } = exported;
 
   const dir = backupsDir();
   const todayPrefix = (() => {
@@ -145,13 +150,18 @@ async function main() {
   for (const file of afterSecond) {
     let info = null;
     try {
-      info = inspectDatabaseFile(file.fullPath);
+      info = await inspectBackupFile(file.fullPath);
     } catch (error) {
       info = null;
     }
     check('interval backup passes integrity inspection: ' + file.name,
       !!info && info.integrity === 'ok',
       info ? String(info.integrity) : 'inspect threw');
+    // الآلية الجديدة فعلًا لا بديلها المتزامن: النتيجة
+    // جاءت من العملية الوليدة.
+    check('interval backup inspected in child process: ' + file.name,
+      !!info && info.viaChildProcess === true,
+      info ? String(info.viaChildProcess) : 'inspect threw');
   }
 
   const auditRows = db.prepare(

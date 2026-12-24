@@ -88,8 +88,9 @@ check("instapay input on sale screen",
 check("auto-balance remainder rule documented in code",
       "قاعدة الإكمال التلقائي للباقي" in INDEX_HTML
       and "splitRemainderField" in INDEX_HTML)
-check("remainder defaults to card (historical cash-first)",
-      "let splitRemainderField = 'salePaidCard';" in INDEX_HTML)
+check("no invented remainder by default (2.19.27)",
+      "let splitRemainderField = null;" in INDEX_HTML
+      and "splitRemainderField = 'salePaidCard'" not in INDEX_HTML)
 check("wallet/instapay never the remainder field",
       "splitRemainderField = 'salePaidWallet'" not in INDEX_HTML
       and "splitRemainderField = 'salePaidInstapay'" not in INDEX_HTML)
@@ -179,7 +180,8 @@ check("idle timeout does not confirm (lock, not exit)",
           INDEX_HTML.index("async function onIdleTimeout"):
           INDEX_HTML.index("async function onIdleTimeout") + 700])
 check("cart state reported from renderSaleItems",
-      "api.reportCartState(saleItems.length)" in INDEX_HTML)
+      "reportCartStateToMain();" in INDEX_HTML
+      and "purchase: purchaseCart.length" in INDEX_HTML)
 check("preload exposes cart state reporting",
       "reportCartState" in PRELOAD_JS
       and "app:cartState" in PRELOAD_JS)

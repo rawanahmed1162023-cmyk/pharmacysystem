@@ -20,8 +20,13 @@
       "LICENSE-DATA",
       "USER_GUIDE.md"
     ],
+    "asarUnpack": [
+      "USER_GUIDE.md"
+    ],
     "nsis": {
+      "allowDowngrade": false,
       "allowToChangeInstallationDirectory": true,
+      "deleteAppDataOnUninstall": false,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
       "installerLanguages": [
@@ -57,5 +62,5 @@
     "start": "electron ."
   },
   "type": "commonjs",
-  "version": "2.19.26"
+  "version": "2.19.36"
 }

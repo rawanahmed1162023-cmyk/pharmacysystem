@@ -99,6 +99,7 @@ const renderer = eval(
     'barcodeZeroNormalized',
     'barcodeMatchesSearch',
     'exactBarcodeMatches',
+    'isNumericSearchQuery',
     'selectFirstSalesMatch'
   ].map(n => extractFunction(HTML, n)).join('\n') +
   '\n;({ normalizeArabic, localDateString, decomposeStrips,' +
@@ -141,22 +142,26 @@ const renderer = eval(
   fakeSalesSearch = { value: 'بانادول' };
   fakeSalesSelect = {
     value: '',
-    options: [{ value: '' }, { value: '7' }, { value: '9' }]
+    options: [{ value: '' }, { value: '7' }, { value: '9' }],
+    focus() { this.focused = true; }
   };
 
-  eq('enter-pick: selects first non-empty option',
-    renderer.selectFirstSalesMatch(), true);
-  eq('enter-pick: the first match is chosen (not a later one)',
-    fakeSalesSelect.value, '7');
-  eq('enter-pick: unit options refreshed after picking',
-    unitRefreshCount, 1);
+  // رحلة الدواء + دفعة البحث: مطابقة جزئية غامضة لا تُختار
+  // تلقائيًا، والتركيز يروح للقائمة ليختار الكاشير بيده.
+  eq('enter-pick: ambiguous partial picks nothing',
+    renderer.selectFirstSalesMatch(), false);
+  eq('enter-pick: ambiguous partial leaves selection empty',
+    fakeSalesSelect.value, '');
+  eq('enter-pick: ambiguous partial focuses the list',
+    fakeSalesSelect.focused, true);
 
   fakeSalesSelect = { value: '9', options: [{ value: '' }, { value: '9' }] };
   eq('enter-pick: existing selection is left alone',
     renderer.selectFirstSalesMatch(), false);
   eq('enter-pick: selection unchanged', fakeSalesSelect.value, '9');
 
-  fakeSalesSelect = { value: '', options: [{ value: '' }] };
+  fakeSalesSelect = { value: '', options: [{ value: '' }],
+    focus() {} };
   eq('enter-pick: no matches -> false, nothing breaks',
     renderer.selectFirstSalesMatch(), false);
 

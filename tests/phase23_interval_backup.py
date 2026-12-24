@@ -79,9 +79,21 @@ check("the final backup name is made unique second-by-second (no overwrite of an
       "while (fs.existsSync(destPath))" in auto_fn and "stampDate.getTime() + 1000" in auto_fn)
 check("the temp name carries the reason so concurrent backups never share one temp file",
       "destPath + '.' + reason + '.tmp'" in auto_fn)
-check("interval backups reuse the safe write path (temp -> verify -> atomic rename -> prune)",
-      "await db.backup(tmpPath)" in auto_fn and "inspectDatabaseFile(tmpPath)" in auto_fn
-      and "fs.renameSync(tmpPath, destPath)" in auto_fn and "pruneAutoBackups(dir)" in auto_fn)
+# الآلية الجديدة (دفعة الأداء): الفحص الكامل نفسه عبر
+# inspectBackupFile المنتظَرة (عملية منفصلة، ورجوعها عند
+# تعذر الوليدة للفحص المتزامن نفسه) لا inspectDatabaseFile
+# المباشرة؛ الترتيب ملزم: كتابة مؤقتة ثم فحص منتظَر ثم
+# إعادة تسمية ذرية ثم تقليم — لا نجاح قبل نتيجة الفحص.
+check("interval backups reuse the safe write path (temp -> awaited verify -> atomic rename -> prune)",
+      "await db.backup(tmpPath)" in auto_fn
+      and "await inspectBackupFile(tmpPath)" in auto_fn
+      and "inspectDatabaseFile(tmpPath)" not in auto_fn
+      and "fs.renameSync(tmpPath, destPath)" in auto_fn
+      and "pruneAutoBackups(dir)" in auto_fn
+      and auto_fn.index("await db.backup(tmpPath)")
+      < auto_fn.index("await inspectBackupFile(tmpPath)")
+      < auto_fn.index("fs.renameSync(tmpPath, destPath)")
+      < auto_fn.index("pruneAutoBackups(dir)"))
 check("audit wording for the interval trigger exists",
       "دورية كل 12 ساعة" in auto_fn and "reason === 'interval'" in auto_fn)
 
@@ -96,10 +108,16 @@ check("backup UI text states the 12h backups and the keep-14 retention",
 check("user guide states the keep-14 retention", "آخر 14" in USER_GUIDE)
 
 print("== D) Node battery (real production functions) ==")
+# مجلد مؤقت داخل المشروع كما في phase110: /tmp على هذه
+# الآلة tmpfs صغير يمتلئ فيسقط السائق ENOSPC قبل أي فحص.
+_tmp = REPO / ".tmp-test"
+_tmp.mkdir(exist_ok=True)
 proc = subprocess.run(
     ["node", str(REPO / "tests" / "phase23_interval_backup_node.js")],
     capture_output=True, text=True,
-    env={"PATH": "/usr/local/bin:/usr/bin:/bin", "NODE_PATH": "/tmp/bs3/node_modules"},
+    env={"PATH": "/usr/local/bin:/usr/bin:/bin",
+         "NODE_PATH": "/tmp/bs3/node_modules",
+         "TMPDIR": str(_tmp)},
 )
 output = proc.stdout + proc.stderr
 match = re.search(r"RESULT checks=(\d+) failures=(\d+)", output)

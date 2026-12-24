@@ -85,7 +85,7 @@ def main():
     info = sim.inspect_db_file(backup_path)
     checks.eq("backup integrity", info["integrity"], "ok")
     checks.eq("backup has active owner", info["hasActiveOwner"], True)
-    checks.eq("backup schema version", info["userVersion"], 1)
+    checks.eq("backup schema version", info["userVersion"], 4)
     model_at_backup = copy.deepcopy(model)
     balance_at_backup = sim.treasury_get_summary()["balance"]
 
@@ -156,7 +156,7 @@ def main():
         workdir / "missing-columns.db", skip_money_columns=True
     )
 
-    newer = craft_db(workdir / "newer.db", user_version=2)
+    newer = craft_db(workdir / "newer.db", user_version=5)
     checks.raises(
         "newer schema version refused at restore",
         sim.backup_restore, newer,

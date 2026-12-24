@@ -220,8 +220,8 @@ def main():
     }
     checks.check("medicines.is_archived added", "is_archived" in med_cols)
     checks.eq(
-        "schema version raised to 1",
-        conn.execute("PRAGMA user_version").fetchone()[0], 1,
+        "schema version raised to 4 (group A)",
+        conn.execute("PRAGMA user_version").fetchone()[0], 4,
     )
 
     # Legacy data intact.

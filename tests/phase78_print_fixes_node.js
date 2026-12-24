@@ -53,7 +53,7 @@ vm.createContext(uiSandbox);
   'formatLocalDateTime', 'decomposeStrips', 'decomposedLabel',
   'medicineUnitsPerStrip', 'unitsStockLabel',
   'normalizeWhatsAppNumber', 'roleName', 'shiftCashboxLabel',
-  'formatShiftPeriodEnd', 'shiftSummaryEntries',
+  'formatShiftPeriodEnd', 'formatReportMoney', 'shiftSummaryEntries',
   'measureThermalHeightMicrons', 'a4PageStyleCss'
 ].forEach(name => {
   vm.runInContext(extractFunction(name), uiSandbox);
@@ -114,8 +114,8 @@ const widerEntries = Object.fromEntries(
     expected: 1000, counted: 990, variance: -10
   })));
 check('drawer is displayed period not earlier closing',
-  widerEntries['الدرج'] === '1250.00 جنيه' &&
-    widerEntries['صافي كاش الفترة'] === '1250.00 جنيه',
+  widerEntries['الدرج'] === '1,250.00 جنيه' &&
+    widerEntries['صافي كاش الفترة'] === '1,250.00 جنيه',
   JSON.stringify(widerEntries));
 check('earlier closing labelled not period drawer',
   widerEntries['تقفيل سابق داخل الفترة — ' +
@@ -153,16 +153,16 @@ const matchingEntries = Object.fromEntries(
     expected: 1250, counted: 1240, variance: -10
   })));
 check('matching closing counted/variance plain labels',
-  matchingEntries['الدرج'] === '1250.00 جنيه' &&
+  matchingEntries['الدرج'] === '1,250.00 جنيه' &&
     matchingEntries['المبلغ المعدود فعليًا'] ===
-      '1240.00 جنيه' &&
+      '1,240.00 جنيه' &&
     matchingEntries['فرق التقفيل (معدود − الدرج)'] ===
       '-10.00 جنيه',
   JSON.stringify(matchingEntries));
 const noClosing = uiSandbox.shiftSummaryEntries(shiftSummary(null))
   .filter(([label]) => label === 'الدرج');
 check('drawer single line no closing',
-  noClosing.length === 1 && noClosing[0][1] === '1250.00 جنيه',
+  noClosing.length === 1 && noClosing[0][1] === '1,250.00 جنيه',
   JSON.stringify(noClosing));
 // 1/10: قياس بلا أزرار + ذيل صغير
 const btn = { style: { display: '' } };
@@ -243,6 +243,7 @@ const reportEls = {};
   'reportPrint', 'printReportTitle', 'printReportPeriod',
   'printReportBody', 'reportFrom', 'reportTo', 'reportPeriod',
   'movementMedicine', 'movementPeriod', 'movementRows',
+  'movementFrom', 'movementTo',
   'topMedicinesPeriod', 'topMedicinesSort', 'topMedicinesFrom',
   'topMedicinesTo', 'topMedicinesRows', 'labelsPrint',
   'labelsMessage', 'labelsPrintMessage'
@@ -314,6 +315,10 @@ vm.createContext(reportSandbox);
   'refreshPrintPreview'
 ].forEach(name => {
   vm.runInContext(extractAsyncFunction(name), reportSandbox);
+});
+reportSandbox.formatLocalDateTime = (v) => String(v);
+['reportPeriodDatesText', 'fillReportPrintMeta'].forEach(name => {
+  vm.runInContext(extractFunction(name), reportSandbox);
 });
 ['setPrintContext', 'visiblePrintSectionId',
   'showLabelsPrintMessage'].forEach(name => {

@@ -83,11 +83,11 @@ print("== #2 Arabic search normalization ==")
 check("normalizeArabic helper exists",
       "function normalizeArabic(text)" in INDEX_HTML)
 check("sales search matches on the normalized name",
-      "normalizeArabic(m.name).includes(query)" in INDEX_HTML)
+      "medicineMatchesQuery(m, rawQuery)" in INDEX_HTML)
 check("medicines list filter matches on the normalized name",
-      "normalizeArabic(m.name || '').includes(query)" in INDEX_HTML)
+      "medicineMatchesQuery" in INDEX_HTML)
 check("barcode matching is literal first, then leading-zero differences only (stored barcode never rewritten)",
-      "barcodeMatchesSearch(m.barcode, rawQuery)" in INDEX_HTML
+      "barcodeMatchesSearch(medicine.barcode, rawQuery)" in INDEX_HTML
       and "function exactBarcodeMatches(medicinesList, rawQuery)" in INDEX_HTML
       and "if (literal.length > 0) return literal;" in INDEX_HTML
       and "barcodeZeroNormalized(medicine.barcode) === queryKey" in INDEX_HTML)

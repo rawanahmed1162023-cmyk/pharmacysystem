@@ -675,7 +675,8 @@ check(
 check(
     "large documents keep their A4 option: purchase invoice (A4 + thermal) and shift summary (A4)",
     "printDocument('a4')" in purchase_section
-    and "printDocument('thermal')" in purchase_section
+    # دفعة الإعدادات: حراري الشراء للطابعة المختارة مباشرة
+    and "printReceiptDirect('purchasePrint')" in purchase_section
     and "printDocument('a4')" in shift_section,
 )
 check(

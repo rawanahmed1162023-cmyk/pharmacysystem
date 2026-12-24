@@ -56,6 +56,8 @@ function extractFunction(src, name) {
 
 const factory = new Function(
   'crypto',
+  'const SCRYPT_N = 16384; const SCRYPT_R = 8; ' +
+    'const SCRYPT_P = 1;\n' +
   extractFunction(INDEX_JS, 'hashPassword') +
     '\n' +
     extractFunction(INDEX_JS, 'verifyPassword') +
@@ -84,11 +86,11 @@ function check(name, condition) {
   }
 }
 
-const FORMAT = /^scrypt:[0-9a-f]{32}:[0-9a-f]{128}$/;
+const FORMAT = /^scrypt:16384:8:1:[0-9a-f]{32}:[0-9a-f]{128}$/;
 
 const hash1 = hashPassword('pharmacy-test-123');
 check(
-  'hash format is scrypt:<16-byte salt hex>:<64-byte hash hex>',
+  'hash format is scrypt:N:r:p:<salt hex>:<hash hex>',
   FORMAT.test(hash1)
 );
 check(

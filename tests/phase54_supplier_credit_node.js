@@ -266,7 +266,8 @@ expectThrow('pay missing supplier refused',
   }), 'غير موجود');
 
 const payWallet = call('suppliers:pay', {
-  supplierId: supplierA, amount: 1500, paymentMethod: 'wallet'
+  supplierId: supplierA, amount: 1500, paymentMethod: 'wallet',
+  recipientNumber: '01005405405'
 });
 near('pay wallet: balance 2500', payWallet.balance_due, 2500);
 near('pay wallet: drawer untouched',
@@ -471,7 +472,8 @@ __exports.setUser({
   startedAt: periodStart
 });
 const shiftPay = call('suppliers:pay', {
-  supplierId: supplierC, amount: 500, paymentMethod: 'wallet'
+  supplierId: supplierC, amount: 500, paymentMethod: 'wallet',
+  recipientNumber: '01005405406'
 });
 near('shift with purchases:create can pay',
   shiftPay.balance_due, 3500);

@@ -150,7 +150,9 @@ async function runChild(workdir, seed) {
     sliceBetween("ipcMain.handle('reports:getProfit'", "ipcMain.handle('reports:shiftSummary'") +
     sliceBetween('function zeroValueQuantity', "ipcMain.handle('batches:update'") +
     sliceBetween("ipcMain.handle('data:exportAll'", "ipcMain.handle('backup:createManual'") +
-    sliceBetween("ipcMain.handle('requests:list'", "ipcMain.handle('requests:add'");
+    sliceBetween('function customerRequestQueue',
+    "ipcMain.handle('purchases:complete'") +
+  sliceBetween("ipcMain.handle('requests:list'", "ipcMain.handle('requests:add'");
 
   const exported = {};
   const __exports = exported;

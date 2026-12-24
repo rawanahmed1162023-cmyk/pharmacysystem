@@ -200,7 +200,7 @@ check(
 )
 check(
     "database.js refuses to start on a newer-than-supported schema",
-    "SUPPORTED_USER_VERSION = 1" in DATABASE_JS
+    "SUPPORTED_USER_VERSION = 2" in DATABASE_JS
     and "startupUserVersion > SUPPORTED_USER_VERSION" in DATABASE_JS,
 )
 check(
@@ -243,14 +243,14 @@ check(
     "an incomplete file under today's name does not block a retry "
     "(its integrity and active owner are verified before it "
     "counts as today's backup)",
-    "inspectDatabaseFile(file.fullPath)" in auto_fn
+    "inspectBackupFile(file.fullPath)" in auto_fn
     and "info.hasActiveOwner" in auto_fn
     and "todayValid" in auto_fn,
 )
 check(
     "auto backup builds under a temp name, verifies, then renames",
     "await db.backup(tmpPath)" in auto_fn
-    and "inspectDatabaseFile(tmpPath)" in auto_fn
+    and "inspectBackupFile(tmpPath)" in auto_fn
     and "fs.renameSync(tmpPath, destPath)" in auto_fn,
 )
 check(
@@ -445,7 +445,7 @@ check("backup file created", os.path.exists(backup_path))
 integrity, missing, version = inspect_file(backup_path)
 check("backup integrity_check is ok", integrity == "ok", integrity)
 check("backup has all core tables", missing == [], str(missing))
-check("backup user_version is 1", version == 1, str(version))
+check("backup user_version is 2", version == 2, str(version))
 
 bconn = sqlite3.connect(f"file:{backup_path}?mode=ro", uri=True)
 check(

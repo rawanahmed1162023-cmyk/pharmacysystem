@@ -27,13 +27,13 @@ def check(name, cond):
 
 
 check("pair identity in import core",
-      "existingPairs" in JS and "seenPairsInFile" in JS)
+      "existingIdentityIndex" in JS and "seenIdentityIndex" in JS)
 check("name-only skip only without barcode",
       "صف بلا باركود لا شيء يميّزه" in JS)
 check("clear same-pair reason",
-      "نفس الاسم والباركود مسجلان مسبقًا" in JS)
+      "هوية الاسم ونفس الباركود مسجلان مسبقًا" in JS)
 check("clear barcode-other-name reason",
-      "مسجل مسبقًا لدواء باسم مختلف" in JS)
+      "مسجل مسبقًا لدواء بهوية اسم مختلفة" in JS)
 check("directory exists follows pair rule",
       "«مسجل أصلًا» بنفس قاعدة الاستيراد" in JS)
 check("no stale skipExistingNames option",

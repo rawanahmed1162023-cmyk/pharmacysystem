@@ -107,7 +107,7 @@ norm_end = INDEX_HTML.index("// تحويل الأرقام العربية", norm_
 normalize_js = INDEX_HTML[norm_start:norm_end]
 
 print_start = INDEX_HTML.index("const PRINT_SECTION_IDS")
-print_end = INDEX_HTML.index("function printDocument(size) {")
+print_end = INDEX_HTML.index("async function printDocument(size) {")
 print_js = INDEX_HTML[print_start:print_end]
 
 labels_start = INDEX_HTML.index("// ملصقات الأسعار (2.14.2")
@@ -130,13 +130,14 @@ class El {
     this.tagName = (tag || 'div').toUpperCase();
     this.children = []; this.className = ''; this.textContent = '';
     this.value = ''; this.checked = false; this.id = '';
-    this.props = {}; this.handlers = {}; this.scrollTop = 0;
+    this.props = {}; this.handlers = {}; this.dataset = {}; this.scrollTop = 0;
     this.clientHeight = 260; this.scrollHeight = 10000;
     const classes = new Set();
     this.classList = {
       add: c => classes.add(c),
       remove: c => classes.delete(c),
       contains: c => classes.has(c),
+      toggle: (c, force) => { if (force) classes.add(c); else classes.delete(c); },
     };
     this.style = { setProperty: (k, v) => { this.props[k] = v; } };
   }
@@ -149,12 +150,16 @@ class El {
   addEventListener(type, fn) { this.handlers[type] = fn; }
   scrollIntoView() {}
   focus() {}
+  setAttribute() {}
+  contains() { return false; }
 }
 const registry = {};
 ['labelsMessage','labelCopies','labelSize','labelsGrid','labelSearch',
  'labelsMedicineList','printLabelsBtn','labelPaper','labelsPrint',
  'invoicePrint','purchasePrint','returnPrint','shiftPrint',
- 'reportPrint','sales','salesSearch','labelsListCounter']
+ 'reportPrint','sales','salesSearch','labelsListCounter',
+ 'clearLabelsSelectionBtn','labelsPrintSummary','labelsPrintMessage',
+ 'customerStatementPrint']
   .forEach(id => { registry[id] = new El('div'); registry[id].id = id; });
 registry.labelCopies.value = '1';
 registry.labelSize.value = 'medium';
@@ -338,16 +343,27 @@ function edgeCases() {
     selectOnly(edges);
     printSelectedLabels();
     verifyGrid(edges, 1, 'edge prices + long name on roll40');
-    // Copies clamping.
+    // Copies: invalid is rejected explicitly (labels batch),
+    // never silently clamped; grid keeps previous job.
     const one = [edges[3]];
-    for (const [raw, want] of [['0',1],['-5',1],['abc',1],
-                               ['',1],['1000',100],['7',7]]) {
+    for (const raw of ['0','-5','abc','','1000']) {
       registry.labelCopies.value = raw;
       registry.labelPaper.value = 'a4';
       selectOnly(one);
-      printSelectedLabels();
-      verifyGrid(one, want, 'copies clamp "' + raw + '"');
+      const before = registry.labelsGrid.children.length;
+      const ok = printSelectedLabels();
+      if (ok !== false ||
+          !registry.labelsMessage.textContent.includes('1 إلى 100') ||
+          registry.labelsGrid.children.length !== before) {
+        fail('copies reject "' + raw + '": ok=' + ok +
+             ' msg=' + registry.labelsMessage.textContent);
+      }
     }
+    registry.labelCopies.value = '7';
+    registry.labelPaper.value = 'a4';
+    selectOnly(one);
+    printSelectedLabels();
+    verifyGrid(one, 7, 'copies valid 7');
     // Deleted medicine never prints; all-deleted is refused.
     selectOnly([edges[0], { id: 424242 }]);
     registry.labelCopies.value = '2';

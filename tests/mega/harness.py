@@ -57,16 +57,22 @@ import sqlite3
 import sys
 import tempfile
 import time
-from datetime import date, datetime, time as dtime, timezone
+from datetime import date, datetime, time as dtime, timedelta, timezone
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent.parent
 INDEX_JS = (REPO / "index.js").read_text(encoding="utf-8")
 DATABASE_JS = (REPO / "database.js").read_text(encoding="utf-8")
 
-LOGIN_MAX_FAILURES = 5
-LOGIN_LOCK_MS = 5 * 60 * 1000
-SUPPORTED_USER_VERSION = 1
+LOGIN_LOCK_TIERS = {
+    10: 5 * 60 * 1000,
+    13: 15 * 60 * 1000,
+    16: 30 * 60 * 1000,
+    19: 30 * 60 * 1000,
+    22: 30 * 60 * 1000,
+}
+LOGIN_DAILY_MAX_FAILURES = 25
+SUPPORTED_USER_VERSION = 4
 DUMMY_PASSWORD_HASH = "scrypt:" + "00" * 16 + ":" + "00" * 64
 
 
@@ -282,8 +288,9 @@ _S = {
     "purch_details": _handler(
         "purchases:getDetails", "purchases:return"
     ),
-    "purch_return": _handler(
-        "purchases:return", "purchases:getReturnDetails"
+    "purch_return": _section(
+        INDEX_JS, "function parsePurchaseReturnInput",
+        "ipcMain.handle('purchases:getReturnDetails'"
     ),
     "purch_return_details": _handler(
         "purchases:getReturnDetails", "inventory:adjust"
@@ -318,7 +325,7 @@ SQL = {
     ),
     "user_count": _find_sql(_S["auth_status"], "SELECT COUNT(*) AS count FROM users"),
     "insert_owner": _find_sql(_S["setup_owner"], "INSERT INTO users", "'owner'"),
-    "user_by_name": _find_sql(_S["login"], "SELECT * FROM users WHERE username = ?"),
+    "user_by_name": _find_sql(_S["login"], "WHERE LOWER(username) = LOWER(?)"),
     "user_by_id": _find_sql(_S["change_pw"], "SELECT * FROM users WHERE id = ?"),
     "update_pw": _find_sql(
         _S["change_pw"], "UPDATE users SET password_hash = ? WHERE id = ?"
@@ -343,7 +350,7 @@ SQL = {
     ),
     "med_insert": _find_sql(_S["med_add"], "INSERT INTO medicines"),
     "med_import_existing": _find_sql(
-        _S["med_import"], "SELECT name, barcode", "FROM medicines"
+        _S["med_import"], "SELECT id, name, barcode", "FROM medicines"
     ),
     "med_import_insert": _find_sql(_S["med_import"], "INSERT INTO medicines"),
     "med_get": _find_sql(_S["med_delete"], "SELECT id, name FROM medicines WHERE id = ?"),
@@ -364,7 +371,7 @@ SQL = {
     ),
     "sale_insert": _find_sql(
         _S["sales_complete"],
-        "INSERT INTO sales (total, discount, paid_cash, paid_card, customer_id, deferred_amount, paid_wallet, paid_instapay)",
+        "INSERT INTO sales (total, discount, paid_cash, paid_card, customer_id, deferred_amount, paid_wallet, paid_instapay, received_cash)",
     ),
     "sale_insert_item": _find_sql(_S["sales_complete"], "INSERT INTO sale_items"),
     "sale_insert_alloc": _find_sql(
@@ -404,16 +411,22 @@ SQL = {
         _S["sales_return"], "UPDATE sale_returns", "total_refund"
     ),
     "sales_getall": _find_sql(_S["sales_getall"], "LEFT JOIN customers"),
-    "sales_details": _find_sql(_S["sales_details"], "FROM sale_items", "ORDER BY id ASC"),
+    # جولة 2026-12-24 18:12: استعلام التفاصيل صار JOIN
+    # بأسماء مؤهلة (si.id) فالإبرة القديمة كسرت حزمة mega
+    # كلها عند الاستيراد — حدّث الإبرة لصيغة الاستعلام الحالية.
+    "sales_details": _find_sql(
+        _S["sales_details"], "FROM sale_items si",
+        "ORDER BY si.id ASC"
+    ),
     "retdet_sale": _find_sql(
-        _S["sales_return_details"], "SELECT id, total, created_at"
+        _S["sales_return_details"], "SELECT s.id, s.total, s.created_at"
     ),
     "retdet_items": _find_sql(
         _S["sales_return_details"], "AS remaining_quantity"
     ),
     # expenses
     "exp_insert": _find_sql(_S["exp_add"], "INSERT INTO expenses"),
-    "exp_get": _find_sql(_S["exp_delete"], "SELECT id, title, amount"),
+    "exp_get": _find_sql(_S["exp_delete"], "SELECT e.id, e.title, e.amount"),
     "exp_delete": _find_sql(_S["exp_delete"], "DELETE FROM expenses"),
     "exp_get_upd": _find_sql(_S["exp_update"], "SELECT id, title, amount, category, notes"),
     "exp_update": _find_sql(_S["exp_update"], "UPDATE expenses"),
@@ -442,10 +455,10 @@ SQL = {
     # suppliers / purchases
     "supplier_insert": _find_sql(_S["suppliers"], "INSERT INTO suppliers"),
     "purch_supplier": _find_sql(
-        _S["purch_complete"], "SELECT id FROM suppliers WHERE id = ?"
+        _S["purch_complete"], "SELECT id, name FROM suppliers WHERE id = ?"
     ),
     "purch_medicine": _find_sql(
-        _S["purch_complete"], "SELECT id, name, is_archived FROM medicines"
+        _S["purch_complete"], "SELECT id, name, is_archived, strips_per_box, tablets_per_box FROM medicines"
     ),
     "purch_insert": _find_sql(
         _S["purch_complete"],
@@ -468,7 +481,7 @@ SQL = {
     ),
     "pret_purchase": _find_sql(
         _S["purch_return"],
-        "SELECT id, supplier_id FROM purchases WHERE id = ?",
+        "SELECT id, supplier_id, total, is_opening_stock FROM purchases WHERE id = ?",
     ),
     "pret_insert": _find_sql(
         _S["purch_return"], "INSERT INTO purchase_returns (purchase_id, reason)"
@@ -480,7 +493,7 @@ SQL = {
         _S["purch_return"], "AS returned_quantity", "purchase_return_items"
     ),
     "pret_get_batch": _find_sql(
-        _S["purch_return"], "SELECT id, quantity FROM batches WHERE id = ?"
+        _S["purch_return"], "SELECT * FROM batches WHERE id = ?"
     ),
     "pret_insert_item": _find_sql(
         _S["purch_return"], "INSERT INTO purchase_return_items"
@@ -544,33 +557,34 @@ SQL = {
     ),
 }
 
-# periodFilter() templates, extracted from its source in index.js.
-_PF_BODY = _section(
-    INDEX_JS, "function periodFilter", "ipcMain.handle('reports:topMedicines'"
-)
-_PF_TEMPLATES = {}
-for _tpl in re.findall(r"`([^`]*)`", _PF_BODY, re.S):
-    _norm = " ".join(_tpl.split())
-    if "-6 days" in _norm:
-        _PF_TEMPLATES["week"] = _tpl
-    elif "%Y-%m" in _norm:
-        _PF_TEMPLATES["month"] = _tpl
-    elif "%Y" in _norm:
-        _PF_TEMPLATES["year"] = _tpl
-    elif "= date('now', 'localtime')" in _norm:
-        # v2.6.0: periodFilter gained a custom-range template
-        # that also contains "date(" (with ${period.from});
-        # the 'today' template is the one equating the row
-        # date to date('now', 'localtime').
-        _PF_TEMPLATES["today"] = _tpl
-
-
+# periodFilter(): raw half-open local-midnight bounds
+# (performance batch) — mirror salesPeriodBounds in JS.
 def period_filter(period, alias):
     """Simulated periodFilter(period, alias) from index.js."""
-    tpl = _PF_TEMPLATES.get(period)
-    if tpl is None:
+    from datetime import datetime, timedelta, timezone
+    now = datetime.now().astimezone()
+    today = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    if period == "today":
+        start, end = today, today + timedelta(days=1)
+    elif period == "week":
+        start, end = today - timedelta(days=6), today + timedelta(days=1)
+    elif period == "month":
+        start = today.replace(day=1)
+        end = (start + timedelta(days=32)).replace(day=1)
+    elif period == "year":
+        start = today.replace(month=1, day=1)
+        end = start.replace(year=start.year + 1)
+    elif isinstance(period, dict) and period.get("from") and period.get("to"):
+        f = [int(x) for x in period["from"].split("-")]
+        t = [int(x) for x in period["to"].split("-")]
+        tz = now.tzinfo
+        start = datetime(f[0], f[1], f[2], tzinfo=tz)
+        end = datetime(t[0], t[1], t[2], tzinfo=tz) + timedelta(days=1)
+    else:
         return ""
-    return tpl.replace("${alias}", alias)
+    fmt = lambda d: d.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+    return (f"AND {alias}.created_at >= '{fmt(start)}' "
+            f"AND {alias}.created_at < '{fmt(end)}'")
 
 
 # Backup constants extracted from index.js.
@@ -606,7 +620,7 @@ SETTINGS_INTEGER_KEYS = ["low_stock_default", "expiry_alert_days"]
 SHIFT_PERMISSIONS = [
     "medicines:view", "sales:create", "sales:view", "sales:return",
     "suppliers:view", "purchases:create", "purchases:view",
-    "expenses:view", "customers:view",
+    "customers:view", "requests:view", "treasury:manual",
 ]
 ALL_PERMISSIONS = [
     "medicines:view", "medicines:add", "medicines:delete",
@@ -679,6 +693,66 @@ def build_schema(conn, skip_sales_money_columns=False):
                 + rest.strip()
             )
 
+    # 2a. Bonus pooled-cost columns are added through the
+    # guarded bonusAddColumn helper in database.js.
+    for m in re.finditer(
+        r"(?:bonusAddColumn|groupAAddColumn|groupCAddColumn)\(\s*'(\w+)',\s*'(\w+)',\s*"
+        r"'([^']*)'\s*\)",
+        DATABASE_JS,
+    ):
+        table, column, definition = m.groups()
+        present = [
+            r[1] for r in conn.execute(f"PRAGMA table_info({table})")
+        ]
+        if column not in present:
+            conn.execute(
+                f"ALTER TABLE {table} ADD COLUMN {column} "
+                + definition
+            )
+
+    # Purchase-return split columns are added in database.js
+    # through concatenated ALTER strings; mirror them here.
+    for column, definition in [
+        ("due_offset", "REAL NOT NULL DEFAULT 0"),
+        ("cash_refund", "REAL NOT NULL DEFAULT 0"),
+        ("refund_method", "TEXT"),
+        ("card_refund", "REAL NOT NULL DEFAULT 0"),
+        ("wallet_refund", "REAL NOT NULL DEFAULT 0"),
+        ("instapay_refund", "REAL NOT NULL DEFAULT 0"),
+    ]:
+        present = [
+            r[1] for r in conn.execute(
+                "PRAGMA table_info(purchase_returns)")
+        ]
+        if column not in present:
+            conn.execute(
+                "ALTER TABLE purchase_returns ADD COLUMN "
+                + column + " " + definition
+            )
+
+    # Group C loop-added columns (shift closing method stamps
+    # and document executor names) mirror database.js loops.
+    for table, column, definition in [
+        ("shift_closings", "card_total_cents", "INTEGER"),
+        ("shift_closings", "card_count", "INTEGER"),
+        ("shift_closings", "wallet_total_cents", "INTEGER"),
+        ("shift_closings", "wallet_count", "INTEGER"),
+        ("shift_closings", "instapay_total_cents", "INTEGER"),
+        ("shift_closings", "instapay_count", "INTEGER"),
+        ("sales", "executor_name", "TEXT"),
+        ("purchases", "executor_name", "TEXT"),
+        ("customer_payments", "executor_name", "TEXT"),
+    ]:
+        present = [
+            r[1] for r in conn.execute(
+                f"PRAGMA table_info({table})")
+        ]
+        if column not in present:
+            conn.execute(
+                f"ALTER TABLE {table} ADD COLUMN {column} "
+                + definition
+            )
+
     # 2b. The deferred CREATE INDEX (needs the ALTERed column) —
     #    skipped too when crafting a pre-6E defective schema.
     if not skip_sales_money_columns:
@@ -700,8 +774,9 @@ def build_schema(conn, skip_sales_money_columns=False):
 
     # 4. Schema version.
     version = conn.execute("PRAGMA user_version").fetchone()[0]
-    if version < 1:
-        conn.execute("PRAGMA user_version = 1")
+    if version < SUPPORTED_USER_VERSION:
+        conn.execute(
+            f"PRAGMA user_version = {SUPPORTED_USER_VERSION}")
     conn.commit()
 
 
@@ -866,6 +941,9 @@ class Sim:
                 entity,
                 entity_id,
                 details,
+                (actor.get("display_name") or actor.get("username"))
+                if actor else None,
+                actor.get("role") if actor else None,
             ),
         )
 
@@ -957,11 +1035,13 @@ class Sim:
         return {"success": True, "user": self._public_user(owner)}
 
     def _login_lock_key(self, username):
-        # Mirror: lock key is a SHA-256 fingerprint, never the
-        # typed text (a password typed in the username field
-        # must not be stored in plaintext).
+        # Mirror: lock key is a SHA-256 fingerprint of the
+        # normalized username, never the typed text (a password
+        # typed in the username field must not be stored in
+        # plaintext), and case variants share one account lock.
+        normalized = str(username).strip().lower()
         return "login_lock:" + hashlib.sha256(
-            str(username).encode("utf-8")).hexdigest()
+            normalized.encode("utf-8")).hexdigest()
 
     def _read_login_lock(self, username):
         try:
@@ -969,14 +1049,45 @@ class Sim:
                 SQL["settings_get"], (self._login_lock_key(username),)
             ).fetchone()
             if not row or not row["value"]:
-                return {"failures": 0, "lockedUntil": 0}
+                return {"failures": 0, "lockedUntil": 0, "day": None}
             parsed = json.loads(row["value"])
             return {
                 "failures": int(parsed.get("failures") or 0),
                 "lockedUntil": int(parsed.get("lockedUntil") or 0),
+                "day": parsed.get("day")
+                if isinstance(parsed.get("day"), str) else None,
             }
         except Exception:
-            return {"failures": 0, "lockedUntil": 0}
+            return {"failures": 0, "lockedUntil": 0, "day": None}
+
+    def _password_attempt_state(self, state, now):
+        day = datetime.fromtimestamp(now / 1000).strftime("%Y-%m-%d")
+        if not state or (state.get("day") and state["day"] != day):
+            return {"failures": 0, "lockedUntil": 0, "day": day}
+        return {
+            "failures": max(0, int(state.get("failures") or 0)),
+            "lockedUntil": max(0, int(state.get("lockedUntil") or 0)),
+            "day": day,
+        }
+
+    def _password_lock_until(self, failures, now):
+        if failures >= LOGIN_DAILY_MAX_FAILURES:
+            local = datetime.fromtimestamp(now / 1000)
+            midnight = datetime.combine(
+                local.date() + timedelta(days=1),
+                dtime.min,
+            )
+            return int(midnight.timestamp() * 1000)
+        lock_ms = LOGIN_LOCK_TIERS.get(failures)
+        return now + lock_ms if lock_ms else 0
+
+    def _password_lock_message(self, state, now):
+        if state["failures"] >= LOGIN_DAILY_MAX_FAILURES:
+            return ("وصلت محاولات كلمة المرور لحد النهارده؛ "
+                    "جرّب بكرة من جديد")
+        minutes = max(1, math.ceil((state["lockedUntil"] - now) / 60000))
+        return ("محاولات دخول فاشلة كثيرة؛ انتظر نحو "
+                f"{minutes} دقيقة ثم حاول من جديد")
 
     def _write_login_lock(self, username, state):
         key = self._login_lock_key(username)
@@ -1003,15 +1114,17 @@ class Sim:
         if not username or not password:
             raise SimError("اسم المستخدم وكلمة المرور مطلوبان")
         user = self.conn.execute(
-            SQL["user_by_name"], (username,)
+            SQL["user_by_name"], (username, username)
         ).fetchone()
         audit_actor = (
             {"id": user["id"], "username": user["username"]}
             if user
             else {"id": None, "username": None}
         )
-        attempt = self._read_login_lock(username)
-        if attempt["lockedUntil"] > now_ms():
+        login_now = now_ms()
+        attempt = self._password_attempt_state(
+            self._read_login_lock(username), login_now)
+        if attempt["lockedUntil"] > login_now:
             self._audit(
                 "login_locked", "users",
                 user["id"] if user else None,
@@ -1021,13 +1134,7 @@ class Sim:
                 user=audit_actor,
             )
             raise SimError(
-                "محاولات دخول فاشلة كثيرة؛ انتظر 5 دقائق ثم حاول من جديد"
-            )
-        # Final-fixes mirror: an expired lock resets the failure
-        # counter before the new attempt is counted.
-        if attempt["lockedUntil"] > 0:
-            attempt["failures"] = 0
-            attempt["lockedUntil"] = 0
+                self._password_lock_message(attempt, login_now))
         if user:
             password_ok = verify_password(password, user["password_hash"])
         else:
@@ -1039,11 +1146,9 @@ class Sim:
                 username,
                 {
                     "failures": failures,
-                    "lockedUntil": (
-                        now_ms() + LOGIN_LOCK_MS
-                        if failures >= LOGIN_MAX_FAILURES
-                        else 0
-                    ),
+                    "lockedUntil": self._password_lock_until(
+                        failures, login_now),
+                    "day": attempt["day"],
                 },
             )
             self._audit(
@@ -1315,6 +1420,7 @@ class Sim:
                 SQL["med_insert"],
                 (
                     medicine["name"].strip(),
+                    (medicine.get("arabic_name") or None),
                     barcode,
                     selling_price,
                     min_stock,
@@ -1479,7 +1585,7 @@ class Sim:
                 self.conn.execute(
                     SQL["med_import_insert"],
                     (
-                        name, barcode, purchase_price, selling,
+                        name, None, barcode, purchase_price, selling,
                         min_stock,
                         int(strips) if strips not in (None, "") else None,
                         int(tablets) if tablets not in (None, "") else None,
@@ -1510,8 +1616,16 @@ class Sim:
         if not medicine:
             raise SimError("الدواء غير موجود")
         usage = self.conn.execute(
-            SQL["med_usage"], (med_id, med_id, med_id)
+            SQL["med_usage"], (med_id, med_id, med_id, med_id)
         ).fetchone()
+        if usage["pending_requests_count"] > 0:
+            raise SimError(
+                "لا يمكن حذف هذا الدواء نهائيًا لأن له "
+                + str(usage["pending_requests_count"])
+                + " طلب عميل معلق منتظر وصوله؛ أتمم الطلبات أو ألغها "
+                "أولًا من «طلبات العملاء»، أو استخدم الأرشفة بدلًا "
+                "من الحذف لإخفائه مع بقاء طلباته مربوطة به."
+            )
         if (
             usage["batches_count"] > 0
             or usage["purchase_items_count"] > 0
@@ -1753,7 +1867,7 @@ class Sim:
                 (
                     # v2.7.0: paid_wallet/paid_instapay appended.
                     net_total, discount, paid_cash, paid_card,
-                    customer_id, paid_deferred, 0, 0,
+                    customer_id, paid_deferred, 0, 0, None,
                 ),
             )
             sale_id = cur.lastrowid
@@ -1788,7 +1902,7 @@ class Sim:
                         SQL["sale_insert_alloc"],
                         (
                             sale_item_id, alloc["batchId"],
-                            alloc["quantity"], alloc["unitCost"],
+                            alloc["quantity"], alloc["unitCost"], 0,
                         ),
                     )
             if paid_cash > 0:
@@ -1915,6 +2029,7 @@ class Sim:
                     (
                         return_id, sale_item["id"], item["quantity"],
                         sale_item["unit_price"], line_total,
+                        sale_item["unit"],
                     ),
                 )
                 return_item_id = ri_cur.lastrowid
@@ -1934,7 +2049,7 @@ class Sim:
                         SQL["ret_insert_batch"],
                         (
                             return_item_id, alloc["batch_id"],
-                            can, alloc["unit_cost"],
+                            can, alloc["unit_cost"], 0,
                         ),
                     )
                     remaining -= can
@@ -2178,6 +2293,10 @@ class Sim:
                     raise SimError(
                         "أسعار أحد الأصناف أكبر من الحد المعقول (مليار)"
                     )
+                item["bonusQuantity"] = item.get(
+                    "bonusQuantity", item.get("bonus_quantity", 0))
+                if not is_int(item["bonusQuantity"]) or item["bonusQuantity"] < 0:
+                    raise SimError("بيانات أحد الأصناف غير صحيحة")
                 total += item["quantity"] * item["purchasePrice"]
                 items.append(item)
             total = js_round2(total)
@@ -2203,17 +2322,23 @@ class Sim:
                 (
                     purchase["supplierId"], invoice_number, total,
                     purchase.get("notes"), paid_now, method,
+                    1 if purchase.get("isOpeningStock") else 0,
+                    purchase.get("openingCounterpart"),
                 ),
             )
             purchase_id = cur.lastrowid
             self._stamp("purchases", purchase_id)
             for item in items:
+                received = item["quantity"] + item["bonusQuantity"]
+                pool_cents = item["quantity"] * round(
+                    item["purchasePrice"] * 100)
                 batch_cur = self.conn.execute(
                     SQL["purch_insert_batch"],
                     (
                         item["medicineId"], item["batchNumber"],
-                        item["quantity"], item["purchasePrice"],
+                        received, pool_cents / received / 100,
                         item["sellingPrice"], item["expiryDate"],
+                        received, pool_cents,
                     ),
                 )
                 batch_id = batch_cur.lastrowid
@@ -2221,7 +2346,8 @@ class Sim:
                     SQL["purch_insert_item"],
                     (
                         purchase_id, item["medicineId"], batch_id,
-                        item["quantity"], item["purchasePrice"],
+                        item["quantity"], item["bonusQuantity"],
+                        item["purchasePrice"],
                         item["sellingPrice"], item["expiryDate"],
                     ),
                 )
@@ -2310,7 +2436,9 @@ class Sim:
                 already = self.conn.execute(
                     SQL["pret_returned_qty"], (p_item["id"],)
                 ).fetchone()["returned_quantity"]
-                remaining_qty = p_item["quantity"] - already
+                remaining_qty = (
+                    p_item["quantity"] +
+                    (p_item["bonus_quantity"] or 0) - already)
                 if item["quantity"] > remaining_qty:
                     raise SimError(
                         f"الكمية المرتجعة أكبر من الكمية المتبقية من {p_item['medicine_name']}"
@@ -2370,7 +2498,8 @@ class Sim:
                     (
                         return_id, p_item["id"], p_item["batch_id"],
                         item["quantity"], p_item["purchase_price"],
-                        line_total,
+                        line_total, round(line_total * 100),
+                        round(line_total * 100),
                     ),
                 )
                 total_refund += line_total
@@ -2401,9 +2530,21 @@ class Sim:
             )
             due_offset = min(total_refund, due_before)
             cash_refund = js_round2(total_refund - due_offset)
+            refund_method = data.get(
+                "refund_method", data.get("refundMethod", "cash"))
+            if refund_method == "visa":
+                refund_method = "card"
+            refund_by_method = {
+                "cash": 0, "card": 0, "wallet": 0, "instapay": 0}
+            refund_by_method[refund_method] = cash_refund
+            cash_refund = refund_by_method["cash"]
             self.conn.execute(
                 SQL["pret_update_total"],
-                (total_refund, due_offset, cash_refund, return_id),
+                (total_refund, due_offset, cash_refund,
+                 refund_by_method["card"],
+                 refund_by_method["wallet"],
+                 refund_by_method["instapay"], refund_method,
+                 round(total_refund * 100), 0, 0, return_id),
             )
             self._stamp("purchase_returns", return_id)
             if cash_refund > 0:
@@ -2654,6 +2795,7 @@ class Sim:
                     batch["medicine_id"], batch["id"],
                     data["countedQuantity"], system_quantity,
                     difference, reason or None, value_cents,
+                    batch["expiry_date"],
                 ),
             )
             upd = self.conn.execute(
@@ -2689,7 +2831,13 @@ class Sim:
     def treasury_get_summary(self):
         self._require_permission("treasury:view")
         totals = self.conn.execute(SQL["treasury_totals"]).fetchone()
-        today = self.conn.execute(SQL["treasury_today"]).fetchone()
+        _tb = period_filter("today", "x")
+        _bounds = re.findall(r"'([^']+)'", _tb)
+        today = self.conn.execute(
+            SQL["treasury_today"]
+            .replace("${todayBounds[0]}", _bounds[0])
+            .replace("${todayBounds[1]}", _bounds[1])
+        ).fetchone()
         # Final-fixes mirror: all summary outputs rounded to 2dp.
         return {
             "balance": js_round2(totals["total_in"] - totals["total_out"]),
@@ -2980,7 +3128,7 @@ class Sim:
                 )
             cur = self.conn.execute(
                 SQL["pay_insert"],
-                (data["customerId"], amount, notes, payment_method),
+                (data["customerId"], amount, notes, payment_method, None),
             )
             payment_id = cur.lastrowid
             self._stamp("customer_payments", payment_id)
@@ -3047,6 +3195,10 @@ class Sim:
         sales_q = (
             SQL["profit_sales"]
             .replace("${dateFilter}", period_filter(period, "s"))
+            .replace("${periodFilter(period, 's2')}",
+                     period_filter(period, "s2"))
+            .replace("${periodFilter(period, 's3')}",
+                     period_filter(period, "s3"))
         )
         money_q = (
             SQL["profit_money"]
@@ -3169,8 +3321,13 @@ class Sim:
                 "${periodFilter(period, '" + alias + "')}",
                 period_filter(period, alias),
             )
+        # Reports/profit batch: purchase_returned_value
+        # bonus_qty subquery takes the medicine id a 12th time.
+        # جولة 2026-12-24 18:12: استعلام الإنتاج صار يمرر
+        # medicineId 13 مرة (موضع إضافي) والمرآة بقيت 12
+        # فانكسرت mega01 — طابِق عدد الإنتاج الحالي.
         movement = self.conn.execute(
-            query, (medicine_id,) * 10
+            query, (medicine_id,) * 13
         ).fetchone()
         result = {
             "medicine_id": medicine["id"],
@@ -3185,6 +3342,9 @@ class Sim:
         result["net_qty"] = (
             movement["sold_qty"] - movement["sales_returned_qty"]
         )
+        result["net_purchase_cost"] = round(
+            movement["purchase_cost"]
+            - movement["purchase_returned_value"], 2)
         return result
 
     def reports_shift_summary(self, payload=None):
@@ -3244,19 +3404,25 @@ class Sim:
             )
 
         from_iso, to_iso = js_iso(from_dt), js_iso(to_dt)
+        # Performance batch: extracted shift SQL takes raw
+        # bounds in stored created_at format (utcBoundText).
+        def bound(dt):
+            return dt.astimezone(timezone.utc).strftime(
+                "%Y-%m-%d %H:%M:%S")
+        from_bound, to_bound = bound(from_dt), bound(to_dt)
         sales = self.conn.execute(
-            SQL["shift_sales"], (target_id, from_iso, to_iso)
+            SQL["shift_sales"], (target_id, from_bound, to_bound)
         ).fetchone()
         returns = self.conn.execute(
-            SQL["shift_returns"], (target_id, from_iso, to_iso)
+            SQL["shift_returns"], (target_id, from_bound, to_bound)
         ).fetchone()
         payments = self.conn.execute(
-            SQL["shift_payments"], (target_id, from_iso, to_iso)
+            SQL["shift_payments"], (target_id, from_bound, to_bound)
         ).fetchone()
         cashbox_rows = [
             dict(r)
             for r in self.conn.execute(
-                SQL["shift_cashbox"], (target_id, from_iso, to_iso)
+                SQL["shift_cashbox"], (target_id, from_bound, to_bound)
             )
         ]
         total_in = total_out = 0.0
@@ -3269,7 +3435,7 @@ class Sim:
             if row["source"] == "sale_return" and row["direction"] == "out":
                 returns_cash = row["total"]
         audit = self.conn.execute(
-            SQL["shift_audit"], (target_id, from_iso, to_iso)
+            SQL["shift_audit"], (target_id, from_bound, to_bound)
         ).fetchone()
         # Final-fixes mirror: every money output rounded to 2dp,
         # and the summary reports the period's unattributed

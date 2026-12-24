@@ -391,7 +391,7 @@ def import_medicines(conn, rows, role, user_id=1, username="owner"):
 
             conn.execute(
                 SQL["medicine_insert"],
-                (name, barcode, purchase_price, selling_price, min_stock, None, None),
+                (name, None, barcode, purchase_price, selling_price, min_stock, None, None),
             )
             inserted += 1
         conn.execute("COMMIT")
@@ -438,7 +438,7 @@ def seed(conn, low_stock_default="7"):
     # دواء موجود مسبقًا بباركود 111 (يُدخل بنفس عبارة إدخال الاستيراد)
     conn.execute(
         SQL["medicine_insert"],
-        ("دواء موجود", "111", 8, 10, 10, None, None),
+        ("دواء موجود", None, "111", 8, 10, 10, None, None),
     )
 
 
@@ -462,8 +462,12 @@ check(
 )
 check(
     "handler reads low_stock_default via readAllSettings",
-    "readAllSettings()" in IMPORT_BLOCK
-    and "low_stock_default" in IMPORT_BLOCK,
+    "defaultMinStockFromSettings()" in IMPORT_BLOCK
+    and "function defaultMinStockFromSettings" in INDEX_JS
+    and "readAllSettings()" in INDEX_JS.split(
+        "function defaultMinStockFromSettings")[1][:400]
+    and "low_stock_default" in INDEX_JS.split(
+        "function defaultMinStockFromSettings")[1][:400],
 )
 check(
     "handler writes a medicine_import audit entry",
@@ -483,7 +487,9 @@ for marker in [
     "function parseCsvText(",
     "function csvRowsToMedicines(",
     "api.importMedicines(",
-    "readAsText",
+    # دفعة Excel (109): قراءة CSV بـUTF-8 صارمة ثم
+    # Windows-1256 عبر TextDecoder بدل readAsText.
+    "new TextDecoder('windows-1256')",
     "['medicineImportPanel', 'medicines:add']",
 ]:
     check(f"index.html contains {marker}", marker in INDEX_HTML)

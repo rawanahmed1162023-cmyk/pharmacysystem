@@ -110,12 +110,16 @@ function sliceHandler(channel) {
 }
 
 const combined =
-  sliceBetween('function hashPassword', 'let currentUser') +
+  sliceBetween('const SCRYPT_N', 'let currentUser') +
   sliceBetween('let currentUser', 'const insertAudit') +
   sliceBetween('const insertCashbox', '// ===== المرحلة 3أ') +
   sliceBetween('const insertAudit', 'function validateUserFields') +
   sliceBetween('function hasMoreThanTwoDecimals',
     '// مبلغ الخصم نفسه') +
+  sliceBetween('function salesPeriodBounds',
+    'function salesPeriodFilter') +
+  sliceBetween('function utcBoundText',
+    '// تاريخ حقيقي بصيغة') +
   sliceBetween('function shiftChainContext',
     "ipcMain.handle('reports:shiftSummary'") +
   sliceHandler('reports:shiftSummary') +

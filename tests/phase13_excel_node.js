@@ -113,6 +113,16 @@ const importCore = new Function(
   extractFunction(INDEX_JS, 'function roundedSellingPrice(') +
   extractFunction(INDEX_JS, 'function validateStripDefinition(') +
   extractFunction(INDEX_JS, 'function validateTabletDefinition(') +
+  extractFunction(INDEX_JS, 'function hasMoreThanTwoDecimals(') +
+  extractFunction(INDEX_JS, 'function cleanMedicineBarcode(') +
+  extractFunction(INDEX_JS, 'function defaultMinStockFromSettings(') +
+  // اعتماديات النواة الحالية: هوية الاسم (رحلة الدواء)
+  // وتطبيع/ملخص دفعة Excel (109).
+  extractFunction(INDEX_JS, 'function hasRealMedicineLetterOrNumber(') +
+  extractFunction(INDEX_JS, 'function normalizeImportDigits(') +
+  extractFunction(INDEX_JS, 'function parseImportNumber(') +
+  extractFunction(INDEX_JS, 'function sanitizeImportMeta(') +
+  extractFunction(INDEX_JS, 'function importFileSummary(') +
   extractFunction(INDEX_JS, 'function importMedicineRows(') +
   '\nreturn importMedicineRows;'
 );

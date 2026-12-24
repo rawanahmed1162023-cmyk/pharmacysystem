@@ -596,7 +596,7 @@ conn.execute(
     "INSERT INTO settings (key, value) VALUES (?, ?)"
     " ON CONFLICT(key) DO UPDATE SET value = excluded.value",
     ("login_lock:250352f3a46748cef48f8f05a03efe28e32fedb178c2d853d9ec7b5f6e41a621",
-     '{"failures": 5, "lockedUntil": ' + str(past_ms) + "}"),
+     '{"failures": 10, "lockedUntil": ' + str(past_ms) + "}"),
 )
 conn.commit()
 try:
@@ -612,8 +612,8 @@ lock_state = conn.execute(
     "SELECT value FROM settings WHERE key = 'login_lock:250352f3a46748cef48f8f05a03efe28e32fedb178c2d853d9ec7b5f6e41a621'"
 ).fetchone()
 checks.check(
-    "expired lock: failure counter restarted at 1",
-    lock_state is not None and '"failures": 1' in lock_state["value"],
+    "expired lock: daily failure counter continues at 11",
+    lock_state is not None and '"failures": 11' in lock_state["value"],
     str(lock_state),
 )
 sim.login({"username": "shift8", "password": "shiftpass8"})
@@ -652,7 +652,7 @@ print("== 9. Lifecycles: updates + customer-name snapshot ==")
 
 for channel, perm in [
     ("suppliers:update", "suppliers:add"),
-    ("medicines:update", "medicines:add"),
+    ("medicines:update", None),  # add=بيانات أو price=سعر موجود فقط
     ("users:update", None),  # v2.13.2: owner-only via requireOwner()
     ("batches:update", "inventory:adjust"),
 ]:
@@ -660,7 +660,11 @@ for channel, perm in [
     checks.check(
         f"{channel} exists, owner-guarded by {perm or 'requireOwner'}, and audits",
         (f"requirePermission('{perm}')" in block if perm
-         else "requireOwner()" in block) and "logAudit(" in block,
+         else ("requireOwner()" in block or
+               ("requireAnyPermission" in block and
+                "'medicines:add'" in block and
+                "'medicines:price'" in block))) and
+        "logAudit(" in block,
     )
 for action in [
     "supplier_add", "supplier_update", "medicine_update",

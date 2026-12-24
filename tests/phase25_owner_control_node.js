@@ -135,12 +135,14 @@ licenseRegion = licenseRegion.replace(
 );
 
 const combined =
-  sliceBetween('function hashPassword', 'let currentUser') +
+  sliceBetween('const SCRYPT_N', 'let currentUser') +
   sliceBetween('let currentUser', 'const insertAudit') +
   sliceBetween('const insertCashbox', '// ===== المرحلة 3أ') +
   sliceBetween('const insertAudit', 'function validateUserFields') +
   sliceBetween('function validateStripDefinition', 'function importMedicineRows') +
-  sliceBetween('function periodFilter', "ipcMain.handle('purchases:complete'") +
+  // salesPeriodBounds تسبق periodFilter وتستخدمها؛
+  // بدء الشريحة منها حتى لا يقع ملخص الرئيسية غير معرّفة.
+  sliceBetween('function salesPeriodBounds', "ipcMain.handle('purchases:complete'") +
   sliceBetween('// ===== تهيئة النسخ والطوارئ قبل بدء التشغيل =====',
     '// ===== نهاية تهيئة النسخ والطوارئ قبل بدء التشغيل =====') +
   sliceBetween('function backupsDir()', "ipcMain.handle('data:exportAll'") +
@@ -158,6 +160,7 @@ const combined =
   sliceHandler('sales:complete') +
   sliceHandler('sales:return') +
   sliceHandler('sales:getReturnDetails') +
+  sliceBetween('function assertSaleReadableByActor', "ipcMain.handle('sales:getById'") +
   sliceHandler('sales:getById') +
   sliceHandler('purchases:complete') +
   sliceBetween('function shiftChainContext',
@@ -484,7 +487,9 @@ async function main() {
   // ===== و-م4: تجاوزات الصلاحيات الفردية =====
   asUser(owner);
   const setResult = await call('users:setPermissions', {
-    id: shift2.id, add: ['backup:manage'], remove: ['sales:return']
+    id: shift2.id,
+    add: ['audit:view', 'backup:manage'],
+    remove: ['sales:return']
   });
   check('setPermissions succeeds for a shift user',
     setResult && setResult.success === true, JSON.stringify(setResult));
@@ -492,7 +497,11 @@ async function main() {
   const shift2Row = db.prepare('SELECT * FROM users WHERE id = ?').get(shift2.id);
   const effective = __exports.permissionsForUser(shift2Row);
   check('added permission becomes effective',
-    effective.includes('backup:manage'));
+    effective.includes('audit:view'));
+  // دفعة النسخ 2057: backup:manage للمالك فقط غير قابلة
+  // للمنح، فمحاولة منحها لا تصبح فعالة ولا تُحفظ.
+  check('backup:manage never effective for shift',
+    !effective.includes('backup:manage'));
   check('removed permission stops being effective',
     !effective.includes('sales:return'));
   check('untouched permissions stay effective',
@@ -630,8 +639,10 @@ async function main() {
   const blockedWrite = await call('expenses:add', {
     title: 'مصروف اختبار', amount: 5, category: 'كهرباء', notes: ''
   });
+  // نص الرسالة الحالي يسمي انتهاء الترخيص وما يبقى
+  // متاحًا (مشاهدة/طباعة/تصدير) بدل كلمة «القراءة».
   expectError('writes are blocked in read-only mode',
-    blockedWrite, 'القراءة');
+    blockedWrite, 'انتهت مدة الترخيص');
 
   await call('auth:logout');
   check('logout clears the read-only flag',

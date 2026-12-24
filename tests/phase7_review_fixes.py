@@ -40,7 +40,7 @@ came out of the five-pass logic review:
   * Restore hardening: inspection now also requires every
     current system table, critical columns, an empty
     foreign_key_check and at least one ACTIVE owner; schema
-    versions above SUPPORTED_USER_VERSION = 1 are refused both
+    versions above SUPPORTED_USER_VERSION = 2 are refused both
     at restore and at database.js startup; the restore installs
     a verified backup-API snapshot of the source (capturing its
     -wal), re-checks the permission right before replacing,
@@ -155,8 +155,8 @@ def build_schema(conn, database_js):
 
     if "user_version" in database_js:
         version = conn.execute("PRAGMA user_version").fetchone()[0]
-        if version < 1:
-            conn.execute("PRAGMA user_version = 1")
+        if version < 2:
+            conn.execute("PRAGMA user_version = 2")
 
 
 def fresh_db(database_js=DATABASE_JS, path=None):
@@ -443,9 +443,9 @@ check(
     and "foreign_key_check" in INDEX_JS,
 )
 check(
-    "SUPPORTED_USER_VERSION = 1 in both index.js and database.js",
-    "const SUPPORTED_USER_VERSION = 1;" in INDEX_JS
-    and "const SUPPORTED_USER_VERSION = 1;" in DATABASE_JS,
+    "SUPPORTED_USER_VERSION = 2 in both index.js and database.js",
+    "const SUPPORTED_USER_VERSION = 2;" in INDEX_JS
+    and "const SUPPORTED_USER_VERSION = 2;" in DATABASE_JS,
 )
 check(
     "database.js refuses startup on a newer schema",
@@ -848,6 +848,7 @@ def read_login_lock(conn, username):
     return {
         "failures": int(parsed.get("failures") or 0),
         "lockedUntil": int(parsed.get("lockedUntil") or 0),
+        "day": parsed.get("day"),
     }
 
 
@@ -865,12 +866,13 @@ import time
 
 now_ms = int(time.time() * 1000)
 state = {"failures": 0, "lockedUntil": 0}
-for _ in range(5):
+for _ in range(10):
     state = read_login_lock(conn4, "morning1")
     failures = state["failures"] + 1
     state = {
         "failures": failures,
-        "lockedUntil": now_ms + 5 * 60 * 1000 if failures >= 5 else 0,
+        "lockedUntil": now_ms + 5 * 60 * 1000 if failures >= 10 else 0,
+        "day": time.strftime("%Y-%m-%d"),
     }
     write_login_lock(conn4, "morning1", state)
 
@@ -880,8 +882,8 @@ conn4.close()
 conn4 = fresh_db(path=lock_db_path)
 after_restart = read_login_lock(conn4, "morning1")
 check(
-    "after 5 failures + restart the lock is still in force",
-    after_restart["failures"] == 5
+    "after 10 failures + restart the lock is still in force",
+    after_restart["failures"] == 10
     and after_restart["lockedUntil"] > int(time.time() * 1000),
     str(after_restart),
 )
@@ -1042,7 +1044,7 @@ check(
     and info["missing_columns"] == []
     and info["fk_issues"] == 0
     and info["has_active_owner"]
-    and info["user_version"] == 1,
+    and info["user_version"] == 2,
     str(info),
 )
 
@@ -1090,13 +1092,13 @@ check(
 
 
 def bump_version(conn):
-    conn.execute("PRAGMA user_version = 2")
+    conn.execute("PRAGMA user_version = 3")
 
 
 info = inspect_twin(make_backup_file("future.db", bump_version))
 check(
-    "a backup with user_version 2 exceeds SUPPORTED_USER_VERSION 1",
-    info["user_version"] == 2 and info["user_version"] > 1,
+    "a backup with user_version 3 exceeds SUPPORTED_USER_VERSION 2",
+    info["user_version"] == 3 and info["user_version"] > 2,
 )
 
 
@@ -1148,7 +1150,7 @@ for fn, btn in (
     body = js_function_body(fn)
     check(
         f"{fn} is double-submit guarded and disables its button",
-        "if (submitting) return;" in body
+        "if (submitting) return submittingBusyMessage();" in body
         and "submitting = true;" in body
         and "submitting = false;" in body
         and btn in body,

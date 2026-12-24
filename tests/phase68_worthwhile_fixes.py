@@ -48,7 +48,8 @@ check("corrupt db recovery dialog",
 check("training db restore refused and warning",
       "is_training_db" in INDEX_JS
       and "قاعدة وضع التدريب" in INDEX_JS
-      and "كلمات المرور والصلاحيات والترخيص" in INDEX_JS)
+      and "كلمات المرور والصلاحيات وسؤال الأمان" in INDEX_JS
+      and "الترخيص فيبقى الأبعد انتهاءً بين الحالي والمستعاد" in INDEX_JS)
 check("training flag expires 12h",
       "12 * 60 * 60 * 1000" in INDEX_JS)
 check("clock floor license seller login",

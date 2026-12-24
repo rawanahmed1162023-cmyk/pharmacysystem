@@ -267,7 +267,7 @@ check("history rows carry customer and payment method (س-ك2)",
       "<th>طريقة الدفع</th>" in INDEX_HTML
       and "paymentParts" in INDEX_HTML)
 check("labels search normalizes arabic (س-ك3)",
-      "normalizeArabic(String(medicine.name || ''))" in INDEX_HTML)
+      "medicineMatchesQuery(medicine, rawQuery)" in INDEX_HTML)
 check("training tag on the receipt (س-م9)",
       'id="printTrainingTag"' in INDEX_HTML
       and "— وضع التدريب —" in INDEX_HTML)

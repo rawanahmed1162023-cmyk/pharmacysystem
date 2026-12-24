@@ -703,7 +703,7 @@ print("== S2) Permission matrix content ==")
 for perm in [
     "sales:create", "sales:view", "sales:return", "medicines:view",
     "suppliers:view", "purchases:create", "purchases:view",
-    "expenses:view", "customers:view", "requests:view",
+    "customers:view", "requests:view",
     # v2.6.0 (و-ك8): manual treasury movements were dead code
     # for shifts (button visible, handler owner-only); the
     # shift set now includes treasury:manual deliberately —
@@ -713,7 +713,7 @@ for perm in [
     check(f"shift HAS {perm}", perm in SHIFT_PERMISSIONS)
 for perm in [
     "medicines:add", "medicines:delete", "medicines:archive",
-    "suppliers:add", "purchases:return", "expenses:add",
+    "suppliers:add", "purchases:return", "expenses:view", "expenses:add",
     "expenses:manage", "reports:view", "treasury:view",
     "inventory:adjust", "users:manage",
     "audit:view", "backup:manage", "settings:manage",
@@ -811,7 +811,7 @@ check(
     f"(got {users_cols})",
 )
 version = conn.execute("PRAGMA user_version").fetchone()[0]
-check("user_version stays 1", version == 1, f"(got {version})")
+check("user_version stamped 2", version == 2, f"(got {version})")
 
 expect_reject(
     "users CHECK rejects an invalid role",

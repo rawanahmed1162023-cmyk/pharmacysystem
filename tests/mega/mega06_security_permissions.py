@@ -8,10 +8,11 @@ must be refused by the main-process guard, while the shift's
 legitimate channels work. Then: shift-summary self-forcing,
 no-session refusals, a live session killed by deactivation (the
 requireLogin re-check), password change/reset flows, owner
-protections, and the persistent login lockout — five failures
-lock the account, the lock survives an app restart, failed and
-locked attempts are audited, and after the lock expires the
-correct password works and clears the lock.
+protections, and the persistent daily login lockout — ten
+failures lock the account for five minutes, the lock survives
+an app restart, failed and locked attempts are audited, and
+after the lock expires the correct password works and clears
+the daily counter.
 """
 
 import sys
@@ -227,7 +228,7 @@ def main():
     sim.logout()
 
     # --- persistent login lockout -----------------------------------------
-    for i in range(5):
+    for i in range(10):
         checks.raises(
             f"bad login {i + 1} refused",
             sim.login, {"username": "e6", "password": "wrongpass"},
@@ -266,8 +267,8 @@ def main():
     checks.check("failed logins audited", "login_failed" in actions)
     checks.check("locked attempts audited", "login_locked" in actions)
     checks.check(
-        "at least five failure entries",
-        actions.count("login_failed") >= 5,
+        "at least ten failure entries",
+        actions.count("login_failed") >= 10,
     )
 
     cross_check(sim, model, checks, "mega06 final")

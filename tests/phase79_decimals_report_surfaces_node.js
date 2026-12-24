@@ -262,7 +262,7 @@ async function main() {
       expense.id).amount, 12.34);
   const expenseEdit = await call('expenses:update', {
     id: expense.id, title: 'مصروف 79', amount: 20,
-    category: 'تشغيل', notes: ''
+    category: 'تشغيل', notes: '', reason: 'سبب اختبار'
   });
   check('expense update 20 ok', expenseEdit.success === true,
     JSON.stringify(expenseEdit));
@@ -446,6 +446,11 @@ async function main() {
     check('month expense ' + amount + ' added',
       added.success === true, JSON.stringify(added));
     db.prepare('UPDATE expenses SET created_at=? WHERE id=?')
+      .run(utcStamp(localDate), added.id);
+    // ملخص الشهر من الحركات بأساس الربح (دفعة المصروفات 2):
+    // تاريخ الحركة هو تاريخ المصروف نفسه في هذا السيناريو.
+    db.prepare(
+      'UPDATE expense_movements SET created_at=? WHERE expense_id=?')
       .run(utcStamp(localDate), added.id);
   }
   const summaryAfter = await call('expenses:getSummary');

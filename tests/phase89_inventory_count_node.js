@@ -158,7 +158,8 @@ function one(sql, ...params) {
   ).quantity, 10);
 
   const ghost = await call('inventory:adjust', {
-    batchId: batchA.id, countedQuantity: 100, reason: 'غلطة عد'
+    batchId: batchA.id, countedQuantity: 100,
+    expectedSystemQuantity: 10, reason: 'غلطة عد'
   });
   check('ghost count 100 refused', ghost.success === false &&
     /أكبر مما يمكن/.test(ghost.message || ''), JSON.stringify(ghost));
@@ -168,11 +169,13 @@ function one(sql, ...params) {
 
   // عدّ صحيح 10 بلا فرق، ثم عجز 8 بخسارة 2×80 مختومة.
   const exact = await call('inventory:adjust', {
-    batchId: batchA.id, countedQuantity: 10, reason: ''
+    batchId: batchA.id, countedQuantity: 10,
+    expectedSystemQuantity: 10, reason: ''
   });
   check('exact count ok', exact.success === true, JSON.stringify(exact));
   const deficit = await call('inventory:adjust', {
-    batchId: batchA.id, countedQuantity: 8, reason: 'كسر'
+    batchId: batchA.id, countedQuantity: 8,
+    expectedSystemQuantity: 10, reason: 'كسر'
   });
   check('deficit ok', deficit.success === true, JSON.stringify(deficit));
   eq('deficit value -16000 cents', one(
@@ -181,7 +184,8 @@ function one(sql, ...params) {
   ).v, -16000);
   // فائض رجوع للمفقود حتى السقف الفيزيائي مسموح: 8 ← 10
   const found = await call('inventory:adjust', {
-    batchId: batchA.id, countedQuantity: 10, reason: 'وجدت الكسر سليمًا'
+    batchId: batchA.id, countedQuantity: 10,
+    expectedSystemQuantity: 8, reason: 'وجدت الكسر سليمًا'
   });
   check('found up to physical cap ok', found.success === true,
     JSON.stringify(found));
@@ -204,7 +208,8 @@ function one(sql, ...params) {
     'VALUES (?,?,?,?,?,?,?)'
   ).run(purchase.purchaseId, med.id, expiredId, 20, 80, 100, '2020-01-01');
   const surplusExpired = await call('inventory:adjust', {
-    batchId: expiredId, countedQuantity: 20, reason: 'وجدت منتهيًا'
+    batchId: expiredId, countedQuantity: 20,
+    expectedSystemQuantity: 0, reason: 'وجدت منتهيًا'
   });
   check('expired surplus count ok', surplusExpired.success === true,
     JSON.stringify(surplusExpired));
@@ -214,7 +219,8 @@ function one(sql, ...params) {
   ).v, 0);
   // خروج فائض دخل بصفر: إعدام 5 منه بصفر لا خسارة مزدوجة.
   const deficitExpired = await call('inventory:adjust', {
-    batchId: expiredId, countedQuantity: 15, reason: 'إعدام منتهٍ'
+    batchId: expiredId, countedQuantity: 15,
+    expectedSystemQuantity: 20, reason: 'إعدام منتهٍ'
   });
   eq('zero-value exit is zero not double loss', one(
     'SELECT adjustment_value_cents AS v FROM inventory_counts WHERE id=?',
@@ -234,13 +240,16 @@ function one(sql, ...params) {
     'VALUES (?,?,?,?,?,?,?)'
   ).run(purchase.purchaseId, med.id, carriedId, 20, 80, 100, '2020-01-01');
   const c1 = await call('inventory:adjust', {
-    batchId: carriedId, countedQuantity: 0, reason: 'إعدام منتهٍ'
+    batchId: carriedId, countedQuantity: 0,
+    expectedSystemQuantity: 20, reason: 'إعدام منتهٍ'
   });
   const c2 = await call('inventory:adjust', {
-    batchId: carriedId, countedQuantity: 20, reason: 'وجدت لم تُعدم'
+    batchId: carriedId, countedQuantity: 20,
+    expectedSystemQuantity: 0, reason: 'وجدت لم تُعدم'
   });
   const c3 = await call('inventory:adjust', {
-    batchId: carriedId, countedQuantity: 0, reason: 'إعدام فعلي'
+    batchId: carriedId, countedQuantity: 0,
+    expectedSystemQuantity: 20, reason: 'إعدام فعلي'
   });
   const carriedNet = one(
     'SELECT COALESCE(SUM(adjustment_value_cents),0) AS v ' +
@@ -260,7 +269,7 @@ function one(sql, ...params) {
   check('filtered batches include both', Array.isArray(filtered) &&
     filtered.length === 3 &&
     filtered.every(b => b.medicine_id === med.id &&
-      b.purchase_price !== undefined && b.created_at),
+      !('purchase_price' in b) && b.created_at),
     JSON.stringify(filtered));
   const medList = await call('inventory:getBatches',
     { medicineList: true });

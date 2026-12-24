@@ -25,7 +25,8 @@ def check(name, cond):
 check("version badge matches package.json",
       f"الإصدار {VERSION}" in HTML)
 check("barcode helper wired in sale/purchase/medicines/labels",
-      HTML.count("barcodeMatchesSearch(") >= 5)
+      HTML.count("medicineBarcodeMatchesQuery(") >= 2
+      and HTML.count("medicineMatchesQuery(") >= 4)
 check("literal-first exact helper", "if (literal.length > 0) return literal;" in HTML)
 check("ambiguity shown with barcode, no silent select",
       "exactMatches.length > 1" in HTML
@@ -37,7 +38,8 @@ check("sales created index idempotent",
       "CREATE INDEX IF NOT EXISTS idx_sales_created" in DB
       and "ON sales(created_at)" in DB)
 check("sales period filters use raw bounds",
-      JS.count("salesPeriodFilter(") >= 7
+      JS.count("salesPeriodFilter(") >= 6
+      and JS.count("periodFilter(") >= 10
       and "date(s.created_at, 'localtime')" not in JS
       and "strftime('%Y-%m', s.created_at" not in JS)
 

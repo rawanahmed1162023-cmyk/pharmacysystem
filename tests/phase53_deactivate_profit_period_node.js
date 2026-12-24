@@ -79,6 +79,7 @@ let dbClosed = false;
 let internalQuit = false;
 let exitConfirmed = false;
 let rendererCartCount = 0;
+let rendererPurchaseCartCount = 0;
 const TRAINING_MODE = false;
 const REAL_USER_DATA_PATH = tempDir;
 const TRAINING_FLAG_PATH = path.join(tempDir, 'training-mode.flag');
@@ -371,7 +372,8 @@ call('expenses:add', {
 const batchNow = one(
   'SELECT quantity FROM batches WHERE id = ?', batchId).quantity;
 call('inventory:adjust', {
-  batchId, countedQuantity: batchNow - 1, reason: 'جرد اختبار'
+  batchId, countedQuantity: batchNow - 1,
+  expectedSystemQuantity: batchNow, reason: 'جرد اختبار'
 });
 
 // الشهر السابق: بيع ومصروف يُرجعان بتاريخهما لآخر يوم فيه.

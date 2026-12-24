@@ -98,7 +98,7 @@ for txt in ["الحد الأدنى للمخزون (بالعلب)",
 print("== Inventory status legend + clearer columns ==")
 for txt in ["status-legend", "legend-normal", "legend-low",
             "legend-expiring", "legend-expired",
-            "الكمية المتاحة", "سعر شراء العلبة", "سعر بيع العلبة"]:
+            "الكمية المتاحة", "آخر سعر شراء للعلبة", "سعر بيع العلبة"]:
     check("inventory clarity: " + txt[:28], txt in H)
 
 print("== Safe defaults / emphasis ==")

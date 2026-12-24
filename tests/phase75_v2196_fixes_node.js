@@ -385,7 +385,7 @@ async function main() {
   eq('cashbox after expense', cashboxNet(), -120);
   db.prepare('UPDATE expenses SET created_by=? WHERE id=?')
     .run(shiftUser.id, expense.id);
-  const expenseDelete = await call('expenses:delete', expense.id);
+  const expenseDelete = await call('expenses:delete', { id: expense.id, reason: 'سبب اختبار' });
   check('expense delete succeeds',
     expenseDelete.success === true, JSON.stringify(expenseDelete));
   eq('cashbox after expense reversal', cashboxNet(), -90);
@@ -399,7 +399,7 @@ async function main() {
     'SELECT id FROM batches WHERE medicine_id=?', medicineId
   ).id;
   const batchUpdate = await call('batches:update', {
-    batchId, batchNumber: 'LOT-75-NEW'
+    batchId, batchNumber: 'LOT-75-NEW', reason: 'سبب اختبار'
   });
   check('batch update succeeds', batchUpdate.success === true,
     JSON.stringify(batchUpdate));

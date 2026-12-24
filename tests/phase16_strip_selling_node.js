@@ -92,6 +92,8 @@ const dialog = electronStub.dialog;
 const ipcMain = electronStub.ipcMain;
 
 function requireAnyPermission() {}
+function hasPermission() { return true; }
+function requireSameActorPermission() { return ownerUser; }
 function requirePermission() {
   return ownerUser;
 }
@@ -128,8 +130,11 @@ function sliceBetween(startMarker, endMarker) {
 const combined =
   sliceBetween('const insertCashbox', '// ===== المرحلة 3أ') +
   sliceBetween('const insertAudit', 'function validateUserFields') +
+  sliceBetween('function effectiveNowMs',
+    'function loginLockKey') +
   sliceBetween('function validateStripDefinition', 'function importMedicineRows') +
   sliceBetween('function periodFilter', 'function isValidFutureExpiryDate') +
+  sliceBetween('function parseStrictExpiryDate', "ipcMain.handle('purchases:complete'") +
   sliceBetween('// ===== تهيئة النسخ والطوارئ قبل بدء التشغيل =====',
     '// ===== نهاية تهيئة النسخ والطوارئ قبل بدء التشغيل =====') +
   sliceBetween('function backupsDir()', "ipcMain.handle('data:exportAll'") +
@@ -140,6 +145,8 @@ const combined =
   sliceBetween("ipcMain.handle('reports:getProfit'", "ipcMain.handle('reports:shiftSummary'") +
   sliceBetween('function zeroValueQuantity', "ipcMain.handle('batches:update'") +
   sliceBetween("ipcMain.handle('data:exportAll'", "ipcMain.handle('backup:createManual'") +
+  sliceBetween('function customerRequestQueue',
+    "ipcMain.handle('purchases:complete'") +
   sliceBetween("ipcMain.handle('requests:list'", "ipcMain.handle('requests:add'");
 
 const TRAINING_MODE = false;
@@ -212,12 +219,12 @@ async function main() {
   expectError(
     'definition: strips_per_box of 1 refused',
     await addMed({ name: 'BadC', selling_price: 10, min_stock: 0, strips_per_box: 1 }),
-    'بين 2 و 10000'
+    'علبة الشريط الواحد'
   );
   expectError(
     'definition: fractional strips_per_box refused',
     await addMed({ name: 'BadD', selling_price: 10, min_stock: 0, strips_per_box: 2.5 }),
-    'بين 2 و 10000'
+    'بين 1 و 10000'
   );
 
   const plain = await addMed({ name: 'PlainMed', selling_price: 50, min_stock: 5 });
@@ -589,7 +596,8 @@ async function main() {
   }
   eq('tmp lot revived in full by the returns', lotsOf(medTmp.id)[0].strips_remaining, 2);
   const tmpCount = await call('inventory:adjust', {
-    openedId: lotsOf(medTmp.id)[0].id, countedQuantity: 0, reason: 'تصفية'
+    openedId: lotsOf(medTmp.id)[0].id, countedQuantity: 0,
+    expectedSystemQuantity: 2, reason: 'تصفية'
   });
   check('tmp count to zero succeeds', tmpCount.success === true, JSON.stringify(tmpCount));
   const cleared = await call('medicines:update', {
@@ -602,15 +610,18 @@ async function main() {
   const adjust = (data) => call('inventory:adjust', data);
   expectError(
     'opened count above the box content refused',
-    await adjust({ openedId: lot3.id, countedQuantity: 4, reason: 'جرد' }),
-    'أكبر من عدد شرائط العلبة'
+    await adjust({ openedId: lot3.id, countedQuantity: 4,
+      expectedSystemQuantity: 3, reason: 'جرد' }),
+    'أكبر مما يمكن أن يكون في دفعة الفرط'
   );
   expectError(
     'opened count difference without reason refused',
-    await adjust({ openedId: lot3.id, countedQuantity: 1, reason: '' }),
+    await adjust({ openedId: lot3.id, countedQuantity: 1,
+      expectedSystemQuantity: 3, reason: '' }),
     'سبب التسوية'
   );
-  const countResult = await adjust({ openedId: lot3.id, countedQuantity: 1, reason: 'جرد دوري' });
+  const countResult = await adjust({ openedId: lot3.id, countedQuantity: 1,
+    expectedSystemQuantity: 3, reason: 'جرد دوري' });
   check('opened count succeeds', countResult.success === true, JSON.stringify(countResult));
   eq('count difference in strips', countResult.difference, -2);
   eq('lot remaining set to the counted quantity', lot(lot3.id).strips_remaining, 1);
@@ -623,7 +634,8 @@ async function main() {
   eq('count row points at the source batch', stripCountRow.batch_id, farBatch);
 
   // جرد تشغيلة عادية لم يتغير
-  const batchCount = await adjust({ batchId: plainBatch, countedQuantity: batchQty(plainBatch), reason: '' });
+  const batchCount = await adjust({ batchId: plainBatch, countedQuantity: batchQty(plainBatch),
+    expectedSystemQuantity: batchQty(plainBatch), reason: '' });
   check('plain batch count still works', batchCount.success === true, JSON.stringify(batchCount));
 
   // قناة الرصيد المفتوح
@@ -709,26 +721,34 @@ async function main() {
   // ===== M) التصدير الشامل يشمل الرصيد المفتوح =====
   // v2.7.0: shift_notes joined both lists (24 / 21).
   // لاحقًا انضم completed_attempt_requests لقائمة النسخ
-  // الاحتياطي وحدها فصار العدّ 30 بلا تكرار.
-  check('backup core tables count is 30 incl. completed_attempt_requests, no duplicates',
-    __exports.BACKUP_CORE_TABLES.length === 30 &&
+  // الاحتياطي وحدها، ثم purchase_return_reversal_items
+  // (عكس مرتجع الشراء) للقائمتين فصار العدّ 34 / 32.
+  check('backup core tables count is 34 incl. completed_attempt_requests and purchase_return_reversal_items, no duplicates',
+    __exports.BACKUP_CORE_TABLES.length === 34 &&
     __exports.BACKUP_CORE_TABLES.includes('completed_attempt_requests') &&
-    new Set(__exports.BACKUP_CORE_TABLES).size === 30,
+    __exports.BACKUP_CORE_TABLES.includes('purchase_return_reversal_items') &&
+    new Set(__exports.BACKUP_CORE_TABLES).size === 34,
     __exports.BACKUP_CORE_TABLES.join(','));
   check('opened_stock is a backup core table', __exports.BACKUP_CORE_TABLES.includes('opened_stock'));
-  eq('export tables count is 28', __exports.EXPORT_TABLES.length, 28);
+  eq('export tables count is 32', __exports.EXPORT_TABLES.length, 32);
+  check('opening_balances is exported', __exports.EXPORT_TABLES.includes('opening_balances'));
   check('opened_stock is exported', __exports.EXPORT_TABLES.includes('opened_stock'));
+  check('purchase_return_reversal_items is exported',
+    __exports.EXPORT_TABLES.includes('purchase_return_reversal_items'));
 
   const exportResult = await call('data:exportAll', 'xlsx');
   check('export succeeds', exportResult.success === true, JSON.stringify(exportResult));
-  eq('export reports 28 tables', exportResult.tables, 28);
+  eq('export reports 32 tables', exportResult.tables, 32);
   const xlsxHead = fs.readFileSync(exportPath).slice(0, 2).toString('latin1');
   check('exported file is a real xlsx (zip) container', xlsxHead === 'PK', xlsxHead);
 
   const csvResult = await call('data:exportAll', 'csv');
   check('csv export succeeds', csvResult.success === true, JSON.stringify(csvResult));
   const csvFiles = fs.readdirSync(csvResult.directory);
-  eq('csv export writes one file per table', csvFiles.length, 28);
+  eq('csv export writes one file per table plus readme', csvFiles.length, 33);
+  check('csv export includes purchase_return_reversal_items.csv',
+    csvFiles.includes('purchase_return_reversal_items.csv'));
+  check('csv export includes opening_balances.csv', csvFiles.includes('opening_balances.csv'));
   check('csv export includes opened_stock.csv', csvFiles.includes('opened_stock.csv'));
   const openedCsv = fs.readFileSync(path.join(csvResult.directory, 'opened_stock.csv'), 'utf8')
     .replace(/^\uFEFF/, '');
@@ -813,10 +833,12 @@ async function main() {
   // عزل اللقطة: رفع سعر العلبة بعد البيع لا يمس بنود الماضي؛
   // البيع الجديد يشتق من السعر الجديد (20.00 ÷ 3 = 6.67 ←
   // 7.00)، ومرتجع بند قديم يردّ بلقطته (3.50) لا بالسعر الجديد.
-  await call('medicines:update', {
+  const priceRise = await call('medicines:update', {
     id: medN.id, name: 'DerivedMed', barcode: '', selling_price: 20,
-    min_stock: 0, strips_per_box: 3
+    min_stock: 0, strips_per_box: 3, attempt_key: 'phase16-price-rise', confirmPriceJump: true
   });
+  check('N: price rise update succeeds',
+    priceRise && priceRise.success !== false, JSON.stringify(priceRise));
   const nSale4 = await sell({
     items: [{ id: medN.id, quantity: 1, unit: 'strip' }],
     discount: 0

@@ -20,11 +20,12 @@ check("scroll loads more",
 check("search debounced 150ms",
       "labelsSearchTimer = setTimeout(renderLabelsMedicineList, 150)" in HTML)
 check("selection set preserved", "selectedLabelMedicineIds" in HTML)
-check("print rules unchanged",
+check("print rules: copies explicitly rejected, never clipped",
       "labelsMedicines.filter(medicine =>" in HTML
       and "selectedLabelMedicineIds.has(medicine.id)" in HTML
       and "roundedSellingPrice(medicine.selling_price)" in HTML
-      and "if (copies > 100) copies = 100" in HTML)
+      and "if (copies > 100) copies = 100" not in HTML
+      and "parseLabelCopies" in HTML)
 env = dict(os.environ)
 bs3 = Path.home() / "workspace" / "tools" / "bs3" / "node_modules"
 if bs3.exists():

@@ -6,8 +6,8 @@
 // كاملًا) يجب أن: (1) يجتاز فحص النسخ الاحتياطية الحقيقي
 // inspectDatabaseFile من index.js الحالي رغم غياب جداول
 // وأعمدة 2.0.0 (ليست شرطًا للاستعادة)، و(2) تُرحَّل عند أول
-// تشغيل بالـ database.js الحقيقي بلا فقدان بيانات وبقاء
-// user_version = 1.
+// تشغيل بالـ database.js الحقيقي بلا فقدان بيانات وختم
+// user_version الحالي (5).
 // =============================================================
 
 const fs = require('fs');
@@ -56,9 +56,46 @@ const dbSource = fs.readFileSync(path.join(REPO, 'database.js'), 'utf8');
 const stripStart = dbSource.indexOf('// البيع بالشريط (الإصدار 2.0.0)');
 const stripEnd = dbSource.indexOf('// أعمدة created_by (المرحلة 3أ)');
 check('strip region markers found in database.js', stripStart > 0 && stripEnd > stripStart);
-const strippedSource = dbSource.slice(0, stripStart) + dbSource.slice(stripEnd);
+let strippedSource = dbSource.slice(0, stripStart) + dbSource.slice(stripEnd);
+// إضافات لاحقة لقسم الشريط تشير لجداوله/أعمدته من خارج
+// القسم المنزوع (from_sale_return، أعمدة مجموعة أ الصفرية
+// على جداول الفرط، وتعبئة مجموعة أ الرجعية تقرأ
+// opened_id/adjustment_value_cents من inventory_counts):
+// تُنزع/تُحيَّد هنا وحدها حتى يبني المصدر المنزوع قاعدة
+// ما قبل الشريط فعلًا، وكل نزع يُتحقق أنه حدث حتى لا
+// ينحرف الاختبار صامتًا مع تغيّر database.js. عمود
+// opening_loose_quantity بمجموعة ج محمي بفحص وجود
+// الجدول أصلًا فيبقى كما هو.
+const laterStripRefs = [
+  ["const openedFromReturnColumns = db.prepare(\n" +
+    "  'PRAGMA table_info(opened_stock)'\n" +
+    ').all();\n\n' +
+    'if (!openedFromReturnColumns.some(\n' +
+    "  column => column.name === 'from_sale_return'\n" +
+    ')) {\n' +
+    "  db.exec('ALTER TABLE opened_stock ADD COLUMN from_sale_return INTEGER NOT NULL DEFAULT 0');\n" +
+    '}\n', ''],
+  ["groupAAddColumn('opened_stock', 'zero_cost_quantity',\n" +
+    "  'INTEGER NOT NULL DEFAULT 0');\n", ''],
+  ["groupAAddColumn('sale_item_opened', 'zero_quantity',\n" +
+    "  'INTEGER NOT NULL DEFAULT 0');\n", ''],
+  ["groupAAddColumn('sale_return_item_opened', 'zero_quantity',\n" +
+    "  'INTEGER NOT NULL DEFAULT 0');\n", ''],
+  ['      SELECT batch_id, opened_id, difference,\n' +
+    '             adjustment_value_cents\n',
+   '      SELECT batch_id, NULL AS opened_id, difference,\n' +
+    '             NULL AS adjustment_value_cents\n']
+];
+for (const [needle, replacement] of laterStripRefs) {
+  check('later strip reference found for stripping: ' +
+    needle.slice(0, 48).replace(/\n/g, ' '),
+    strippedSource.includes(needle));
+  strippedSource = strippedSource.replace(needle, replacement);
+}
 check('stripped source has no strip schema',
-  !strippedSource.includes('opened_stock') && !strippedSource.includes('strips_per_box'));
+  !strippedSource.includes('CREATE TABLE IF NOT EXISTS opened_stock') &&
+  !strippedSource.includes('CREATE TABLE IF NOT EXISTS sale_item_opened') &&
+  !strippedSource.includes('ADD COLUMN strips_per_box'));
 check('stripped source keeps earlier schema (customer_requests)',
   strippedSource.includes('customer_requests'));
 
@@ -75,7 +112,7 @@ const oldMedCols = oldDb.prepare('PRAGMA table_info(medicines)').all().map((c) =
 check('pre-2.0 medicines has no strips_per_box', !oldMedCols.includes('strips_per_box'));
 const oldItemCols = oldDb.prepare('PRAGMA table_info(sale_items)').all().map((c) => c.name);
 check('pre-2.0 sale_items has no unit', !oldItemCols.includes('unit'));
-check('pre-2.0 user_version is 1', oldDb.pragma('user_version', { simple: true }) === 1);
+check('stripped current stamps user_version 5', oldDb.pragma('user_version', { simple: true }) === 5);
 
 oldDb.prepare(
   'INSERT INTO users (username, display_name, password_hash, role, is_active) VALUES (?, ?, ?, ?, 1)'
@@ -151,7 +188,7 @@ check('migration adds sale_items.unit', newItemCols.includes('unit'));
 const newCountCols = newDb.prepare('PRAGMA table_info(inventory_counts)').all().map((c) => c.name);
 check('migration adds inventory_counts.opened_id', newCountCols.includes('opened_id'));
 check('migration adds inventory_counts.unit', newCountCols.includes('unit'));
-check('user_version stays 1 after migration', newDb.pragma('user_version', { simple: true }) === 1);
+check('user_version stamped 5 after migration', newDb.pragma('user_version', { simple: true }) === 5);
 
 const med = newDb.prepare('SELECT * FROM medicines WHERE id = ?').get(medId);
 check('medicine data intact after migration', med && med.name === 'OldMed' && med.selling_price === 25);

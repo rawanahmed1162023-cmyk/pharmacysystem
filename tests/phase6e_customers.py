@@ -369,15 +369,19 @@ SQL = {
     # --- reports:getProfit (all-time: date filters stripped) ---
     "profit_sales": _find_sql(
         PROFIT_BLOCK, "SUM(si.line_total)", "FROM sale_items"
-    ).replace("${dateFilter}", ""),
+    ).replace("${dateFilter}", "")
+     .replace("${periodFilter(period, 's2')}", "")
+     .replace("${periodFilter(period, 's3')}", ""),
     "profit_money": _find_sql(
         PROFIT_BLOCK, "SUM(s.discount)", "SUM(s.paid_card)"
     ).replace("${dateFilter}", ""),
     # Final-fixes: profit expenses are computed from the
-    # expense-family cashbox movements (treasury timing), not
-    # from the expenses table.
+    # expense movements (treasury timing), not from the
+    # expenses table. The movements later moved from
+    # cashbox_transactions to their own expense_movements
+    # table; same signed sum, new source table.
     "profit_expenses": _find_sql(
-        PROFIT_BLOCK, "FROM cashbox_transactions", "AS total_expenses"
+        PROFIT_BLOCK, "FROM expense_movements", "AS total_expenses"
     ).replace("${expenseDateFilter}", ""),
     "profit_returns": _find_sql(
         PROFIT_BLOCK, "SUM(sri.line_total)", "sale_return_item_batches"

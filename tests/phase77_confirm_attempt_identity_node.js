@@ -962,14 +962,15 @@ async function main() {
   });
   check('UI legacy pending purchase key tried first',
     legacyKey === 'purchase-legacy-key', legacyKey);
-  // نوع آخر ببصمة مختلفة يبدأ مفتاحًا جديدًا كالمعتاد.
+  // 2.19.28: أي نوع ببصمة مختلفة يُجرَّب مفتاحه المعلّق
+  // أولًا والخادم يحسم، فلا تتكرر عملية مسجلة بصمت.
   store.set('bershama-pending-attempt:expense-add',
     JSON.stringify({ fingerprint: 'other', key: 'old-exp' }));
   const expenseKey = ui.durableAttemptKeyFor('expense-add', {
     title: 'x', amount: 5, category: 'y'
   });
-  check('UI other kind mismatch gets fresh key',
-    expenseKey !== 'old-exp', expenseKey);
+  check('UI other kind mismatch reuses pending key',
+    expenseKey === 'old-exp', expenseKey);
   // ترتيب معكوس وتقسيم غير ملموس: نفس مفتاح الواجهة.
   const uiMulti1 = ui.durableAttemptKeyFor('sale', {
     items: [

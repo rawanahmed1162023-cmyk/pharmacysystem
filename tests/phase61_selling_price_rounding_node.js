@@ -101,7 +101,7 @@ const backupHeader = sliceBetween(INDEX_JS,
   '// ===== نهاية تهيئة النسخ والطوارئ قبل بدء التشغيل =====');
 const combined = (backupHeader + '\n' + sliceBetween(
   INDEX_JS, 'const insertCashbox', '// نسخة تلقائية عند بدء التشغيل'))
-  .replace('path.join(__dirname,', 'path.join(REPO_DIR,')
+  .replaceAll('path.join(__dirname,', 'path.join(REPO_DIR,')
   .replace(
     /const LICENSE_PUBLIC_KEY_PEM = `[^`]*`;/,
     'const LICENSE_PUBLIC_KEY_PEM = `' + testPubPem + '`;'

@@ -119,16 +119,25 @@ check('exists flag after import',
     .every(i => i.exists));
 
 // دواء سجّله المالك بنفس اسم صنف في الدليل بلا باركود،
-// وصنف الدليل بباركود يميّزه (2.14.13): باركود مختلف
-// يعني صنفًا مختلفًا حتى لو الاسم واحد، فيدخل.
+// وصنف الدليل بباركود: غياب الباركود من طرف القائم لا
+// يميّز أحدهما فيُتخطى توأمًا (بوابة رحلة الدواء)،
+// والشارة تعرض القائم بسعره. باركودان مختلفان فعلًا
+// وحدهما صنفان.
 const other = search('augmentin').items[0];
 db.prepare(`INSERT INTO medicines (name, selling_price)
   VALUES (?, 55)`).run(other.name);
+const otherBadge = search('augmentin').items
+  .find(i => i.id === other.id);
+check('badge sees barcodeless owner medicine at price 55',
+  otherBadge.exists === true &&
+  otherBadge.existing_selling_price === 55,
+  JSON.stringify(otherBadge));
 const r3 = imp({ ids: [other.id] });
-check('owner same name, directory barcode differs: inserted',
-  r3.inserted === 1 && r3.skipped === 0, JSON.stringify(r3));
+check('owner barcodeless same name, directory barcode: skipped twin',
+  r3.inserted === 0 && r3.skipped === 1 &&
+  r3.skippedSummary.name_no_barcode === 1, JSON.stringify(r3));
 const r3b = imp({ ids: [other.id] });
-check('re-import same name+barcode skipped',
+check('re-import same name barcodeless owner still skipped',
   r3b.inserted === 0 && r3b.skipped === 1, JSON.stringify(r3b));
 
 // --- ذرية: فشل داخل المعاملة يلغي الكل ---
@@ -160,13 +169,67 @@ check('invalid ids rejected', bad);
 // --- استيراد الكل ثم إعادة الاستيراد ---
 const beforeAll = medCount();
 const rAll = imp({ all: true });
-check('import all inserts rest',
-  rAll.inserted === all.total - 4 && rAll.errors.length === 0,
-  JSON.stringify({ i: rAll.inserted, s: rAll.skipped, e: rAll.errors.length }));
+// رجوع كريم والمحاسب على الـ151: تعميم الاسم العربي
+// هويةً كان يحجب 151 صنف دليل عند استيراده كله لمجرد
+// تطابق arabic_name مع صنف سابق مختلف الاسم الأساسي.
+// القاعدة الاتجاهية (اسم الوارد = اسم القائم أو اسمه
+// العربي، أو الاسم العربي الوارد = اسم القائم؛ والاسم
+// العربي الوارد = الاسم العربي القائم وحده ليس هوية)
+// تدخل 150 منهم أصنافًا مستقلة، ويبقى متخطًّى واحد
+// بهوية حقيقية: «سرنجة اعطاء دواء» اسمها الوارد نفسه
+// هو الاسم العربي لقائم بلا باركود (syringe of
+// medication) وهي بباركود. فمن قاعدة فارغة: أُدخل
+// 27470 وتُخطي 1؛ وهنا فوق الأربعة المسجلة قبل
+// استيراد الكل يُتخطى 5.
+check('import all inserts rest, only 1 genuine identity skip',
+  rAll.inserted === all.total - 4 - 1 &&
+  rAll.skipped === 4 + 1 && rAll.errors.length === 0 &&
+  rAll.skippedSummary.name_no_barcode === 1 &&
+  rAll.skippedSummary.duplicate_in_file === 1 &&
+  rAll.skippedSummary.already_registered === 3,
+  JSON.stringify({ i: rAll.inserted, s: rAll.skipped,
+    e: rAll.errors.length, sum: rAll.skippedSummary }));
 check('count matches', medCount() === beforeAll + rAll.inserted);
+// الأمثلة الأربعة التي كانت محجوبة بالاسم العربي وحده
+// دخلت أصنافًا مستقلة كلٌّ بسعره هو، وشارة كل صنف
+// تعرضه مسجلًا بسعره هو لا بسعر شريكه في الاسم العربي.
+const arabicOnlyPairs = [
+  ['antimigrozan', 'antimigrozan 2.5mg 6 dis. tabs', 36,
+    'antimigrozan 5mg 6 dis. tabs', 48],
+  ['humulin', 'humulin n 100 i.u./ml 5 cartridge', 338,
+    'humulin r 100 i.u./ml 5 cartridge', 338],
+  ['ceftriaxone-eva 1 gm', 'ceftriaxone-eva 1 gm i.m. vial', 74,
+    'ceftriaxone-eva 1 gm i.v. vial', 74],
+  ['dozova flexeta', 'dozova flexeta 30 f.c. tabs', 390,
+    'dozova flexeta 60 f.c. tabs', 490]
+];
+arabicOnlyPairs.forEach(([query, nameA, priceA, nameB, priceB]) => {
+  const rowsA = db.prepare(
+    'SELECT selling_price, arabic_name FROM medicines WHERE name = ?'
+  ).all(nameA);
+  const rowsB = db.prepare(
+    'SELECT selling_price, arabic_name FROM medicines WHERE name = ?'
+  ).all(nameB);
+  check('arabic-only pair both independent rows: ' + nameB,
+    rowsA.length === 1 && rowsB.length === 1 &&
+    rowsA[0].selling_price === priceA &&
+    rowsB[0].selling_price === priceB &&
+    rowsA[0].arabic_name === rowsB[0].arabic_name,
+    JSON.stringify({ rowsA, rowsB }));
+  const badgeItems = search(query).items;
+  const badgeA = badgeItems.find(i => i.name === nameA);
+  const badgeB = badgeItems.find(i => i.name === nameB);
+  check('arabic-only pair badge each at own price: ' + nameB,
+    badgeA && badgeB && badgeA.exists === true &&
+    badgeB.exists === true &&
+    badgeA.existing_selling_price === priceA &&
+    badgeB.existing_selling_price === priceB,
+    JSON.stringify({ badgeA, badgeB }));
+});
 const rAll2 = imp({ all: true });
-check('second import all inserts 0',
-  rAll2.inserted === 0 && rAll2.skipped === all.total,
+check('second import all inserts 0, no twins',
+  rAll2.inserted === 0 && rAll2.skipped === all.total &&
+  medCount() === beforeAll + rAll.inserted,
   JSON.stringify({ i: rAll2.inserted, s: rAll2.skipped }));
 const dupBc = db.prepare(`SELECT COUNT(*) c FROM (
   SELECT barcode FROM medicines WHERE barcode IS NOT NULL

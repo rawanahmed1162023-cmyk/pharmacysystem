@@ -360,7 +360,8 @@ near('2b explicit cash enters drawer',
 near('2b explicit cash result', retCash.cashRefund, 100);
 // محفظة وإنستاباي.
 const walletBuy = buy(supplierA, 5,
-  { paidNow: 500, paymentMethod: 'wallet' });
+  { paidNow: 500, paymentMethod: 'wallet',
+    recipientNumber: '01005705705' });
 const retWallet = purchaseReturn(walletBuy.purchaseId, 2,
   { refund_method: 'wallet' });
 near('2b wallet refund recorded', retWallet.walletRefund, 200);
@@ -368,7 +369,8 @@ near('2b wallet refund no drawer',
   cashboxSum('in', 'purchase_return'),
   cashReturnInBefore + 100);
 const instapayBuy = buy(supplierA, 5,
-  { paidNow: 500, paymentMethod: 'instapay' });
+  { paidNow: 500, paymentMethod: 'instapay',
+    recipientNumber: '01005705706' });
 const retInstapay = purchaseReturn(instapayBuy.purchaseId, 1);
 check('2b default instapay from original',
   retInstapay.refund_method === 'instapay' &&
@@ -523,7 +525,7 @@ const currentUserView = call('auth:getCurrentUser');
 check('3b permission labels provided',
   currentUserView.permission_labels &&
   currentUserView.permission_labels['medicines:add'] ===
-    'إضافة وتعديل الأدوية' &&
+    'إضافة/تعديل/استيراد الأدوية' &&
   currentUserView.permission_labels['backup:manage'] ===
     'النسخ الاحتياطي والتصدير الشامل',
   JSON.stringify(currentUserView.permission_labels));

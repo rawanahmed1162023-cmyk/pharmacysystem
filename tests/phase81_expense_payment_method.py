@@ -35,7 +35,7 @@ check("migration default cash + backfill",
 check("guide documents method", "وسيلة دفع المصروف" in GUIDE)
 check("shift summary explains noncash expenses",
       "مصروفات غير نقدية في الفترة" in HTML
-      and "ومدفوعات موردين ومصروفات" in HTML)
+      and "مدفوعات موردين + فائض مرتجع شراء − مصروفات" in HTML)
 check("delete confirm keeps name and amount",
       "(expense.payment_method &&" in HTML)
 env = dict(os.environ); env["TZ"] = "Africa/Cairo"

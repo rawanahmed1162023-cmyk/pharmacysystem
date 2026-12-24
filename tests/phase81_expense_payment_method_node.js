@@ -1,15 +1,7 @@
 'use strict';
 
-// المرحلة 79 (2.19.10): جزآ المحاسبين 4 و6 فقط.
-// 4: رفض أكثر من خانتين عشريتين بلا تقريب صامت في سعر
-// الشراء والمدفوع الآن ودفعة المورد وكل مدخل مالي بنفس
-// الجذر (مصروف/حركة يدوية/دفعة عميل/معدود تقفيل/سعر شراء
-// مستورد). مثال المحاسب 200×10.005 (شاشة 2001 ومخزن 2002)
-// وأرقام مستقلة: 37×4.57=169.09، مدفوع 100 ومستحق 69.09.
-// 6: مصروفات الشهر بالتوقيت المحلي (77 أول الشهر محليًا +
-// 100 + 55 آخره = 232؛ 44 شهر سابق و33 شهر تالٍ خارجان)،
-// وسطر بلا تكلفة يعرض الصافي المطروح: بيع 12×85=1020
-// بخصم 255 ومرتجع 3 بمبلغ 191.25 فالصافي 573.75 لا الخام.
+// المرحلة 81 (2.19.12): وسيلة دفع المصروف
+// (جزء المحاسبين 8) على المعالجات الحقيقية.
 
 const fs = require('fs');
 const os = require('os');
@@ -142,7 +134,7 @@ async function main() {
   const rent = await call('expenses:add', {
     title: 'إيجار', amount: 5000, category: 'إيجار',
     notes: '', payment_method: 'instapay',
-    attempt_key: 'p81-rent'
+    recipientNumber: '01008108108', attempt_key: 'p81-rent'
   });
   check('rent instapay ok', rent.success === true, JSON.stringify(rent));
   eq('drawer untouched by instapay rent', cashboxNet(), 0);
@@ -157,7 +149,7 @@ async function main() {
   const rentRetry = await call('expenses:add', {
     title: 'إيجار', amount: 5000, category: 'إيجار',
     notes: '', payment_method: 'instapay',
-    attempt_key: 'p81-rent'
+    recipientNumber: '01008108108', attempt_key: 'p81-rent'
   });
   check('retry same id', rentRetry.id === rent.id,
     JSON.stringify(rentRetry));
@@ -195,7 +187,8 @@ async function main() {
   // تعديل الإيجار لكاش: الدرج ينقص 5000 والتسوية تتصفر
   const toCash = await call('expenses:update', {
     id: rent.id, title: 'إيجار', amount: 5000,
-    category: 'إيجار', notes: '', payment_method: 'cash'
+    category: 'إيجار', notes: '', payment_method: 'cash',
+    reason: 'سبب اختبار'
   });
   check('update to cash ok', toCash.success === true,
     JSON.stringify(toCash));
@@ -207,7 +200,8 @@ async function main() {
   // رجوعه إنستا باي بمبلغ 4500
   const back = await call('expenses:update', {
     id: rent.id, title: 'إيجار', amount: 4500,
-    category: 'إيجار', notes: '', payment_method: 'instapay'
+    category: 'إيجار', notes: '', payment_method: 'instapay',
+    recipientNumber: '01008108108', reason: 'سبب اختبار'
   });
   check('update back instapay ok', back.success === true,
     JSON.stringify(back));
@@ -217,7 +211,7 @@ async function main() {
   eq('instapay settlement -4500', s.instapay_total - base.instapay_total, -4500);
 
   // حذف غير النقدي يعكسه من وسيلته بلا درج
-  const del = await call('expenses:delete', rent.id);
+  const del = await call('expenses:delete', { id: rent.id, reason: 'سبب اختبار' });
   check('delete instapay ok', del.success === true,
     JSON.stringify(del));
   eq('drawer still -300 after delete', cashboxNet(), -300);
@@ -233,7 +227,8 @@ async function main() {
   });
   const cardUp = await call('expenses:update', {
     id: card.id, title: 'صيانة', amount: 250,
-    category: 'صيانة', notes: '', payment_method: 'card'
+    category: 'صيانة', notes: '', payment_method: 'card',
+    reason: 'سبب اختبار'
   });
   check('card expense + update ok',
     card.success === true && cardUp.success === true,
@@ -247,7 +242,8 @@ async function main() {
   // تعديل بوسيلة فارغة يحتفظ بالقديمة ولا يحرّك الدرج
   const emptyMethod = await call('expenses:update', {
     id: card.id, title: 'صيانة', amount: 250,
-    category: 'صيانة', notes: '', payment_method: ''
+    category: 'صيانة', notes: '', payment_method: '',
+    reason: 'سبب اختبار'
   });
   check('empty method update ok', emptyMethod.success === true,
     JSON.stringify(emptyMethod));

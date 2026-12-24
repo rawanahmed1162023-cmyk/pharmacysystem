@@ -151,7 +151,7 @@ licenseRegion = licenseRegion.replace(
 
 const combined =
   sliceBetween('let rendererCartCount', '// نسخة واحدة فقط') +
-  sliceBetween('function hashPassword', 'let currentUser') +
+  sliceBetween('const SCRYPT_N', 'let currentUser') +
   sliceBetween('let currentUser', 'const insertAudit') +
   sliceBetween('const insertCashbox', '// ===== المرحلة 3أ') +
   sliceBetween('const insertAudit', 'function validateUserFields') +
@@ -937,6 +937,7 @@ async function main() {
   const makeField = (value) => ({
     value: value || '',
     title: '',
+    removeAttribute() { this.title = ''; },
     classList: {
       _set: new Set(),
       add(name) { this._set.add(name); },
@@ -970,71 +971,67 @@ async function main() {
     ' setCart: (items) => { saleItems = items; } });'
   );
 
-  // كتابة كاش 20: الفيزا تكمل الباقي، المحفظة وإنستا باي
-  // لا يأخذان مليمًا لم يكتبه الكاشير
+  // كاش جزئي مكتوب: لا فيزا مخترعة تكمل الباقي (2.19.27)
   splitApi.setTouched(true);
-  splitApi.setRemainder('salePaidCard');
+  splitApi.setRemainder(null);
   fields.salePaidCash.value = '20';
   splitApi.applySplitRemainder();
-  eq('typing cash makes card complete the rest',
-    Number(fields.salePaidCard.value), 80);
-  check('card field marked auto-filled',
-    fields.salePaidCard.classList.contains('auto-filled'));
+  eq('partial cash invents no card remainder',
+    fields.salePaidCard.value, '');
   eq('wallet untouched by auto-balance',
     fields.salePaidWallet.value, '');
   eq('instapay untouched by auto-balance',
     fields.salePaidInstapay.value, '');
 
-  // كتابة محفظة 25: الباقي يفضل في الفيزا ويُعاد حسابه
+  // كتابة محفظة 25 والكاش غير مكتوب يدويًا في هذا
+  // السيناريو المستخرج: الباقي كاش وحده
+  fields.salePaidCash.value = '';
   fields.salePaidWallet.value = '25';
+  splitApi.setRemainder('salePaidCash');
   splitApi.applySplitRemainder();
-  eq('typing wallet keeps remainder in card',
-    Number(fields.salePaidCard.value), 55);
-  check('remainder field is still card',
-    splitApi.getRemainder() === 'salePaidCard',
+  eq('typing wallet makes cash complete the rest',
+    Number(fields.salePaidCash.value), 75);
+  check('cash field marked auto-filled',
+    fields.salePaidCash.classList.contains('auto-filled'));
+  check('remainder field is cash only',
+    splitApi.getRemainder() === 'salePaidCash',
     splitApi.getRemainder());
 
   // كتابة فيزا 30: الكاش يبقى هو الباقي
-  splitApi.setRemainder('salePaidCash');
   fields.salePaidCard.value = '30';
   splitApi.applySplitRemainder();
   eq('typing card makes cash complete the rest',
     Number(fields.salePaidCash.value), 45);
-  check('cash field marked auto-filled',
-    fields.salePaidCash.classList.contains('auto-filled'));
   check('wallet keeps typed amount, unmarked',
     fields.salePaidWallet.value === '25' &&
       !fields.salePaidWallet.classList.contains('auto-filled'));
 
-  // تغيّر السلة (صنف تاني): خانة الباقي وحدها تتحرك
+  // تغيّر السلة: خانة الباقي الكاش وحدها تتحرك
   splitApi.setCart([
     { price: 100, quantity: 1 },
     { price: 50, quantity: 1 }
   ]);
   splitApi.applySplitRemainder();
-  eq('cart change rebalances remainder field only',
+  eq('cart change rebalances cash remainder only',
     Number(fields.salePaidCash.value), 95);
   eq('typed card amount survives cart change',
     fields.salePaidCard.value, '30');
   eq('typed wallet amount survives cart change',
     fields.salePaidWallet.value, '25');
 
-  // تجاوز المكتوب للصافي: الباقي صفر والتحذير يظهر في
-  // الواجهة — لا مبلغ سالب ولا رمي في وسيلة غلط
   splitApi.setCart([{ price: 100, quantity: 1 }]);
   fields.salePaidWallet.value = '90';
   splitApi.applySplitRemainder();
   eq('over-typed split floors remainder at zero',
     Number(fields.salePaidCash.value), 0);
 
-  // تصفير التقسيم يعيد كل شيء لافتراضيه
   splitApi.resetPaidSplit();
   check('reset clears all five fields',
     ['salePaidCash', 'salePaidCard', 'salePaidWallet',
       'salePaidInstapay', 'salePaidDeferred']
       .every(id => fields[id].value === ''));
-  check('reset restores card as remainder field',
-    splitApi.getRemainder() === 'salePaidCard',
+  check('reset restores no invented remainder',
+    splitApi.getRemainder() === null,
     splitApi.getRemainder());
 
   console.log('RESULT checks=' + checks + ' failures=' + failures);

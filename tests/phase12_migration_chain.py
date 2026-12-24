@@ -94,9 +94,10 @@ inspection, active-owner requirement, safety backup, snapshot,
 swap) into a second live database. All core-table counts and the
 money totals of the restored database must equal the source.
 
-user_version is expected to stay 1 from H2 onward (the project
-keeps it 1 deliberately for safe additive changes); the test
-asserts it is never raised beyond 1.
+user_version stays 1 through the historical steps and the
+current database.js stamps 2 (install/upgrade batch: one
+bump so older builds refuse a touched database); the test
+asserts it is never raised beyond 2.
 
 Run:  python3 tests/phase12_migration_chain.py
 Exit code 0 = every check passed, 1 = at least one failure.
@@ -443,8 +444,8 @@ def verify_preserved(label, before, after):
               after["med_qty"], before["med_qty"])
     checks.eq(f"{label}: integrity ok", after["integrity"], "ok")
     checks.eq(f"{label}: no FK issues", after["fk_issues"], 0)
-    checks.check(f"{label}: user_version never above 1",
-                 after["user_version"] <= 1,
+    checks.check(f"{label}: user_version never above 2",
+                 after["user_version"] <= 2,
                  str(after["user_version"]))
 
 
@@ -647,8 +648,8 @@ def main():
     checks.check("backfill: every return split sums to its total",
                  all(cents(r[2]) + cents(r[3]) + cents(r[4])
                      == cents(r[1]) for r in rows))
-    checks.eq("final: user_version still 1 (not raised)",
-              ref["user_version"], 1)
+    checks.eq("final: user_version stamped 2 by current",
+              ref["user_version"], 2)
     for t in BACKUP_CORE_TABLES:
         checks.check(f"final: core table {t} present",
                      t in ref["tables"])
@@ -728,7 +729,7 @@ def main():
     checks.eq("restored batch quantities equal source",
               rsnap["batch_qty"], src_snap["batch_qty"])
     checks.eq("restored integrity ok", rsnap["integrity"], "ok")
-    checks.eq("restored user_version 1", rsnap["user_version"], 1)
+    checks.eq("restored user_version 2", rsnap["user_version"], 2)
 
     print(f"  chain workspace kept at: {tmp}")
     return checks.finish()

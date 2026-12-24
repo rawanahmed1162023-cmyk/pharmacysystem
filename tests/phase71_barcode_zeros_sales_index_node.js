@@ -18,8 +18,7 @@ function slice(src, a, b) {
 }
 eval(
   slice(HTML, 'function normalizeArabic', '// تحويل الأرقام العربية') +
-  slice(HTML, 'function barcodeZeroNormalized', '// تحويل الأرقام العربية') +
-  ';globalThis.__b = {normalizeArabic, barcodeZeroNormalized, barcodeMatchesSearch, exactBarcodeMatches};'
+  ';globalThis.__b = {normalizeArabic, barcodeZeroNormalized, barcodeMatchesSearch, exactBarcodeMatches, isNumericSearchQuery};'
 );
 const B = globalThis.__b;
 const meds = [
@@ -145,14 +144,17 @@ const oldCustom = "AND date(s.created_at, 'localtime') >= date('2026-01-10')" +
 check('custom bounds equivalent',
   ids(oldCustom) === ids(globalThis.__periodFilter(custom, 's')),
   ids(oldCustom) + ' vs ' + ids(globalThis.__periodFilter(custom, 's')));
-check('non-sales alias keeps historical filter',
-  globalThis.__periodFilter('today', 'sr').includes("date(sr.created_at, 'localtime')"));
+check('non-sales alias raw bounds too (performance batch)',
+  globalThis.__periodFilter('today', 'sr').includes('sr.created_at >=') &&
+  !globalThis.__periodFilter('today', 'sr').includes('date('));
 db.close();
 
 
 // Enter عند التباس الباركود لا يختار أول نتيجة صامتًا.
 globalThis.medicines = meds;
 globalThis.exactBarcodeMatches = B.exactBarcodeMatches;
+globalThis.normalizeArabic = B.normalizeArabic;
+globalThis.isNumericSearchQuery = B.isNumericSearchQuery;
 const saleSelect = { value: '', options: [{ value: '1' }, { value: '2' }],
   focused: false, focus() { this.focused = true; } };
 const saleSearch = { value: '0012345678905' };
@@ -171,8 +173,8 @@ check('cleared exact unique Enter reselects exact not first partial',
   globalThis.__selectFirst() === true && saleSelect.value === '2');
 saleSelect.value = '';
 saleSearch.value = 'بانادول';
-check('name Enter still selects first match',
-  globalThis.__selectFirst() === true && saleSelect.value === '1');
+check('ambiguous name Enter selects nothing (drug journey)',
+  globalThis.__selectFirst() === false && saleSelect.value === '');
 
 // حد بدء التوقيت الصيفي المصري: منتصف ليل 2026-04-24
 // لا يوجد محليًا؛ الحد الصحيح 22:00 UTC يوم 23.

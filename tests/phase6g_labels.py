@@ -100,11 +100,14 @@ class El {
   }
   replaceChildren() { this.children = []; }
   addEventListener() {}
+  focus() {}
 }
 const registry = {};
 ['labelsMessage', 'labelCopies', 'labelSize', 'labelsGrid',
  'labelSearch', 'labelsMedicineList', 'printLabelsBtn',
- 'labelPaper', 'labelsPrint', 'labelsListCounter']
+ 'labelPaper', 'labelsPrint', 'labelsListCounter',
+ 'clearLabelsSelectionBtn', 'labelsPrintSummary',
+ 'labelsPrintMessage']
   .forEach(id => { registry[id] = new El('div'); });
 registry.labelCopies.value = '2';
 registry.labelSize.value = 'medium';
@@ -328,7 +331,7 @@ check(
 )
 check(
     "label search still normalises Arabic letters",
-    "normalizeArabic(String(medicine.name" in labels_js,
+    "medicineMatchesQuery(medicine, rawQuery)" in labels_js,
 )
 check(
     "labels JS never uses innerHTML (data via textContent)",

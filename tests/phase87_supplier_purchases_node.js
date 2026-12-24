@@ -307,6 +307,7 @@ async function main() {
     }],
     notes: '', invoiceNumber: 'P87-2',
     paidNow: 500, paymentMethod: 'wallet',
+    recipientNumber: '01008708708',
     attempt_key: 'p87-purchase-wallet'
   });
   const itemB = one(
@@ -332,6 +333,7 @@ async function main() {
     }],
     notes: '', invoiceNumber: 'P87-3',
     paidNow: 400, paymentMethod: 'instapay',
+    recipientNumber: '01008708709',
     attempt_key: 'p87-purchase-instapay'
   });
   const itemC = one(
@@ -545,6 +547,7 @@ async function main() {
   // القابل للإرجاع على بيانات موروثة.
   const counted = await call('inventory:adjust', {
     batchId: batch2.id, countedQuantity: 100,
+    expectedSystemQuantity: batch2.quantity,
     reason: 'جرد بزيادة 87'
   });
   check('physical cap refuses ghost count today',
@@ -644,6 +647,8 @@ async function main() {
     // موروثًا من قبل السقف لاختبار حارس الإرجاع.
     const countedBatch = await call('inventory:adjust', {
       batchId, countedQuantity: quantity,
+      expectedSystemQuantity: one(
+        'SELECT quantity FROM batches WHERE id=?', batchId).quantity,
       reason: 'جرد العلب المفتوحة 87 ' + key
     });
     check('count batch ' + key + ' answered',
@@ -964,7 +969,9 @@ async function main() {
       getElementById: (id) =>
         id === 'purchaseItems' ? cartContainer : fakeEl()
     },
-    updatePurchaseDueLive: () => {}
+    updatePurchaseDueLive: () => {},
+    reportCartStateToMain: () => {},
+    hasPerm: () => true
   };
   vm.runInNewContext(
     html.slice(cartStart, cartEnd) +
@@ -977,7 +984,7 @@ async function main() {
     cartLabel.includes('سعر بيع الوحدة: 800.00 جنيه'),
     cartLabel);
   check('cart row shows purchase unit price 60',
-    cartLabel.includes('سعر شراء الوحدة: 60.00 جنيه'),
+    cartLabel.includes('سعر فاتورة المورد: 60.00 جنيه'),
     cartLabel);
   check('cart row total still 6000',
     cartLabel.includes('الإجمالي: 6000.00 جنيه'), cartLabel);

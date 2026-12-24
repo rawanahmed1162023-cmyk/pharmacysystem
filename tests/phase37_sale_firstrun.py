@@ -65,7 +65,7 @@ print("== Sale speed: same presses, shortcuts intact ==")
 # بيعة عادية قبل: Enter في البحث يضيف + F9 يتمم = ضغطتان.
 # بعد: نفسها، أو Enter في المستلم يتمم = ضغطتان. لا زيادة.
 for marker in ["event.key === 'F2'", "event.key === 'F9'",
-               "event.altKey && event.code === 'KeyU'",
+               "event.altKey && !event.ctrlKey && !event.metaKey &&",
                "event.key !== 'Escape'",
                "selectFirstSalesMatch()",
                "document.getElementById('saleReceived')"]:
@@ -78,9 +78,9 @@ check("mouse add refocuses search for next item",
       and 'onclick="addSaleItemAndRefocus()"' in sales)
 check("cash-full needs no payment typing (hint kept)",
       "كاش كامل؟ سيب خانات الدفع فاضية" in sales)
-check("split remainder still cash/card only",
-      "splitRemainderField = 'salePaidCard'" in H
-      and "splitRemainderField = 'salePaidCash'" in H)
+check("split remainder cash only, never invented card",
+      "splitRemainderField = 'salePaidCard'" not in H
+      and ": 'salePaidCash'" in H)
 
 print("== First run guide ==")
 home = H[H.index('<section id="home"'):H.index('<section id="sales"')]
@@ -95,7 +95,7 @@ check("owner only, never training",
       and "appSettings.first_run_guide_state === 'pending'" in H)
 for step in ["اسم الصيدلية", "استيراد دليل الأدوية",
              "أول أصناف برصيدها", "حسابات الشيفت",
-             "نسخة احتياطية على فلاشة", "سؤال الأمان"]:
+             "نسخة احتياطية يدوية", "سؤال الأمان"]:
     check("step " + step, step in H)
 check("steps open real sections",
       "openInventory()" in H and "openBackup()" in H
@@ -115,8 +115,8 @@ check("no guide explanation paragraphs",
       "بدء التشغيل الموجّه" not in home)
 
 ids = re.findall(r'\bid="([^"]+)"', H)
-# 2.14.0: +8 drug-directory ids; 510 حاليًا بعد إضافات واجهة لاحقة
-check("510 ids unique", len(ids) == 510 and len(ids) == len(set(ids)),
+# 556 قبل دفعة أول يوم + تأكيدا إعداد المالك + تأكيد كاشير + زر الدليل = 560
+check("560 ids unique", len(ids) == 560 and len(ids) == len(set(ids)),
       str(len(ids)))
 check("current ids present", all(
     f'id="{i}"' in H for i in [

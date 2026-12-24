@@ -299,13 +299,16 @@ const renderer = eval(
   };
   failDb.close();
   check('failure before replacement leaves data and zero audit',
-    failBoot.state === 'healthy' &&
+    failBoot.state === 'restore-not-completed' &&
     failState.quantity === 37 && failState.sales === 4500 &&
     auditRows(failDbPath).length === 0,
     JSON.stringify(failState));
+  // 2.19.28: العلامة تبقى حتى إقرار المستخدم برسالة
+  // «الاستعادة لم تكتمل» عند الفتح، ولا سطر سجل.
   check('marker without audit id makes no restore-log',
     !fs.existsSync(path.join(failBackups, 'restore-log.txt')) &&
-    !fs.existsSync(path.join(failBackups, 'restore-pending.json')));
+    fs.existsSync(path.join(failBackups, 'restore-pending.json')));
+  fs.unlinkSync(path.join(failBackups, 'restore-pending.json'));
 
   // فشل زرع التدقيق نفسه يرمي قبل لمس الحالية.
   let plantThrew = false;
@@ -456,7 +459,8 @@ const renderer = eval(
   check('marker without audit row makes no audit or log',
     auditRows(oldDbPath).length === 0 &&
     !fs.existsSync(path.join(oldBackups, 'restore-log.txt')) &&
-    !fs.existsSync(path.join(oldBackups, 'restore-pending.json')));
+    fs.existsSync(path.join(oldBackups, 'restore-pending.json')));
+  fs.unlinkSync(path.join(oldBackups, 'restore-pending.json'));
   check('legacy restore_trace ignored and untouched',
     traceRows(oldDbPath).length === 1 &&
     traceRows(oldDbPath)[0].status === 'pending');

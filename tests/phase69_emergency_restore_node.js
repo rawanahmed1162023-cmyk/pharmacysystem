@@ -147,7 +147,9 @@ const call = (channel, ...args) => handlers[channel](null, ...args);
     identity.includes('آخر نشاط مسجل: 2026-12-21 11:30') &&
     !identity.includes('09:30'), identity);
   check('identity counts', identity.includes('الأدوية: 2') && identity.includes('فواتير البيع: 2'), identity);
-  check('identity warning', identity.includes('كلمات المرور والصلاحيات والترخيص وسؤال الأمان'), identity);
+  check('identity warning',
+    identity.includes('كلمات المرور والصلاحيات وسؤال الأمان') &&
+    identity.includes('الترخيص فيبقى الأبعد انتهاءً بين الحالي والمستعاد'), identity);
 
   const training = await cloneDb('training.db', (other) => {
     other.prepare("INSERT OR REPLACE INTO settings(key,value) VALUES('is_training_db','1')").run();
@@ -176,7 +178,7 @@ const call = (channel, ...args) => handlers[channel](null, ...args);
     () => __exports.inspectRestoreCandidate(noOwner), 'مالك نشط');
 
   const newer = await cloneDb('newer.db', (other) => {
-    other.pragma('user_version = 2');
+    other.pragma('user_version = 6');
   });
   expectThrow('newer schema refused',
     () => __exports.inspectRestoreCandidate(newer), 'أحدث من إصدار البرنامج');

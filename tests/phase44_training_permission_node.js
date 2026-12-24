@@ -32,6 +32,19 @@ const ipcMain = electronStub.ipcMain;
 const TRAINING_MODE = false;
 const TRAINING_FLAG_PATH = path.join(tempDir, 'training-mode.flag');
 const TRAINING_NAME_PATH = path.join(tempDir, 'training-pharmacy-name.txt');
+const TRAINING_PRINTER_PATH = path.join(tempDir, 'training-receipt-printer.txt');
+let rendererCartCount = 0;
+let rendererPurchaseCartCount = 0;
+let rendererStashedCartCount = 0;
+let rendererCartIdentity = '';
+function clearTrainingSidecars() {
+  for (const sidecar of [TRAINING_NAME_PATH, TRAINING_PRINTER_PATH]) {
+    try { fs.unlinkSync(sidecar); } catch (e) { /* غائب */ }
+  }
+}
+// نسخة إغلاق اليوم قبل دخول التدريب: الحزام يثبت نجاحها
+// (بطارية phase97 تثبت النسخة الحقيقية ورفض فشلها).
+async function runAutoBackup() { return true; }
 function writeFileAtomic(p, data) { fs.writeFileSync(p, data); }
 function assertWritable() {}
 async function call(channel, ...args) {
@@ -50,7 +63,7 @@ function sliceHandler(channel) {
   return INDEX_JS.slice(s, e < 0 ? undefined : e + 1);
 }
 const combined =
-  sliceBetween('function hashPassword', 'let currentUser') +
+  sliceBetween('const SCRYPT_N', 'let currentUser') +
   sliceBetween('let currentUser', 'const insertAudit') +
   sliceBetween('const insertAudit', 'function validateUserFields') +
   sliceHandler('training:enter') +

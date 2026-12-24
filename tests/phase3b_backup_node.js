@@ -133,8 +133,8 @@ async function main() {
     db.pragma('foreign_keys', { simple: true }) === 1
   );
   check(
-    'user_version is 1',
-    db.pragma('user_version', { simple: true }) === 1
+    'user_version is 5',
+    db.pragma('user_version', { simple: true }) === 5
   );
   check(
     'startup integrity_check is ok',
@@ -231,8 +231,8 @@ async function main() {
     backupDb.pragma('integrity_check', { simple: true }) === 'ok'
   );
   check(
-    'backup user_version matches (1)',
-    backupDb.pragma('user_version', { simple: true }) === 1
+    'backup user_version matches (5)',
+    backupDb.pragma('user_version', { simple: true }) === 5
   );
 
   const backupCounts = coreCounts(backupDb);

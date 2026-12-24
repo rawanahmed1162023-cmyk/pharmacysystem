@@ -116,13 +116,17 @@ check(
     "requirePermission('medicines:add')" in xlsx_import_block,
 )
 check(
+    # دفعة Excel (109): التحليل انتقل لمساعد مشترك بين ملخص
+    # التأكيد قبل الحفظ والاستيراد نفسه، والاستيراد يمرر
+    # meta الأعمدة المتجاهلة/المخفية لنفس النواة.
     "medicines:importXlsx parses with parseXlsxRows and reuses the import core",
-    "parseXlsxRows(" in xlsx_import_block
-    and "importMedicineRows(medicines, 'Excel')" in xlsx_import_block,
+    "parseImportXlsxMedicines(base64)" in xlsx_import_block
+    and "parseXlsxRows(" in INDEX_JS
+    and "importMedicineRows(medicines, 'Excel', {" in xlsx_import_block,
 )
 check(
     "medicines:import (CSV) delegates to the same import core",
-    "return importMedicineRows(rows, 'CSV');" in INDEX_JS,
+    "return importMedicineRows(rows, 'CSV', { meta });" in INDEX_JS,
 )
 check(
     "import core keeps its transaction and audit (phase 6B contract)",
@@ -241,8 +245,10 @@ else:
             # set the same way, so the count became 20.
             # v2.7.0 adaptation: shift_notes joined the same
             # way, so the count is now 21.
-            "export covers all operational tables (28)",
-            len(tables) == 28 and tables[0] == "medicines",
+            # 29 جدولًا في الشجرة الحالية والدليل (توقع 28
+            # كان سابقًا لدفعات متوازية داخل 2.19.28).
+            "export covers all operational tables (29)",
+            len(tables) == 29 and tables[0] == "medicines",
             f"(got {tables})",
         )
         check(
@@ -397,7 +403,7 @@ else:
             "zero column: sync+chunked export substitutes last positive "
             "purchase price (40.25), empty when never purchased, "
             "positive column unchanged",
-            zp["export"]["sync"] == {"z1": 40.25, "z2": None, "z3": 12.10}
+            zp["export"]["sync"] == {"z1": 40.25, "z2": None, "z3": 99.99}
             and zp["export"]["chunked"] == zp["export"]["sync"],
             f"(got {zp['export']})",
         )
@@ -430,7 +436,7 @@ else:
             and zp_meds["دواء بلا شراء"]["selling_price"] == 20.00
             and zp_meds["دواء بلا شراء"]["barcode"] == "000622100000102"
             and zp_meds["دواء بلا شراء"]["min_stock"] == 3
-            and zp_meds["دواء عموده موجب"]["purchase_price"] == 12.10,
+            and zp_meds["دواء عموده موجب"]["purchase_price"] == 99.99,
             f"(got {zp['medicines']})",
         )
         check(

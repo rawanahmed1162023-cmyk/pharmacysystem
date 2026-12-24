@@ -27,7 +27,11 @@ function arrayLiteral(src, name) {
   if (!m) throw new Error('missing array: ' + name);
   return [...m[1].matchAll(/'([a-z_]+:?)'/g)].map(x => x[1]);
 }
-const exported = arrayLiteral(INDEX_JS, 'SETTINGS_KEYS');
+const settingsKeys = arrayLiteral(INDEX_JS, 'SETTINGS_KEYS');
+// دفعة الإعدادات: المفاتيح الميتة باقية في القاعدة
+// للتوافق ولا تُصدَّر للمحاسب كرقابة قائمة.
+const deadKeys = arrayLiteral(INDEX_JS, 'DEAD_SETTINGS_KEYS');
+const exported = settingsKeys.filter(k => !deadKeys.includes(k));
 const nonExported = arrayLiteral(INDEX_JS, 'NON_EXPORT_SETTINGS_KEYS');
 const nonExportPrefixes =
   arrayLiteral(INDEX_JS, 'NON_EXPORT_SETTINGS_KEY_PREFIXES');
@@ -44,6 +48,11 @@ check('clock_floor_ms classified non-export',
   nonExported.includes('clock_floor_ms'));
 check('is_training_db classified non-export',
   nonExported.includes('is_training_db'));
+check('dead keys are shift_return_limit+backup_reminder',
+  JSON.stringify(deadKeys) === JSON.stringify(
+    ['shift_return_limit', 'backup_reminder']));
+check('dead keys classified non-export',
+  deadKeys.every(k => nonExported.includes(k)));
 
 // كل مفتاح إعدادات يظهر في الكود بسياق settings يجب أن يكون
 // مصنفًا؛ مفتاح جديد غير مصنف يفشل هنا قبل أن يصل لعميل.
@@ -59,7 +68,7 @@ const patterns = [
 for (const pat of patterns) {
   for (const m of src.matchAll(pat)) discovered.add(m[1]);
 }
-for (const key of exported) discovered.add(key);
+for (const key of settingsKeys) discovered.add(key);
 const unclassified = [...discovered].filter(k =>
   !exported.includes(k) && !nonExported.includes(k));
 check('every known settings key classified',
@@ -152,7 +161,7 @@ eval(combined +
   '\n;__exports.NON_EXPORT_SETTINGS_KEYS =' +
   ' NON_EXPORT_SETTINGS_KEYS;');
 
-check('runtime export list equals SETTINGS_KEYS',
+check('runtime export list equals SETTINGS_KEYS minus dead',
   JSON.stringify(__exports.EXPORT_SETTINGS_KEYS) ===
     JSON.stringify(exported));
 check('runtime non-export list matches source',
@@ -161,7 +170,7 @@ check('runtime non-export list matches source',
 
 const insert = db.prepare(
   'INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)');
-for (const key of exported) insert.run(key, 'value-' + key);
+for (const key of settingsKeys) insert.run(key, 'value-' + key);
 insert.run('license_key', 'SECRET-LICENSE-50');
 insert.run('used_recovery_codes', 'SECRET-RECOVERY-50');
 insert.run('login_lock:owner', 'SECRET-LOCK-50');
@@ -187,6 +196,9 @@ function assertExportClean(label, tables) {
     !keys.includes('used_recovery_codes') &&
     !keys.includes('future_internal_key') &&
     !keys.some(k => String(k).startsWith('login_lock:')));
+  check(label + ': no dead settings keys',
+    !keys.includes('shift_return_limit') &&
+    !keys.includes('backup_reminder'));
   check(label + ': no clock_floor_ms/is_training_db keys',
     !keys.includes('clock_floor_ms') &&
     !keys.includes('is_training_db'));

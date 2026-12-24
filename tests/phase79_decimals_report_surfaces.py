@@ -71,20 +71,36 @@ check("sale split untouched by decimals guard",
       "assertTwoDecimals(paidCash" not in JS
       and "assertTwoDecimals(paidCard" not in JS)
 
-# 6أ: مصروفات الشهر محليًا في الطرفين
-check("expenses month localtime both sides",
-      "strftime('%Y-%m', created_at, 'localtime')" in JS
-      and "strftime('%Y-%m', created_at) =" not in JS)
+# 6أ: مصروفات الشهر محليًا في الطرفين — الآلية الجديدة
+# (دفعة الأداء) حدود خام نصف مفتوحة [منتصف ليل أول الشهر
+# المحلي، منتصف ليل أول التالي) بدل strftime على كل صف:
+# ملخص المصروفات بـ salesPeriodBounds('month') وتقرير
+# الربح بـ periodFilter('month', 'e')، والحدّان محسوبان
+# بجافاسكربت من التاريخ المحلي فيحترمان التوقيت الصيفي.
+# السلوك بالأرقام في بطارية Node (77+100+55=232 وحدّا
+# الشهر السابق/التالي خارجان).
+check("expenses month raw local bounds both sides",
+      "const monthBounds = salesPeriodBounds('month');" in JS
+      and "created_at >= '${monthBounds[0]}'" in JS
+      and "created_at < '${monthBounds[1]}'" in JS
+      and "expenseDateFilter = periodFilter('month', 'e');" in JS
+      and "${alias}.created_at >= '${bounds[0]}'" in JS
+      and "${alias}.created_at < '${bounds[1]}'" in JS
+      and "start = new Date(now.getFullYear(), now.getMonth(), 1);"
+      in JS
+      and "end = new Date(now.getFullYear(), now.getMonth() + 1, 1);"
+      in JS
+      and "strftime" not in JS)
 
 # 6ب: سطر بلا تكلفة = الصافي المطروح، والطباعة تنسخ الشاشة
 check("uncosted returns net subtracted",
       "uncosted_sales: uncostedNet" in JS
       and "uncosted_sales: salesReport.uncosted_sales" not in JS)
 check("screen reads uncosted_sales",
-      "Number(report.uncosted_sales).toFixed(2)" in HTML
+      "formatReportMoney(report.uncosted_sales)" in HTML
       and "id=\"reportUncostedSales\"" in HTML)
 check("print copies screen uncosted row",
-      "['مبيعات بتكلفة غير مسجلة (جنيه)', 'reportUncostedSales']"
+      "صافي مبيعات بتكلفة غير مسجلة (مطروح من الربح) (جنيه)"
       in HTML)
 
 check("guide documents two-decimals refusal",
@@ -94,6 +110,11 @@ check("guide documents uncosted net",
 
 env = dict(os.environ)
 env["TZ"] = "Africa/Cairo"
+# مجلد مؤقت داخل المشروع كما في phase110: /tmp على هذه
+# الآلة tmpfs صغير يمتلئ فيسقط السائق ENOSPC قبل أي فحص.
+_tmp = ROOT / ".tmp-test"
+_tmp.mkdir(exist_ok=True)
+env["TMPDIR"] = str(_tmp)
 bs3 = pathlib.Path.home() / "workspace" / "tools" / "bs3" / "node_modules"
 if bs3.exists():
     env["NODE_PATH"] = str(bs3) + os.pathsep + env.get("NODE_PATH", "")

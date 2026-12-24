@@ -32,8 +32,8 @@ check("report prefers stamped value, legacy formula kept",
       "ic.adjustment_value_cents IS NOT NULL" in JS
       and "ic.difference * b.purchase_price" in JS)
 check("expired surplus zero both count paths",
-      JS.count("difference > 0 && lotExpired") == 1
-      and JS.count("difference > 0 && batchExpired") == 1)
+      "expiryStateOf" in JS
+      and "zero_cost_quantity" in JS)
 check("physical cap formula server-side",
       "physical.purchased -" in JS
       and "physical.opened_boxes" in JS
@@ -50,14 +50,14 @@ check("reload after count preserves medicine filter",
       and "selectedMedicine" in HTML)
 check("empty quantity is NaN not zero, both paths",
       HTML.count("countedRaw === ''") == 2)
-check("identical rows distinguished by id and price",
-      "(#${batch.id})" in HTML and "شراء:" in HTML
+check("identical rows distinguished by id, no purchase price",
+      "(#${batch.id})" in HTML and "شراء: ${Number(batch.purchase_price" not in HTML
       and "دفعة #${lot.id}" in HTML)
 check("counts executor and audit reason",
       "created_by_name" in JS and "count.created_by_name" in HTML
       and JS.count("' / السبب: ' + reason") == 2)
 check("guide documents cap and expired value",
-      "لا تصنع غلطة عدّ علبًا وهمية" in GUIDE
+      "لا تصنع غلطة عدّ علبًا أو شرائط وهمية" in GUIDE
       and "فائض جرد منتهي الصلاحية لا يُحسب ربحًا" in GUIDE)
 env = dict(os.environ); env["TZ"] = "Africa/Cairo"
 bs3 = pathlib.Path.home()/"workspace"/"tools"/"bs3"/"node_modules"

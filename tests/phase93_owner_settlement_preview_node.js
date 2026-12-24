@@ -79,12 +79,14 @@ function sliceHandler(channel) {
 }
 
 const combined =
-  sliceBetween('function hashPassword', 'let currentUser') +
+  sliceBetween('const SCRYPT_N', 'let currentUser') +
   sliceBetween('let currentUser', 'const insertAudit') +
   sliceBetween('const insertCashbox', '// ===== المرحلة 3أ') +
   sliceBetween('const insertAudit', 'function validateUserFields') +
   sliceBetween('function hasMoreThanTwoDecimals',
     '// مبلغ الخصم نفسه') +
+  sliceBetween('function utcBoundText',
+    '// تاريخ حقيقي بصيغة') +
   sliceBetween('function shiftChainContext',
     "ipcMain.handle('reports:shiftSummary'") +
   sliceHandler('reports:ownerSettlementPreview') +
@@ -172,18 +174,48 @@ async function serverTests() {
 
 async function uiTests() {
   const start = INDEX_HTML.indexOf('let ownerSettlementInFlight');
-  const end = INDEX_HTML.indexOf('// سجل التقفيلات للمالك', start);
+  const end = INDEX_HTML.indexOf('// سجل التقفيلات (الإصدار', start);
   check('ui function found', start >= 0 && end > start);
   const fnText = INDEX_HTML.slice(start, end);
   check('ui does not read stale summary',
     !fnText.includes('lastShiftSummary'));
 
-  const resultEl = { textContent: '', style: {} };
+  const resultEl = {
+    textContent: '', style: {}, value: '', dataset: {},
+    classList: { add: () => {}, remove: () => {} }
+  };
   global.document = {
     getElementById: () => resultEl
   };
+  // اعتماديات حقيقية أضافتها مجموعتا ب/د: منسّق المبالغ
+  // بفواصل الآلاف وحارس كاش السلة المفتوحة قبل التسوية.
+  global.saleItems = [];
+  global.saleCustomersCache = [];
+  const htmlSlice = (startMarker, endMarker) => {
+    const a = INDEX_HTML.indexOf(startMarker);
+    const b = INDEX_HTML.indexOf(endMarker, a + startMarker.length);
+    if (a < 0 || b < 0) throw new Error('missing ' + startMarker);
+    return INDEX_HTML.slice(a, b);
+  };
+  const uiDeps =
+    htmlSlice('function friendlyErrorMessage',
+      '// تأكيدات الخادم الموسومة') +
+    htmlSlice('function formatMoney',
+      '// قيمة خام لخانة رقم') +
+    htmlSlice('function saleIdentityText() {',
+      'function updateSaleIdentityStrip() {') +
+    htmlSlice('function updateShiftOpenCartWarning() {',
+      'async function closeShiftCounted() {') +
+    htmlSlice('function setSaveButtonBusy',
+      '// مفتاح محاولة لكل عملية مالية');
   global.loadShiftSummary = async () => {};
   global.loadShiftClosings = async () => {};
+  // مفتاح محاولة التسوية ونص الانتظار وتسمية الإعادة
+  // (نقر مزدوج دفعات 3-4): مساعدات حقيقية من الواجهة
+  // ومفتاح ثابت يثبت وصوله لنداء التسوية.
+  global.durableAttemptKeyFor = () => 'p93-settlement-key';
+  global.clearDurableAttemptKey = () => {};
+  global.handleAttemptConflict = () => null;
 
   let confirmCalls = [];
   let settleCalls = 0;
@@ -200,7 +232,8 @@ async function uiTests() {
     },
     ownerSettlement: async () => { settleCalls++; }
   };
-  eval(fnText + '\n;global.__ownerSettlement = ownerSettlement;');
+  eval(uiDeps + fnText +
+    '\n;global.__ownerSettlement = ownerSettlement;');
   await global.__ownerSettlement();
   eq('fetch failure: no confirm', confirmCalls.length, 0);
   eq('fetch failure: no settlement', settleCalls, 0);
@@ -220,9 +253,12 @@ async function uiTests() {
     }
   };
   await global.__ownerSettlement();
-  check('confirm shows fresh 8000.00',
+  check('confirm shows fresh 8,000.00',
     confirmCalls.length === 1 &&
-      confirmCalls[0].includes('8000.00'),
+      confirmCalls[0].includes('8,000.00'),
+    JSON.stringify(confirmCalls));
+  check('confirm warns uncounted variance does not carry',
+    confirmCalls[0].includes('فرق الدرج مش هيتسجل ومش هيترحّل'),
     JSON.stringify(confirmCalls));
   eq('confirmed settlement executed once', settleCalls, 1);
 

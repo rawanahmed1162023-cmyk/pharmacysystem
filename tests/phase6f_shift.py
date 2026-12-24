@@ -356,7 +356,13 @@ class Sim:
 
         from_iso = to_iso(from_date)
         to_iso_str = to_iso(to_date)
-        args = (target_id, from_iso, to_iso_str)
+        # Performance batch: production passes raw bounds in
+        # stored created_at format (utcBoundText, ms floored
+        # like datetime() did), not ISO strings.
+        def bound(dt):
+            return dt.astimezone(timezone.utc).strftime(
+                "%Y-%m-%d %H:%M:%S")
+        args = (target_id, bound(from_date), bound(to_date))
 
         sales = self.conn.execute(SQL["sales"], args).fetchone()
         returns = self.conn.execute(

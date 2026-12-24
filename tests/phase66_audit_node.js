@@ -221,7 +221,7 @@ const expenseId = call('expenses:add', {
 }).id;
 call('expenses:update', {
   id: expenseId, title: 'كهرباء ومياه', amount: 150,
-  category: 'تشغيل', notes: 'جديد'
+  category: 'تشغيل', notes: 'جديد', reason: 'سبب اختبار'
 });
 const expenseAudit = audit('expense_update', expenseId)[0];
 check('expense update audit shows amount/title/category from-to',
@@ -274,7 +274,7 @@ check('purchase price +25% audited normally without owner alert',
   audit('medicine_purchase_price_change', medId)
     .some(r => r.details.includes('60') && r.details.includes('75')) &&
   audit('owner_alert', anomalousPurchase.purchaseId).length === 0);
-call('purchases:complete', { supplierId, items: [{
+call('purchases:complete', { supplierId, confirmPriceJump: true, items: [{
   medicineId: medId, batchNumber: 'B66-3', quantity: 1,
   purchasePrice: 40, sellingPrice: 50, expiryDate: '2028-07-01'
 }]});
@@ -287,6 +287,7 @@ check('repricing via purchase audited normally without owner alert',
 const batch = one("SELECT * FROM batches WHERE batch_number='B66-1'");
 const countResult = call('inventory:adjust', {
   batchId: batch.id, countedQuantity: batch.quantity - 60,
+  expectedSystemQuantity: batch.quantity,
   reason: 'فرق جرد كبير للاختبار'
 });
 check('large inventory count audited normally without owner alert',
@@ -295,8 +296,8 @@ check('large inventory count audited normally without owner alert',
   audit('owner_alert', countResult.countId).length === 0);
 
 // expiry extension of expired batch
-call('batches:update', { batchId: batch.id, expiryDate: '2020-01-01' });
-call('batches:update', { batchId: batch.id, expiryDate: '2030-01-01' });
+call('batches:update', { batchId: batch.id, expiryDate: '2020-01-01', reason: 'سبب اختبار' });
+call('batches:update', { batchId: batch.id, expiryDate: '2030-01-01', reason: 'سبب اختبار' });
 check('expired batch extension audited normally without owner alert',
   audit('batch_update', batch.id).length >= 2 &&
   audit('owner_alert', batch.id).length === 0);

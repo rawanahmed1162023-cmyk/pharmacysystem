@@ -41,8 +41,8 @@ check("report version matches package.json",
 check("guide title", "<h3>ابدأ هنا</h3>" in HTML)
 check("guide seven steps", all(t in HTML for t in [
     "اسم الصيدلية", "استيراد دليل الأدوية", "أول أصناف برصيدها",
-    "فاتورة تدريبية وتجربة الطابعة والباركود", "حسابات الشيفت",
-    "نسخة احتياطية على فلاشة", "سؤال الأمان"]))
+    "طابعة الإيصالات أو وضع التدريب", "حسابات الشيفت",
+    "نسخة احتياطية يدوية", "سؤال الأمان"]))
 check("guide server status", "guide:getStatus" in JS
       and "getGuideStatus" in PRELOAD)
 check("guide owner only", "guide:getStatus" in JS and "requireOwner();" in JS)

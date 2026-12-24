@@ -15,7 +15,7 @@
   التحليل لعلب + شرائط، رفض النقص، المرتجعات لنفس دفعات
   الفرط، سلة مختلطة بخصم مبلغ ونسبة ودفع مقسّم، حماية
   التعريف، جرد الشرائط، التقارير، والتصدير الشامل
-  (20 جدولًا).
+  (32 جدولًا، منها purchase_return_reversal_items).
 - phase16_pre2_backup_node.js: نسخة ما قبل 2.0.0 تجتاز فحص
   الاستعادة الحقيقي، والترحيل عند أول تشغيل بلا فقدان.
 """
@@ -61,14 +61,21 @@ check("medicines keep the legacy strip_price column (unused since 2.0.1, never d
 check("sale_items gain unit flag", "ADD COLUMN unit INTEGER NOT NULL DEFAULT 0" in DATABASE_JS)
 check("inventory_counts gain opened_id", "ADD COLUMN opened_id INTEGER" in DATABASE_JS)
 check("opened_stock carries integer-cent box cost", "box_cost_cents INTEGER" in DATABASE_JS)
-check("user_version doctrine kept (no bump to 2)", "user_version = 2" not in DATABASE_JS)
+check("user_version is 5 (current schema)", "SUPPORTED_USER_VERSION = 5" in DATABASE_JS)
 
 print("== B) Server: definition, channels, lists ==")
 check("strip definition validator exists", "function validateStripDefinition" in INDEX_JS)
 check("opened-stock change guard exists", "function assertStripDefinitionChangeable" in INDEX_JS)
 check("server derives the strip price (2.0.1)", "function derivedStripPriceCents" in INDEX_JS)
+# strip_price يظهر الآن فقط اسمَ عمود داخل بصمة مخطط
+# الاستعادة (RESTORE_SCHEMA_FINGERPRINT) لا قراءةَ سعر؛
+# الفحص يستبعد سطر البصمة ويمنع أي ظهور آخر.
+index_js_without_fingerprint = "\n".join(
+    line for line in INDEX_JS.splitlines()
+    if "RESTORE_SCHEMA_FINGERPRINT" not in line)
 check("server never reads a stored strip price (2.0.1)",
-      "strip_price" not in INDEX_JS and ".strip_price" not in INDEX_JS)
+      "strip_price" not in index_js_without_fingerprint
+      and ".strip_price" not in INDEX_JS)
 check("inventory:getOpened channel registered", "ipcMain.handle('inventory:getOpened'" in INDEX_JS)
 opened_block = INDEX_JS[INDEX_JS.index("ipcMain.handle('inventory:getOpened'"):]
 opened_block = opened_block[:opened_block.index("ipcMain.handle(") if "ipcMain.handle(" in opened_block[10:] else len(opened_block)]
@@ -120,7 +127,7 @@ for script in ["phase16_strip_selling_node.js", "phase16_pre2_backup_node.js"]:
     proc = subprocess.run(
         ["node", str(REPO / "tests" / script)],
         capture_output=True, text=True,
-        env={"PATH": "/usr/local/bin:/usr/bin:/bin", "NODE_PATH": "/tmp/bs3/node_modules"},
+        env={"PATH": "/usr/local/bin:/usr/bin:/bin", "NODE_PATH": str(Path.home() / "workspace" / "tools" / "bs3" / "node_modules") + ":/tmp/bs3/node_modules"},
     )
     output = proc.stdout + proc.stderr
     match = re.search(r"RESULT checks=(\d+) failures=(\d+)", output)

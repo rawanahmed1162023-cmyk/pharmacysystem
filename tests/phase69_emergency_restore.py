@@ -21,7 +21,10 @@ check("emergency uses shared restore gate",
       and "validateRestoreCandidate" in INDEX_JS
       and "runEmergencyRestore" in INDEX_JS)
 check("identity before confirm",
-      "restoreIdentityLines(sourcePath, info, true)" in INDEX_JS
+      # الاستدعاء متعدد الأسطر وبوسيط لقطة إضافي؛
+      # التطبيع يفحص الشكل الفعلي لا تنسيق السطر.
+      "restoreIdentityLines( sourcePath, info, true, null,"
+      in " ".join(INDEX_JS.split())
       and "آخر نشاط مسجل" in INDEX_JS)
 check("atomic emergency install",
       "installEmergencySnapshot" in INDEX_JS

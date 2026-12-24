@@ -105,7 +105,8 @@ function all(sql, ...params) {
 }
 function lockKey(name) {
   return 'login_lock:' + crypto
-    .createHash('sha256').update(name, 'utf8').digest('hex');
+    .createHash('sha256')
+    .update(name.trim().toLowerCase(), 'utf8').digest('hex');
 }
 
 async function main() {
@@ -117,13 +118,13 @@ async function main() {
     'ON CONFLICT(key) DO UPDATE SET value = excluded.value'
   );
   seed.run('login_lock:' + secret,
-    JSON.stringify({ failures: 4, lockedUntil: 0 }));
+    JSON.stringify({ failures: 9, lockedUntil: 0 }));
   seed.run('login_lock:demo',
     JSON.stringify({ failures: 2, lockedUntil: 0 }));
   seed.run('login_lock:pw_verify:1',
     JSON.stringify({ failures: 3, lockedUntil: 0 }));
 
-  // كلمة السر مكتوبة في خانة الاسم: المحاولة الخامسة تقفل.
+  // كلمة السر مكتوبة في خانة الاسم: المحاولة العاشرة تقفل.
   const wrong = await call('auth:login', {
     username: secret, password: 'whatever89'
   });
@@ -157,8 +158,8 @@ async function main() {
   const secretLock = one(
     'SELECT value FROM settings WHERE key = ?', lockKey(secret));
   const secretState = secretLock && JSON.parse(secretLock.value);
-  check('legacy counter migrated and fifth failure locks',
-    secretState && secretState.failures === 5 &&
+  check('legacy counter migrated and tenth failure locks',
+    secretState && secretState.failures === 10 &&
     secretState.lockedUntil > Date.now(),
     JSON.stringify(secretState));
 

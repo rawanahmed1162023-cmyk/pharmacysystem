@@ -29,7 +29,9 @@ db.exec(`
 CREATE TABLE medicines (
   id INTEGER PRIMARY KEY,
   name TEXT NOT NULL,
+  arabic_name TEXT,
   barcode TEXT UNIQUE,
+  is_archived INTEGER DEFAULT 0,
   purchase_price REAL DEFAULT 0,
   selling_price REAL NOT NULL,
   min_stock INTEGER DEFAULT 10,
@@ -54,12 +56,14 @@ function sliceBetween(a, b) {
 }
 
 eval(
+  sliceBetween('function validateStripDefinition',
+               '// سعر بيع العلبة الفعلي') +
   sliceBetween('function roundedSellingPriceCents',
                '// مبلغ الخصم نفسه') +
   sliceBetween('function normalizeDirectoryName',
                'function loadDrugDirectory') +
   sliceBetween('function importMedicineRows',
-               '// أسماء ترويسات استيراد الأدوية') +
+               "ipcMain.handle('medicines:importSummary'") +
   ';globalThis.importMedicineRows = importMedicineRows;'
 );
 const importMedicineRows = globalThis.importMedicineRows;
@@ -92,7 +96,7 @@ result = importMedicineRows([
 ], 'CSV');
 eq('same pair skipped', [result.inserted, result.skipped], [0, 1]);
 check('same pair reason names both',
-  result.skippedDetails[0].reason.includes('نفس الاسم والباركود') &&
+  result.skippedDetails[0].reason.includes('هوية الاسم ونفس الباركود') &&
   result.skippedDetails[0].reason.includes('بانادول 500') &&
   result.skippedDetails[0].reason.includes('111'),
   result.skippedDetails[0].reason);
@@ -107,7 +111,7 @@ eq('barcode other name skipped', [result.inserted, result.skipped],
    [0, 1]);
 check('barcode other name reason',
   result.skippedDetails[0].reason.includes('222') &&
-  result.skippedDetails[0].reason.includes('باسم مختلف'),
+  result.skippedDetails[0].reason.includes('بهوية اسم مختلفة'),
   result.skippedDetails[0].reason);
 
 // 5) إعادة استيراد نفس الملف بلا باركود: لا توائم.

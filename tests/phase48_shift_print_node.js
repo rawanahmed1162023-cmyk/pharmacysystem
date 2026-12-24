@@ -131,6 +131,8 @@ check('other period has no closing attached', other.closing === null);
 
 // سطور الشاشة/المطبوعة نفسها تحمل الأرقام الثلاثة.
 const entriesJs =
+  sliceBetween(INDEX_HTML, 'function formatReportMoney',
+    'function clearProfitReportNumbers') +
   sliceBetween(INDEX_HTML, 'function formatLocalDateTime',
     'function localDateString') +
   sliceBetween(INDEX_HTML, 'function roleName',

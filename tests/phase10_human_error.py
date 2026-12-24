@@ -234,8 +234,8 @@ def section_static(checks):
     # is the anti-double-click layer for all four money flows.
     checks.check(
         "renderer: submitting guard used by >= 4 flows",
-        html.count("if (submitting) return;") >= 4,
-        f"count={html.count('if (submitting) return;')}",
+        html.count("if (submitting) return submittingBusyMessage();") >= 4,
+        f"count={html.count('if (submitting) return submittingBusyMessage();')}",
     )
     for btn in (
         "completeSaleBtn", "completePurchaseBtn",
@@ -833,7 +833,12 @@ def run_csv_parser(cases):
         + "\nconst cases = JSON.parse(fs.readFileSync(0, 'utf8'));"
         + "\nconst out = {};"
         + "\nfor (const [name, text] of Object.entries(cases)) {"
-        + "\n  try { out[name] = { rows: csvRowsToMedicines(text) }; }"
+        # دفعة Excel (109): أخطاء خانات الصف والأعمدة
+        # المتجاهلة خصائص على المصفوفة تضيع في JSON؛ تُنقل
+        # صراحة كما ترسلها الواجهة في meta.
+        + "\n  try { const rows = csvRowsToMedicines(text);"
+        + " out[name] = { rows, rowErrors: rows.rowErrors || [],"
+        + " ignoredColumns: rows.ignoredColumns || [] }; }"
         + "\n  catch (e) { out[name] = { error: String(e.message || e) }; }"
         + "\n}"
         + "\nprocess.stdout.write(JSON.stringify(out));"
@@ -958,8 +963,10 @@ def section_csv_chaos(checks):
     res = results["mixed_delimiters"]
     sim, out = import_into(res.get("rows", []))
     checks.eq("mixed delimiters import nothing", out["inserted"], 0)
+    # دفعة Excel (109): الصف المنهار خانة واحدة خطأ خانات
+    # برقمه في rowErrors يصل النتيجة عبر meta.
     checks.check("mixed delimiters produce row errors",
-                 len(out["errors"]) >= 1)
+                 len(out["errors"]) + len(res.get("rowErrors", [])) >= 1)
 
     # An unterminated quote swallows the rest of the file into one
     # field: the parser must not crash, and the import must not

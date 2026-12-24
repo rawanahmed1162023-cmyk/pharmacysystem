@@ -528,11 +528,11 @@ const RAW_ENGLISH = /file is not a database|Cannot save backup|directory does no
     const priceIdx = header.indexOf('purchase_price');
     const byName = {};
     for (const row of sheet.slice(1)) byName[row[nameIdx]] = row[priceIdx];
-    check('s5 xlsx purchase prices: 40.25 / empty / 12.10, never 0',
+    check('s5 xlsx purchase prices: 40.25 / empty / 99.99 last purchase, never 0',
       byName['دواء عموده صفر 72'] === '40.25' &&
       (byName['دواء بلا شراء 72'] === '' ||
         byName['دواء بلا شراء 72'] === undefined) &&
-      byName['دواء عموده موجب 72'] === '12.1',
+      byName['دواء عموده موجب 72'] === '99.99',
       JSON.stringify(byName));
 
     const csvDir = res.ops.exportCsv.directory;
@@ -547,10 +547,10 @@ const RAW_ENGLISH = /file is not a database|Cannot save backup|directory does no
       const cells = line.split(',');
       csvByName[cells[csvName]] = cells[csvPrice];
     }
-    check('s5 csv purchase prices: 40.25 / empty / 12.1, never 0',
+    check('s5 csv purchase prices: 40.25 / empty / 99.99 last purchase, never 0',
       csvByName['دواء عموده صفر 72'] === '40.25' &&
       csvByName['دواء بلا شراء 72'] === '' &&
-      csvByName['دواء عموده موجب 72'] === '12.1',
+      csvByName['دواء عموده موجب 72'] === '99.99',
       JSON.stringify(csvByName));
   }
 
@@ -587,7 +587,7 @@ const RAW_ENGLISH = /file is not a database|Cannot save backup|directory does no
       byName['دواء بلا شراء 72'].selling_price === 20.00 &&
       byName['دواء بلا شراء 72'].min_stock === 3 &&
       byName['دواء بلا شراء 72'].barcode === '000622100000202' &&
-      byName['دواء عموده موجب 72'].purchase_price === 12.10 &&
+      byName['دواء عموده موجب 72'].purchase_price === 99.99 &&
       byName['دواء عموده موجب 72'].selling_price === 19.50,
       JSON.stringify(imported));
     check('s6 explicit zero purchase price still rejected',

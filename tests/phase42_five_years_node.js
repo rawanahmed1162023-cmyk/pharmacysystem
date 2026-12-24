@@ -1253,6 +1253,7 @@ function sweepExpiredForMed(medId) {
   for (const batch of batches) {
     callSync('inventory:adjust', {
       batchId: batch.id, countedQuantity: 0,
+      expectedSystemQuantity: batch.quantity,
       reason: 'شطب مرتجع منتهي الصلاحية'
     });
     stats.inventoryCounts++;
@@ -1262,6 +1263,7 @@ function sweepExpiredForMed(medId) {
   for (const lot of lots) {
     callSync('inventory:adjust', {
       openedId: lot.id, countedQuantity: 0,
+      expectedSystemQuantity: lot.strips_remaining,
       reason: 'شطب مرتجع منتهي الصلاحية'
     });
     stats.inventoryCounts++;
@@ -1444,6 +1446,7 @@ async function monthlyTasks(year, month, monthIndex) {
     const med = meds.get(batch.medicine_id);
     callSync('inventory:adjust', {
       batchId: batch.id, countedQuantity: 0,
+      expectedSystemQuantity: batch.quantity,
       reason: 'شطب انتهاء صلاحية'
     });
     stats.inventoryCounts++;
@@ -1458,6 +1461,7 @@ async function monthlyTasks(year, month, monthIndex) {
     const med = meds.get(lot.medicine_id);
     callSync('inventory:adjust', {
       openedId: lot.id, countedQuantity: 0,
+      expectedSystemQuantity: lot.strips_remaining,
       reason: 'شطب انتهاء صلاحية رصيد مفتوح'
     });
     stats.inventoryCounts++;
@@ -1496,6 +1500,7 @@ async function monthlyTasks(year, month, monthIndex) {
     else if (roll < 0.24) counted += 1;
     callSync('inventory:adjust', {
       batchId: batch.id, countedQuantity: counted,
+      expectedSystemQuantity: batch.quantity,
       reason: counted !== batch.quantity
         ? 'تسوية جرد دوري' : undefined
     });
@@ -1514,6 +1519,7 @@ async function monthlyTasks(year, month, monthIndex) {
     if (chance(0.2) && counted > 0) counted -= 1;
     callSync('inventory:adjust', {
       openedId: lot.id, countedQuantity: counted,
+      expectedSystemQuantity: lot.strips_remaining,
       reason: counted !== lot.strips_remaining
         ? 'تسوية جرد رصيد مفتوح' : undefined
     });
@@ -1553,7 +1559,7 @@ async function monthlyTasks(year, month, monthIndex) {
       } catch (error) { stats.refusals++; }
     } else {
       try {
-        callSync('expenses:delete', entry.id);
+        callSync('expenses:delete', { id: entry.id, reason: 'سبب اختبار' });
         recentExpenses.splice(recentExpenses.indexOf(entry), 1);
       } catch (error) { stats.refusals++; }
     }

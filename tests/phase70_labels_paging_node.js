@@ -28,8 +28,10 @@ const elements = {
   labelSearch: new El('input'),
   labelsMedicineList: new El('div'),
   labelsListCounter: new El('div'),
-  labelsMessage: new El('div')
+  labelsMessage: new El('div'),
+  labelCopies: new El('input')
 };
+elements.labelCopies.value = '1';
 const document = {
   getElementById: (id) => elements[id] || null,
   createElement: (tag) => new El(tag),

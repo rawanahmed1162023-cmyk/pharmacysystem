@@ -194,24 +194,25 @@ _pf_templates = [
     " ".join(t.split())
     for t in re.findall(r"`([^`]*)`", _pf_body, re.S)
 ]
-# v2.6.0 (س-م5): a fifth template — the custom {from,to}
-# range branch — was appended AFTER the four named periods,
-# so the positional mapping below is unchanged.
-assert len(_pf_templates) == 5, (
-    f"expected 5 periodFilter templates, got {len(_pf_templates)}"
+# Performance batch: one raw half-open bounds template
+# for every alias/period (local-midnight bounds computed
+# in JS), replacing the five date()/strftime templates.
+assert len(_pf_templates) == 1, (
+    f"expected 1 periodFilter template, got {len(_pf_templates)}"
 )
+assert "${alias}.created_at >=" in _pf_templates[0]
 FILTER_TEMPLATES = {
     "today": _pf_templates[0],
-    "week": _pf_templates[1],
-    "month": _pf_templates[2],
-    "year": _pf_templates[3],
+    "week": _pf_templates[0],
+    "month": _pf_templates[0],
+    "year": _pf_templates[0],
 }
 
 
 def build_filter(period, alias):
-    # 2.19.2: sales uses JS-computed raw UTC bounds
-    # (salesPeriodFilter); mirror its local-midnight bounds.
-    if alias == "s" and period in FILTER_TEMPLATES:
+    # Performance batch: every alias uses JS-computed raw
+    # UTC bounds; mirror the local-midnight bounds.
+    if period in FILTER_TEMPLATES:
         from datetime import datetime, timedelta, timezone
         now = datetime.now().astimezone()
         today = now.replace(hour=0, minute=0, second=0, microsecond=0)
@@ -226,8 +227,8 @@ def build_filter(period, alias):
             start = today.replace(month=1, day=1)
             end = start.replace(year=start.year + 1)
         fmt = lambda d: d.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
-        return (f"AND s.created_at >= '{fmt(start)}' "
-                f"AND s.created_at < '{fmt(end)}'")
+        return (f"AND {alias}.created_at >= '{fmt(start)}' "
+                f"AND {alias}.created_at < '{fmt(end)}'")
     template = FILTER_TEMPLATES.get(period)
     if template is None:
         return ""
@@ -313,9 +314,10 @@ def medicine_movement(conn, role, medicine_id, period="all"):
         raise HandlerError("الدواء غير موجود")
 
     sql = substitute_filters(SQL["movement"], period)
-    # Final-fixes: the production query gained a returns_value
-    # subquery, so it takes the medicine id 10 times now.
-    row = conn.execute(sql, (medicine_id,) * 10).fetchone()
+    # Reports/profit batch: the production query gained a
+    # purchase_returned_value subquery, so it takes the
+    # medicine id 11 times now.
+    row = conn.execute(sql, (medicine_id,) * 11).fetchone()
 
     return {
         "medicine_id": medicine["id"],
@@ -332,6 +334,9 @@ def medicine_movement(conn, role, medicine_id, period="all"):
         "sales_returned_qty": row["sales_returned_qty"],
         "net_qty": row["sold_qty"] - row["sales_returned_qty"],
         "purchase_returned_qty": row["purchase_returned_qty"],
+        "purchase_returned_value": row["purchase_returned_value"],
+        "net_purchase_cost": round(
+            row["purchase_cost"] - row["purchase_returned_value"], 2),
         "adjustments_net": row["adjustments_net"],
         "current_stock": row["current_stock"],
         "expired_stock": row["expired_stock"],
@@ -375,9 +380,10 @@ check(
     and "salesPeriodFilter(period)" in INDEX_JS,
 )
 check(
-    "extracted 'month' filter template uses strftime %Y-%m",
-    "strftime('%Y-%m', sr.created_at, 'localtime')"
-    in build_filter("month", "sr"),
+    "extracted 'month' filter uses raw half-open bounds",
+    "sr.created_at >=" in build_filter("month", "sr")
+    and "sr.created_at <" in build_filter("month", "sr")
+    and "strftime" not in build_filter("month", "sr"),
 )
 check(
     "'all' period produces no filter (same as getProfit)",
@@ -402,6 +408,11 @@ def function_body(src, name):
 
 for fn in ("loadTopMedicines", "loadMedicineMovement", "fillMovementMedicines"):
     body = function_body(INDEX_HTML, fn)
+    if fn == "fillMovementMedicines":
+        # Performance batch: rendering split into its own
+        # capped renderer; check both bodies together.
+        body += function_body(
+            INDEX_HTML, "renderMovementMedicineOptions")
     check(
         f"{fn} builds DOM without innerHTML",
         "innerHTML" not in body and "textContent" in body,

@@ -119,7 +119,7 @@ check("auto backup skipped in training",
 
 print("== Mediums: money ==")
 check("double-submit guards",
-      H.count("if (submitting) return;") >= 6)
+      H.count("if (submitting) return submittingBusyMessage();") >= 6)
 check("expense stamped now, no backdating possible (2.14.4)",
       "expenseCreatedAt" not in JS and 'id="expenseDate"' not in H)
 check("return reason on actual cash out",

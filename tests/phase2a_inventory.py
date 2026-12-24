@@ -428,7 +428,7 @@ conn = fresh_db()
 conn.execute("INSERT INTO suppliers (name) VALUES ('مورد تجريبي')")
 
 version = conn.execute("PRAGMA user_version").fetchone()[0]
-check("user_version is 1 on a fresh database", version == 1, f"(got {version})")
+check("user_version is 2 on a fresh database", version == 2, f"(got {version})")
 
 index_names = {
     row[0]

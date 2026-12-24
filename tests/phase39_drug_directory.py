@@ -64,7 +64,7 @@ check("handlers exist", "medicines:directorySearch" in JS
 check("permission on both",
       JS.count("requirePermission('medicines:add');") >= 5)
 check("reuses import core with name skip",
-      "existingPairs" in JS and "'دليل الأدوية'" in JS)
+      "existingIdentityIndex" in JS and "'دليل الأدوية'" in JS)
 check("offline bundled file", "drug-directory.json.gz" in JS
       and "gunzipSync" in JS)
 

@@ -10,11 +10,17 @@ contextBridge.exposeInMainWorld('pharmacyAPI', {
   updateMedicine: (data) =>
     ipcRenderer.invoke('medicines:update', data),
 
-  importMedicines: (rows) =>
-    ipcRenderer.invoke('medicines:import', rows),
+  importMedicines: (rows, meta) =>
+    ipcRenderer.invoke('medicines:import', rows, meta),
+
+  importMedicinesSummary: (rows, meta) =>
+    ipcRenderer.invoke('medicines:importSummary', rows, meta),
 
   importMedicinesXlsx: (base64) =>
     ipcRenderer.invoke('medicines:importXlsx', base64),
+
+  importMedicinesXlsxSummary: (base64) =>
+    ipcRenderer.invoke('medicines:importXlsxSummary', base64),
 
   searchDrugDirectory: (query) =>
     ipcRenderer.invoke('medicines:directorySearch', query),
@@ -37,8 +43,8 @@ contextBridge.exposeInMainWorld('pharmacyAPI', {
   getExpensesSummary: () =>
     ipcRenderer.invoke('expenses:getSummary'),
 
-  deleteExpense: (id) => 
-    ipcRenderer.invoke('expenses:delete', id),
+  deleteExpense: (id, reason) =>
+    ipcRenderer.invoke('expenses:delete', { id, reason }),
 
   updateExpense: (expense) => 
     ipcRenderer.invoke('expenses:update', expense),
@@ -48,6 +54,9 @@ contextBridge.exposeInMainWorld('pharmacyAPI', {
 
   setMedicineArchived: (id, archived) =>
     ipcRenderer.invoke('medicines:setArchived', { id, archived }),
+
+  getMedicineArchiveInfo: (id) =>
+    ipcRenderer.invoke('medicines:archiveInfo', id),
 
   completeSale: (payload) =>
     ipcRenderer.invoke('sales:complete', payload),
@@ -95,17 +104,27 @@ contextBridge.exposeInMainWorld('pharmacyAPI', {
   getShiftClosings: (options) =>
     ipcRenderer.invoke('reports:getShiftClosings', options),
 
+  correctShiftCounted: (data) =>
+    ipcRenderer.invoke('reports:correctShiftCounted', data),
+
   ownerSettlementPreview: () =>
     ipcRenderer.invoke('reports:ownerSettlementPreview'),
 
-  ownerSettlement: () =>
-    ipcRenderer.invoke('reports:ownerSettlement'),
+  // مفتاح محاولة التسوية يمر للخادم (نقر مزدوج دفعة 3):
+  // كان يُرمى هنا فلا يصل الخادم المنتظر له أبدًا.
+  ownerSettlement: (data) =>
+    ipcRenderer.invoke('reports:ownerSettlement', data),
 
   getHomeSummary: () =>
     ipcRenderer.invoke('reports:getHomeSummary'),
 
-  getMedicineMovement: (medicineId, period) =>
-    ipcRenderer.invoke('reports:medicineMovement', { medicineId, period }),
+  getMedicineMovement: (medicineId, period, range, batchId) =>
+    ipcRenderer.invoke('reports:medicineMovement', {
+      medicineId, period,
+      from: range && range.from ? range.from : undefined,
+      to: range && range.to ? range.to : undefined,
+      batchId: batchId || undefined
+    }),
 
   getShiftSummary: (params) =>
     ipcRenderer.invoke('reports:shiftSummary', params),
@@ -125,6 +144,12 @@ contextBridge.exposeInMainWorld('pharmacyAPI', {
  paySupplier: (data) =>
    ipcRenderer.invoke('suppliers:pay', data),
 
+ reverseSupplierPayment: (data) =>
+   ipcRenderer.invoke('suppliers:reversePayment', data),
+
+ movePurchaseSupplier: (data) =>
+   ipcRenderer.invoke('purchases:moveSupplier', data),
+
  completePurchase: (purchase) =>
    ipcRenderer.invoke('purchases:complete', purchase),
 
@@ -134,6 +159,15 @@ contextBridge.exposeInMainWorld('pharmacyAPI', {
  getPurchaseDetails: (purchaseId) =>
   ipcRenderer.invoke('purchases:getDetails', purchaseId),
 
+ previewPurchaseReturn: (data) =>
+  ipcRenderer.invoke('purchases:previewReturn', data),
+
+ previewPurchaseReturnReversal: (data) =>
+  ipcRenderer.invoke('purchases:previewReturnReversal', data),
+
+ reversePurchaseReturn: (data) =>
+  ipcRenderer.invoke('purchases:reverseReturn', data),
+
  returnPurchase: (data) =>
   ipcRenderer.invoke('purchases:return', data),
 
@@ -142,6 +176,9 @@ contextBridge.exposeInMainWorld('pharmacyAPI', {
 
  adjustInventory: (data) =>
   ipcRenderer.invoke('inventory:adjust', data),
+
+ previewInventoryCount: (data) =>
+  ipcRenderer.invoke('inventory:previewCount', data),
 
 
  getInventoryCounts: () =>
@@ -156,11 +193,38 @@ contextBridge.exposeInMainWorld('pharmacyAPI', {
  updateBatch: (data) =>
   ipcRenderer.invoke('batches:update', data),
 
+ findBatches: (data) =>
+  ipcRenderer.invoke('batches:find', data),
+
+ recallBatch: (data) =>
+  ipcRenderer.invoke('batches:recall', data),
+
+ unrecallBatch: (data) =>
+  ipcRenderer.invoke('batches:unrecall', data),
+
+ traceBatch: (data) =>
+  ipcRenderer.invoke('batches:trace', data),
+
+ addOpeningBalance: (data) =>
+  ipcRenderer.invoke('opening:addBalance', data),
+
+ reverseOpeningBalance: (data) =>
+  ipcRenderer.invoke('opening:reverseBalance', data),
+
+ listOpeningBalances: (data) =>
+  ipcRenderer.invoke('opening:listBalances', data),
+
+ reverseOpeningStock: (data) =>
+  ipcRenderer.invoke('opening:reverseStock', data),
+
+ getOpeningSummary: () =>
+  ipcRenderer.invoke('opening:summary'),
+
  getTreasurySummary: () =>
   ipcRenderer.invoke('treasury:getSummary'),
 
- getTreasuryTransactions: (limit) =>
-  ipcRenderer.invoke('treasury:getTransactions', limit),
+ getTreasuryTransactions: (options) =>
+  ipcRenderer.invoke('treasury:getTransactions', options),
 
  addManualTreasury: (data) =>
   ipcRenderer.invoke('treasury:addManual', data),
@@ -184,11 +248,25 @@ contextBridge.exposeInMainWorld('pharmacyAPI', {
   ipcRenderer.invoke('customers:recordPayment', data),
 
 
-  deleteCustomerPayment: (paymentId, reason) =>
-  ipcRenderer.invoke('customers:deletePayment', { paymentId, reason }),
+  deleteCustomerPayment: (paymentId, reason, attemptKey) =>
+  ipcRenderer.invoke('customers:deletePayment', {
+    paymentId, reason, attemptKey
+  }),
+
+  transferCustomerPayment: (data) =>
+  ipcRenderer.invoke('customers:transferPayment', data),
 
   getCustomerRequests: (filters) =>
   ipcRenderer.invoke('requests:list', filters),
+
+  getCustomerRequestCounts: () =>
+  ipcRenderer.invoke('requests:counts'),
+
+  updateCustomerRequest: (data) =>
+  ipcRenderer.invoke('requests:update', data),
+
+  linkCustomerRequest: (data) =>
+  ipcRenderer.invoke('requests:link', data),
 
   addCustomerRequest: (data) =>
   ipcRenderer.invoke('requests:add', data),
@@ -212,8 +290,9 @@ contextBridge.exposeInMainWorld('pharmacyAPI', {
   deleteShiftNote: (id) =>
   ipcRenderer.invoke('notes:delete', id),
 
-  // إبلاغ العملية الرئيسية بعدد أصناف سلة البيع المفتوحة
-  // (الإصدار 2.7.0) حتى يعرف تأكيد الخروج حالة السلة.
+  // إبلاغ العملية الرئيسية بعدد أصناف السلتين
+  // المفتوحتين (بيع ومشتريات — دفعة الجلسة) حتى يعرف
+  // تأكيد إغلاق النافذة ودخول التدريب حالتهما معًا.
   reportCartState: (count) =>
   ipcRenderer.send('app:cartState', count),
 
@@ -223,8 +302,8 @@ contextBridge.exposeInMainWorld('pharmacyAPI', {
  getMode: () =>
   ipcRenderer.invoke('app:getMode'),
 
- enterTraining: () =>
-  ipcRenderer.invoke('training:enter'),
+ enterTraining: (options) =>
+  ipcRenderer.invoke('training:enter', options || {}),
 
  exitTraining: () =>
   ipcRenderer.invoke('training:exit'),
@@ -244,8 +323,14 @@ contextBridge.exposeInMainWorld('pharmacyAPI', {
  login: (data) =>
   ipcRenderer.invoke('auth:login', data),
 
+ reconcileAttempts: (data) =>
+  ipcRenderer.invoke('attempts:reconcile', data),
+
  logout: () =>
   ipcRenderer.invoke('auth:logout'),
+
+ touchActivity: () =>
+  ipcRenderer.invoke('auth:touchActivity'),
 
  changePassword: (data) =>
   ipcRenderer.invoke('auth:changePassword', data),
@@ -289,6 +374,9 @@ contextBridge.exposeInMainWorld('pharmacyAPI', {
  getAuditFilterOptions: () =>
   ipcRenderer.invoke('audit:filterOptions'),
 
+ logAuditPrint: (data) =>
+  ipcRenderer.invoke('audit:logPrint', data),
+
  createManualBackup: () =>
   ipcRenderer.invoke('backup:createManual'),
 
@@ -301,11 +389,20 @@ contextBridge.exposeInMainWorld('pharmacyAPI', {
  getBackupStatus: () =>
   ipcRenderer.invoke('backup:getStatus'),
 
+ getRestoreReconciliation: () =>
+  ipcRenderer.invoke('backup:getRestoreReconciliation'),
+
+ dismissRestoreReconciliation: () =>
+  ipcRenderer.invoke('backup:dismissRestoreReconciliation'),
+
  openBackupsFolder: () =>
   ipcRenderer.invoke('backup:openFolder'),
 
  getGuideStatus: () =>
   ipcRenderer.invoke('guide:getStatus'),
+
+ openUserGuide: () =>
+  ipcRenderer.invoke('guide:open'),
 
  logOverride: (data) =>
   ipcRenderer.invoke('audit:logOverride', data),

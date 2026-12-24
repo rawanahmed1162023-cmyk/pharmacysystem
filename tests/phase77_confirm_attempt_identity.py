@@ -51,8 +51,10 @@ check("UI identity strips confirmation fields",
 check("sale confirm retry does not clear durable key",
       "payload.confirmBelowCost = true;\n"
       "        clearDurableAttemptKey('sale')" not in INDEX_HTML)
-check("legacy pending sale/purchase key tried first",
-      "kind === 'sale' || kind === 'purchase'" in INDEX_HTML)
+# 2.19.28 دفعة انقطاع الكهرباء 1: التعميم لكل العمليات
+check("pending key tried first for every durable kind",
+      "مفتاح معلّق لأي عملية دائمة" in INDEX_HTML
+      and "kind === 'sale' || kind === 'purchase'" not in INDEX_HTML)
 check("mismatch clears pending key in sale and purchase",
       INDEX_HTML.count("مستخدم لطلب مختلف") >= 2
       and "clearDurableAttemptKey('sale')" in INDEX_HTML

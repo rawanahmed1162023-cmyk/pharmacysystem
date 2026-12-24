@@ -63,26 +63,44 @@ if (startupIntegrity !== 'ok') {
   );
 }
 
-// سقف إصدار المخطط المدعوم : هذا الإصدار
-// من البرنامج يفهم مخططات user_version حتى 1 فقط. قاعدة أحدث من
+// سقف إصدار المخطط المدعوم: هذا الإصدار
+// من البرنامج يفهم مخططات user_version حتى 5 فقط. قاعدة أحدث من
 // ذلك كتبها إصدار أحدث من البرنامج؛ فتحها بمنطق قديم قد يفسد
 // بنيتها بصمت، لذلك نرفض بدء التشغيل برسالة واضحة قبل أي كتابة
 // في المخطط. الثابت نفسه معرّف في index.js لفحص ملفات الاستعادة
 // (SUPPORTED_USER_VERSION) — عدّل الاثنين معًا عند رفع السقف.
-const SUPPORTED_USER_VERSION = 1;
+//
+// قاعدة رفع user_version (دفعة التثبيت والترقية، بحكم حازم):
+// لا رفع مع كل عمود آمن. يُرفع الرقم فقط حين يكتب إصدار قديم
+// NULL أو قيمة افتراضية في عمود جديد فيصير ذلك حقيقة مالية
+// عند العودة للإصدار الأحدث — مثالها paid_now: فاتورة آجلة
+// تُنشأ على قديم لا يكتبها فتبقى NULL، والتعبئة الرجعية
+// تملؤها = الإجمالي كاشًا فيختفي مستحق المورد بلا أثر.
+// الرفعة إلى 2 سدّت الباب على ما قبلها، والرفعة إلى 3
+// مع البونص تسده على ما قبل مجمع التكلفة: إصدار أقدم
+// لا يحدّث أعمدة المجمع والخارج التراكمي فينفصل أساس
+// المتبقي عن الكمية عند العودة للإصدار الأحدث. والرفعة
+// إلى 5 مع دفعات تعديل/حذف المستندات: إصدار أقدم يجهل
+// وسم الدفعة المعكوسة ومستند عكس مرتجع الشراء السالب
+// فيقرأ دين العميل ومستحق المورد وكمية المرتجع غلطًا.
+const SUPPORTED_USER_VERSION = 5;
 
 const startupUserVersion = db.pragma('user_version', {
   simple: true
 });
 
 if (startupUserVersion > SUPPORTED_USER_VERSION) {
-  throw new Error(
+  const newerError = new Error(
     'قاعدة البيانات من إصدار أحدث من هذا البرنامج ' +
     '(إصدار مخططها ' + startupUserVersion +
     ' والمدعوم هنا حتى ' + SUPPORTED_USER_VERSION + '). ' +
     'توقفت تهيئة البرنامج حفاظًا على البيانات؛ ' +
     'حدّث البرنامج إلى الإصدار الأحدث بدل فتحها بهذا الإصدار.'
   );
+  // علامة صريحة لحوار الإقلاع: قاعدة أحدث لا تُعرض عليها
+  // استعادة نسخة أقدم فوقها (دفعة التثبيت والترقية).
+  newerError.code = 'DB_NEWER_VERSION';
+  throw newerError;
 }
 
 db.exec(`
@@ -308,6 +326,15 @@ if (!salesColumns.some(column => column.name === 'paid_wallet')) {
 
 if (!salesColumns.some(column => column.name === 'paid_instapay')) {
   db.exec('ALTER TABLE sales ADD COLUMN paid_instapay REAL NOT NULL DEFAULT 0');
+}
+
+// المستلم من العميل وقت البيع (دفعة الطباعة): يُحفظ عند
+// كتابته فقط، وNULL يعني لم يُكتب (أو فاتورة قديمة) فلا
+// يُخترع رقم ولا يظهر سطر مستلم/باقي. عمود nullable آمن:
+// إصدار أقدم يكتب NULL فيبقى «غير مسجل» صادقًا، فلا رفع
+// user_version بقاعدة الرفع أعلى الملف.
+if (!salesColumns.some(column => column.name === 'received_cash')) {
+  db.exec('ALTER TABLE sales ADD COLUMN received_cash REAL');
 }
 
 // أعمدة العميل والبيع الآجل على فواتير البيع: بنفس
@@ -678,6 +705,25 @@ db.exec(`
 
   CREATE INDEX IF NOT EXISTS idx_expenses_created
   ON expenses(created_at);
+
+  -- دفعة الأداء والسعة: فهارس مسماة أثبتها EXPLAIN على
+  -- بيانات سنين (كارت حركة الصنف وآخر سعر شراء كانا
+  -- مسحًا كاملًا لبنود البيع/الشراء، وكشف المورد مسحًا
+  -- للمشتريات، وفلاتر فترة المرتجعات/الجرد بلا فهرس).
+  CREATE INDEX IF NOT EXISTS idx_sale_items_medicine
+  ON sale_items(medicine_id);
+
+  CREATE INDEX IF NOT EXISTS idx_purchase_items_medicine
+  ON purchase_items(medicine_id);
+
+  CREATE INDEX IF NOT EXISTS idx_purchases_supplier_created
+  ON purchases(supplier_id, created_at);
+
+  CREATE INDEX IF NOT EXISTS idx_sale_returns_created
+  ON sale_returns(created_at);
+
+  CREATE INDEX IF NOT EXISTS idx_inventory_counts_created
+  ON inventory_counts(created_at);
 `);
 
 // جدول حركات الخزينة: سجل نقدي تراكمي لا تُحذف حركاته
@@ -720,38 +766,51 @@ const expenseMovementsExisted = db.prepare(
   "SELECT name FROM sqlite_master WHERE type = 'table' " +
   "AND name = 'expense_movements'"
 ).get();
-db.exec(`
-  CREATE TABLE IF NOT EXISTS expense_movements (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    expense_id INTEGER NOT NULL,
-    direction TEXT NOT NULL CHECK(direction IN ('in', 'out')),
-    amount REAL NOT NULL CHECK(amount > 0),
-    payment_method TEXT NOT NULL DEFAULT 'cash'
-      CHECK(payment_method IN
-        ('cash', 'card', 'wallet', 'instapay')),
-    created_by INTEGER,
-    created_at TEXT DEFAULT CURRENT_TIMESTAMP
-  );
-  CREATE INDEX IF NOT EXISTS idx_expense_movements_created
-  ON expense_movements(created_at);
-  CREATE INDEX IF NOT EXISTS idx_expense_movements_expense
-  ON expense_movements(expense_id);
-`);
-if (!expenseMovementsExisted) {
-  db.prepare(`
-    INSERT INTO expense_movements (
-      expense_id, direction, amount, payment_method,
-      created_by, created_at
-    )
-    SELECT reference_id, direction, amount, 'cash',
-      created_by, created_at
-    FROM cashbox_transactions
-    WHERE source IN (
-      'expense', 'expense_reversal', 'expense_adjustment'
-    ) AND reference_id IS NOT NULL
-    ORDER BY id
-  `).run();
-}
+// إنشاء الجدول وتعبئته معاملة واحدة (2.19.28، دفعة
+// انقطاع الكهرباء 2): كانا خطوتين وحارس التعبئة «الجدول
+// لم يكن موجودًا»، فقطع لحظة أول فتح بعد تحديث/استعادة
+// قديمة يترك جدولًا فارغًا يخفي المصروفات القديمة من
+// تقرير الربح بصمت دائم والدرج سليم فلا إشارة تكشفها.
+// وإصلاح قاعدة تضررت فعلًا: جدول موجود لكنه فارغ وبنود
+// مصروف في الخزينة — تُعبَّأ منه مرة واحدة؛ جدول فيه أي
+// حركة لا يُلمس فلا ازدواج مع حركات سجلها البرنامج.
+db.transaction(() => {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS expense_movements (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      expense_id INTEGER NOT NULL,
+      direction TEXT NOT NULL CHECK(direction IN ('in', 'out')),
+      amount REAL NOT NULL CHECK(amount > 0),
+      payment_method TEXT NOT NULL DEFAULT 'cash'
+        CHECK(payment_method IN
+          ('cash', 'card', 'wallet', 'instapay')),
+      created_by INTEGER,
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP
+    );
+    CREATE INDEX IF NOT EXISTS idx_expense_movements_created
+    ON expense_movements(created_at);
+    CREATE INDEX IF NOT EXISTS idx_expense_movements_expense
+    ON expense_movements(expense_id);
+  `);
+  const movementsCount = db.prepare(
+    'SELECT COUNT(*) AS count FROM expense_movements'
+  ).get().count;
+  if (!expenseMovementsExisted || movementsCount === 0) {
+    db.prepare(`
+      INSERT INTO expense_movements (
+        expense_id, direction, amount, payment_method,
+        created_by, created_at
+      )
+      SELECT reference_id, direction, amount, 'cash',
+        created_by, created_at
+      FROM cashbox_transactions
+      WHERE source IN (
+        'expense', 'expense_reversal', 'expense_adjustment'
+      ) AND reference_id IS NOT NULL
+      ORDER BY id
+    `).run();
+  }
+})();
 
 // جداول المرحلة 3أ: المستخدمون وسجل العمليات. الإنشاء بـ
 // CREATE TABLE IF NOT EXISTS آمن على القواعد القديمة والجديدة معًا.
@@ -849,6 +908,14 @@ if (!customerPaymentColumns.some(
   column => column.name === 'payment_method'
 )) {
   db.exec("ALTER TABLE customer_payments ADD COLUMN payment_method TEXT NOT NULL DEFAULT 'cash'");
+}
+
+// المستلم عند تحصيل الآجل (دفعة الطباعة): كالمبيعات،
+// يُحفظ عند كتابته فقط وNULL = غير مسجل/قديم.
+if (!customerPaymentColumns.some(
+  column => column.name === 'received_cash'
+)) {
+  db.exec('ALTER TABLE customer_payments ADD COLUMN received_cash REAL');
 }
 
 // الشراء الآجل من المورد
@@ -1025,6 +1092,69 @@ db.transaction(() => {
   ).run();
 })();
 
+// البونص (دفعة الشراء والاستلام): سطر الشراء كمية مدفوعة
+// (purchase_items.quantity كما هي) + كمية بونص مستلمة بلا
+// مقابل، وإجمالي السطر من المدفوعة وحدها فيطابق ورقة
+// المورد، بينما التشغيلة تستلم المجموع وتكلفتها مجمع
+// قروش مخفف على كل المستلم (cost_pool_cents على
+// received_quantity، والخارج التراكمي cost_out_* بتوزيع
+// تراكمي فلا قرش يتيم). مرتجع الشراء يفصل خصم المورد
+// الفعلي (total_refund كما كان: ما خُصم من المستحق أو
+// رُدّ) عن قيمة المخزون الخارجة بالتكلفة المخففة، وفرق
+// التسوية بينهما ظاهر، وما لم يُمتص منه في تكلفة متبقٍّ
+// (تشغيلة صفرت) يبقى settlement_pnl_cents ليدخل الربح.
+// الصفوف القديمة بونصها صفر ومجمعها NULL = سلوكها
+// التاريخي بسعر وحدة التشغيلة حرفيًا. إضافات بفحص PRAGMA
+// كسوابقها؛ نسخة أقدم تفتح القاعدة ترى كمية مدفوعة
+// وإجماليًا مطابقًا للورقة وتكلفة تشغيلة مخففة، فلا
+// تصنع مستحقًا وهميًا، لكنها لا تحدّث مجمع التكلفة؛
+// لذلك رُفع user_version إلى 3 فلا تفتحها نسخة أقدم.
+const bonusColumnsOf = (table) => db.prepare(
+  'PRAGMA table_info(' + table + ')'
+).all().map(column => column.name);
+
+const bonusAddColumn = (table, name, definition) => {
+  if (!bonusColumnsOf(table).includes(name)) {
+    db.exec(
+      'ALTER TABLE ' + table + ' ADD COLUMN ' + name + ' ' +
+      definition
+    );
+  }
+};
+
+bonusAddColumn(
+  'purchase_items', 'bonus_quantity',
+  'INTEGER NOT NULL DEFAULT 0'
+);
+bonusAddColumn('batches', 'received_quantity', 'INTEGER');
+bonusAddColumn('batches', 'cost_pool_cents', 'INTEGER');
+bonusAddColumn(
+  'batches', 'cost_out_quantity', 'INTEGER NOT NULL DEFAULT 0'
+);
+bonusAddColumn(
+  'batches', 'cost_out_cents', 'INTEGER NOT NULL DEFAULT 0'
+);
+bonusAddColumn(
+  'purchase_returns', 'inventory_value_cents',
+  'INTEGER NOT NULL DEFAULT 0'
+);
+bonusAddColumn(
+  'purchase_returns', 'settlement_difference_cents',
+  'INTEGER NOT NULL DEFAULT 0'
+);
+bonusAddColumn(
+  'purchase_returns', 'settlement_pnl_cents',
+  'INTEGER NOT NULL DEFAULT 0'
+);
+bonusAddColumn(
+  'purchase_return_items', 'inventory_value_cents',
+  'INTEGER NOT NULL DEFAULT 0'
+);
+bonusAddColumn(
+  'purchase_return_items', 'supplier_deduction_cents',
+  'INTEGER NOT NULL DEFAULT 0'
+);
+
 // جدول طلبات العملاء: دفتر طلبات الأدوية الناقصة —
 // عميل سأل عن دواء غير متوفر فيُسجَّل طلبه، وعند وصول الصنف في
 // فاتورة شراء لاحقة يُنبَّه الكاشير بالطالبين وأرقامهم. الإنشاء
@@ -1060,6 +1190,27 @@ db.exec(`
   ON customer_requests(status);
 `);
 
+// صدق دفتر الطلبات: الأصل والمسلّم التراكمي عمودان
+// إضافيان بفحص PRAGMA. الصفوف القديمة تبقى NULL فيهما
+// لأن تسليمًا جزئيًا قديمًا محا الأصل من quantity،
+// فلا نخترع «سُلّم X من أصل Y» لما لا نعرفه؛ الطلبات
+// الجديدة وحدها تحمل الرقمين من أول يوم.
+const customerRequestColumns = db.prepare(
+  'PRAGMA table_info(customer_requests)'
+).all();
+if (!customerRequestColumns.some(
+  column => column.name === 'original_quantity')) {
+  db.exec(
+    'ALTER TABLE customer_requests ' +
+    'ADD COLUMN original_quantity INTEGER');
+}
+if (!customerRequestColumns.some(
+  column => column.name === 'delivered_quantity')) {
+  db.exec(
+    'ALTER TABLE customer_requests ' +
+    'ADD COLUMN delivered_quantity INTEGER');
+}
+
 // البيع بالشريط (الإصدار 2.0.0): بيع الدواء بالعلبة أو بالشريط.
 // تعريف التعبئة على الدواء نفسه هو strips_per_box (عدد الشرائط
 // في العلبة) وحده — NULL افتراضيًا: دواء بلا تعريف يباع بالعلبة
@@ -1092,6 +1243,15 @@ if (!medicineStripColumns.some(column => column.name === 'strip_price')) {
 // البرشامة مشتق كسعر الشريط تمامًا ولا يُخزَّن مستقلًا أبدًا.
 if (!medicineStripColumns.some(column => column.name === 'tablets_per_box')) {
   db.exec('ALTER TABLE medicines ADD COLUMN tablets_per_box INTEGER');
+}
+
+// الاسم العربي (رحلة الدواء): دليل الأدوية يحمل اسمًا عربيًا
+// لكل صنف تقريبًا، وكان يُرمى عند الاستيراد فلا يجده بحث
+// الكاونتر بالعربي. عمود نصي اختياري بفحص PRAGMA كسوابقه:
+// قواعد قديمة تُرحَّل عند الفتح بلا فقد، وNULL يعني لا اسم
+// عربي معروفًا بعد فيعمل الدواء كما كان بالحرف.
+if (!medicineStripColumns.some(column => column.name === 'arabic_name')) {
+  db.exec('ALTER TABLE medicines ADD COLUMN arabic_name TEXT');
 }
 
 // وحدة بيع بند الفاتورة: 0 = علبة (الافتراضي التاريخي لكل البنود
@@ -1581,14 +1741,367 @@ db.exec(`
   ON completed_attempt_requests(created_at);
 `);
 
-// ترقيم إصدار المخطط: كل ما سبق (إنشاء الجداول وفحوص الأعمدة) هو الإصدار 1
-// ويعمل كما هو على القواعد القديمة. أي تغيير مستقبلي في بنية قاعدة البيانات
-// يجب أن يضيف خطوة Migration جديدة هنا ويرفع user_version إلى الرقم التالي،
-// بدل تعديل الخطوات القائمة.
+// مرتجع عابر للوحدات (دفعة مرتجعات البيع): وحدة بند
+// المرتجع نفسه قد تختلف عن وحدة بند البيع (شريطان عائدان
+// من فاتورة «علبة + شريط») فتُختم على sale_return_items.unit
+// (0 علبة/1 شريط/2 برشامة؛ NULL في القديم يعني وحدة بند
+// البيع كما كان). ودفعة الفرط المولودة من شرائط عائدة من
+// علبة مقفلة تُوسم from_sale_return حتى لا تُحسب علبة
+// مفتوحة للفرط مرتين في قابلية مرتجع المورد وسقف الجرد:
+// العلبة مباعة أصلًا في صافي المباع، وشرائطها العائدة
+// مخزون مفتوح لا علبة مقفلة أبدًا. وفهارس بنود المرتجع
+// وتخصيصاتها الناقصة لدفعة الأداء. كلها إضافية آمنة
+// متكررة بفحص PRAGMA وIF NOT EXISTS فلا رفع user_version.
+const saleReturnUnitColumns = db.prepare(
+  'PRAGMA table_info(sale_return_items)'
+).all();
+
+if (!saleReturnUnitColumns.some(column => column.name === 'unit')) {
+  db.exec('ALTER TABLE sale_return_items ADD COLUMN unit INTEGER');
+}
+
+const openedFromReturnColumns = db.prepare(
+  'PRAGMA table_info(opened_stock)'
+).all();
+
+if (!openedFromReturnColumns.some(
+  column => column.name === 'from_sale_return'
+)) {
+  db.exec('ALTER TABLE opened_stock ADD COLUMN from_sale_return INTEGER NOT NULL DEFAULT 0');
+}
+
+db.exec(`
+  CREATE INDEX IF NOT EXISTS idx_sale_return_items_return
+  ON sale_return_items(sale_return_id);
+
+  CREATE INDEX IF NOT EXISTS idx_sale_return_item_batches_item
+  ON sale_return_item_batches(sale_return_item_id);
+`);
+
+
+// مجموعة أ (2026-12-24): رصيد افتتاحي وحجر تشغيلة وكمية
+// صفرية صريحة. إصدار أقدم لا يعرف الحجر فيبيع المسحوبة،
+// ولا يعرف قيود الافتتاح فيخفي مستحقًا/دينًا، ولا يستهلك
+// الصفرية أولًا فينفصل الأساس عن الكمية — لذلك رُفع
+// user_version إلى 4 بقاعدة الرفع أعلى الملف.
+const groupAAddColumn = (table, name, definition) => {
+  const cols = db.prepare('PRAGMA table_info(' + table + ')')
+    .all().map(column => column.name);
+  if (!cols.includes(name)) {
+    db.exec('ALTER TABLE ' + table + ' ADD COLUMN ' + name +
+      ' ' + definition);
+  }
+};
+groupAAddColumn('purchases', 'is_opening_stock',
+  'INTEGER NOT NULL DEFAULT 0');
+groupAAddColumn('purchases', 'opening_counterpart', 'TEXT');
+groupAAddColumn('batches', 'zero_cost_quantity',
+  'INTEGER NOT NULL DEFAULT 0');
+groupAAddColumn('batches', 'recalled_at', 'TEXT');
+groupAAddColumn('batches', 'recall_reason', 'TEXT');
+groupAAddColumn('batches', 'recalled_by', 'INTEGER');
+groupAAddColumn('opened_stock', 'zero_cost_quantity',
+  'INTEGER NOT NULL DEFAULT 0');
+groupAAddColumn('sale_item_batches', 'zero_quantity',
+  'INTEGER NOT NULL DEFAULT 0');
+groupAAddColumn('sale_return_item_batches', 'zero_quantity',
+  'INTEGER NOT NULL DEFAULT 0');
+groupAAddColumn('sale_item_opened', 'zero_quantity',
+  'INTEGER NOT NULL DEFAULT 0');
+groupAAddColumn('sale_return_item_opened', 'zero_quantity',
+  'INTEGER NOT NULL DEFAULT 0');
+groupAAddColumn('inventory_counts', 'expiry_date_snapshot',
+  'TEXT');
+
+db.exec(`
+  CREATE TABLE IF NOT EXISTS opening_balances (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind TEXT NOT NULL CHECK(kind IN ('supplier', 'customer')),
+    party_id INTEGER NOT NULL,
+    amount_cents INTEGER NOT NULL CHECK(amount_cents > 0),
+    reversed_amount_cents INTEGER NOT NULL DEFAULT 0,
+    ledger_date TEXT,
+    note TEXT,
+    reversal_reason TEXT,
+    reversed_at TEXT,
+    created_by INTEGER,
+    created_at TEXT DEFAULT CURRENT_TIMESTAMP
+  );
+  CREATE INDEX IF NOT EXISTS idx_opening_balances_party
+  ON opening_balances(kind, party_id, id);
+`);
+
+// تعبئة رجعية مرة واحدة للكمية الصفرية من سجل الجرد:
+// فائض بقيمة صفر يزيدها وعجز لاحق يستهلكها أولًا، بنفس
+// منطق zeroValueQuantity القديم، ومقصوصة على الكمية
+// الحالية. علامة في settings حتى لا تُعاد بعد خروج فعلي
+// استهلكها (إعادة التشغيل لا تبعثها).
+const groupABackfillDone = db.prepare(
+  "SELECT value FROM settings WHERE key = 'group_a_zero_backfill'"
+).get();
+if (!groupABackfillDone) {
+  db.transaction(() => {
+    const countRows = db.prepare(`
+      SELECT batch_id, opened_id, difference,
+             adjustment_value_cents
+      FROM inventory_counts ORDER BY id ASC
+    `).all();
+    const batchZero = new Map();
+    const openedZero = new Map();
+    for (const row of countRows) {
+      const map = row.opened_id ? openedZero : batchZero;
+      const key = row.opened_id || row.batch_id;
+      let zero = map.get(key) || 0;
+      if (row.difference > 0 &&
+          row.adjustment_value_cents === 0) {
+        zero += row.difference;
+      } else if (row.difference < 0) {
+        zero = Math.max(0, zero + row.difference);
+      }
+      map.set(key, zero);
+    }
+    for (const [batchId, zeroRaw] of batchZero) {
+      const batch = db.prepare(
+        'SELECT quantity, received_quantity FROM batches WHERE id = ?'
+      ).get(batchId);
+      if (!batch) continue;
+      const zero = Math.min(zeroRaw, Math.max(0, batch.quantity));
+      if (zero <= 0) continue;
+      // المستلم القديم شمل فائض الصفر؛ مقطع المجمع الجديد
+      // للمقيّمة فقط فلا تُخفف تكلفتها بالصفرية.
+      const received = batch.received_quantity === null ||
+          batch.received_quantity === undefined
+        ? null
+        : Math.max(0, batch.received_quantity - zero);
+      db.prepare(
+        'UPDATE batches SET zero_cost_quantity = ?, ' +
+        'received_quantity = ? WHERE id = ?'
+      ).run(zero, received, batchId);
+    }
+    for (const [openedId, zeroRaw] of openedZero) {
+      const lot = db.prepare(
+        'SELECT strips_total, strips_remaining FROM opened_stock WHERE id = ?'
+      ).get(openedId);
+      if (!lot) continue;
+      const zero = Math.min(
+        zeroRaw, Math.max(0, lot.strips_remaining));
+      if (zero <= 0) continue;
+      // إجمالي الفرط الجديد فيزيائي شامل الصفرية؛
+      // المقيّم = الإجمالي − الصفرية الحالية.
+      db.prepare(
+        'UPDATE opened_stock SET zero_cost_quantity = ?, ' +
+        'strips_total = strips_total + ? WHERE id = ?'
+      ).run(zero, zero, openedId);
+    }
+    db.prepare(
+      'UPDATE inventory_counts SET expiry_date_snapshot = (' +
+      'SELECT b.expiry_date FROM batches b ' +
+      'WHERE b.id = inventory_counts.batch_id) ' +
+      'WHERE expiry_date_snapshot IS NULL'
+    ).run();
+    db.prepare(
+      "INSERT INTO settings (key, value) VALUES " +
+      "('group_a_zero_backfill', '1') " +
+      'ON CONFLICT(key) DO UPDATE SET value = excluded.value'
+    ).run();
+  })();
+}
+
+// ===== مجموعة ج (تدقيق/نزاع + نهاية سنة): إضافات آمنة =====
+// كلها أعمدة/جدول إضافية بفحص PRAGMA وبلا رفع user_version
+// بقاعدة الرفع أعلى الملف: إصدار أقدم يكتب NULL فيها فلا
+// تصير حقيقة مالية كاذبة عند العودة للأحدث — لقطة غائبة
+// تُعرض غائبة، والأرصدة نفسها لا تعتمد على أيٍّ منها.
+function groupCAddColumn(table, column, definition) {
+  const cols = db.prepare(
+    'PRAGMA table_info(' + table + ')'
+  ).all();
+  if (cols.length &&
+      !cols.some((c) => c.name === column)) {
+    db.exec(
+      'ALTER TABLE ' + table + ' ADD COLUMN ' +
+      column + ' ' + definition
+    );
+  }
+}
+// لقطة اسم المنفذ الظاهر ودوره وقت العملية في التدقيق:
+// إعادة تسمية/تعطيل/تغير دور لاحقًا لا يعيد كتابة الماضي.
+groupCAddColumn('audit_log', 'actor_display_name', 'TEXT');
+groupCAddColumn('audit_log', 'actor_role', 'TEXT');
+// مصحح حركة الخزينة العكسية بجانب صاحب الوردية الأصلي.
+groupCAddColumn('cashbox_transactions', 'corrected_by', 'INTEGER');
+// ختم تصنيف/اسم المصروف على حركته وقت إنشائها: تفصيل
+// سنة منتهية لا يتغير بتعديل تصنيف لاحق. القديم يُملأ
+// مرة من صف المصروف الحالي (أفضل ما هو متاح)، وحركة
+// مصروف محذوف قبل الختم تبقى بلا تصنيف فتُعرض كذلك.
+groupCAddColumn('expense_movements', 'category_snapshot', 'TEXT');
+groupCAddColumn('expense_movements', 'title_snapshot', 'TEXT');
+db.prepare(`
+  UPDATE expense_movements
+  SET category_snapshot = (
+        SELECT e.category FROM expenses e
+        WHERE e.id = expense_movements.expense_id),
+      title_snapshot = (
+        SELECT e.title FROM expenses e
+        WHERE e.id = expense_movements.expense_id)
+  WHERE category_snapshot IS NULL
+    AND EXISTS (
+      SELECT 1 FROM expenses e
+      WHERE e.id = expense_movements.expense_id)
+`).run();
+// ختم إجماليات الوسائل غير النقدية وعدد عملياتها بصف
+// التقفيل: حذف تحصيل لاحق لا يغير ورقة موقعة. القديم
+// NULL = لم يُختم وقتها، لا صفرًا مخترعًا.
+for (const column of [
+  'card_total_cents', 'card_count',
+  'wallet_total_cents', 'wallet_count',
+  'instapay_total_cents', 'instapay_count'
+]) {
+  groupCAddColumn('shift_closings', column, 'INTEGER');
+}
+// اسم منفذ المستند لقطة وقت إنشائه للمطبوعات الثلاث
+// (بيع/شراء/تحصيل): إعادة الطباعة بعد إعادة تسمية
+// الحساب تسمي من نفّذ فعلًا لا اسم اليوم.
+for (const table of ['sales', 'purchases', 'customer_payments']) {
+  groupCAddColumn(table, 'executor_name', 'TEXT');
+  db.prepare(
+    'UPDATE ' + table + ' SET executor_name = (' +
+    'SELECT COALESCE(u.display_name, u.username) FROM users u ' +
+    'WHERE u.id = ' + table + '.created_by) ' +
+    'WHERE executor_name IS NULL AND created_by IS NOT NULL'
+  ).run();
+}
+// سطور تصحيح الدفعات: حذف/عكس/نقل دفعة يترك سطرًا لا
+// يُمحى داخل كشف الطرف نفسه (تاريخ أصلي وتصحيح ومبلغ
+// ووسيلة وجامع وسبب ومصحح ورصيد قبل/بعد)، فالورقة
+// القديمة والجديدة تتفسران من الكشف نفسه. سجل عرض
+// وتدقيق فقط: لا يدخل أي رصيد، فالرصيد من الصفوف
+// الحية كما كان حرفيًا.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS payment_corrections (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    party_type TEXT NOT NULL CHECK(party_type IN ('customer', 'supplier')),
+    party_id INTEGER NOT NULL,
+    other_party_id INTEGER,
+    payment_id INTEGER NOT NULL,
+    kind TEXT NOT NULL CHECK(kind IN
+      ('delete', 'reverse', 'transfer_out', 'transfer_in')),
+    amount_cents INTEGER NOT NULL,
+    payment_method TEXT,
+    original_created_at TEXT,
+    collected_by INTEGER,
+    collected_by_name TEXT,
+    notes TEXT,
+    reason TEXT,
+    corrected_by INTEGER,
+    corrected_by_name TEXT,
+    balance_before_cents INTEGER,
+    balance_after_cents INTEGER,
+    created_at TEXT DEFAULT CURRENT_TIMESTAMP
+  );
+  CREATE INDEX IF NOT EXISTS idx_payment_corrections_party
+  ON payment_corrections(party_type, party_id, id);
+`);
+
+// ===== مجموعة د (تفكيك العلب دفعة 1): بقايا فرط افتتاحية =====
+// opening_loose_quantity على دفعة الفرط: كمية البقايا كما
+// دخلت يوم النقل بأصغر وحدة (أقل من علبة كاملة)، وسقف
+// جردها = هي − صافي مباعها لا إجمالي العلبة، فلا يبعث
+// الجرد الشريط الناقص ربحًا وهميًا. NULL في كل دفعة عادية
+// (فتح تلقائي/مرتجع) كما كان حرفيًا، وإصدار أقدم يكتب
+// NULL في دفعاته هو فلا تصير حقيقة مالية كاذبة عند
+// العودة — لذلك بلا رفع user_version بقاعدة الرفع أعلى
+// الملف. بيع البقايا نفسه يعمل بآلية الفرط القائمة:
+// strips_total علبة كاملة وcost_out مضبوط سلفًا بتكلفة
+// الناقص قبل النظام فلا يدخل تكلفة بيع اليوم.
+groupCAddColumn('opened_stock', 'opening_loose_quantity', 'INTEGER');
+
+
+// ===== دفعات تعديل/حذف المستندات 1 و2 و4 (2026-12-24) =====
+// عكس مرتجع شراء جزئي مستند سالب جديد في purchase_returns
+// مرتبط بالأصلي (reversal_of_id) وبنوده في جدول مستقل،
+// ودفعة تاريخية معكوسة يبقى صفها موسومًا بدل محوه،
+// وتصحيح معدود آخر تقفيل يوسم ورقته بالقديم والسبب.
+// إصدار أقدم يجهل الوسم والمستند السالب فيقرأ مستحق
+// المورد ودين العميل وكمية المرتجع غلطًا، لذلك رُفع
+// user_version إلى 5 بقاعدة الرفع أعلى الملف: قاعدة
+// فتحها هذا الإصدار لا يفتحها الأقدم بعدها.
+groupCAddColumn('purchase_returns', 'reversal_of_id', 'INTEGER');
+groupCAddColumn(
+  'purchase_return_items', 'zero_quantity',
+  'INTEGER NOT NULL DEFAULT 0');
+groupCAddColumn(
+  'purchase_return_items', 'settlement_pnl_cents',
+  'INTEGER NOT NULL DEFAULT 0');
+for (const table of ['customer_payments', 'supplier_payments']) {
+  groupCAddColumn(table, 'reversed_at', 'TEXT');
+  groupCAddColumn(table, 'reversal_reason', 'TEXT');
+  groupCAddColumn(table, 'reversed_by', 'INTEGER');
+}
+groupCAddColumn(
+  'shift_closings', 'counted_before_correction_cents', 'INTEGER');
+groupCAddColumn(
+  'shift_closings', 'counted_correction_reason', 'TEXT');
+groupCAddColumn(
+  'shift_closings', 'counted_corrected_at', 'TEXT');
+groupCAddColumn(
+  'shift_closings', 'counted_corrected_by', 'INTEGER');
+db.exec(`
+  CREATE TABLE IF NOT EXISTS purchase_return_reversal_items (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    reversal_id INTEGER NOT NULL,
+    original_return_item_id INTEGER NOT NULL,
+    purchase_item_id INTEGER NOT NULL,
+    batch_id INTEGER NOT NULL,
+    quantity INTEGER NOT NULL CHECK(quantity > 0),
+    zero_quantity INTEGER NOT NULL DEFAULT 0,
+    inventory_value_cents INTEGER NOT NULL DEFAULT 0,
+    supplier_deduction_cents INTEGER NOT NULL DEFAULT 0,
+    restored_due_cents INTEGER NOT NULL DEFAULT 0,
+    surplus_reversed_cents INTEGER NOT NULL DEFAULT 0,
+    basis_restored_cents INTEGER NOT NULL DEFAULT 0,
+    settlement_pnl_cents INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (reversal_id) REFERENCES purchase_returns(id),
+    FOREIGN KEY (original_return_item_id)
+      REFERENCES purchase_return_items(id),
+    FOREIGN KEY (purchase_item_id) REFERENCES purchase_items(id),
+    FOREIGN KEY (batch_id) REFERENCES batches(id)
+  );
+  CREATE INDEX IF NOT EXISTS idx_purchase_return_reversal_items_reversal
+  ON purchase_return_reversal_items(reversal_id);
+  CREATE INDEX IF NOT EXISTS idx_purchase_return_reversal_items_original
+  ON purchase_return_reversal_items(original_return_item_id);
+  CREATE INDEX IF NOT EXISTS idx_purchase_returns_reversal_of
+  ON purchase_returns(reversal_of_id);
+`);
+
+// ===== فاتورة بيع سابق (مسجلة متأخرًا) =====
+// تاريخ البيع الفعلي (sale_date) منفصل عن تاريخ التسجيل
+// الحقيقي (created_at) الذي لا يُكتب رجعيًا أبدًا، فيقع
+// الربح والمخزون في فترة التسجيل موسومين. مكان الفلوس
+// يقرر حركة الدرج: تقفيل سابق = لا حركة درج اليوم وربط
+// بالتقفيل المختوم كتفسير فرق دون فتحه. أعمدة إضافية
+// بفحص PRAGMA وبلا رفع user_version: إصدار أقدم يكتب
+// NULL/صفرًا في فواتيره هو فلا حقيقة مالية كاذبة.
+groupCAddColumn('sales', 'is_backdated',
+  'INTEGER NOT NULL DEFAULT 0');
+groupCAddColumn('sales', 'sale_date', 'TEXT');
+groupCAddColumn('sales', 'backdated_reason', 'TEXT');
+groupCAddColumn('sales', 'backdated_money_location', 'TEXT');
+groupCAddColumn('sales', 'backdated_closing_id', 'INTEGER');
+
+// ترقيم إصدار المخطط: كل ما سبق (إنشاء الجداول وفحوص
+// الأعمدة والتعبئات) يعمل كما هو على القواعد القديمة،
+// وبعد اكتماله تُختم القاعدة بالإصدار 5 (دفعة التثبيت
+// والترقية) فلا يفتحها إصدار أقدم بعدها. قاعدة الرفع
+// مكتوبة عند SUPPORTED_USER_VERSION أعلى الملف: لا رفع
+// مع كل عمود آمن، فقط حين NULL/افتراضي من قديم يصير
+// حقيقة مالية عند العودة للأحدث.
 const schemaVersion = db.pragma('user_version', { simple: true });
 
-if (schemaVersion < 1) {
-  db.pragma('user_version = 1');
+if (schemaVersion < SUPPORTED_USER_VERSION) {
+  db.pragma('user_version = ' + SUPPORTED_USER_VERSION);
 }
 
 // مسار ملف القاعدة الحالي: يُصدَّر كخاصية على كائن

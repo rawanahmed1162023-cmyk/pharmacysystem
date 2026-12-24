@@ -160,7 +160,8 @@ for (const bad of [0, -1]) {
 near('stored price unchanged after refused updates',
   med(editId).selling_price, 20);
 call('medicines:update', { id: editId, name: 'تعديل 63',
-  barcode: '63002', selling_price: 0.51, min_stock: 0 });
+  barcode: '63002', selling_price: 0.51, min_stock: 0,
+  confirmPriceJump: true });
 near('update small positive rounds up', med(editId).selling_price, 1);
 
 // استيراد: صفر/سالب بيع وشراء صفوف مرفوضة، موجب صغير يدخل

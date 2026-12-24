@@ -151,8 +151,8 @@ for line in proc.stdout.splitlines():
         checks.check("qr runtime: " + line[5:], False)
 
 checks.check(
-    "QR runtime battery fully green (14 checks)",
-    proc.returncode == 0 and passes == 14,
+    "QR runtime battery fully green (21 checks)",
+    proc.returncode == 0 and passes == 21,
     f"(rc={proc.returncode}, passes={passes}) "
     + (proc.stderr or "")[-300:],
 )

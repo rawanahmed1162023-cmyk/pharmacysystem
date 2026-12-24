@@ -51,8 +51,8 @@ check("sale search shows rounded box price",
       in INDEX_HTML)
 check("labels list and print show rounded price",
       INDEX_HTML.count(
-          "roundedSellingPrice(medicine.selling_price).toFixed(2) + ' جنيه'"
-      ) == 2)
+          "formatMoney(roundedSellingPrice(medicine.selling_price))"
+      ) >= 2)
 check("directory search returns rounded price",
       "selling_price: roundedSellingPrice(item.selling_price)"
       in INDEX_JS)

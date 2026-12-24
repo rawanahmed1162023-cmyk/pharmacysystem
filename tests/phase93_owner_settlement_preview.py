@@ -41,7 +41,7 @@ check("preload exposes preview",
       and "reports:ownerSettlementPreview" in PRELOAD)
 
 fn_start = HTML.index("async function ownerSettlement()")
-fn_end = HTML.index("// سجل التقفيلات للمالك", fn_start)
+fn_end = HTML.index("// سجل التقفيلات (الإصدار", fn_start)
 fn = HTML[fn_start:fn_end]
 check("confirmation fetches fresh preview",
       "await api.ownerSettlementPreview()" in fn)

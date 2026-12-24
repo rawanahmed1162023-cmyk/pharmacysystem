@@ -61,11 +61,12 @@ checks.check(
 )
 checks.check(
     "startup syncs right after seeding",
-    "seedTrainingData();\n      syncTrainingPharmacyName();" in INDEX_JS,
+    "seedTrainingData();\n      syncTrainingPharmacyName();\n      syncTrainingPrinter();" in INDEX_JS,
 )
 checks.check(
     "training:exit removes the sidecar",
-    "fs.unlinkSync(TRAINING_NAME_PATH);" in INDEX_JS,
+    "clearTrainingSidecars();" in INDEX_JS
+    and "TRAINING_NAME_PATH, TRAINING_PRINTER_PATH" in INDEX_JS,
 )
 checks.check(
     "the seed keeps its fallback demo name",

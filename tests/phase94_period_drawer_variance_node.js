@@ -273,6 +273,8 @@ equation('one piaster', piaster);
 
 // الشاشة والمطبوعة من دالة البنود نفسها.
 const entriesJs =
+  sliceBetween(INDEX_HTML, 'function formatReportMoney',
+    'function formatReportProfit') +
   sliceBetween(INDEX_HTML, 'function formatLocalDateTime',
     'function localDateString') +
   sliceBetween(INDEX_HTML, 'function roleName',
@@ -286,7 +288,7 @@ check('screen/print variance line -100',
   entryMap['فرق تقفيل داخل الفترة'] === '-100.00 جنيه',
   JSON.stringify(entryMap));
 check('screen/print drawer 7900 once',
-  entryMap['الدرج'] === '7900.00 جنيه' &&
+  entryMap['الدرج'] === '7,900.00 جنيه' &&
   entries.filter(([label]) => label === 'الدرج').length === 1,
   JSON.stringify(entries));
 const varianceIndex = entries.findIndex(
@@ -303,7 +305,7 @@ const morningEntries = shiftSummaryEntries(morningOnly);
 check('closing period shows variance exactly once',
   morningEntries.filter(([label]) =>
     label.includes('فرق تقفيل')).length === 1 &&
-  Object.fromEntries(morningEntries)['الدرج'] === '4900.00 جنيه',
+  Object.fromEntries(morningEntries)['الدرج'] === '4,900.00 جنيه',
   JSON.stringify(morningEntries));
 const twoClosingEntries =
   Object.fromEntries(shiftSummaryEntries(twoClosings));

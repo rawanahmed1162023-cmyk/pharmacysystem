@@ -1,6 +1,8 @@
 'use strict';
-// المرحلة 48 (2.14.8): طباعة ملخص الوردية بالمعدود والفرق
-// والمتوقع المسجلين، بلا ضياع عند إعادة التحميل قبل الطباعة.
+
+// المرحلة 82 (2.19.13): سطر حركات منفذين آخرين
+// بملخص الوردية (جزء المحاسبين 2).
+
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -88,7 +90,7 @@ const ownerId = Number(db.prepare(`
   VALUES ('owner82', 'مالك 82', ?, 'owner')`)
   .run(__exports.hashPassword('pass-82')).lastInsertRowid);
 __exports.setUser({id:cashierId, username:'cashier82', display_name:'كاشير 82', role:'morning', permissions_override:null, startedAt:new Date().toISOString()});
-const from = new Date(Date.now() - 86400e3); from.setHours(9,0,0,0);
+const from = new Date(Date.now() - 2*86400e3); from.setHours(9,0,0,0);
 const to = new Date(from.getTime()+7*3600e3);
 const sqlTime=d=>d.toISOString().slice(0,19).replace('T',' ');
 const ins=db.prepare(`INSERT INTO cashbox_transactions (direction,source,amount,created_by,created_at) VALUES (?,?,?,?,?)`);
@@ -99,7 +101,7 @@ check('own net 1000',summary.expected_drawer_net===1000,JSON.stringify(summary))
 check('other net -300',summary.other_executors_net===-300);
 check('drawer 700',summary.expected_drawer_total===700);
 check('equation closes',summary.opening_counted+summary.expected_drawer_net+summary.other_executors_net+summary.unattributed_chain_net===summary.expected_drawer_total);
-const entriesJs=sliceBetween(INDEX_HTML,'function formatLocalDateTime','function localDateString')+sliceBetween(INDEX_HTML,'function roleName','const APP_SECTION_IDS')+sliceBetween(INDEX_HTML,'const SHIFT_CASHBOX_LABELS','function fillShiftRows');
+const entriesJs=sliceBetween(INDEX_HTML,'function formatReportMoney','// سالب الربح')+sliceBetween(INDEX_HTML,'function formatLocalDateTime','function localDateString')+sliceBetween(INDEX_HTML,'function roleName','const APP_SECTION_IDS')+sliceBetween(INDEX_HTML,'const SHIFT_CASHBOX_LABELS','function fillShiftRows');
 eval(entriesJs+';globalThis.shiftSummaryEntries=shiftSummaryEntries;');
 const entries=Object.fromEntries(shiftSummaryEntries(summary));
 check('screen/print other line',entries['حركات منفذين آخرين']==='-300.00 جنيه',JSON.stringify(entries));
@@ -125,6 +127,6 @@ const s2=call('reports:shiftSummary',{from:pFrom.toISOString(),to:pTo.toISOStrin
 check('period net 1000 chain target 1200',s2.expected_drawer_net===1000&&s2.target_chain_net===1200,JSON.stringify(s2));
 check('drawer 1400 equation',s2.expected_drawer_total===1400&&s2.opening_counted+s2.target_chain_net+s2.other_executors_net+s2.unattributed_chain_net===1400);
 const e2=Object.fromEntries(shiftSummaryEntries(s2));
-check('chain line shown',e2['صافي صاحب الوردية في سلسلة الدرج']==='1200.00 جنيه',JSON.stringify(e2));
+check('chain line shown',e2['صافي صاحب الوردية في سلسلة الدرج']==='1,200.00 جنيه',JSON.stringify(e2));
 console.log('phase82 node: '+(checks-failures)+'/'+checks);
 process.exit(failures?1:0);

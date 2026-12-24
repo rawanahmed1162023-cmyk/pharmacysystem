@@ -63,7 +63,8 @@ check("reprint silent without sale",
       in HTML)
 check("sales shortcuts blocked by dialog",
       "function kbDialogOpen" in HTML
-      and "kbDialogOpen())" in HTML)
+      and "kbDialogOpen() ||" in HTML
+      and "'changePasswordPanel'" in HTML)
 check("f1 sheet present",
       'id="shortcutsOverlay"' in HTML
       and "function openShortcutsSheet" in HTML

@@ -231,7 +231,7 @@ LIST_SQL_TEMPLATE = _find_sql(
 )
 INSERT_SQL = _find_sql(BLOCKS["requests:add"], "INSERT INTO customer_requests")
 MEDICINE_BY_ID_SQL = _find_sql(
-    BLOCKS["requests:add"], "SELECT id, name FROM medicines WHERE id = ?"
+    BLOCKS["requests:add"], "SELECT id, name, is_archived FROM medicines WHERE id = ?"
 )
 FULFILL_SQL = _find_sql(
     BLOCKS["requests:setStatus"], "UPDATE customer_requests",
@@ -248,12 +248,10 @@ DELETE_SQL = _find_sql(BLOCKS["requests:delete"], "DELETE FROM customer_requests
 AUDIT_SQL = _find_sql(INDEX_JS, "INSERT INTO audit_log")
 
 ALERT_FN = INDEX_JS[
-    INDEX_JS.index("function pendingRequestAlerts"):
+    INDEX_JS.index("function customerRequestQueue"):
     INDEX_JS.index("ipcMain.handle('purchases:complete'")
 ]
-ALERT_SQL_TEMPLATE = _find_sql(
-    ALERT_FN, "FROM customer_requests cr", "medicine_id IN"
-)
+assert "coverage_state" in ALERT_FN  # أسبقية 2327
 
 
 def permissions_for(role):
@@ -262,6 +260,18 @@ def permissions_for(role):
     if role in ("morning", "evening"):
         return list(SHIFT_PERMISSIONS)
     return []
+
+
+def normalize_ar(text):
+    text = str(text or "").lower()
+    for src, dst in [("إ", "ا"), ("أ", "ا"), ("آ", "ا"), ("ٱ", "ا"),
+                     ("ة", "ه"), ("ى", "ي"), ("ؤ", "و"), ("ئ", "ي")]:
+        text = text.replace(src, dst)
+    text = "".join(
+        str(ord(c) - 0x660) if "٠" <= c <= "٩"
+        else str(ord(c) - 0x6F0) if "۰" <= c <= "۹" else c
+        for c in text)
+    return " ".join(text.split())
 
 
 def is_int(value):
@@ -353,6 +363,8 @@ class Sim:
             ).fetchone()
             if medicine is None:
                 raise SimError("الدواء غير موجود في الكتالوج")
+            if medicine["is_archived"]:
+                raise SimError("الدواء مؤرشف ولا يمكن تسجيل طلب عميل عليه")
             medicine_id = medicine["id"]
             medicine_name = medicine["name"]
         else:
@@ -386,8 +398,8 @@ class Sim:
         if status not in ("all", "pending", "fulfilled", "cancelled"):
             raise SimError("حالة الطلبات المطلوبة غير صحيحة")
 
-        search = (
-            data.get("search").strip()
+        search = normalize_ar(
+            data.get("search")
             if isinstance(data.get("search"), str) else ""
         )
 
@@ -395,16 +407,18 @@ class Sim:
         if status != "all":
             conditions.append("cr.status = ?")
             params.append(status)
-        if search:
-            conditions.append(
-                "(cr.customer_name LIKE ? OR cr.medicine_name LIKE ? "
-                "OR cr.phone LIKE ?)"
-            )
-            params += [f"%{search}%"] * 3
 
         where = ("WHERE " + " AND ".join(conditions)) if conditions else ""
         sql = LIST_SQL_TEMPLATE.replace("${where}", where)
-        return self.conn.execute(sql, params).fetchall()
+        rows = self.conn.execute(sql, params).fetchall()
+        if search:
+            rows = [
+                r for r in rows
+                if search in normalize_ar(r["customer_name"])
+                or search in normalize_ar(r["medicine_name"])
+                or search in normalize_ar(r["phone"])
+            ]
+        return rows[:500]
 
     # -- requests:setStatus --------------------------------------------------
     def requests_set_status(self, data):
@@ -414,10 +428,11 @@ class Sim:
         if (
             not is_int(data.get("id"))
             or data.get("id", 0) < 1
-            or data.get("status") not in ("fulfilled", "cancelled")
+            or data.get("status") not in ("fulfilled", "cancelled", "pending")
         ):
             raise SimError(
-                "بيانات تغيير حالة الطلب غير صحيحة (الإتمام أو الإلغاء فقط)"
+                "بيانات تغيير حالة الطلب غير صحيحة "
+                "(الإتمام أو الإلغاء أو إعادة الفتح فقط)"
             )
 
         request = self.conn.execute(
@@ -425,10 +440,33 @@ class Sim:
         ).fetchone()
         if request is None:
             raise SimError("الطلب غير موجود")
-        if request["status"] != "pending":
+        if data["status"] == "pending":
+            if request["status"] == "pending":
+                raise SimError("هذا الطلب معلّق بالفعل")
+        elif request["status"] != "pending":
             raise SimError("هذا الطلب منتهٍ بالفعل ولا يمكن تغيير حالته")
 
+        delivered = None
+        remaining = 0
         if data["status"] == "fulfilled":
+            delivered = data.get("deliveredQuantity", request["quantity"])
+            if (not is_int(delivered) or delivered < 1
+                    or delivered > request["quantity"]):
+                raise SimError("الكمية المسلّمة غير صحيحة")
+            remaining = request["quantity"] - delivered
+
+        if data["status"] == "pending":
+            self.conn.execute(
+                "UPDATE customer_requests SET status = 'pending', "
+                "fulfilled_by = NULL, fulfilled_at = NULL WHERE id = ?",
+                (data["id"],),
+            )
+        elif data["status"] == "fulfilled" and remaining > 0:
+            self.conn.execute(
+                "UPDATE customer_requests SET quantity = ? WHERE id = ?",
+                (remaining, data["id"]),
+            )
+        elif data["status"] == "fulfilled":
             self.conn.execute(FULFILL_SQL, (user["id"], data["id"]))
         else:
             self.conn.execute(CANCEL_SQL, (data["id"],))
@@ -436,14 +474,23 @@ class Sim:
         self.audit(
             "customer_request_fulfill"
             if data["status"] == "fulfilled"
+            else "customer_request_reopen"
+            if data["status"] == "pending"
             else "customer_request_cancel",
             "customer_requests",
             data["id"],
-            ("إتمام طلب عميل: " if data["status"] == "fulfilled"
+            ("إغلاق تسليم طلب عميل: "
+             if data["status"] == "fulfilled"
+             else "إعادة فتح طلب عميل أُغلق بالغلط: "
+             if data["status"] == "pending"
              else "إلغاء طلب عميل: ")
-            + request["customer_name"] + " — " + request["medicine_name"],
+            + request["customer_name"] + " — " + request["medicine_name"]
+            + (f" — سُلّم {delivered} وباقي {remaining}"
+               if data["status"] == "fulfilled" else ""),
         )
-        return {"success": True}
+        return {"success": True, "deliveredQuantity": delivered,
+                "remainingQuantity": remaining,
+                "partial": remaining > 0}
 
     # -- requests:delete -----------------------------------------------------
     def requests_delete(self, request_id):
@@ -462,12 +509,15 @@ class Sim:
         self.audit(
             "customer_request_delete", "customer_requests", request_id,
             "حذف طلب عميل: " + request["customer_name"]
-            + " — " + request["medicine_name"],
+            + " — " + request["medicine_name"]
+            + " — الهاتف «" + (request["phone"] or "بلا رقم")
+            + "» والكمية " + str(request["quantity"]),
         )
         return {"success": True}
 
     # -- pendingRequestAlerts (arrival alert core) ---------------------------
-    def pending_request_alerts(self, medicine_ids):
+    def pending_request_alerts(self, medicine_ids, arrived=None,
+                               can_see=True):
         ids = []
         for value in medicine_ids or []:
             if is_int(value) and value > 0 and value not in ids:
@@ -475,31 +525,57 @@ class Sim:
         if not ids:
             return []
 
-        placeholders = ", ".join("?" for _ in ids)
-        sql = ALERT_SQL_TEMPLATE.replace("${placeholders}", placeholders)
-        rows = self.conn.execute(sql, ids).fetchall()
-
         groups = {}
-        for row in rows:
-            group = groups.setdefault(
-                row["medicine_id"],
-                {
-                    "medicine_id": row["medicine_id"],
-                    "medicine_name": row["medicine_name"],
-                    "count": 0,
-                    "requesters": [],
-                },
-            )
-            group["count"] += 1
-            group["requesters"].append(
-                {
+        for med_id in ids:
+            rows = self.conn.execute(
+                "SELECT * FROM customer_requests WHERE status = 'pending' "
+                "AND medicine_id = ? ORDER BY created_at ASC, id ASC",
+                (med_id,),
+            ).fetchall()
+            if not rows:
+                continue
+            med = self.conn.execute(
+                "SELECT name, selling_price, is_archived FROM medicines "
+                "WHERE id = ?", (med_id,)).fetchone()
+            stock = self.conn.execute(
+                "SELECT COALESCE(SUM(quantity),0) FROM batches "
+                "WHERE medicine_id = ? AND quantity > 0 "
+                "AND date(expiry_date) >= date('now','localtime')",
+                (med_id,)).fetchone()[0]
+            sellable = 0 if (med["is_archived"]
+                             or not med["selling_price"] > 0) else stock
+            remaining = sellable
+            requesters = []
+            covered = partial = waiting = 0
+            for row in rows:
+                got = min(row["quantity"], remaining)
+                remaining -= got
+                state = ("full" if got >= row["quantity"]
+                         else "partial" if got > 0 else "waiting")
+                covered += state == "full"
+                partial += state == "partial"
+                waiting += state == "waiting"
+                requesters.append({
                     "id": row["id"],
                     "customer_name": row["customer_name"],
                     "phone": row["phone"],
                     "quantity": row["quantity"],
                     "created_at": row["created_at"],
-                }
-            )
+                    "covered_units": got,
+                    "coverage_state": state,
+                })
+            groups[med_id] = {
+                "medicine_id": med_id,
+                "medicine_name": med["name"],
+                "count": len(rows),
+                "arrived_quantity": (arrived or {}).get(med_id, 0),
+                "total_requested": sum(r["quantity"] for r in rows),
+                "covered_count": covered,
+                "partial_count": partial,
+                "waiting_count": waiting,
+                "details_hidden": not can_see,
+                "requesters": requesters if can_see else [],
+            }
         return list(groups.values())
 
 
@@ -823,9 +899,9 @@ expect_error(
     "منتهٍ بالفعل",
 )
 expect_error(
-    "setting status back to pending is refused",
+    "reopening a pending request is refused",
     lambda: sim.requests_set_status({"id": req_free, "status": "pending"}),
-    "الإتمام أو الإلغاء فقط",
+    "معلّق بالفعل",
 )
 expect_error(
     "unknown request id is refused",
@@ -843,6 +919,17 @@ check(
     and row["fulfilled_by"] is None
     and row["fulfilled_at"] is None,
 )
+
+# الملغي بالغلط يُعاد فتحه (2327) ثم يُلغى من جديد
+sim.requests_set_status({"id": req_free, "status": "pending"})
+check(
+    "cancelled-by-mistake reopens pending",
+    conn.execute(
+        "SELECT status FROM customer_requests WHERE id = ?",
+        (req_free,),
+    ).fetchone()[0] == "pending",
+)
+sim.requests_set_status({"id": req_free, "status": "cancelled"})
 
 expect_error(
     "shift cannot delete a request (owner-only)",
@@ -881,6 +968,8 @@ check(
         "customer_request_add",
         "customer_request_fulfill",
         "customer_request_cancel",
+        "customer_request_reopen",
+        "customer_request_cancel",
         "customer_request_delete",
     ],
     f"(got {actions})",
@@ -905,13 +994,13 @@ sim.requests_set_status({"id": r3, "status": "fulfilled"})
 pending = sim.requests_list({"status": "pending"})
 check(
     "pending filter returns only pending requests",
-    [r["id"] for r in pending] == [r2, r1],
+    [r["id"] for r in pending] == [r1, r2],
     f"(got {[r['id'] for r in pending]})",
 )
 all_rows = sim.requests_list({"status": "all"})
 check(
-    "list orders pending first, then newest first",
-    [r["id"] for r in all_rows] == [r2, r1, r3],
+    "list orders pending oldest first, then finished",
+    [r["id"] for r in all_rows] == [r1, r2, r3],
     f"(got {[r['id'] for r in all_rows]})",
 )
 check(
@@ -1112,8 +1201,17 @@ check(
     and "requests:manage" in ALL_PERMISSIONS,
 )
 
+for channel in ["requests:counts", "requests:update", "requests:link"]:
+    check(
+        f"{channel} guard is requests:view",
+        guard_of(channel) == ("permission", "requests:view"),
+    )
+
 for fn, channel in [
     ("getCustomerRequests", "requests:list"),
+    ("getCustomerRequestCounts", "requests:counts"),
+    ("updateCustomerRequest", "requests:update"),
+    ("linkCustomerRequest", "requests:link"),
     ("addCustomerRequest", "requests:add"),
     ("setCustomerRequestStatus", "requests:setStatus"),
     ("deleteCustomerRequest", "requests:delete"),

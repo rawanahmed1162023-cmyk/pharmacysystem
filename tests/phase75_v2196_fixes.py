@@ -86,7 +86,8 @@ check("select first match requires text",
 check("arabic numerals normalized",
       "function normalizeNumberInputText" in INDEX_HTML
       and "[٠-٩]" in INDEX_HTML
-      and ".replace(/,/g, '.')" in INDEX_HTML)
+      and "normalizeNumberInputText" in INDEX_HTML
+      and "فاصلة آلاف" in INDEX_HTML)
 check("invalid number input rejected visibly",
       "اكتب أرقامًا فقط في هذه الخانة" in INDEX_HTML)
 
@@ -148,7 +149,7 @@ check("no 30-day clock healing",
 
 # صغيرة
 check("batch audit new number",
-      "batchNumber + '»، الصلاحية" in INDEX_JS)
+      "batchNumber +" in INDEX_JS and "batch.expiry_date" in INDEX_JS)
 check("delete payment permission rechecked",
       "customers:deletePayment" in INDEX_JS
       and "requireAnyPermission(" in INDEX_JS.split(

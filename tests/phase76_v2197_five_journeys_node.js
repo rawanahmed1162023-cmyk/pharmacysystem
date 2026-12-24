@@ -319,6 +319,7 @@ async function main() {
   // سداد مورد 300 محفظة: المستحق 400 والدرج لا يتحرك.
   const supPay = await call('suppliers:pay', {
     supplierId, amount: 300, paymentMethod: 'wallet',
+    recipientNumber: '01007607607',
     notes: '', attempt_key: 'j1-suppay'
   });
   check('j1 supplier pay', supPay.success === true,
@@ -422,6 +423,7 @@ async function main() {
     sretReplayByCashier.returnId, sret1.returnId);
   const supPayReplayByCashier = await call('suppliers:pay', {
     supplierId, amount: 300, paymentMethod: 'wallet',
+    recipientNumber: '01007607607',
     notes: '', attempt_key: 'j1-suppay'
   });
   check('j2 owner supplier-pay replayed by cashier',

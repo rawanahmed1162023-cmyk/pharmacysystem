@@ -53,7 +53,7 @@ check("2 single drawer line is displayed period",
       HTML.count("['الدرج',") == 1
       and "printShiftDrawerNet" not in HTML
       and "summary.closing.expected" not in HTML
-      and "['الدرج',\n      Number(\n        summary.expected_drawer_total"
+      and "['الدرج',\n      formatReportMoney(\n        summary.expected_drawer_total"
       in HTML
       and "تقفيل سابق داخل الفترة" in HTML
       and "ليس درج فترة الملخص" in HTML)

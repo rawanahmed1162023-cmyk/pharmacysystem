@@ -6,7 +6,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const os = require('os');
 const zlib = require('zlib');
-const { execFileSync } = require('child_process');
+const { execFileSync, spawn } = require('child_process');
 // وحدة Excel النقية بناء/قراءة xlsx بمكتبات Node فقط.
 const { buildXlsx, parseXlsx, parseXlsxRows } = require('./xlsx');
 
@@ -31,13 +31,38 @@ let dbClosed = false;
 // أصلًا. القفل التلقائي بعد خمول ساعتين قفلٌ لا خروج فلا
 // تأكيد فيه.
 let rendererCartCount = 0;
+let rendererPurchaseCartCount = 0;
+let rendererStashedCartCount = 0;
+// هوية سلة البيع الحالية (ازدحام دفعة 2): نص عرض فقط
+// تبلّغه الواجهة مع العدد (عميل/صافي/آجل) فيسمي حوار
+// الإغلاق ودخول التدريب الفاتورة المفتوحة بصاحبها لا
+// بعدد أصنافها فقط. لا يُحفظ ولا يدخل حسابًا.
+let rendererCartIdentity = '';
 let exitConfirmed = false;
 let internalQuit = false;
 
 ipcMain.on('app:cartState', (event, count) => {
-  const parsed = Number(count);
-  rendererCartCount =
-    Number.isInteger(parsed) && parsed > 0 ? parsed : 0;
+  // الحمولة الحالية {sale, purchase} (دفعة الجلسة):
+  // سلة المشتريات كانت تُمسح صامتًا عند إغلاق النافذة
+  // لأن العملية الرئيسية لا تعرف عنها شيئًا. الرقم
+  // المفرد القديم يبقى مقبولًا كعدد بيع فقط.
+  const clean = (value) => {
+    const parsed = Number(value);
+    return Number.isInteger(parsed) && parsed > 0 ? parsed : 0;
+  };
+  if (count && typeof count === 'object') {
+    rendererCartCount = clean(count.sale);
+    rendererPurchaseCartCount = clean(count.purchase);
+    rendererStashedCartCount = clean(count.stashed);
+    rendererCartIdentity = rendererCartCount > 0 &&
+        typeof count.identity === 'string'
+      ? count.identity.slice(0, 200) : '';
+  } else {
+    rendererCartCount = clean(count);
+    rendererPurchaseCartCount = 0;
+    rendererStashedCartCount = 0;
+    rendererCartIdentity = '';
+  }
 });
 
 // معالج طلب إغلاق النافذة: يمنع الإغلاق
@@ -52,15 +77,37 @@ function handleWindowCloseRequest(win, event) {
 
   event.preventDefault();
 
-  const cartOpen = rendererCartCount > 0;
+  const openCarts = [];
+  if (rendererCartCount > 0) {
+    openCarts.push(
+      'فاتورة بيع مفتوحة في السلة (' + rendererCartCount +
+      ' صنف' +
+      (rendererCartIdentity ? ' — ' + rendererCartIdentity : '') +
+      ')'
+    );
+  }
+  if (rendererPurchaseCartCount > 0) {
+    openCarts.push(
+      'فاتورة مشتريات مفتوحة (' +
+      rendererPurchaseCartCount + ' صنف)'
+    );
+  }
+  if (rendererStashedCartCount > 0) {
+    openCarts.push(
+      'سلة محفوظة من قفل الخمول (' +
+      rendererStashedCartCount +
+      ' صنف) مستنية دخول صاحبها'
+    );
+  }
+  const cartOpen = openCarts.length > 0;
 
   dialog.showMessageBox(win, {
     type: 'question',
     title: 'برشامة Bershama',
     message: 'متأكد إنك هتغادر؟',
     detail: cartOpen
-      ? 'فيه فاتورة بيع مفتوحة في السلة (' + rendererCartCount +
-        ' صنف) لسه ما اتممتش، وإكمال الإغلاق هيمسحها.'
+      ? 'فيه ' + openCarts.join(' و') +
+        ' لسه ما اتممتش، وإكمال الإغلاق هيمسحها.'
       : undefined,
     buttons: cartOpen
       ? ['الرجوع للسلة', 'إكمال الإغلاق']
@@ -135,16 +182,89 @@ const TRAINING_NAME_PATH = path.join(
   REAL_USER_DATA_PATH,
   'training-pharmacy-name.txt'
 );
+// ملف جانبي ثانٍ يحمل طابعة الإيصالات الحقيقية إلى التدريب،
+// فتُختبر الطباعة المباشرة على الطابعة نفسها قبل أول عميل
+// بدل نافذة طباعة لا تشبه شغل الكاونتر.
+const TRAINING_PRINTER_PATH = path.join(
+  REAL_USER_DATA_PATH,
+  'training-receipt-printer.txt'
+);
+
+function clearTrainingSidecars() {
+  for (const sidecar of [TRAINING_NAME_PATH, TRAINING_PRINTER_PATH]) {
+    try { fs.unlinkSync(sidecar); } catch (e) { /* غير موجود */ }
+  }
+}
+
 let TRAINING_MODE = false;
+// علم تدريب أقدم من مهلة إعادة التشغيل الفورية: الدخول
+// للتدريب يعيد التشغيل في ثوانٍ فعلمه طازج ولا سؤال، أما
+// إغلاق البرنامج داخل التدريب مساءً وفتحه صباحًا فعلمه
+// قديم — الإقلاع الصامت داخل التدريب كان يعرّض بيعًا
+// حقيقيًا للتسجيل وهميًا وكاش الدرج لفائض بلا فاتورة.
+// العلم القديم (داخل حد 12 ساعة بقرار المالك) يسأل عند
+// الإقلاع في whenReady قبل فتح أي قاعدة: تكمل تدريب ولا
+// ترجع للحقيقي؟ والافتراضي الآمن هو الحقيقي. والعمر
+// السالب (ساعة الجهاز رجعت لورا فتاريخ العلم في المستقبل)
+// قديمٌ أيضًا يُسأل عنه بنفس الافتراضي، لا طازج يدخل
+// التدريب صامتًا وبيع الصبح الحقيقي يتسجل وهميًا.
+const TRAINING_RELAUNCH_GRACE_MS = 5 * 60 * 1000;
+let TRAINING_FLAG_STALE = false;
 try {
   const flagStat = fs.statSync(TRAINING_FLAG_PATH);
-  if (Date.now() - flagStat.mtimeMs <= 12 * 60 * 60 * 1000) {
+  const flagAgeMs = Date.now() - flagStat.mtimeMs;
+  if (flagAgeMs <= 12 * 60 * 60 * 1000) {
     TRAINING_MODE = true;
+    TRAINING_FLAG_STALE = flagAgeMs < 0 ||
+      flagAgeMs > TRAINING_RELAUNCH_GRACE_MS;
   } else {
     fs.unlinkSync(TRAINING_FLAG_PATH);
-    try { fs.unlinkSync(TRAINING_NAME_PATH); } catch (e) {}
+    clearTrainingSidecars();
   }
 } catch (error) { TRAINING_MODE = false; }
+
+// حسم علم التدريب القديم عند الإقلاع قبل استرجاع أي
+// استعادة أو فتح أي قاعدة: اختيار الحقيقي يحذف العلم
+// وملفيه الجانبيين ويعيد مسار البيانات للنسخة الحقيقية،
+// واختيار إكمال التدريب يجدّد العلم فلا يُسأل ثانية في
+// إعادة تشغيل فورية، ويُسأل من جديد إن أُغلق وفتح لاحقًا.
+function resolveStaleTrainingFlag() {
+  if (!TRAINING_MODE || !TRAINING_FLAG_STALE) {
+    return;
+  }
+  TRAINING_FLAG_STALE = false;
+
+  const choice = dialog.showMessageBoxSync({
+    type: 'warning',
+    title: 'برشامة Bershama',
+    message: 'البرنامج اتقفل وهو في وضع التدريب',
+    detail:
+      'تكمل وضع التدريب ببياناته التجريبية، ولا ترجع ' +
+      'لبيانات الصيدلية الحقيقية؟\n' +
+      'خلي بالك: أي بيع يتعمل في وضع التدريب وهمي ' +
+      'ولا يتسجل في بياناتك الحقيقية.',
+    buttons: ['الرجوع للبيانات الحقيقية', 'إكمال وضع التدريب'],
+    defaultId: 0,
+    cancelId: 0,
+    noLink: true
+  });
+
+  if (choice === 1) {
+    try {
+      writeFileAtomic(
+        TRAINING_FLAG_PATH, new Date().toISOString()
+      );
+    } catch (error) {
+      console.error('تعذر تجديد علامة وضع التدريب:', error);
+    }
+    return;
+  }
+
+  try { fs.unlinkSync(TRAINING_FLAG_PATH); } catch (e) {}
+  clearTrainingSidecars();
+  TRAINING_MODE = false;
+  app.setPath('userData', REAL_USER_DATA_PATH);
+}
 
 if (TRAINING_MODE) {
   app.setPath(
@@ -250,6 +370,8 @@ function createWindow() {
 
   win.webContents.on('did-finish-load', () => {
     rendererCartCount = 0;
+    rendererPurchaseCartCount = 0;
+    rendererCartIdentity = '';
   });
 
   win.on('closed', () => {
@@ -288,6 +410,7 @@ const BACKUP_CORE_TABLES = [
   'purchase_items',
   'purchase_returns',
   'purchase_return_items',
+  'purchase_return_reversal_items',
   'sales',
   'sale_items',
   'sale_item_batches',
@@ -310,7 +433,9 @@ const BACKUP_CORE_TABLES = [
   'shift_closings',
   'supplier_payments',
   'owner_settlements',
+  'opening_balances',
   'expense_movements',
+  'payment_corrections',
   'completed_attempt_requests'
 ];
 
@@ -329,6 +454,9 @@ const BACKUP_CORE_TABLES = [
 // ودفعات الموردين كذلك: نسخة ما قبل
 // الشراء الآجل تُستعاد، ويُنشأ الجدول وتُرحَّل فواتيرها
 // مدفوعة كاملة كاش عند بدء التشغيل فلا مستحق وهمي.
+// والأرصدة الافتتاحية كذلك: نسخة ما قبل مجموعة أ
+// تُستعاد ثم يُنشأ جدولها فارغًا عند بدء التشغيل،
+// فلا مستحق/دين افتتاحي وهمي يظهر من غيابه.
 const RESTORE_REQUIRED_TABLES = BACKUP_CORE_TABLES.filter(
   (table) => table !== 'customers' && table !== 'customer_payments'
     && table !== 'customer_requests' && table !== 'opened_stock'
@@ -337,7 +465,10 @@ const RESTORE_REQUIRED_TABLES = BACKUP_CORE_TABLES.filter(
     && table !== 'shift_closings'
     && table !== 'supplier_payments'
     && table !== 'owner_settlements'
+    && table !== 'opening_balances'
     && table !== 'expense_movements'
+    && table !== 'payment_corrections'
+    && table !== 'purchase_return_reversal_items'
     && table !== 'completed_attempt_requests'
 );
 
@@ -355,7 +486,16 @@ const BACKUP_REQUIRED_COLUMNS = {
 // المراجعة): ملف مخططه أحدث مما يفهمه هذا الإصدار يُرفض. الثابت
 // نفسه في database.js يرفض بدء التشغيل على قاعدة أحدث — عدّل
 // الاثنين معًا عند رفع السقف.
-const SUPPORTED_USER_VERSION = 1;
+// بصمة مخطط الاستعادة: مولّدة من database.js الحالي
+// (جداول/أعمدة/أنواع/إلزام/افتراضي/مفتاح/علاقات/فهارس/
+// قيود CHECK/AUTOINCREMENT). عمود بعلامة خامسة يجوز غيابه
+// لأن ترحيل بدء التشغيل يعيد إنشاءه، وجدول o=1 يجوز غيابه
+// كله. فهرس idx_* يجوز غيابه لأن بدء التشغيل يعيده، لكن
+// حضوره بتعريف مختلف مرفوض. أي تغيير مخطط مستقبلي يجب
+// أن يجدّد هذه البصمة وإلا رفضت برشامة نسخها هي.
+const RESTORE_SCHEMA_FINGERPRINT = {"audit_log":{"a":1,"c":{"id":["INTEGER",0,null,1],"user_id":["INTEGER",0,null,0],"username":["TEXT",0,null,0],"action":["TEXT",1,null,0],"entity":["TEXT",0,null,0],"entity_id":["INTEGER",0,null,0],"details":["TEXT",0,null,0],"created_at":["TEXT",0,"CURRENT_TIMESTAMP",0],"actor_display_name":["TEXT",0,null,0,1],"actor_role":["TEXT",0,null,0,1]},"f":[],"i":{"idx_audit_log_user":[["user_id"],0,"c",0],"idx_audit_log_created":[["created_at"],0,"c",0]},"k":[]},"batches":{"a":1,"c":{"id":["INTEGER",0,null,1],"medicine_id":["INTEGER",1,null,0],"batch_number":["TEXT",1,null,0],"quantity":["INTEGER",1,"0",0],"purchase_price":["REAL",1,"0",0],"selling_price":["REAL",1,"0",0],"expiry_date":["TEXT",1,null,0],"created_at":["TEXT",0,"CURRENT_TIMESTAMP",0],"received_quantity":["INTEGER",0,null,0,1],"cost_pool_cents":["INTEGER",0,null,0,1],"cost_out_quantity":["INTEGER",1,"0",0,1],"cost_out_cents":["INTEGER",1,"0",0,1],"zero_cost_quantity":["INTEGER",1,"0",0,1],"recalled_at":["TEXT",0,null,0,1],"recall_reason":["TEXT",0,null,0,1],"recalled_by":["INTEGER",0,null,0,1]},"f":["medicine_id|medicines|id|NO ACTION|NO ACTION|NONE"],"i":{"idx_batches_medicine_expiry":[["medicine_id","expiry_date"],0,"c",0]},"k":[]},"cashbox_transactions":{"a":1,"c":{"id":["INTEGER",0,null,1],"direction":["TEXT",1,null,0],"source":["TEXT",1,null,0],"reference_id":["INTEGER",0,null,0],"amount":["REAL",1,null,0],"notes":["TEXT",0,null,0],"created_at":["TEXT",0,"CURRENT_TIMESTAMP",0],"created_by":["INTEGER",0,null,0,1],"corrected_by":["INTEGER",0,null,0,1]},"f":[],"i":{"idx_cashbox_created":[["created_at"],0,"c",0]},"k":["AMOUNT > 0","DIRECTION IN ('in', 'out')"]},"completed_attempt_requests":{"o":1,"a":0,"c":{"attempt_key":["TEXT",0,null,1],"scope":["TEXT",1,null,0],"actor_id":["INTEGER",0,null,0],"fingerprint":["TEXT",1,null,0],"result_json":["TEXT",1,null,0],"created_at":["TEXT",0,"CURRENT_TIMESTAMP",0]},"f":[],"i":{"idx_completed_attempt_requests_created":[["created_at"],0,"c",0],"sqlite_autoindex_completed_attempt_requests_1":[["attempt_key"],1,"pk",0]},"k":[]},"customer_payments":{"o":1,"a":1,"c":{"id":["INTEGER",0,null,1],"customer_id":["INTEGER",1,null,0],"amount":["REAL",1,null,0],"notes":["TEXT",0,null,0],"created_at":["TEXT",0,"CURRENT_TIMESTAMP",0],"created_by":["INTEGER",0,null,0],"payment_method":["TEXT",1,"'cash'",0,1],"received_cash":["REAL",0,null,0,1],"executor_name":["TEXT",0,null,0,1],"reversed_at":["TEXT",0,null,0,1],"reversal_reason":["TEXT",0,null,0,1],"reversed_by":["INTEGER",0,null,0,1]},"f":["customer_id|customers|id|NO ACTION|NO ACTION|NONE"],"i":{"idx_customer_payments_created":[["created_at"],0,"c",0],"idx_customer_payments_customer":[["customer_id"],0,"c",0]},"k":["AMOUNT > 0"]},"customer_requests":{"o":1,"a":1,"c":{"id":["INTEGER",0,null,1],"customer_name":["TEXT",1,null,0],"phone":["TEXT",0,null,0],"medicine_id":["INTEGER",0,null,0],"medicine_name":["TEXT",1,null,0],"quantity":["INTEGER",1,"1",0],"notes":["TEXT",0,null,0],"status":["TEXT",1,"'pending'",0],"created_by":["INTEGER",0,null,0],"created_at":["TEXT",0,"CURRENT_TIMESTAMP",0],"fulfilled_by":["INTEGER",0,null,0],"fulfilled_at":["TEXT",0,null,0],"original_quantity":["INTEGER",0,null,0,1],"delivered_quantity":["INTEGER",0,null,0,1]},"f":[],"i":{"idx_customer_requests_status":[["status"],0,"c",0],"idx_customer_requests_medicine_status":[["medicine_id","status"],0,"c",0]},"k":["STATUS IN ('pending', 'fulfilled', 'cancelled')"]},"customers":{"o":1,"a":1,"c":{"id":["INTEGER",0,null,1],"name":["TEXT",1,null,0],"phone":["TEXT",0,null,0],"notes":["TEXT",0,null,0],"created_at":["TEXT",0,"CURRENT_TIMESTAMP",0],"created_by":["INTEGER",0,null,0],"phone_normalized":["TEXT",0,null,0,1]},"f":[],"i":{"idx_customers_phone_normalized":[["phone_normalized"],0,"c",0]},"k":[]},"expense_movements":{"o":1,"a":1,"c":{"id":["INTEGER",0,null,1],"expense_id":["INTEGER",1,null,0],"direction":["TEXT",1,null,0],"amount":["REAL",1,null,0],"payment_method":["TEXT",1,"'cash'",0],"created_by":["INTEGER",0,null,0],"created_at":["TEXT",0,"CURRENT_TIMESTAMP",0],"category_snapshot":["TEXT",0,null,0,1],"title_snapshot":["TEXT",0,null,0,1]},"f":[],"i":{"idx_expense_movements_expense":[["expense_id"],0,"c",0],"idx_expense_movements_created":[["created_at"],0,"c",0]},"k":["AMOUNT > 0","DIRECTION IN ('in', 'out')","PAYMENT_METHOD IN ('cash', 'card', 'wallet', 'instapay')"]},"expenses":{"a":1,"c":{"id":["INTEGER",0,null,1],"title":["TEXT",1,null,0],"amount":["REAL",1,null,0],"category":["TEXT",1,null,0],"notes":["TEXT",0,null,0],"created_at":["TEXT",0,"CURRENT_TIMESTAMP",0],"payment_method":["TEXT",1,"'cash'",0,1],"created_by":["INTEGER",0,null,0,1]},"f":[],"i":{"idx_expenses_created":[["created_at"],0,"c",0]},"k":["AMOUNT > 0"]},"inventory_counts":{"a":1,"c":{"id":["INTEGER",0,null,1],"medicine_id":["INTEGER",1,null,0],"batch_id":["INTEGER",1,null,0],"counted_quantity":["INTEGER",1,null,0],"system_quantity":["INTEGER",1,null,0],"difference":["INTEGER",1,null,0],"reason":["TEXT",0,null,0],"created_at":["TEXT",0,"CURRENT_TIMESTAMP",0],"opened_id":["INTEGER",0,null,0,1],"unit":["INTEGER",1,"0",0,1],"adjustment_value_cents":["INTEGER",0,null,0,1],"created_by":["INTEGER",0,null,0,1],"expiry_date_snapshot":["TEXT",0,null,0,1]},"f":["batch_id|batches|id|NO ACTION|NO ACTION|NONE","medicine_id|medicines|id|NO ACTION|NO ACTION|NONE"],"i":{"idx_inventory_counts_created":[["created_at"],0,"c",0],"idx_inventory_counts_batch":[["batch_id"],0,"c",0]},"k":[]},"medicines":{"a":1,"c":{"id":["INTEGER",0,null,1],"name":["TEXT",1,null,0],"barcode":["TEXT",0,null,0],"quantity":["INTEGER",1,"0",0],"purchase_price":["REAL",1,"0",0],"selling_price":["REAL",1,"0",0],"expiry_date":["TEXT",0,null,0,1],"min_stock":["INTEGER",1,"10",0,1],"created_at":["TEXT",0,"CURRENT_TIMESTAMP",0],"is_archived":["INTEGER",1,"0",0,1],"strips_per_box":["INTEGER",0,null,0,1],"strip_price":["REAL",0,null,0,1],"tablets_per_box":["INTEGER",0,null,0,1],"arabic_name":["TEXT",0,null,0,1]},"f":[],"i":{"sqlite_autoindex_medicines_1":[["barcode"],1,"u",0]},"k":[]},"opened_stock":{"o":1,"a":1,"c":{"id":["INTEGER",0,null,1],"medicine_id":["INTEGER",1,null,0],"source_batch_id":["INTEGER",1,null,0],"expiry_date":["TEXT",1,null,0],"strips_total":["INTEGER",1,null,0],"strips_remaining":["INTEGER",1,null,0],"box_cost_cents":["INTEGER",1,null,0],"cost_out_cents":["INTEGER",1,"0",0],"created_by":["INTEGER",0,null,0],"created_at":["TEXT",0,"CURRENT_TIMESTAMP",0],"tablets_per_strip":["INTEGER",0,null,0,1],"from_sale_return":["INTEGER",1,"0",0,1],"zero_cost_quantity":["INTEGER",1,"0",0,1],"opening_loose_quantity":["INTEGER",0,null,0,1]},"f":["medicine_id|medicines|id|NO ACTION|NO ACTION|NONE","source_batch_id|batches|id|NO ACTION|NO ACTION|NONE"],"i":{"idx_opened_stock_medicine_expiry":[["medicine_id","expiry_date"],0,"c",0]},"k":[]},"opening_balances":{"o":1,"a":1,"c":{"id":["INTEGER",0,null,1],"kind":["TEXT",1,null,0],"party_id":["INTEGER",1,null,0],"amount_cents":["INTEGER",1,null,0],"reversed_amount_cents":["INTEGER",1,"0",0],"ledger_date":["TEXT",0,null,0],"note":["TEXT",0,null,0],"reversal_reason":["TEXT",0,null,0],"reversed_at":["TEXT",0,null,0],"created_by":["INTEGER",0,null,0],"created_at":["TEXT",0,"CURRENT_TIMESTAMP",0]},"f":[],"i":{"idx_opening_balances_party":[["kind","party_id","id"],0,"c",0]},"k":["AMOUNT_CENTS > 0","KIND IN ('supplier', 'customer')"]},"owner_settlements":{"o":1,"a":1,"c":{"id":["INTEGER",0,null,1],"amount_cents":["INTEGER",1,null,0],"expected_cents":["INTEGER",1,null,0],"created_by":["INTEGER",0,null,0],"username":["TEXT",0,null,0],"created_at":["TEXT",1,null,0],"cashbox_cutoff_id":["INTEGER",0,null,0,1],"sales_cutoff_id":["INTEGER",0,null,0,1],"customer_payments_cutoff_id":["INTEGER",0,null,0,1],"sale_returns_cutoff_id":["INTEGER",0,null,0,1],"purchases_cutoff_id":["INTEGER",0,null,0,1],"supplier_payments_cutoff_id":["INTEGER",0,null,0,1],"purchase_returns_cutoff_id":["INTEGER",0,null,0,1],"expense_movements_cutoff_id":["INTEGER",0,null,0,1]},"f":[],"i":{"idx_owner_settlements_created":[["created_at"],0,"c",0]},"k":[]},"payment_corrections":{"o":1,"a":1,"c":{"id":["INTEGER",0,null,1],"party_type":["TEXT",1,null,0],"party_id":["INTEGER",1,null,0],"other_party_id":["INTEGER",0,null,0],"payment_id":["INTEGER",1,null,0],"kind":["TEXT",1,null,0],"amount_cents":["INTEGER",1,null,0],"payment_method":["TEXT",0,null,0],"original_created_at":["TEXT",0,null,0],"collected_by":["INTEGER",0,null,0],"collected_by_name":["TEXT",0,null,0],"notes":["TEXT",0,null,0],"reason":["TEXT",0,null,0],"corrected_by":["INTEGER",0,null,0],"corrected_by_name":["TEXT",0,null,0],"balance_before_cents":["INTEGER",0,null,0],"balance_after_cents":["INTEGER",0,null,0],"created_at":["TEXT",0,"CURRENT_TIMESTAMP",0]},"f":[],"i":{"idx_payment_corrections_party":[["party_type","party_id","id"],0,"c",0]},"k":["KIND IN ('delete', 'reverse', 'transfer_out', 'transfer_in')","PARTY_TYPE IN ('customer', 'supplier')"]},"purchase_items":{"a":1,"c":{"id":["INTEGER",0,null,1],"purchase_id":["INTEGER",1,null,0],"medicine_id":["INTEGER",1,null,0],"batch_id":["INTEGER",1,null,0],"quantity":["INTEGER",1,null,0],"purchase_price":["REAL",1,null,0],"selling_price":["REAL",1,null,0],"expiry_date":["TEXT",1,null,0],"bonus_quantity":["INTEGER",1,"0",0,1]},"f":["batch_id|batches|id|NO ACTION|NO ACTION|NONE","medicine_id|medicines|id|NO ACTION|NO ACTION|NONE","purchase_id|purchases|id|NO ACTION|NO ACTION|NONE"],"i":{"idx_purchase_items_medicine":[["medicine_id"],0,"c",0],"idx_purchase_items_purchase":[["purchase_id"],0,"c",0]},"k":[]},"purchase_return_items":{"a":1,"c":{"id":["INTEGER",0,null,1],"purchase_return_id":["INTEGER",1,null,0],"purchase_item_id":["INTEGER",1,null,0],"batch_id":["INTEGER",1,null,0],"quantity":["INTEGER",1,null,0],"unit_cost":["REAL",1,null,0],"line_total":["REAL",1,null,0],"inventory_value_cents":["INTEGER",1,"0",0,1],"supplier_deduction_cents":["INTEGER",1,"0",0,1],"zero_quantity":["INTEGER",1,"0",0,1],"settlement_pnl_cents":["INTEGER",1,"0",0,1]},"f":["batch_id|batches|id|NO ACTION|NO ACTION|NONE","purchase_item_id|purchase_items|id|NO ACTION|NO ACTION|NONE","purchase_return_id|purchase_returns|id|NO ACTION|NO ACTION|NONE"],"i":{"idx_purchase_return_items_purchase_item":[["purchase_item_id"],0,"c",0]},"k":["QUANTITY > 0"]},"purchase_return_reversal_items":{"o":1,"a":1,"c":{"id":["INTEGER",0,null,1],"reversal_id":["INTEGER",1,null,0],"original_return_item_id":["INTEGER",1,null,0],"purchase_item_id":["INTEGER",1,null,0],"batch_id":["INTEGER",1,null,0],"quantity":["INTEGER",1,null,0],"zero_quantity":["INTEGER",1,"0",0],"inventory_value_cents":["INTEGER",1,"0",0],"supplier_deduction_cents":["INTEGER",1,"0",0],"restored_due_cents":["INTEGER",1,"0",0],"surplus_reversed_cents":["INTEGER",1,"0",0],"basis_restored_cents":["INTEGER",1,"0",0],"settlement_pnl_cents":["INTEGER",1,"0",0],"created_at":["TEXT",0,"CURRENT_TIMESTAMP",0]},"f":["batch_id|batches|id|NO ACTION|NO ACTION|NONE","original_return_item_id|purchase_return_items|id|NO ACTION|NO ACTION|NONE","purchase_item_id|purchase_items|id|NO ACTION|NO ACTION|NONE","reversal_id|purchase_returns|id|NO ACTION|NO ACTION|NONE"],"i":{"idx_purchase_return_reversal_items_reversal":[["reversal_id"],0,"c",0],"idx_purchase_return_reversal_items_original":[["original_return_item_id"],0,"c",0]},"k":["QUANTITY > 0"]},"purchase_returns":{"a":1,"c":{"id":["INTEGER",0,null,1],"purchase_id":["INTEGER",1,null,0],"total_refund":["REAL",1,"0",0],"reason":["TEXT",0,null,0],"created_at":["TEXT",0,"CURRENT_TIMESTAMP",0],"due_offset":["REAL",1,"0",0,1],"cash_refund":["REAL",1,"0",0,1],"refund_method":["TEXT",0,null,0,1],"card_refund":["REAL",1,"0",0,1],"wallet_refund":["REAL",1,"0",0,1],"instapay_refund":["REAL",1,"0",0,1],"inventory_value_cents":["INTEGER",1,"0",0,1],"settlement_difference_cents":["INTEGER",1,"0",0,1],"settlement_pnl_cents":["INTEGER",1,"0",0,1],"created_by":["INTEGER",0,null,0,1],"reversal_of_id":["INTEGER",0,null,0,1]},"f":["purchase_id|purchases|id|NO ACTION|NO ACTION|NONE"],"i":{"idx_purchase_returns_purchase":[["purchase_id"],0,"c",0],"idx_purchase_returns_reversal_of":[["reversal_of_id"],0,"c",0]},"k":[]},"purchases":{"a":1,"c":{"id":["INTEGER",0,null,1],"supplier_id":["INTEGER",0,null,0],"invoice_number":["TEXT",0,null,0],"total":["REAL",1,"0",0],"notes":["TEXT",0,null,0],"created_at":["TEXT",0,"CURRENT_TIMESTAMP",0],"paid_now":["REAL",0,null,0,1],"payment_method":["TEXT",0,null,0,1],"created_by":["INTEGER",0,null,0,1],"is_opening_stock":["INTEGER",1,"0",0,1],"opening_counterpart":["TEXT",0,null,0,1],"executor_name":["TEXT",0,null,0,1]},"f":["supplier_id|suppliers|id|NO ACTION|NO ACTION|NONE"],"i":{"idx_purchases_supplier_created":[["supplier_id","created_at"],0,"c",0]},"k":[]},"sale_item_batches":{"a":1,"c":{"id":["INTEGER",0,null,1],"sale_item_id":["INTEGER",1,null,0],"batch_id":["INTEGER",1,null,0],"quantity":["INTEGER",1,null,0],"unit_cost":["REAL",1,null,0],"zero_quantity":["INTEGER",1,"0",0,1]},"f":["batch_id|batches|id|NO ACTION|NO ACTION|NONE","sale_item_id|sale_items|id|NO ACTION|NO ACTION|NONE"],"i":{"idx_sale_item_batches_sale_item":[["sale_item_id"],0,"c",0]},"k":[]},"sale_item_opened":{"o":1,"a":1,"c":{"id":["INTEGER",0,null,1],"sale_item_id":["INTEGER",1,null,0],"opened_id":["INTEGER",1,null,0],"quantity":["INTEGER",1,null,0],"total_cost":["REAL",1,null,0],"strips_per_box":["INTEGER",1,null,0],"tablets_per_strip":["INTEGER",0,null,0,1],"zero_quantity":["INTEGER",1,"0",0,1]},"f":["opened_id|opened_stock|id|NO ACTION|NO ACTION|NONE","sale_item_id|sale_items|id|NO ACTION|NO ACTION|NONE"],"i":{"idx_sale_item_opened_sale_item":[["sale_item_id"],0,"c",0]},"k":[]},"sale_items":{"a":1,"c":{"id":["INTEGER",0,null,1],"sale_id":["INTEGER",1,null,0],"medicine_id":["INTEGER",1,null,0],"medicine_name":["TEXT",1,null,0],"quantity":["INTEGER",1,null,0],"unit_price":["REAL",1,null,0],"line_total":["REAL",1,null,0],"unit_cost":["REAL",1,"0",0,1],"cost_recorded":["INTEGER",1,"0",0,1],"unit":["INTEGER",1,"0",0,1]},"f":["medicine_id|medicines|id|NO ACTION|NO ACTION|NONE","sale_id|sales|id|NO ACTION|NO ACTION|NONE"],"i":{"idx_sale_items_medicine":[["medicine_id"],0,"c",0],"idx_sale_items_sale":[["sale_id"],0,"c",0]},"k":[]},"sale_return_item_batches":{"a":1,"c":{"id":["INTEGER",0,null,1],"sale_return_item_id":["INTEGER",1,null,0],"batch_id":["INTEGER",1,null,0],"quantity":["INTEGER",1,null,0],"unit_cost":["REAL",1,null,0],"zero_quantity":["INTEGER",1,"0",0,1]},"f":["batch_id|batches|id|NO ACTION|NO ACTION|NONE","sale_return_item_id|sale_return_items|id|NO ACTION|NO ACTION|NONE"],"i":{"idx_sale_return_item_batches_item":[["sale_return_item_id"],0,"c",0]},"k":["QUANTITY > 0"]},"sale_return_item_opened":{"o":1,"a":1,"c":{"id":["INTEGER",0,null,1],"sale_return_item_id":["INTEGER",1,null,0],"opened_id":["INTEGER",1,null,0],"quantity":["INTEGER",1,null,0],"total_cost":["REAL",1,null,0],"zero_quantity":["INTEGER",1,"0",0,1]},"f":["opened_id|opened_stock|id|NO ACTION|NO ACTION|NONE","sale_return_item_id|sale_return_items|id|NO ACTION|NO ACTION|NONE"],"i":{"idx_sale_return_item_opened_item":[["sale_return_item_id"],0,"c",0]},"k":[]},"sale_return_items":{"a":1,"c":{"id":["INTEGER",0,null,1],"sale_return_id":["INTEGER",1,null,0],"sale_item_id":["INTEGER",1,null,0],"quantity":["INTEGER",1,null,0],"unit_price":["REAL",1,null,0],"line_total":["REAL",1,null,0],"unit":["INTEGER",0,null,0,1]},"f":["sale_item_id|sale_items|id|NO ACTION|NO ACTION|NONE","sale_return_id|sale_returns|id|NO ACTION|NO ACTION|NONE"],"i":{"idx_sale_return_items_return":[["sale_return_id"],0,"c",0],"idx_sale_return_items_sale_item":[["sale_item_id"],0,"c",0]},"k":["QUANTITY > 0"]},"sale_returns":{"a":1,"c":{"id":["INTEGER",0,null,1],"sale_id":["INTEGER",1,null,0],"total_refund":["REAL",1,"0",0],"reason":["TEXT",0,null,0],"created_at":["TEXT",0,"CURRENT_TIMESTAMP",0],"cash_refund":["REAL",1,"0",0,1],"card_refund":["REAL",1,"0",0,1],"deferred_credit":["REAL",1,"0",0,1],"wallet_refund":["REAL",1,"0",0,1],"instapay_refund":["REAL",1,"0",0,1],"excess_refund_method":["TEXT",0,null,0,1],"created_by":["INTEGER",0,null,0,1]},"f":["sale_id|sales|id|NO ACTION|NO ACTION|NONE"],"i":{"idx_sale_returns_created":[["created_at"],0,"c",0],"idx_sale_returns_sale":[["sale_id"],0,"c",0]},"k":[]},"sales":{"a":1,"c":{"id":["INTEGER",0,null,1],"total":["REAL",1,"0",0],"created_at":["TEXT",0,"CURRENT_TIMESTAMP",0],"discount":["REAL",1,"0",0,1],"paid_cash":["REAL",0,null,0,1],"paid_card":["REAL",1,"0",0,1],"paid_wallet":["REAL",1,"0",0,1],"paid_instapay":["REAL",1,"0",0,1],"received_cash":["REAL",0,null,0,1],"customer_id":["INTEGER",0,null,0,1],"deferred_amount":["REAL",1,"0",0,1],"customer_name":["TEXT",0,null,0,1],"created_by":["INTEGER",0,null,0,1],"executor_name":["TEXT",0,null,0,1],"is_backdated":["INTEGER",1,"0",0,1],"sale_date":["TEXT",0,null,0,1],"backdated_reason":["TEXT",0,null,0,1],"backdated_money_location":["TEXT",0,null,0,1],"backdated_closing_id":["INTEGER",0,null,0,1]},"f":[],"i":{"idx_sales_created":[["created_at"],0,"c",0],"idx_sales_customer":[["customer_id"],0,"c",0]},"k":[]},"settings":{"a":0,"c":{"key":["TEXT",0,null,1],"value":["TEXT",0,null,0]},"f":[],"i":{"sqlite_autoindex_settings_1":[["key"],1,"pk",0]},"k":[]},"shift_closings":{"o":1,"a":1,"c":{"id":["INTEGER",0,null,1],"user_id":["INTEGER",1,null,0],"username":["TEXT",0,null,0],"display_name":["TEXT",0,null,0],"period_from":["TEXT",1,null,0],"period_to":["TEXT",1,null,0],"expected_cents":["INTEGER",1,null,0],"counted_cents":["INTEGER",1,null,0],"variance_cents":["INTEGER",1,null,0],"created_at":["TEXT",0,"CURRENT_TIMESTAMP",0],"opening_cents":["INTEGER",1,"0",0,1],"cashbox_cutoff_id":["INTEGER",0,null,0,1],"card_total_cents":["INTEGER",0,null,0,1],"card_count":["INTEGER",0,null,0,1],"wallet_total_cents":["INTEGER",0,null,0,1],"wallet_count":["INTEGER",0,null,0,1],"instapay_total_cents":["INTEGER",0,null,0,1],"instapay_count":["INTEGER",0,null,0,1],"counted_before_correction_cents":["INTEGER",0,null,0,1],"counted_correction_reason":["TEXT",0,null,0,1],"counted_corrected_at":["TEXT",0,null,0,1],"counted_corrected_by":["INTEGER",0,null,0,1]},"f":[],"i":{"idx_shift_closings_user":[["user_id"],0,"c",0],"idx_shift_closings_created":[["created_at"],0,"c",0]},"k":[]},"shift_notes":{"o":1,"a":1,"c":{"id":["INTEGER",0,null,1],"text":["TEXT",1,null,0],"created_by":["INTEGER",0,null,0],"author_name":["TEXT",0,null,0],"created_at":["TEXT",0,"CURRENT_TIMESTAMP",0],"done_by":["INTEGER",0,null,0],"done_by_name":["TEXT",0,null,0],"done_at":["TEXT",0,null,0]},"f":[],"i":{"idx_shift_notes_created":[["created_at"],0,"c",0]},"k":[]},"supplier_payments":{"o":1,"a":1,"c":{"id":["INTEGER",0,null,1],"supplier_id":["INTEGER",1,null,0],"amount":["REAL",1,null,0],"payment_method":["TEXT",1,"'cash'",0],"notes":["TEXT",0,null,0],"created_by":["INTEGER",0,null,0],"created_at":["TEXT",0,"CURRENT_TIMESTAMP",0],"reversed_at":["TEXT",0,null,0,1],"reversal_reason":["TEXT",0,null,0,1],"reversed_by":["INTEGER",0,null,0,1]},"f":["supplier_id|suppliers|id|NO ACTION|NO ACTION|NONE"],"i":{"idx_supplier_payments_created":[["created_at"],0,"c",0],"idx_supplier_payments_supplier":[["supplier_id"],0,"c",0]},"k":["AMOUNT > 0","PAYMENT_METHOD IN ('cash', 'card', 'wallet', 'instapay')"]},"suppliers":{"a":1,"c":{"id":["INTEGER",0,null,1],"name":["TEXT",1,null,0],"phone":["TEXT",0,null,0],"address":["TEXT",0,null,0],"notes":["TEXT",0,null,0],"created_at":["TEXT",0,"CURRENT_TIMESTAMP",0]},"f":[],"i":{},"k":[]},"users":{"a":1,"c":{"id":["INTEGER",0,null,1],"username":["TEXT",1,null,0],"display_name":["TEXT",1,null,0],"password_hash":["TEXT",1,null,0],"role":["TEXT",1,null,0],"is_active":["INTEGER",1,"1",0],"created_at":["TEXT",0,"CURRENT_TIMESTAMP",0],"permissions_override":["TEXT",0,null,0,1],"security_question":["TEXT",0,null,0,1],"security_answer_hash":["TEXT",0,null,0,1],"security_recovery_failures":["INTEGER",1,"0",0,1],"security_recovery_locked_until":["INTEGER",1,"0",0,1],"security_recovery_permanent_lock":["INTEGER",1,"0",0,1],"security_recovery_clock_floor":["INTEGER",1,"0",0,1]},"f":[],"i":{"sqlite_autoindex_users_1":[["username"],1,"u",0]},"k":["ROLE IN ('owner', 'morning', 'evening')"]}};
+
+const SUPPORTED_USER_VERSION = 5;
 
 // ===== نهاية تهيئة النسخ والطوارئ قبل بدء التشغيل =====
 // قاعدة صفرية/مفقودة/بلا جداول مع نسخة سابقة صالحة في
@@ -418,12 +558,191 @@ function emptyDatabaseWithValidBackup() {
   return false;
 }
 
+// لقطة قبل الترقية (دفعة التثبيت والترقية): علامة آخر
+// إصدار فتح القاعدة في ملف جانبي، وعند تغيّر الإصدار —
+// أو غياب العلامة مع قاعدة قائمة (ترقية من قبل هذه
+// الدفعة) — تُؤخذ لقطة واحدة مثبتة قبل تحميل
+// database.js وقبل أي ترحيل أو تعبئة رجعية، باسم
+// pre-upgrade-* خارج تدوير النسخ التلقائية الـ14
+// (التدوير يمس pharmacy-auto-* فقط). بعد فتح ناجح
+// تُكتب العلامة ويُقلم ما قبلها فيبقى أحدث لقطة واحدة.
+// فشل اللقطة يوقف الفتح قبل أي ترحيل: ترقية بلا «قبل»
+// هي الخطر نفسه.
+function lastOpenedVersionPath() {
+  return path.join(
+    app.getPath('userData'), 'last-opened-version.txt'
+  );
+}
+
+function takePreUpgradeSnapshotIfNeeded() {
+  if (TRAINING_MODE) {
+    return true;
+  }
+  const userData = app.getPath('userData');
+  const dbPath = path.join(userData, 'pharmacy.db');
+  let dbSize = 0;
+  try {
+    dbSize = fs.statSync(dbPath).size;
+  } catch (error) {
+    return true; // أول تثبيت: لا قاعدة تُصوَّر
+  }
+  if (dbSize === 0) {
+    return true;
+  }
+  // محاولة رجوع لإصدار أقدم: قاعدة أحدث من المدعوم لا
+  // تُصوَّر ولا تُقلم لقطاتها، حتى لا تدمر محاولة الرجوع
+  // لقطة «قبل الترقية» الحقيقية (رجوع المحاسب).
+  try {
+    const probe = new Database(dbPath, { readonly: true });
+    const uv = probe.pragma('user_version', { simple: true });
+    probe.close();
+    if (uv > SUPPORTED_USER_VERSION) return true;
+  } catch (error) { /* تالفة: مسار الطوارئ لاحقًا */ }
+  const currentVersion = String(app.getVersion() || '');
+  let lastVersion = '';
+  try {
+    lastVersion = fs.readFileSync(
+      lastOpenedVersionPath(), 'utf8'
+    ).trim();
+  } catch (error) { /* علامة غائبة: قاعدة قائمة بلا علامة */ }
+  if (lastVersion && lastVersion === currentVersion) {
+    return true;
+  }
+
+  const sanitize = (v) =>
+    String(v || 'unknown').replace(/[^0-9A-Za-z.-]/g, '_');
+  const backupDir = path.join(userData, 'backups');
+  const destPath = path.join(
+    backupDir,
+    'pre-upgrade-' + sanitize(lastVersion) + '-to-' +
+      sanitize(currentVersion) + '-' + backupTimestamp() + '.db'
+  );
+  const tmpPath = destPath + '.tmp-' + process.pid;
+  let source = null;
+  try {
+    fs.mkdirSync(backupDir, { recursive: true });
+    source = new Database(dbPath);
+    // VACUUM INTO لقطة متسقة شاملة ما في WAL، متزامنة
+    // فتكتمل قبل require('./database') وترحيلاته.
+    source.exec(
+      "VACUUM INTO '" + tmpPath.replace(/'/g, "''") + "'"
+    );
+    source.close();
+    source = null;
+    const info = inspectDatabaseFile(tmpPath);
+    if (info.integrity !== 'ok') {
+      throw new Error('فحص سلامة لقطة قبل الترقية فشل');
+    }
+    fsyncFile(tmpPath);
+    fs.renameSync(tmpPath, destPath);
+    fsyncDirBestEffort(backupDir);
+    removeTempDbFile(tmpPath);
+    return true;
+  } catch (error) {
+    if (source) {
+      try { source.close(); } catch (e) { /* يُغلق مع الخروج */ }
+    }
+    removeTempDbFile(tmpPath);
+    console.error('فشلت لقطة قبل الترقية:', error);
+    // قاعدة تالفة أصلًا: لا تحبسها اللقطة عن مسار
+    // استعادة الطوارئ — require التالي سيفشل بفحص
+    // السلامة ويعرض الاستعادة كما هو مقرر.
+    if (/malformed|not a database|فحص سلامة/i.test(
+      String(error && error.message || '')
+    )) {
+      return true;
+    }
+    dialog.showMessageBoxSync({
+      type: 'error',
+      title: 'برشامة Bershama',
+      message: 'تعذرت لقطة الأمان قبل الترقية',
+      detail:
+        'البرنامج ما فتحش بياناتك ولا رحّلها، حفاظًا عليها ' +
+        'قبل ما ياخد نسخة «قبل الترقية».\n' +
+        'راجع مساحة القرص، واعمل نسخة يدوية على فلاشة من ' +
+        'الإصدار السابق لو متاح، ثم افتح البرنامج تاني.',
+      buttons: ['إغلاق'],
+      defaultId: 0,
+      cancelId: 0,
+      noLink: true
+    });
+    return false;
+  }
+}
+
+// بعد فتح القاعدة بنجاح: العلامة تصير الإصدار الحالي
+// وتُقلم لقطات قبل الترقية الأقدم فيبقى أحدث واحدة
+// مثبتة. فشل كتابة العلامة لا يوقف الشغل: اللقطة
+// التالية عند الفتح القادم تكرر بأمان.
+function markOpenedVersionAndPrunePreUpgrade() {
+  if (TRAINING_MODE) {
+    return;
+  }
+  try {
+    writeFileAtomic(
+      lastOpenedVersionPath(), String(app.getVersion() || '')
+    );
+  } catch (error) {
+    console.error('تعذرت كتابة علامة إصدار الفتح:', error);
+  }
+  try {
+    const backupDir = path.join(
+      app.getPath('userData'), 'backups'
+    );
+    const currentTag = '-to-' + String(app.getVersion() || '')
+      .replace(/[^0-9A-Za-z.-]/g, '_') + '-';
+    const snapshots = fs.readdirSync(backupDir)
+      .filter((name) => /^pre-upgrade-.*\.db$/.test(name) &&
+        name.includes(currentTag))
+      .sort((a, b) =>
+        backupFileMtimeMs(path.join(backupDir, b)) -
+          backupFileMtimeMs(path.join(backupDir, a)) ||
+        b.localeCompare(a));
+    for (const name of snapshots.slice(1)) {
+      try {
+        fs.unlinkSync(path.join(backupDir, name));
+      } catch (error) {
+        console.error('تعذر تقليم لقطة ترقية قديمة:', name, error);
+      }
+    }
+  } catch (error) { /* لا مجلد نسخ بعد */ }
+}
+
 app.whenReady().then(() => {
   if (!gotSingleInstanceLock) {
     return;
   }
 
+  // سؤال علم التدريب القديم قبل أي استرجاع أو فتح قاعدة:
+  // اختيار الحقيقي يبدّل مسار البيانات كله، فلا يصح أن
+  // يسبقه فحص على مجلد التدريب.
+  resolveStaleTrainingFlag();
+
   const recovery = recoverInterruptedRestore();
+  if (recovery && recovery.state === 'restore-not-completed') {
+    // رسالة صريحة قبل أي عمل (2.19.28): الاستعادة السابقة
+    // انقطعت قبل الاستبدال والبيانات الحالية كما هي،
+    // والعلامة تُمسح بعد إقرار المالك بالرسالة فقط فلا
+    // تضيع لو انقطعت الكهرباء قبل قراءتها.
+    dialog.showMessageBoxSync({
+      type: 'warning',
+      title: 'برشامة Bershama',
+      message: 'الاستعادة لم تكتمل',
+      detail:
+        'الاستعادة السابقة انقطعت قبل ما تتم، وبياناتك ' +
+        'الحالية كما هي لم تتغير. لو عايز تستعيد النسخة ' +
+        'الاحتياطية اعمل الاستعادة من جديد من النسخ ' +
+        'الاحتياطي.',
+      buttons: ['تمام'],
+      noLink: true
+    });
+    try {
+      fs.unlinkSync(recovery.markerPath);
+    } catch (markerError) { /* تُعاد الرسالة عند الفتح التالي */ }
+    if (recovery.safetyPath) {
+      removeTempDbFile(recovery.safetyPath);
+    }
+  }
   if (recovery && recovery.state === 'needs-emergency') {
     // ممنوع require('./database') هنا: لو القاعدة مفقودة سينشئ
     // ملفًا فاضيًا ويضيع أثر الاستعادة المنقطعة ولقطتها.
@@ -484,8 +803,15 @@ app.whenReady().then(() => {
     return;
   }
 
+  // لقطة قبل الترقية قبل تحميل database وترحيلاته.
+  if (!takePreUpgradeSnapshotIfNeeded()) {
+    app.quit();
+    return;
+  }
+
   try {
     db = require('./database');
+    markOpenedVersionAndPrunePreUpgrade();
   } catch (startupError) {
     // قاعدة تالفة أو أحدث من البرنامج: شرح عربي وزر استعادة
     // بدل نافذة لا تظهر أصلًا. القاعدة الحالية تُحفظ جانبًا
@@ -581,7 +907,19 @@ function recordCashbox(direction, source, referenceId, amount, notes, createdByU
       'UPDATE cashbox_transactions SET created_by = ? WHERE id = ?'
     ).run(createdByUserId, rowId);
 
-    return;
+    // نسبة الوردية تبقى لصاحب الأصل، والمصحح الفعلي
+    // يُختم بجانبه (مجموعة ج): قارئ الخزينة وحدها لا
+    // يتهم الكاشير بتصحيح عمله المالك. نفس الشخص =
+    // لا مصحح منفصل يُعرض.
+    if (currentUser && Number(currentUser.id) !==
+        Number(createdByUserId)) {
+      db.prepare(
+        'UPDATE cashbox_transactions SET corrected_by = ? ' +
+        'WHERE id = ?'
+      ).run(currentUser.id, rowId);
+    }
+
+    return rowId;
   }
 
   // ختم الحركة بمنفذ العملية حتى تُنسب حركات الدرج
@@ -595,32 +933,152 @@ function recordCashbox(direction, source, referenceId, amount, notes, createdByU
 // تخزين كلمة المرور: الصيغة "scrypt:<saltHex>:<hashHex>" — هاش scrypt
 // من مكتبة Node المدمجة (crypto) مع ملح عشوائي 16 بايت لكل مستخدم
 // وهاش 64 بايت، والمقارنة بـ timingSafeEqual. لا مكتبات خارجية جديدة.
+const SCRYPT_N = 16384;
+const SCRYPT_R = 8;
+const SCRYPT_P = 1;
+
 function hashPassword(password) {
   const salt = crypto.randomBytes(16);
-  const hash = crypto.scryptSync(password, salt, 64);
-  return 'scrypt:' + salt.toString('hex') + ':' + hash.toString('hex');
+  const hash = crypto.scryptSync(String(password), salt, 64, {
+    N: SCRYPT_N, r: SCRYPT_R, p: SCRYPT_P,
+    maxmem: 128 * SCRYPT_N * SCRYPT_R + 32 * 1024 * 1024
+  });
+  return 'scrypt:' + SCRYPT_N + ':' + SCRYPT_R + ':' +
+    SCRYPT_P + ':' + salt.toString('hex') + ':' +
+    hash.toString('hex');
 }
 
 function verifyPassword(password, stored) {
   try {
-    const parts = String(stored || '').split(':');
-
-    if (parts.length !== 3 || parts[0] !== 'scrypt') {
+    if (typeof password !== 'string' || password.length > 1000 ||
+        typeof stored !== 'string' || stored.length > 512) {
       return false;
     }
-
-    const salt = Buffer.from(parts[1], 'hex');
-    const expected = Buffer.from(parts[2], 'hex');
-
-    if (expected.length === 0) {
+    const parts = stored.split(':');
+    let n = SCRYPT_N;
+    let r = SCRYPT_R;
+    let p = SCRYPT_P;
+    let saltHex;
+    let hashHex;
+    if (parts.length === 3 && parts[0] === 'scrypt') {
+      // الصيغة القديمة بمعاملاتها الثابتة تاريخيًا فقط.
+      saltHex = parts[1];
+      hashHex = parts[2];
+    } else if (parts.length === 6 && parts[0] === 'scrypt') {
+      if (!/^\d+$/.test(parts[1]) || !/^\d+$/.test(parts[2]) ||
+          !/^\d+$/.test(parts[3])) {
+        return false;
+      }
+      n = Number(parts[1]);
+      r = Number(parts[2]);
+      p = Number(parts[3]);
+      saltHex = parts[4];
+      hashHex = parts[5];
+      const powerOfTwo = n > 0 && (n & (n - 1)) === 0;
+      if (!powerOfTwo || n < 1024 || n > 131072 ||
+          r < 1 || r > 16 || p < 1 || p > 4 ||
+          128 * n * r > 256 * 1024 * 1024 ||
+          n * r * p > 4194304) {
+        return false;
+      }
+    } else {
       return false;
     }
-
-    const actual = crypto.scryptSync(password, salt, expected.length);
-
+    if (!/^[0-9a-fA-F]{32}$/.test(saltHex) ||
+        !/^[0-9a-fA-F]{128}$/.test(hashHex)) {
+      return false;
+    }
+    const salt = Buffer.from(saltHex, 'hex');
+    const expected = Buffer.from(hashHex, 'hex');
+    const actual = crypto.scryptSync(password, salt, 64, {
+      N: n, r, p,
+      maxmem: 128 * n * r + 32 * 1024 * 1024
+    });
     return crypto.timingSafeEqual(actual, expected);
   } catch (error) {
     return false;
+  }
+}
+
+function passwordHashNeedsUpgrade(stored) {
+  return typeof stored === 'string' &&
+    stored.split(':').length === 3;
+}
+
+// رفض كلمات المرور وإجابات الأمان الشائعة عند الضبط:
+// ‏12345678 وأخواتها أول ما يجرّبه أي مخمّن على جهاز
+// صيدلية، وقبولها كان يفرّغ قفل المحاولات من معناه.
+// القائمة صغيرة مقصودة (الأشهر فعلًا) فوقها أنماط لا
+// تحتاج قائمة: حرف واحد مكرر وتسلسل صاعد أو نازل.
+// التطبيع يوحّد الأرقام العربية
+// والمشرقية وحالة الأحرف والمسافات قبل المقارنة، فلا
+// تمر ١٢٣٤٥٦٧٨ ولا Password123 بلبس آخر. تُفرض عند
+// كل ضبط جديد فقط — كلمة قائمة لا تُقفل على صاحبها.
+const COMMON_SECRETS = new Set([
+  '12345678', '123456789', '1234567890', '87654321',
+  '12341234', '11223344', '12121212', '123123123',
+  'password', 'password1', 'password123', 'passw0rd',
+  'qwerty123', 'qwertyui', 'abcd1234', 'abc12345',
+  'admin123', 'owner123', 'demo1234', 'shift1234',
+  'letmein1', 'iloveyou', 'welcome1', 'football',
+  'baseball', 'sunshine', 'princess', 'superman',
+  'pharmacy', 'pharmacy1', 'bershama', 'bershama1',
+  'صيدلية123', 'كلمةالمرور'
+]);
+
+function normalizeSecretForCommonCheck(secret) {
+  return String(secret || '')
+    .replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)))
+    .replace(/[۰-۹]/g, (d) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)))
+    .trim()
+    .replace(/\s+/g, '')
+    .toLowerCase();
+}
+
+function isCommonSecret(secret) {
+  const normalized = normalizeSecretForCommonCheck(secret);
+  if (!normalized) {
+    return false;
+  }
+  if (COMMON_SECRETS.has(normalized)) {
+    return true;
+  }
+  // حرف واحد مكرر (aaaaaaaa / 11111111).
+  if (/^(.)\1+$/.test(normalized)) {
+    return true;
+  }
+  // تسلسل صاعد أو نازل بلا كسر (abcdefgh / 98765432).
+  let ascending = true;
+  let descending = true;
+  for (let i = 1; i < normalized.length; i++) {
+    const step =
+      normalized.charCodeAt(i) - normalized.charCodeAt(i - 1);
+    if (step !== 1) ascending = false;
+    if (step !== -1) descending = false;
+  }
+  return ascending || descending;
+}
+
+function assertNotCommonSecret(secret, label, username) {
+  const normalized = normalizeSecretForCommonCheck(secret);
+  // كلمة كلها مسافات تفرغ بعد التطبيع وكانت تمر لأن
+  // الفارغ «مش شائع» (دفعة المستخدمين): حساب يدخله أي
+  // حد يجرّب المسطرة. تُرفض في كل مسارات الضبط.
+  if (!normalized) {
+    throw new Error(
+      label + ' لا يمكن أن تكون مسافات فقط؛ اختر عبارة ' +
+      'تعرفها أنت وحدك، 8 أحرف على الأقل'
+    );
+  }
+  const normalizedUsername =
+    normalizeSecretForCommonCheck(username);
+  if (isCommonSecret(secret) ||
+      (normalizedUsername && normalized === normalizedUsername)) {
+    throw new Error(
+      label + ' دي شائعة وسهلة التخمين؛ اختر عبارة ' +
+      'تعرفها أنت وحدك، 8 أحرف على الأقل ومش أرقام ' +
+      'متسلسلة ولا كلمة معروفة'
+    );
   }
 }
 
@@ -628,7 +1086,15 @@ function verifyPassword(password, stored) {
 // لا توجد جلسة بعد إعادة تشغيل البرنامج حتى يسجل المستخدم دخوله.
 let currentUser = null;
 
-// وضع القراءة بعد انتهاء ترخيص زمني
+// وضع العرض والإنقاذ بعد انتهاء ترخيص زمني
+// بقرار أحمد 2026-12-24: يشوف البيانات بس، ما يقدرش
+// يستخدم حاجة، وشغال للإنقاذ والنسخ والاستعادة.
+// المسموح: عرض وبحث وطباعة وتصدير شامل ونسخ احتياطي
+// واستعادة وتجديد تفعيل واستعادة هوية المالك واحتواء
+// حساب موظف (تعطيل/سحب/إعادة تعيين) وتغيير كلمة المرور
+// الخاصة. الممنوع خادميًا: أي بيع أو شراء أو مرتجع أو
+// مصروف أو خزينة أو تقفيل أو جرد أو تعديل بيانات أو
+// إعدادات أو إنشاء/تفعيل/منح مستخدم أو تدريب.
 // حتى هذا الإصدار كان انتهاء الترخيص يقفل
 // البرنامج كليًا وبيانات المالك (ديون عملائه!) محبوسة لو تعذّر
 // الوصول للبائع. الآن يُسمح بالدخول بوضع قراءة وتصدير فقط:
@@ -638,6 +1104,49 @@ let currentUser = null;
 // عند الخروج.
 let sessionReadOnly = false;
 let sessionLicenseTracked = false;
+
+// قفل خمول خادمي ساعتين (نفس مدة الواجهة القائمة): تعطيل
+// مؤقّت الواجهة أو نوم الجهاز لا يبقي جلسة حية. ساعة
+// الحائط عمدًا حتى يُحتسب النوم، لا أرضية ساعة قد تكون
+// مستقبلية فتمنع الانتهاء.
+const SESSION_IDLE_MS = 2 * 60 * 60 * 1000;
+let sessionLastActivityAt = null;
+
+function endSession() {
+  currentUser = null;
+  sessionReadOnly = false;
+  sessionLicenseTracked = false;
+  sessionLastActivityAt = null;
+}
+
+function expireSessionIfIdle() {
+  if (!currentUser) {
+    return false;
+  }
+  if (!sessionLastActivityAt) {
+    sessionLastActivityAt = Date.now();
+    return false;
+  }
+  if (Date.now() - sessionLastActivityAt < SESSION_IDLE_MS) {
+    return false;
+  }
+  const actor = {
+    id: currentUser.id,
+    username: currentUser.username,
+    display_name: currentUser.display_name,
+    role: currentUser.role
+  };
+  endSession();
+  try {
+    logAudit(
+      'logout', 'users', actor.id,
+      'تسجيل خروج تلقائي بعد ساعتين دون نشاط', actor
+    );
+  } catch (error) {
+    console.error('idle logout audit failed; session cleared:', error);
+  }
+  return true;
+}
 
 // تجميد كتابة مؤقت أثناء الاستعادة والتصدير الشامل: كتابة
 // أثناء الاستعادة تضيع عند استبدال الملف، وكتابة أثناء
@@ -654,11 +1163,7 @@ function assertNotFrozen() {
   }
 }
 
-function assertWritable() {
-  assertNotFrozen();
-  // الترخيص يتبع الجلسة: إعادة حساب عند كل كتابة،
-  // فانتهاء أثناء جلسة مفتوحة يوقف الكتابة، وتفعيل جديد
-  // أثناء وضع القراءة يعيدها دون إعادة دخول.
+function refreshSessionReadOnly() {
   try {
     if (sessionLicenseTracked) {
       sessionReadOnly = !computeLicenseStatus().licensed;
@@ -666,34 +1171,79 @@ function assertWritable() {
   } catch (error) {
     // فشل حساب الترخيص لا يفتح الكتابة: يبقى العلم كما هو.
   }
+  return sessionReadOnly;
+}
+
+function assertWritable() {
+  assertNotFrozen();
+  // الترخيص يتبع الجلسة: إعادة حساب عند كل كتابة،
+  // فانتهاء أثناء جلسة مفتوحة يوقف الكتابة، وتفعيل جديد
+  // أثناء وضع القراءة يعيدها دون إعادة دخول.
+  refreshSessionReadOnly();
   if (sessionReadOnly) {
     throw new Error(
-      'انتهت مدة الترخيص والبرنامج الآن في وضع القراءة ' +
-      'والتصدير فقط؛ لا يمكن تنفيذ عمليات جديدة. ' +
-      'جدّد التفعيل بمفتاح جديد لاستعادة العمل الكامل'
+      'انتهت مدة الترخيص: تقدر تشوف البيانات وتطبع ' +
+      'وتصدّر وتعمل نسخة احتياطية أو استعادة بس، ' +
+      'وما تقدرش تنفذ أي عملية تشغيل أو تعديل. ' +
+      'جدّد التفعيل بمفتاح جديد من الإعدادات ' +
+      'لاستعادة العمل الكامل'
     );
   }
 }
 
-// حد محاولات تسجيل الدخول: بعد 5 محاولات فاشلة متتالية لنفس اسم
-// المستخدم يُقفل الدخول لهذا الاسم 5 دقائق. حالة القفل محفوظة في
-// جدول settings بمفاتيح login_lock:<بصمة SHA-256 للاسم> وقيمة
-// JSON { failures, lockedUntil } — البصمة لا النص المكتوب، لأن
-// كلمة سر تُكتب بالغلط في خانة الاسم كانت تُحفظ مكشوفة في
-// المفتاح وتسافر في كل نسخة احتياطية. كانت الحالة في ذاكرة
-// العملية فقط فتُصفَّر بإعادة تشغيل البرنامج، فيستطيع المهاجم
-// تجاوز القفل بإعادة التشغيل؛ الآن تصمد الحالة عبر إعادة
-// التشغيل، وتُمسح بنجاح الدخول. مفاتيح login_lock:* ليست ضمن
-// قائمة إعدادات settings:update البيضاء فلا يستطيع أي مستخدم
-// العبث بها من الواجهة، ولا تخرج في التصدير الشامل.
-const LOGIN_MAX_FAILURES = 5;
-const LOGIN_LOCK_MS = 5 * 60 * 1000;
+// احتواء المالك عند انتهاء الترخيص (دفعة المستخدمين):
+// موظف مشي والترخيص منتهٍ كان يدخل قراءةً يرى ديون
+// العملاء وهواتفهم والمالك عاجز عن تعطيله أو سحب
+// صلاحياته أو إعادة تعيين كلمته حتى التجديد. الاحتواء
+// وحده يمر في وضع القراءة: تعطيل وسحب وإعادة تعيين،
+// لا إنشاء ولا تفعيل ولا منح. تجميد الاستعادة يوقفه
+// كأي كتابة حتى لا تضيع عند استبدال الملف.
+function assertOwnerContainment() {
+  assertNotFrozen();
+  refreshSessionReadOnly();
+}
+
+function assertWritableOrContainment(isContainment) {
+  if (isContainment) {
+    assertOwnerContainment();
+  } else {
+    assertWritable();
+  }
+}
+
+// حد محاولات كلمة المرور بتصميم المالك (2026-12-24):
+// العداد يومي ومستقل لكل حساب، ولا يتصفر بانتهاء قفل
+// مؤقت ولا بإعادة تشغيل البرنامج أو الجهاز. عند المحاولة
+// الخاطئة العاشرة يقفل 5 دقائق، وعند 13 يقفل 15 دقيقة،
+// ومن 16 كل 3 محاولات خاطئة (16 و19 و22) تقفل 30 دقيقة،
+// وعند 25 يُمنع الدخول حتى بداية اليوم التالي ثم يتصفر
+// العداد مع اليوم الجديد. نجاح الدخول يمسح حالة اليوم.
+// حالة القفل محفوظة في جدول settings بمفاتيح
+// login_lock:<بصمة SHA-256 للاسم> وقيمة JSON
+// { failures, lockedUntil, day } — البصمة لا النص المكتوب،
+// لأن كلمة سر تُكتب بالغلط في خانة الاسم كانت تُحفظ
+// مكشوفة في المفتاح وتسافر في كل نسخة احتياطية. مفاتيح
+// login_lock:* ليست ضمن قائمة إعدادات settings:update
+// البيضاء فلا يستطيع أي مستخدم العبث بها من الواجهة،
+// ولا تخرج في التصدير الشامل.
+const LOGIN_LOCK_TIERS = [
+  { failures: 10, lockMs: 5 * 60 * 1000 },
+  { failures: 13, lockMs: 15 * 60 * 1000 },
+  { failures: 16, lockMs: 30 * 60 * 1000 },
+  { failures: 19, lockMs: 30 * 60 * 1000 },
+  { failures: 22, lockMs: 30 * 60 * 1000 }
+];
+const LOGIN_DAILY_MAX_FAILURES = 25;
+// حد التفعيل وكود البائع ليس محاولات كلمة مرور، فيبقى
+// على قاعدته المستقلة: 5 تخمينات تقفل 5 دقائق.
+const SYNTHETIC_MAX_FAILURES = 5;
+const SYNTHETIC_LOCK_MS = 5 * 60 * 1000;
 
 // هاش وهمي بملح ثابت: عند محاولة دخول باسم مستخدم غير موجود
 // نتحقق من كلمة المرور ضده حتى يستهلك الرفض وقت scrypt نفسه
 // تقريبًا، فلا يكشف زمن الاستجابة وجود الاسم من عدمه.
 const DUMMY_PASSWORD_HASH =
-  'scrypt:' + '00'.repeat(16) + ':' + '00'.repeat(64);
+  'scrypt:16384:8:1:' + '00'.repeat(16) + ':' + '00'.repeat(64);
 
 // ===== سؤال أمان استعادة كلمة مرور المالك (الإصدار 2.8.0) =====
 // قرار المالك: الاستعادة اليومية بسؤال أمان يضبطه
@@ -755,6 +1305,14 @@ function normalizeSecurityAnswer(answer) {
 // التحقق من حقلي السؤال والإجابة عند الضبط: إما الاثنان معًا
 // أو لا شيء (عند إعداد الحساب فقط؛ في الإعدادات مطلوبان).
 function validateSecurityQuestionFields(data, required) {
+  if (data && ((typeof data.securityQuestion === 'string' &&
+        data.securityQuestion.length > 1000) ||
+      (typeof data.securityAnswer === 'string' &&
+        data.securityAnswer.length > 1000))) {
+    throw new Error(
+      'سؤال الأمان أو إجابته أطول من اللازم؛ اختصر العبارة وحاول من جديد'
+    );
+  }
   const question = data &&
     typeof data.securityQuestion === 'string'
     ? data.securityQuestion.trim()
@@ -791,6 +1349,8 @@ function validateSecurityQuestionFields(data, required) {
   if (answer === normalizeSecurityAnswer(question)) {
     throw new Error('إجابة سؤال الأمان لا يمكن أن تكون السؤال نفسه');
   }
+
+  assertNotCommonSecret(answer, 'إجابة سؤال الأمان');
 
   return { question, answer };
 }
@@ -917,10 +1477,153 @@ function effectiveNowMs() {
   } catch (error) { return realNow; }
 }
 
+// حارس ساعة متراجعة لكل منفذ ترحيل مالي (تعميم حارس
+// البيع بحكم المحاسب ومراجعة Muse): مقارنات الصلاحية
+// تقرأ ساعة الجهاز، فساعة مؤخرة عن الأرضية الرتيبة
+// كانت تحيي المنتهي وتبيعه صامتًا وتؤرخ الفاتورة
+// والتدقيق بالماضي. وحركة درج أو دفعة أو تقفيل مؤرخ
+// بالماضي يكسر نسبة الوردية، وسجل التدقيق نفسه مؤرخ
+// بالماضي فلا يبقى مسجلًا قابلًا لمراجعة المالك بمعنى
+// يطمئن له. أي تراجع فعلي عن الأرضية — صفر تسامح
+// كالبيع تمامًا، بلا حد تسامح ولا تجاوز مالك ولا كود
+// بائع جديد؛ مخرج ساعة قُدمت كبيرًا بالغلط قرار مالك
+// لم يُبنَ هنا — يمنع كل ترحيل مالي جديد: بيع ومرتجعه،
+// شراء ومرتجعه ونقل فاتورته لمورد آخر، تحصيل عميل
+// وحذف دفعته، دفعة مورد وعكسها، مصروف إضافة وتعديلًا
+// وحذفًا، حركة خزينة يدوية، تقفيل وردية وتسوية مالك،
+// وتسوية جرد ترحّل قيمة تعديل للربح. يُدقَّق المنع
+// باسم العملية ووقتيه. القراءة والمعاينة والطباعة
+// والنسخ الاحتياطي تبقى مفتوحة، وإعادة نتيجة محاولة
+// مكتملة سلفًا لا تُمنع: ليست ترحيلًا جديدًا. الحارس
+// نفسه يستدعي effectiveNowMs فتتجدد الأرضية بحد
+// 60 ثانية عند كل ترحيل مالي، ولو ترخيص دائم وجلسة
+// مفتوحة أيامًا بلا دخول أو فحص ترخيص يجددها: تأخير
+// الساعة بعدها — ولو لوقت بعد الدخول — يُمنع.
+function assertClockNotRolledBackForSale(actor) {
+  assertClockNotRolledBackForFinancial(
+    actor, 'إتمام بيع', 'sales',
+    'clock_rollback_sale_blocked'
+  );
+}
+
+function assertClockNotRolledBackForFinancial(
+  actor, operationLabel, entity, auditAction
+) {
+  // effectiveNowMs أولًا: يقرأ الأرضية ويجددها إن
+  // تأخرت عن ساعة الجهاز بأكثر من 60 ثانية، ويرجع
+  // الأكبر منهما. قراءة ساعة الجهاز بعده لا قبله،
+  // فلا يسبق التجديدُ القراءةَ فيُمنع ترحيل سليم
+  // بفارق ملي ثانية. عند المنع يكون المرجع هو
+  // الأرضية نفسها لأنها الأكبر، وعند عطل قراءتها
+  // يرجع وقت الجهاز فيمر الحارس كما كان.
+  const effectiveFloor = effectiveNowMs();
+  const realNow = Date.now();
+  if (!(effectiveFloor > 0) || realNow >= effectiveFloor) {
+    return;
+  }
+  const deviceText = new Date(realNow).toISOString();
+  const floorText = new Date(effectiveFloor).toISOString();
+  try {
+    logAudit(
+      auditAction || 'clock_rollback_financial_blocked',
+      entity || 'cashbox_transactions',
+      null,
+      'منع ' + operationLabel + ': ساعة الجهاز متراجعة (' +
+        deviceText + ') عن الأرضية الرتيبة (' +
+        floorText + ')',
+      actor
+    );
+  } catch (error) {
+    // فشل التدقيق لا يفتح باب الترحيل بساعة متراجعة.
+  }
+  if (auditAction === 'clock_rollback_sale_blocked') {
+    throw new Error(
+      'ساعة الجهاز متراجعة عن آخر وقت سجّله البرنامج؛ ' +
+      'اضبط تاريخ ووقت الجهاز أولًا ثم أتمم البيع — ' +
+      'البيع موقوف حتى لا يُباع منتهي الصلاحية بتاريخ مؤخر؛ ' +
+      'ولو الساعة مضبوطة ولسه واقف كلّم البائع وما تقدّمهاش'
+    );
+  }
+  throw new Error(
+    'ساعة الجهاز متراجعة عن آخر وقت سجّله البرنامج؛ ' +
+    'اضبط تاريخ ووقت الجهاز أولًا ثم أعد العملية — ' +
+    operationLabel + ' موقوف حتى لا يُرحَّل مال أو درج ' +
+    'بتاريخ مؤخر يكسر نسبة الوردية وسجل التدقيق؛ ' +
+    'ولو الساعة مضبوطة ولسه واقف كلّم البائع وما تقدّمهاش'
+  );
+}
+
+function localDayKey(ms) {
+  const date = new Date(ms);
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return date.getFullYear() + '-' + month + '-' + day;
+}
+
+function nextLocalMidnightMs(ms) {
+  const date = new Date(ms);
+  return new Date(
+    date.getFullYear(), date.getMonth(), date.getDate() + 1
+  ).getTime();
+}
+
+// حالة محاولات كلمة المرور لليوم الفعّال وحده. أرضية
+// الساعة الرتيبة هي المرجع، فتأخير ساعة الجهاز لا يعيد
+// العداد ليوم سابق ولا يفك قفلًا قائمًا. الحالة القديمة
+// بلا day تُنسب لليوم الحالي مع حفظ عدادها وقفلها، فلا
+// تمنح الترقية محاولات إضافية. انتهاء قفل مؤقت لا يصفّر
+// العداد؛ التصفير لنجاح الدخول أو بداية يوم جديد فقط.
+function passwordAttemptState(state, nowMs) {
+  const day = localDayKey(nowMs);
+  if (!state || (state.day && state.day !== day)) {
+    return { failures: 0, lockedUntil: 0, day };
+  }
+  const failures = Math.max(0, Number(state.failures) || 0);
+  return {
+    failures,
+    lockedUntil: failures >= LOGIN_DAILY_MAX_FAILURES
+      ? Math.max(
+        Number(state.lockedUntil) || 0, nextLocalMidnightMs(nowMs))
+      : Math.max(0, Number(state.lockedUntil) || 0),
+    day,
+    lockedAuditUntil: Math.max(
+      0, Number(state.lockedAuditUntil) || 0)
+  };
+}
+
+function passwordLockUntil(failures, nowMs) {
+  if (failures >= LOGIN_DAILY_MAX_FAILURES) {
+    return nextLocalMidnightMs(nowMs);
+  }
+  const tier = LOGIN_LOCK_TIERS.find(
+    (item) => item.failures === failures);
+  return tier ? nowMs + tier.lockMs : 0;
+}
+
+function passwordLockMessage(state, nowMs, context) {
+  if (state.failures >= LOGIN_DAILY_MAX_FAILURES) {
+    return 'وصلت محاولات كلمة المرور لحد النهارده؛ ' +
+      'جرّب بكرة من جديد';
+  }
+  const minutes = Math.max(
+    1, Math.ceil((state.lockedUntil - nowMs) / 60000));
+  return (context === 'current'
+    ? 'محاولات كلمة المرور الحالية الخاطئة كثيرة؛ انتظر نحو '
+    : 'محاولات دخول فاشلة كثيرة؛ انتظر نحو ') +
+    minutes + ' دقيقة ثم حاول من جديد';
+}
+
+function normalizeUsernameKey(username) {
+  return String(username || '').trim().toLowerCase();
+}
+
 function loginLockKey(username) {
+  // مفتاح واحد بلا حساسية حالة أحرف (دفعة المستخدمين):
+  // ahmed وAhmed حساب واحد وقفل واحد، فلا ينجو أحدهما
+  // من التعطيل ولا يتضاعف عدّاد التخمين بتبديل الحالة.
   return 'login_lock:' + crypto
     .createHash('sha256')
-    .update(String(username), 'utf8')
+    .update(normalizeUsernameKey(username), 'utf8')
     .digest('hex');
 }
 
@@ -947,6 +1650,17 @@ function migrateLegacyLoginLocks() {
       const suffix = row.key.slice('login_lock:'.length);
 
       if (/^[0-9a-f]{64}$/.test(suffix)) {
+        try {
+          const parsed = JSON.parse(row.value);
+          if (typeof parsed.day === 'string' &&
+              parsed.day < localDayKey(effectiveNowMs())) {
+            db.prepare(
+              'DELETE FROM settings WHERE key = ?'
+            ).run(row.key);
+          }
+        } catch (error) {
+          // قيمة تالفة لا تمنع الدخول ولا تُحذف هنا.
+        }
         continue;
       }
 
@@ -973,6 +1687,13 @@ function migrateLegacyLoginLocks() {
             lockedUntil: Math.max(
               Number(current.lockedUntil) || 0,
               Number(merged && merged.lockedUntil) || 0
+            ),
+            day: [current.day, merged && merged.day]
+              .filter((day) => typeof day === 'string')
+              .sort().pop() || null,
+            lockedAuditUntil: Math.max(
+              Number(current.lockedAuditUntil) || 0,
+              Number(merged && merged.lockedAuditUntil) || 0
             )
           };
         } catch (error) {
@@ -987,7 +1708,10 @@ function migrateLegacyLoginLocks() {
           ON CONFLICT(key) DO UPDATE SET value = excluded.value
         `).run(hashedKey, JSON.stringify({
           failures: Number(merged.failures) || 0,
-          lockedUntil: Number(merged.lockedUntil) || 0
+          lockedUntil: Number(merged.lockedUntil) || 0,
+          day: typeof merged.day === 'string' ? merged.day : null,
+          lockedAuditUntil:
+            Number(merged.lockedAuditUntil) || 0
         }));
       }
 
@@ -1012,17 +1736,25 @@ function readLoginLock(username) {
     ).get(loginLockKey(username));
 
     if (!row || !row.value) {
-      return { failures: 0, lockedUntil: 0 };
+      return {
+        failures: 0, lockedUntil: 0, day: null,
+        lockedAuditUntil: 0
+      };
     }
 
     const parsed = JSON.parse(row.value);
 
     return {
       failures: Number(parsed.failures) || 0,
-      lockedUntil: Number(parsed.lockedUntil) || 0
+      lockedUntil: Number(parsed.lockedUntil) || 0,
+      day: typeof parsed.day === 'string' ? parsed.day : null,
+      lockedAuditUntil: Number(parsed.lockedAuditUntil) || 0
     };
   } catch (error) {
-    return { failures: 0, lockedUntil: 0 };
+    return {
+      failures: 0, lockedUntil: 0, day: null,
+      lockedAuditUntil: 0
+    };
   }
 }
 
@@ -1043,18 +1775,68 @@ function writeLoginLock(username, state) {
   `).run(key, JSON.stringify(state));
 }
 
+// إثبات الهوية أو إنشاء الحساب يصفّر عدّادي كلمة المرور
+// معًا: الدخول والتحقق من الكلمة الحالية داخل جلسة. من
+// دون ذلك قد يدخل المالك بعد الاستعادة ويجد تغيير كلمته
+// أو ضبط سؤال الأمان مقفولًا حتى الغد.
+function clearPasswordAttemptLocks(username, userId) {
+  if (username) {
+    writeLoginLock(username, null);
+  }
+  if (Number.isInteger(userId) && userId > 0) {
+    writeLoginLock('pw_verify:' + userId, null);
+  }
+}
+
+// حد محاولات التفعيل وكود البائع بنفس تخزين قفل الدخول
+// وبنطاقين اصطناعيين: خمس محاولات تخمين تقفل خمس دقائق
+// فقط، ولا قفل نهائي. المحاولة أثناء القفل لا تُحتسب ولا
+// تُدقَّق حتى لا يفيض سجل العمليات بلا حد.
+function syntheticAttemptState(scope) {
+  const state = readLoginLock(scope);
+  if (state.lockedUntil > 0 &&
+      state.lockedUntil <= effectiveNowMs()) {
+    return { failures: 0, lockedUntil: 0 };
+  }
+  return state;
+}
+
+function assertSyntheticAttemptAllowed(scope, message) {
+  const state = syntheticAttemptState(scope);
+  if (state.lockedUntil > effectiveNowMs()) {
+    throw new Error(message);
+  }
+  return state;
+}
+
+function recordSyntheticFailure(scope) {
+  const state = syntheticAttemptState(scope);
+  const failures = state.failures + 1;
+  writeLoginLock(scope, {
+    failures,
+    lockedUntil: failures >= SYNTHETIC_MAX_FAILURES
+      ? effectiveNowMs() + SYNTHETIC_LOCK_MS
+      : 0
+  });
+  return failures;
+}
+
 // مصفوفة الصلاحيات — تُفرض هنا في العملية الرئيسية في بداية كل
 // Handler، وإخفاء عناصر الواجهة مجرد تجميل لا يُعتمد عليه.
 // المالك (owner) يملك كل الصلاحيات.
 // الورديات (morning/evening) مسموح لها: البيع، مرتجع البيع، عرض
-// الأدوية والمخزون، عرض الموردين، إنشاء المشتريات وعرضها، عرض
-// المصروفات فقط، وعرض العملاء وإضافتهم وتسجيل دفعاتهم
+// الأدوية والمخزون، عرض الموردين، إنشاء المشتريات وعرضها،
+// وعرض العملاء وإضافتهم وتسجيل دفعاتهم. عرض المصروفات ليس
+// في قالب الوردية افتراضيًا (قرار أحمد 2026-12-24) حتى لا يرى
+// الكاشير رواتب زملائه؛ المالك يمنحه فرديًا لمن يثق فيه.
 // (customers:view — التحصيل عند الكاونتر جزء من عمل الوردية)،
 // بينما تعديل العميل أو حذفه للمالك فقط (customers:manage).
 // وبنفس منطق الكاونتر: عرض طلبات العملاء وإضافتها وإتمامها أو
-// إلغاؤها للجميع (requests:view — تسجيل طلب دواء ناقص والاتصال
-// بطالبه عند وصوله عمل وردية)، بينما حذف الطلب نهائيًا للمالك
-// فقط (requests:manage).
+// إلغاؤها وتعديلها وربطها وإعادة فتحها للجميع
+// (requests:view — تسجيل طلب دواء ناقص والاتصال بطالبه
+// عند وصوله عمل وردية)، بينما حذف الطلب نهائيًا بصلاحية
+// requests:manage القابلة للمنح، ومنفردة تفتح القائمة
+// بالهواتف أيضًا فتسميتها تقول ذلك صراحة.
 // وممنوع عليها: إضافة/تعديل/حذف المصروفات، تقارير الأرباح، الخزينة
 // (عرضًا وإدخالًا يدويًا)، إدارة المستخدمين، سجل العمليات، الجرد
 // والتسوية، مرتجعات المشتريات، إضافة/حذف/أرشفة الأدوية، إضافة
@@ -1068,7 +1850,6 @@ const SHIFT_PERMISSIONS = [
   'suppliers:view',
   'purchases:create',
   'purchases:view',
-  'expenses:view',
   'customers:view',
   'requests:view',
   // حركة درج يدوية ببيان إلزامي
@@ -1082,6 +1863,12 @@ const SHIFT_PERMISSIONS = [
 const ALL_PERMISSIONS = [
   'medicines:view',
   'medicines:add',
+  // تغيير سعر بيع قائم صلاحية مستقلة (دفعة الأسعار):
+  // منح الإضافة لكاشير ليضيف صنفًا كان يمنحه خفض سعر
+  // الرف كله وبيعه ثم إعادته. ليست في قالب الوردية،
+  // والمالك يملكها ضمن الكل، وتجاوز قديم يحمل
+  // medicines:add لا يرثها تلقائيًا عند الترقية.
+  'medicines:price',
   'medicines:delete',
   'medicines:archive',
   'sales:create',
@@ -1112,15 +1899,28 @@ const ALL_PERMISSIONS = [
   'training:enter'
 ];
 
+// صلاحيات للمالك وحده بقرار أحمد 2026-12-24:
+// الإعدادات (سقف الخصم والهوية وواتساب والطابعة وكل
+// الرقابة والتشغيل) لا تُمنح لأي مستخدم آخر، مثل إدارة
+// المستخدمين والنسخ الاحتياطي. أي منح قديم يُلغى فعليًا
+// عند حساب الصلاحيات ويُشطب من التجاوز عند بدء التشغيل.
+const OWNER_ONLY_PERMISSIONS = [
+  'users:manage',
+  'backup:manage',
+  'settings:manage'
+];
+
 // تسميات الصلاحيات كما يفعلها الخادم فعلًا: صلاحية العرض
 // للعملاء تشمل الإضافة والدفعات، وإنشاء الشراء يشمل سداد
-// الموردين، والإضافة للأدوية/الموردين تشمل التعديل.
+// الموردين، وصلاحية الأدوية تشمل الإضافة والتعديل والاستيراد
+// الجماعي (ملف ودليل) فتسميتها تقول الثلاثة صراحة.
 const PERMISSION_LABELS = {
   'medicines:view': 'عرض الأدوية والمخزون',
-  'medicines:add': 'إضافة وتعديل الأدوية',
+  'medicines:add': 'إضافة/تعديل بيانات/استيراد الأدوية (بلا تغيير سعر قائم)',
+  'medicines:price': 'تغيير سعر البيع (من التعديل واستلام الشراء)',
   'medicines:delete': 'حذف الأدوية',
   'medicines:archive': 'أرشفة الأدوية وإلغاء أرشفتها',
-  'sales:create': 'إنشاء فواتير البيع',
+  'sales:create': 'إتمام البيع وتقفيل الوردية بالمبلغ المعدود',
   'sales:view': 'عرض فواتير البيع',
   'sales:return': 'مرتجعات البيع',
   'suppliers:view': 'عرض الموردين وكشوفهم',
@@ -1141,9 +1941,9 @@ const PERMISSION_LABELS = {
   'settings:manage': 'تعديل الإعدادات',
   'customers:view': 'عرض العملاء وإضافتهم وتسجيل دفعاتهم',
   'customers:manage': 'تعديل وحذف العملاء ودفعاتهم',
-  'requests:view': 'عرض طلبات العملاء وإضافتها وإتمامها أو إلغاؤها',
-  'requests:manage': 'حذف طلبات العملاء',
-  'training:enter': 'دخول وضع التدريب'
+  'requests:view': 'عرض طلبات العملاء وإضافتها وتعديلها وربطها وإتمامها أو إلغاؤها وإعادة فتحها',
+  'requests:manage': 'عرض طلبات العملاء بهواتفها وحذفها نهائيًا',
+  'training:enter': 'دخول وضع التدريب (يعيد تشغيل البرنامج على قاعدة تجريبية)'
 };
 
 const ROLE_PERMISSIONS = {
@@ -1209,9 +2009,14 @@ function permissionsForUser(user) {
     }
   }
 
-  // إدارة المستخدمين للمالك وحده: منحها لوردية كان
-  // تصعيدًا لكل الصلاحيات، والمنح القائمة تُلغى هنا فورًا.
-  effective.delete('users:manage');
+  // إدارة المستخدمين والنسخ الاحتياطي للمالك وحده:
+  // منح الأولى لوردية تصعيد لكل الصلاحيات، والثانية تجمع
+  // إنشاء النسخة والاستعادة الماحية والتصدير الشامل فلا
+  // تُمنح أصلًا (دفعة النسخ 2057)؛ المنح القائمة تُلغى هنا
+  // فورًا ولو بقيت مكتوبة في تجاوز قديم.
+  for (const permission of OWNER_ONLY_PERMISSIONS) {
+    effective.delete(permission);
+  }
 
   return [...effective];
 }
@@ -1269,9 +2074,7 @@ function refreshSessionUser() {
   ).get(currentUser.id);
 
   if (!activeRow || activeRow.is_active !== 1) {
-    currentUser = null;
-    sessionReadOnly = false;
-    sessionLicenseTracked = false;
+    endSession();
     return null;
   }
 
@@ -1294,16 +2097,26 @@ function requireLogin() {
     throw new Error('يجب تسجيل الدخول أولًا');
   }
 
+  if (expireSessionIfIdle()) {
+    throw new Error(
+      'اتقفلت الشاشة تلقائيًا بعد ساعتين دون نشاط؛ سجل الدخول من جديد'
+    );
+  }
+
   const user = refreshSessionUser();
 
   if (!user) {
     throw new Error('انتهت الجلسة لأن الحساب لم يعد نشطًا، سجل الدخول من جديد');
   }
 
+  sessionLastActivityAt = Date.now();
   return user;
 }
 
 function liveSessionUser() {
+  if (expireSessionIfIdle()) {
+    return null;
+  }
   return refreshSessionUser();
 }
 
@@ -1338,15 +2151,40 @@ function requirePermission(permission) {
   return user;
 }
 
+// إعادة فحص الفاعل بعد انتظار طويل (دفعة الجلسة):
+// عملية بدأت بفحص صلاحية ثم انتظرت حوارًا أو نسخة
+// كانت تكتب وتُدقَّق باسم من هو مسجل لحظة الكتابة —
+// قفل خمول أثناء الحوار ثم دخول مستخدم آخر كان يخرج
+// قاعدة البيانات كلها باسم غير صاحبها أو بلا اسم.
+// الفحص هنا طازج (خروج/تعطيل/سحب صلاحية يرمي) ثم
+// مطابقة هوية الفاعل الأصلي، فلا كتابة ولا تدقيق
+// بغير صاحبه. جلسة المستخدم الجديد المشروعة لا تُمس.
+function requireSameActorPermission(actorId, permission) {
+  const user = requirePermission(permission);
+  if (user.id !== actorId) {
+    throw new Error(
+      'تغيّرت الجلسة أثناء العملية فلم تُنفَّذ؛ ' +
+      'أعد المحاولة بحسابك'
+    );
+  }
+  return user;
+}
+
 const insertAudit = db.prepare(`
   INSERT INTO audit_log (
-    user_id, username, action, entity, entity_id, details
+    user_id, username, action, entity, entity_id, details,
+    actor_display_name, actor_role
   )
-  VALUES (?, ?, ?, ?, ?, ?)
+  VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 `);
 
 // تسجيل عملية مهمة في سجل العمليات. عند استدعائها من داخل معاملة
 // (Transaction) عملية مالية تُسجَّل معها وتفشل أو تنجح معها.
+// اسم المنفذ الظاهر ودوره يُختمان لقطة وقت العملية
+// (مجموعة ج): إعادة تسمية أو تعطيل أو تغير دور لاحقًا
+// لا يعيد نسبة الفعل لغير صاحبه بصفته وقتها. لا لقطة
+// كل الصلاحيات — صلاحية الاستثناء المؤثر مذكورة أصلًا
+// في تفاصيل تجاوزه المولدة خادميًا.
 function logAudit(action, entity, entityId, details, user) {
   const actor = user || currentUser;
 
@@ -1358,9 +2196,58 @@ function logAudit(action, entity, entityId, details, user) {
     entityId === undefined || entityId === null
       ? null
       : entityId,
-    details || null
+    details || null,
+    actor ? (actor.display_name || actor.username || null) : null,
+    actor ? (actor.role || null) : null
   );
 }
+
+// شطب منح قديم لصلاحيات المالك وحده من تجاوزات
+// غير المالك عند بدء التشغيل، مع تدقيق لكل مستخدم:
+// قرار «مالك بس، لا تمنح» يسري على المنح القائمة لا
+// الجديدة فقط، ولا يبقى المنح مكتوبًا يوهم بصلاحية.
+(function revokeLegacyOwnerOnlyGrants() {
+  try {
+    const rows = db.prepare(
+      "SELECT id, username, permissions_override FROM users " +
+      "WHERE role != 'owner' AND permissions_override IS NOT NULL"
+    ).all();
+    for (const row of rows) {
+      const override = parsePermissionOverride(
+        row.permissions_override);
+      if (!override) continue;
+      const revoked = override.add.filter((permission) =>
+        OWNER_ONLY_PERMISSIONS.includes(permission));
+      if (!revoked.length) continue;
+      const add = override.add.filter((permission) =>
+        !OWNER_ONLY_PERMISSIONS.includes(permission));
+      const value = add.length === 0 &&
+          override.remove.length === 0
+        ? null
+        : JSON.stringify({ add, remove: override.remove });
+      db.transaction(() => {
+        db.prepare(
+          'UPDATE users SET permissions_override = ? WHERE id = ?'
+        ).run(value, row.id);
+        logAudit(
+          'user_permissions_update',
+          'users',
+          row.id,
+          'إلغاء منح قديم لصلاحيات المالك وحده عن ' +
+            row.username + ': [' + revoked.map((permission) =>
+              PERMISSION_LABELS[permission] || permission
+            ).join('، ') + '] — الإعدادات وإدارة المستخدمين ' +
+            'والنسخ الاحتياطي للمالك فقط ولا تُمنح',
+          null
+        );
+      })();
+    }
+  } catch (error) {
+    // فشل الشطب لا يفتح الصلاحية: permissionsForUser
+    // يحذفها فعليًا في كل حساب على أي حال.
+    console.error('تعذر شطب منح صلاحيات المالك القديم:', error);
+  }
+})();
 
 // تسميات عربية لأكواد سجل العمليات ومصادر الخزينة حتى
 // لا يظهر كود إنجليزي خام في أي شاشة تقرأ من الخادم.
@@ -1372,12 +2259,15 @@ const AUDIT_ACTION_LABELS = {
   login_locked: 'محاولة دخول أثناء القفل',
   login_disabled: 'محاولة دخول بحساب معطّل',
   license_activate: 'تفعيل البرنامج',
+  license_activate_failed: 'محاولة تفعيل فاشلة',
+  owner_password_recovery_failed: 'محاولة استعادة فاشلة بكود البائع',
   owner_password_recovery: 'استعادة كلمة مرور المالك',
   owner_password_recovery_question: 'استعادة كلمة مرور المالك بسؤال الأمان',
   owner_password_recovery_question_failed: 'محاولة استعادة فاشلة بسؤال الأمان',
   security_question_set: 'ضبط سؤال أمان الاستعادة',
   change_password: 'تغيير كلمة المرور',
   password_verify_failed: 'محاولة تحقق فاشلة من كلمة المرور',
+  password_verify_locked: 'محاولة تحقق أثناء قفل كلمة المرور',
   user_create: 'إنشاء مستخدم',
   user_update: 'تعديل مستخدم',
   user_activate: 'تفعيل مستخدم',
@@ -1388,43 +2278,67 @@ const AUDIT_ACTION_LABELS = {
   sale_override_quantity: 'تأكيد كمية شاذة في البيع',
   sale_override_discount: 'تأكيد خصم مالك كبير',
   sale_below_cost: 'بيع أقل من التكلفة بموافقة المالك',
+  clock_rollback_sale_blocked: 'منع بيع لساعة جهاز متراجعة',
+  clock_rollback_financial_blocked: 'منع عملية مالية لساعة جهاز متراجعة',
   medicine_add: 'إضافة دواء',
   medicine_update: 'تعديل دواء',
   medicine_delete: 'حذف دواء',
   medicine_archive: 'أرشفة دواء',
   medicine_unarchive: 'إلغاء أرشفة دواء',
   medicine_import: 'استيراد أدوية',
+  training_enter: 'دخول وضع التدريب',
   medicine_price_change: 'تغيير سعر بيع دواء',
   medicine_purchase_price_change: 'تغيير سعر شراء دواء',
   sale_create: 'فاتورة بيع',
+  sale_backdated: 'فاتورة بيع سابق مسجلة متأخرًا',
   sale_return: 'مرتجع بيع',
+  sale_print: 'طباعة فاتورة بيع',
   sale_reprint: 'طلب إعادة طباعة فاتورة بيع',
+  sale_return_print: 'طباعة إيصال مرتجع بيع',
+  customer_payment_print: 'طباعة إيصال تحصيل آجل',
   sale_return_reprint: 'طلب إعادة طباعة إيصال مرتجع بيع',
+  purchase_print: 'طباعة فاتورة شراء',
   purchase_reprint: 'طلب إعادة طباعة فاتورة شراء',
+  customer_payment_reprint: 'طلب إعادة طباعة إيصال تحصيل آجل',
   purchase_create: 'فاتورة شراء',
   purchase_return: 'مرتجع شراء',
+  purchase_return_reversal: 'عكس مرتجع شراء',
   supplier_add: 'إضافة مورد',
   supplier_update: 'تعديل مورد',
   supplier_payment: 'سداد مستحق مورد',
+  supplier_payment_reversal: 'عكس دفعة مورد خاطئة',
+  purchase_supplier_move: 'نقل فاتورة شراء لمورد آخر',
   expense_add: 'إضافة مصروف',
   expense_update: 'تعديل مصروف',
   expense_delete: 'حذف مصروف',
   inventory_adjust: 'جرد وتسوية مخزون',
   batch_update: 'تعديل تشغيلة',
+  batch_recall: 'حجر تشغيلة',
+  batch_unrecall: 'فك حجر تشغيلة',
+  opening_stock: 'مخزون افتتاحي',
+  opening_stock_reversal: 'عكس مخزون افتتاحي',
+  opening_balance: 'رصيد افتتاحي',
+  opening_balance_reversal: 'عكس رصيد افتتاحي',
   treasury_manual: 'حركة خزينة يدوية',
   customer_add: 'إضافة عميل',
   customer_update: 'تعديل عميل',
   customer_delete: 'حذف عميل',
   customer_payment: 'دفعة سداد من عميل',
   customer_payment_delete: 'حذف دفعة عميل',
+  customer_payment_transfer: 'نقل دفعة عميل لعميل آخر',
+  audit_print: 'طباعة سجل عمليات مفلتر',
   customer_request_add: 'إضافة طلب عميل',
   customer_request_fulfill: 'إتمام طلب عميل',
+  customer_request_reopen: 'إعادة فتح طلب عميل',
   customer_request_cancel: 'إلغاء طلب عميل',
   customer_request_delete: 'حذف طلب عميل',
+  customer_request_update: 'تعديل طلب عميل',
+  customer_request_link: 'ربط طلب عميل بصنف',
   shift_note_add: 'إضافة ملاحظة وردية',
   shift_note_done: 'إنجاز ملاحظة وردية',
   shift_note_delete: 'حذف ملاحظة وردية',
   shift_close: 'تقفيل وردية',
+  shift_counted_correction: 'تصحيح معدود تقفيل وردية',
   owner_settlement: 'تسوية المالك واستلام الدرج',
   data_export: 'تصدير شامل للبيانات',
   backup_create: 'إنشاء نسخة احتياطية',
@@ -1441,17 +2355,20 @@ const AUDIT_ENTITY_LABELS = {
   sale_returns: 'مرتجعات البيع',
   purchases: 'فواتير الشراء',
   purchase_returns: 'مرتجعات الشراء',
+  purchase_return_reversal_items: 'بنود عكس مرتجعات الشراء',
   suppliers: 'الموردون',
   supplier_payments: 'دفعات الموردين',
   expenses: 'المصروفات',
   inventory_counts: 'الجرد',
   batches: 'التشغيلات',
+  opening_balances: 'الأرصدة الافتتاحية',
   cashbox_transactions: 'حركات الخزينة',
   customers: 'العملاء',
   customer_payments: 'دفعات العملاء',
   customer_requests: 'طلبات العملاء',
   shift_notes: 'ملاحظات الورديات',
   shift_closings: 'تقفيلات الورديات',
+  audit_log: 'سجل العمليات',
   owner_settlements: 'تسويات المالك',
   data: 'البيانات',
   backup: 'النسخ الاحتياطي'
@@ -1462,6 +2379,7 @@ const CASHBOX_SOURCE_LABELS = {
   sale_return: 'مرتجع بيع نقدي',
   purchase: 'شراء نقدي',
   purchase_return: 'مرتجع شراء نقدي',
+  purchase_return_reversal: 'عكس مرتجع شراء نقدي',
   supplier_payment: 'سداد مورد نقدي',
   customer_payment: 'سداد عميل نقدي',
   expense: 'مصروف',
@@ -1501,8 +2419,18 @@ function auditEntityLabel(entity) {
   return ownLabel(AUDIT_ENTITY_LABELS, entity);
 }
 
-function cashboxSourceLabel(source) {
-  return ownLabel(CASHBOX_SOURCE_LABELS, source);
+function cashboxSourceLabel(source, direction) {
+  // العكسان يوسمان صراحة في عمود مصدر الخزينة نفسه،
+  // لا من عمود الاتجاه والملاحظة فقط.
+  if (direction === 'in' && source === 'supplier_payment') {
+    return 'عكس سداد مورد نقدي';
+  }
+  if (direction === 'out' && source === 'customer_payment') {
+    return 'عكس تحصيل عميل نقدي';
+  }
+  return Object.prototype.hasOwnProperty.call(
+    CASHBOX_SOURCE_LABELS, source)
+    ? CASHBOX_SOURCE_LABELS[source] : 'حركة خزينة أخرى';
 }
 
 // منع تكرار الإرسال بمفتاح محاولة (attempt_key، ويُقبل
@@ -1530,6 +2458,37 @@ function paymentMethodLabel(labels, method) {
   return isPaymentMethod(method) ? labels[method] : method;
 }
 
+// خروج إلكتروني بمحفظة/إنستا بلا رقم مستلم سرقة صامتة:
+// السطر يطابق والتدقيق لا يسمي الوجهة (تسوية إلكترونية
+// دفعة 2). الرقم إلزامي عند الخروج فقط، والمرجع اختياري
+// لأنه قابل للفبركة. يُحفظ في ملاحظات/سبب المستند وتدقيقه.
+function electronicRecipientText(data, method) {
+  if (method !== 'wallet' && method !== 'instapay') return '';
+  const raw = data && data.recipientNumber !== undefined
+    ? String(data.recipientNumber || '').trim() : '';
+  const digits = raw.replace(/[٠-٩]/g,
+    (d) => String(d.charCodeAt(0) - 0x660))
+    .replace(/[۰-۹]/g,
+      (d) => String(d.charCodeAt(0) - 0x6F0))
+    .replace(/[\s\-()]/g, '');
+  if (!/^\+?\d{7,15}$/.test(digits)) {
+    throw new Error(
+      'اكتب رقم مستلم ' +
+      (method === 'wallet' ? 'المحفظة' : 'إنستا باي') +
+      ' أولًا — الخروج الإلكتروني بلا رقم مستلم مسجل ' +
+      'لا يبان راح لمين');
+  }
+  const reference = data && data.recipientReference
+    ? String(data.recipientReference).trim() : '';
+  if (reference.length > 50) {
+    throw new Error('مرجع العملية أطول من اللازم (50 حرفًا)');
+  }
+  return 'مستلم ' +
+    (method === 'wallet' ? 'المحفظة' : 'إنستا باي') +
+    ': ' + digits +
+    (reference ? ' (مرجع ' + reference + ')' : '');
+}
+
 const EXPENSE_PAYMENT_METHOD_LABELS = {
   cash: 'كاش',
   card: 'فيزا',
@@ -1554,14 +2513,201 @@ function expensePaymentMethodOf(data, fallback) {
   return method;
 }
 
-function recordExpenseMovement(
-  expenseId, direction, amount, paymentMethod, createdByUserId
+
+// سطر تصحيح دفعة لا يُمحى (مجموعة ج 8): حذف/عكس/نقل
+// دفعة كان يعيد كتابة الكشف بصمت فتختلف ورقة الشهر
+// الماضي عن ورقة اليوم بلا تفسير. السطر يحفظ التاريخ
+// الأصلي والمبلغ والوسيلة والجامع والملاحظات والسبب
+// والمصحح والرصيد قبل/بعد، ويظهر داخل كشف الطرف نفسه
+// شاشة وطباعة. لا يدخل أي رصيد — الرصيد من الصفوف
+// الحية كما كان، والسطر تفسير لا حركة ثانية.
+function userDisplayName(userId) {
+  if (!userId) return null;
+  const row = db.prepare(
+    'SELECT COALESCE(display_name, username) AS name ' +
+    'FROM users WHERE id = ?'
+  ).get(userId);
+  return row ? row.name : null;
+}
+
+function recordPaymentCorrection(correction) {
+  db.prepare(`
+    INSERT INTO payment_corrections (
+      party_type, party_id, other_party_id, payment_id, kind,
+      amount_cents, payment_method, original_created_at,
+      collected_by, collected_by_name, notes, reason,
+      corrected_by, corrected_by_name,
+      balance_before_cents, balance_after_cents
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    correction.partyType,
+    correction.partyId,
+    correction.otherPartyId || null,
+    correction.paymentId,
+    correction.kind,
+    Math.round(Number(correction.amount) * 100),
+    correction.paymentMethod || null,
+    correction.originalCreatedAt || null,
+    correction.collectedBy || null,
+    correction.collectedByName ||
+      userDisplayName(correction.collectedBy),
+    correction.notes || null,
+    correction.reason || null,
+    currentUser ? currentUser.id : null,
+    currentUser
+      ? (currentUser.display_name || currentUser.username)
+      : null,
+    correction.balanceBeforeCents,
+    correction.balanceAfterCents
+  );
+}
+
+function paymentCorrectionEntries(partyType, partyId) {
+  return db.prepare(`
+    SELECT * FROM payment_corrections
+    WHERE party_type = ? AND party_id = ?
+    ORDER BY created_at ASC, id ASC
+  `).all(partyType, partyId).map((row) => ({
+    type: 'correction',
+    id: row.id,
+    kind: row.kind,
+    payment_id: row.payment_id,
+    other_party_id: row.other_party_id,
+    created_at: row.created_at,
+    original_created_at: row.original_created_at,
+    amount: row.amount_cents / 100,
+    payment_method: row.payment_method,
+    collected_by: row.collected_by,
+    collected_by_name: row.collected_by_name,
+    notes: row.notes,
+    reason: row.reason,
+    corrected_by_name: row.corrected_by_name,
+    balance_before: row.balance_before_cents === null
+      ? null : row.balance_before_cents / 100,
+    balance_after_snapshot: row.balance_after_cents === null
+      ? null : row.balance_after_cents / 100
+  }));
+}
+
+// دفعة 2 (تعديل/حذف المستندات): الدفعة تاريخية إن
+// كانت من يوم محلي سابق، أو غطّتها فترة تقفيل وردية،
+// أو سبقت تسوية مالك قطعت الفترة بعدها. التاريخية لا
+// يُمحى صفها بأي وسيلة: يوسم معكوسًا ويبقى بملاحظاته
+// في فترته، وسطر العكس اليوم منسوب لجامعها/مسددها.
+// داخل الوردية المفتوحة اليوم يبقى الحذف الحالي كما هو.
+function paymentIsHistorical(paymentCreatedAt) {
+  // created_at نص UTC من SQLite بلا منطقة؛ قراءته كوقت
+  // محلي تزحزح الحد بمقدار فرق المنطقة (ساعتين في مصر)
+  // فتخرج دفعة أول الوردية المقفولة من فترتها وتُحذف
+  // صفًا بدل وسمها. يُقرأ UTC صراحة كـ utcBoundText.
+  const createdText = String(paymentCreatedAt || '');
+  const created = new Date(
+    createdText.replace(' ', 'T') +
+    (/[zZ]|[+-]\d{2}:?\d{2}$/.test(createdText) ? '' : 'Z'));
+  if (Number.isNaN(created.getTime())) {
+    return true;
+  }
+  const localDay = (date) => [
+    date.getFullYear(), date.getMonth(), date.getDate()
+  ].join('-');
+  if (localDay(created) !== localDay(new Date())) {
+    return true;
+  }
+  const bound = utcBoundText(created.toISOString());
+  const closing = db.prepare(`
+    SELECT id FROM shift_closings
+    WHERE datetime(period_from) <= datetime(?)
+      AND datetime(period_to) > datetime(?)
+    LIMIT 1
+  `).get(bound, bound);
+  if (closing) {
+    return true;
+  }
+  const settlement = db.prepare(`
+    SELECT id FROM owner_settlements
+    WHERE datetime(created_at) > datetime(?)
+    LIMIT 1
+  `).get(bound);
+  return Boolean(settlement);
+}
+
+function paymentReversedState(row) {
+  return {
+    reversed: Boolean(row && row.reversed_at),
+    reversed_at: row ? row.reversed_at || null : null,
+    reversal_reason: row ? row.reversal_reason || null : null,
+    reversed_by: row ? row.reversed_by || null : null,
+    reversed_by_name: row && row.reversed_by
+      ? userDisplayName(row.reversed_by) : null
+  };
+}
+
+// عكس حركات مصروف بصافي كل تصنيف/وسيلة مختومة
+// (نهاية سنة 2): مصروف كهرباء 1,200 أُعيد تصنيفه مياه
+// ثم حُذف — عكس واحد بتصنيف اليوم يترك كهرباء +1,200
+// ومياه −1,200 في تفصيل السنة. العكس هنا يلغي صافي
+// كل مجموعة كما خُتمت، فيصفّر كل تصنيف بتصنيفه.
+function reverseExpenseMovements(
+  expenseId, createdByUserId, fallback
 ) {
+  const groups = db.prepare(`
+    SELECT
+      COALESCE(NULLIF(TRIM(category_snapshot), ''),
+        'تصنيف غير مسجل قبل الختم') AS category,
+      COALESCE(title_snapshot, '') AS title,
+      payment_method,
+      COALESCE(SUM(CASE WHEN direction = 'out'
+        THEN ROUND(amount * 100)
+        ELSE -ROUND(amount * 100) END), 0) AS net_cents
+    FROM expense_movements
+    WHERE expense_id = ?
+    GROUP BY category, title, payment_method
+    HAVING net_cents != 0
+  `).all(expenseId);
+  if (!groups.length) {
+    if (fallback && fallback.amount > 0) {
+      recordExpenseMovement(
+        expenseId, 'in', fallback.amount, fallback.method,
+        createdByUserId,
+        { title: fallback.title, category: fallback.category });
+    }
+    return;
+  }
+  for (const group of groups) {
+    recordExpenseMovement(
+      expenseId,
+      group.net_cents > 0 ? 'in' : 'out',
+      Math.abs(group.net_cents) / 100,
+      group.payment_method,
+      createdByUserId,
+      { title: group.title, category: group.category });
+  }
+}
+
+function recordExpenseMovement(
+  expenseId, direction, amount, paymentMethod, createdByUserId,
+  snapshot
+) {
+  // ختم اسم/تصنيف المصروف على حركته وقتها (نهاية سنة 2):
+  // تجميع فترة من الختم، فتعديل تصنيف لاحق لا يعيد
+  // تصنيف سنة منتهية. بلا لقطة مرسلة تُقرأ من صف
+  // المصروف الحالي لحظة الحركة نفسها.
+  let snap = snapshot || null;
+  if (!snap) {
+    const row = db.prepare(
+      'SELECT title, category FROM expenses WHERE id = ?'
+    ).get(expenseId);
+    if (row) snap = { title: row.title, category: row.category };
+  }
   const result = db.prepare(`
     INSERT INTO expense_movements (
-      expense_id, direction, amount, payment_method
-    ) VALUES (?, ?, ?, ?)
-  `).run(expenseId, direction, amount, paymentMethod);
+      expense_id, direction, amount, payment_method,
+      category_snapshot, title_snapshot
+    ) VALUES (?, ?, ?, ?, ?, ?)
+  `).run(
+    expenseId, direction, amount, paymentMethod,
+    snap ? snap.category : null,
+    snap ? snap.title : null);
   const rowId = Number(result.lastInsertRowid);
   if (createdByUserId !== undefined && createdByUserId !== null) {
     db.prepare(
@@ -1641,7 +2787,22 @@ function stableAttemptStringify(value) {
 const ATTEMPT_CONFIRMATION_FIELDS = [
   'confirmBelowCost',
   'confirmDuplicateInvoice',
-  'confirmedOverrides'
+  'confirmDuplicateSupplier',
+  'confirmDuplicateCustomer',
+  'confirmDuplicateMedicineCard',
+  'confirmDuplicateRequest',
+  'confirmStalePrice',
+  'confirmPriceJump',
+  'confirmedOverrides',
+  // تأكيدات الافتتاح والصلاحية (نقر مزدوج دفعة 2): العلم
+  // ليس بيانات عملية، فإعادة الإدخال بعد رد ضائع — بعلم
+  // التأكيد أو من غيره — ترجع النتيجة الأولى بدل رفض
+  // تعارض يدفع لإدخال ثانٍ بمفتاح جديد يضاعف المستحق.
+  'confirmDuplicateOpening',
+  'confirmOpeningDuplicate',
+  'confirmOpeningLooseAfterSale',
+  'confirmExpiryConflict',
+  'confirmNearExpiry'
 ];
 
 function stripAttemptConfirmationFields(copy) {
@@ -1666,11 +2827,18 @@ function canonicalAttemptItems(items, normalizeItem, mergeKeyOf) {
     return items;
   }
   const merged = new Map();
+  let itemIndex = 0;
   for (const raw of items) {
     const item = normalizeItem(raw);
-    const key = mergeKeyOf(item);
+    const key = mergeKeyOf(item, itemIndex);
+    itemIndex += 1;
     if (merged.has(key)) {
       merged.get(key).quantity += item.quantity;
+      if (item.bonusQuantity !== undefined) {
+        merged.get(key).bonusQuantity =
+          (merged.get(key).bonusQuantity || 0) +
+          item.bonusQuantity;
+      }
     } else {
       merged.set(key, { ...item });
     }
@@ -1781,7 +2949,27 @@ function canonicalAttemptPayload(scope, data) {
       items,
       discountCents,
       customerId: copy.customerId ?? null,
-      split
+      split,
+      // المستلم صار مسجلًا على الفاتورة فهو جزء من هوية
+      // المحاولة: إعادة بمستلم مختلف عملية مختلفة.
+      receivedCashCents:
+        copy.receivedCashCents !== undefined
+          ? copy.receivedCashCents
+          : (copy.receivedCash === undefined ||
+              copy.receivedCash === null
+            ? null : attemptCents(copy.receivedCash)),
+      // البيع السابق جزء من هوية المحاولة: إعادة بنفس
+      // المفتاح لكن بتصنيف عادي/سابق مختلف أو مكان فلوس
+      // مختلف عملية مختلفة، فلا ترجع النتيجة الأولى
+      // بصمت ويُقرأ مكان الفلوس غلطًا عند مطابقة الدرج.
+      backdated: copy.backdated && typeof copy.backdated === 'object'
+        ? {
+            saleDate: copy.backdated.saleDate ?? null,
+            reason: typeof copy.backdated.reason === 'string'
+              ? copy.backdated.reason.trim() : null,
+            moneyLocation: copy.backdated.moneyLocation ?? null
+          }
+        : null
     };
   }
 
@@ -1791,6 +2979,10 @@ function canonicalAttemptPayload(scope, data) {
         (item) => ({
           medicineId: item && item.medicineId,
           quantity: item && item.quantity,
+          bonusQuantity: item &&
+              (item.bonusQuantity !== undefined
+                ? item.bonusQuantity
+                : item.bonus_quantity) || 0,
           batchNumber: item && typeof item.batchNumber === 'string'
             ? item.batchNumber.trim() : item && item.batchNumber,
           expiryDate: item && item.expiryDate,
@@ -1801,11 +2993,45 @@ function canonicalAttemptPayload(scope, data) {
           sellingPriceCents: item &&
               item.sellingPriceCents !== undefined
             ? item.sellingPriceCents
-            : attemptCents(item && item.sellingPrice)
+            : attemptCents(item && item.sellingPrice),
+          // بقايا الافتتاح وأساسه جزء من هوية المحاولة
+          // (نقر مزدوج دفعة 2): تصحيح بقايا 8 شرائط بدل 5
+          // أو أساس 3,600 بدل 3,743 بنفس المفتاح بعد رد
+          // ضائع كان يرجع النتيجة الأولى بصمت فينقص
+          // المخزون أو يزيد الأساس بلا تحذير تعارض.
+          openingLooseQuantity: item &&
+              (item.openingLooseQuantity !== undefined
+                ? item.openingLooseQuantity
+                : item.opening_loose_quantity) || 0,
+          openingBasisTotalCents: item &&
+              item.openingBasisTotalCents !== undefined
+            ? item.openingBasisTotalCents
+            : item &&
+              (item.openingBasisTotal !== undefined
+                ? item.openingBasisTotal
+                : item.opening_basis_total) !== undefined &&
+              (item.openingBasisTotal !== undefined
+                ? item.openingBasisTotal
+                : item.opening_basis_total) !== null &&
+              (item.openingBasisTotal !== undefined
+                ? item.openingBasisTotal
+                : item.opening_basis_total) !== ''
+            ? attemptCents(
+                item.openingBasisTotal !== undefined
+                  ? item.openingBasisTotal
+                  : item.opening_basis_total)
+            : null
         }),
-        (item) => [
+        (item, index) => [
           item.medicineId, item.batchNumber, item.expiryDate,
-          item.purchasePriceCents, item.sellingPriceCents
+          item.purchasePriceCents, item.sellingPriceCents,
+          item.openingBasisTotalCents,
+          // سطر بقايا لا يُدمج أبدًا كما في المعالج نفسه:
+          // سطران ببقايا 5 و5 مخزونان مفتوحان لا واحد.
+          item.openingLooseQuantity
+            ? 'loose:' + index + ':' +
+              item.openingLooseQuantity
+            : ''
         ].join('|')
     );
     // غياب المدفوع الآن عند الخادم يعني مدفوعًا كاملًا لا
@@ -1829,8 +3055,18 @@ function canonicalAttemptPayload(scope, data) {
         ? (Number.isFinite(itemsTotalCents)
           ? itemsTotalCents : 'paid-full')
         : attemptCents(rawPaidNow));
+    const openingStockFlag = copy.isOpeningStock === true ||
+      copy.is_opening_stock === true;
     return {
       supplierId: copy.supplierId,
+      // علم المخزون الافتتاحي ومقابله في الهوية: نفس
+      // الأصناف شراءً عاديًا وافتتاحيًا عمليتان مختلفتان
+      // مالًا ومخزونًا، ومقابل «مستحق مورد» غير «رأس مال».
+      isOpeningStock: openingStockFlag,
+      openingCounterpart: openingStockFlag
+        ? (copy.openingCounterpart === 'supplier_due'
+            ? 'supplier_due' : 'capital')
+        : null,
       items: canonicalItems,
       notes: typeof copy.notes === 'string'
         ? copy.notes.trim() : (copy.notes ?? ''),
@@ -1842,7 +3078,34 @@ function canonicalAttemptPayload(scope, data) {
         ? ((copy.paymentMethod !== undefined
             ? copy.paymentMethod : copy.payment_method) ||
           'cash')
-        : 'cash'
+        : 'cash',
+      // المستلم ومرجعه مسجلان في ملاحظات الفاتورة فهما
+      // جزء من هوية المحاولة: إعادة بنفس المفتاح لمستلم
+      // آخر عملية مختلفة لا نتيجة الأولى. غير الإلكتروني
+      // فارغ حتى لا تتغير بصمات الكاش/الفيزا القديمة.
+      recipientNumber: paidNowCents > 0 &&
+          ((copy.paymentMethod !== undefined
+            ? copy.paymentMethod : copy.payment_method) ===
+            'wallet' ||
+           (copy.paymentMethod !== undefined
+            ? copy.paymentMethod : copy.payment_method) ===
+            'instapay')
+        ? String(copy.recipientNumber || '')
+            .replace(/[٠-٩]/g,
+              (d) => String(d.charCodeAt(0) - 0x660))
+            .replace(/[۰-۹]/g,
+              (d) => String(d.charCodeAt(0) - 0x6F0))
+            .replace(/[\s\-()]/g, '')
+        : '',
+      recipientReference: paidNowCents > 0 &&
+          ((copy.paymentMethod !== undefined
+            ? copy.paymentMethod : copy.payment_method) ===
+            'wallet' ||
+           (copy.paymentMethod !== undefined
+            ? copy.paymentMethod : copy.payment_method) ===
+            'instapay')
+        ? String(copy.recipientReference || '').trim()
+        : ''
     };
   }
 
@@ -1913,6 +3176,20 @@ function attemptFingerprintsMatch(stored, fingerprint) {
     normalizedAttemptFingerprint(fingerprint);
 }
 
+// تسمية الإعادة الناجحة نفسها (نقر مزدوج دفعة 4):
+// نتيجة محاولة سابقة ترجع موسومة attemptReplay فتقول
+// الواجهة «دي نفس العملية رقم كذا، ما اتسجلتش تاني»
+// بدل نجاح مطابق للأصل يظنه الكاشير تسجيلًا جديدًا.
+// الوسم على النسخة المرجعة فقط، لا يُحفظ في النتيجة
+// الدائمة فلا تتسلسل إعادة فوق إعادة.
+function markAttemptReplay(result) {
+  if (!result || typeof result !== 'object' ||
+      Array.isArray(result)) {
+    return result;
+  }
+  return { ...result, attemptReplay: true };
+}
+
 function beginAttempt(scope, actor, data) {
   const key = attemptKeyOf(data);
 
@@ -1937,7 +3214,8 @@ function beginAttempt(scope, actor, data) {
     )) {
       throw new Error(
         'مفتاح محاولة العملية مستخدم لطلب مختلف؛ ' +
-        'أعد فتح العملية وحاول من جديد'
+        'راجع السجل أولًا قبل أي إعادة، ولا تعيد إلا لو ' +
+        'متأكد إن دي عملية جديدة'
       );
     }
     return {
@@ -1945,8 +3223,8 @@ function beginAttempt(scope, actor, data) {
       fingerprint,
       scope,
       actorId: actor ? actor.id : null,
-      previousResult:
-        JSON.parse(JSON.stringify(previous.result))
+      previousResult: markAttemptReplay(
+        JSON.parse(JSON.stringify(previous.result)))
     };
   }
 
@@ -1960,7 +3238,7 @@ function beginAttempt(scope, actor, data) {
       fingerprint,
       scope,
       actorId: actor ? actor.id : null,
-      previousResult: durable
+      previousResult: markAttemptReplay(durable)
     };
   }
 
@@ -1997,7 +3275,8 @@ function durableAttemptLookup(key, fingerprint, scope) {
       )) {
     throw new Error(
       'مفتاح محاولة العملية مستخدم لطلب مختلف؛ ' +
-      'أعد فتح العملية وحاول من جديد'
+      'راجع السجل أولًا قبل أي إعادة، ولا تعيد إلا لو ' +
+      'متأكد إن دي عملية جديدة'
     );
   }
   return JSON.parse(previous.result_json);
@@ -2031,7 +3310,7 @@ function executeDurableAttempt(attempt, execute) {
       attempt.key, attempt.fingerprint, attempt.scope
     );
     if (durable) {
-      return durable;
+      return markAttemptReplay(durable);
     }
     const result = execute();
     insertDurableAttempt(attempt, result);
@@ -2113,6 +3392,17 @@ function stampCreatedBy(table, id) {
   db.prepare(
     'UPDATE ' + table + ' SET created_by = ? WHERE id = ?'
   ).run(currentUser.id, id);
+
+  // لقطة اسم المنفذ للمستندات المطبوعة (مجموعة ج):
+  // بيع/شراء/تحصيل يسمي منفذه وقت إنشائه، فإعادة
+  // الطباعة بعد إعادة تسمية الحساب لا تلبس اسم اليوم.
+  if (['sales', 'purchases', 'customer_payments']
+      .includes(table)) {
+    db.prepare(
+      'UPDATE ' + table + ' SET executor_name = ? WHERE id = ?'
+    ).run(
+      currentUser.display_name || currentUser.username, id);
+  }
 }
 
 function validateUserFields(data) {
@@ -2148,6 +3438,8 @@ function validateUserFields(data) {
     );
   }
 
+  assertNotCommonSecret(password, 'كلمة المرور', username);
+
   return { username, displayName, password };
 }
 
@@ -2162,7 +3454,7 @@ ipcMain.handle('app:getMode', () => {
   return { training: TRAINING_MODE };
 });
 
-ipcMain.handle('training:enter', () => {
+ipcMain.handle('training:enter', async (event, data) => {
   const actor = requireLogin();
   assertWritable();
 
@@ -2175,7 +3467,8 @@ ipcMain.handle('training:enter', () => {
   // يملك كل الصلاحيات دائمًا. الخروج من التدريب يبقى متاحًا
   // لأي مستخدم حتى لا يُحبس أحد داخل الوضع التجريبي.
   const freshActor = db.prepare(
-    'SELECT id, username, role, permissions_override ' +
+    'SELECT id, username, display_name, role, ' +
+    'permissions_override ' +
     'FROM users WHERE id = ?'
   ).get(actor.id);
 
@@ -2186,9 +3479,89 @@ ipcMain.handle('training:enter', () => {
     );
   }
 
-  // نلتقط اسم الصيدلية الحقيقية الحالي قبل الانتقال، ليحمله
-  // وضع التدريب معه (انظر syncTrainingPharmacyName). أي فشل هنا
-  // لا يمنع الدخول — يبقى الاسم التجريبي الافتراضي.
+  // سلة حقيقية مفتوحة (بيع أو مشتريات — دفعة الجلسة)
+  // لا تُمسح صامتًا بدخول التدريب: الواجهة تحذّر صراحة
+  // وترسل تأكيدها، وبلا تأكيد يرفض الخادم حتى لا يمر
+  // دخول من أي مسار آخر بلا تحذير.
+  const assertCartsConfirmed = () => {
+    const openCarts = [];
+    if (rendererCartCount > 0) {
+      openCarts.push(
+        'فاتورة بيع مفتوحة في السلة (' +
+        rendererCartCount + ' صنف' +
+        (rendererCartIdentity
+          ? ' — ' + rendererCartIdentity : '') + ')'
+      );
+    }
+    if (rendererPurchaseCartCount > 0) {
+      openCarts.push(
+        'فاتورة مشتريات مفتوحة (' +
+        rendererPurchaseCartCount + ' صنف)'
+      );
+    }
+    if (rendererStashedCartCount > 0) {
+      openCarts.push(
+        'سلة محفوظة من قفل الخمول (' +
+        rendererStashedCartCount +
+        ' صنف) مستنية دخول صاحبها'
+      );
+    }
+    const confirmedCounts =
+      data && data.cartCounts &&
+      typeof data.cartCounts === 'object'
+        ? data.cartCounts
+        : null;
+    const beyondConfirmed = confirmedCounts === null ||
+      !Number.isFinite(Number(confirmedCounts.sale)) ||
+      !Number.isFinite(Number(confirmedCounts.purchase)) ||
+      !Number.isFinite(Number(confirmedCounts.stashed)) ||
+      rendererCartCount > Number(confirmedCounts.sale) ||
+      rendererPurchaseCartCount >
+        Number(confirmedCounts.purchase) ||
+      rendererStashedCartCount >
+        Number(confirmedCounts.stashed);
+    if (
+      openCarts.length > 0 &&
+      (!(data && data.cartConfirmed === true) ||
+        beyondConfirmed)
+    ) {
+      throw new Error(
+        'فيه ' + openCarts.join(' و') +
+        ' لسه ما اتممتش، ودخول وضع التدريب هيمسحها؛ ' +
+        'أتممها أو أكّد الدخول رغم مسحها'
+      );
+    }
+  };
+  assertCartsConfirmed();
+
+  // نسخة إغلاق اليوم قبل دخول التدريب: الدخول يعيد
+  // التشغيل بـ app.exit فلا يمر بمسار الإغلاق الطبيعي
+  // ونسخته، وموت قرص تلك الليلة كان يضيّع يوم بيع كاملًا
+  // رغم أن الإغلاق العادي كان سيحفظه. فشل النسخة يوقف
+  // الدخول برسالة صريحة بدل دخول بلا حماية لليوم.
+  const closingBackupDone = await runAutoBackup('shutdown');
+  if (!closingBackupDone) {
+    throw new Error(
+      'تعذر أخذ نسخة إغلاق اليوم قبل دخول وضع التدريب، ' +
+      'فلم ندخل حتى لا يبقى شغل اليوم بلا نسخة؛ تأكد من ' +
+      'مساحة القرص وحاول من جديد'
+    );
+  }
+
+  // إعادة فحص الفاعل بعد انتظار النسخة (دفعة الجلسة):
+  // خروج أو تبدّل مستخدم أو سحب الصلاحية أثناء النسخ
+  // يوقف الدخول قبل أي كتابة — نسخة الإغلاق وحدها
+  // تبقى، وهي حماية مرغوبة في كل حال. والسلة تُفحص
+  // من جديد لأن واحدة قد فُتحت أثناء الانتظار.
+  requireSameActorPermission(actor.id, 'training:enter');
+  assertWritable();
+  assertCartsConfirmed();
+
+  // نلتقط اسم الصيدلية الحقيقية وطابعة إيصالاتها قبل
+  // الانتقال، ليحملهما وضع التدريب معه (انظر
+  // syncTrainingPharmacyName وsyncTrainingPrinter). أي
+  // فشل هنا لا يمنع الدخول — يبقى الاسم التجريبي
+  // الافتراضي وطابعة التدريب كما هي.
   try {
     const nameRow = db.prepare(
       "SELECT value FROM settings WHERE key = 'pharmacy_name'"
@@ -2197,8 +3570,16 @@ ipcMain.handle('training:enter', () => {
       ? nameRow.value.trim()
       : '';
     writeFileAtomic(TRAINING_NAME_PATH, realName);
+    const printerRow = db.prepare(
+      "SELECT value FROM settings WHERE key = 'receipt_printer'"
+    ).get();
+    const realPrinter =
+      printerRow && typeof printerRow.value === 'string'
+        ? printerRow.value.trim()
+        : '';
+    writeFileAtomic(TRAINING_PRINTER_PATH, realPrinter);
   } catch (error) {
-    // تجاهل: الدخول للتدريب أهم من نقل الاسم
+    // تجاهل: الدخول للتدريب أهم من نقل الاسم والطابعة
   }
 
   // خطوة «فاتورة تدريبية» في قائمة ابدأ هنا تتعلم من دخول
@@ -2220,7 +3601,43 @@ ipcMain.handle('training:enter', () => {
     throw userFacingError(error);
   }
 
+  // سطر دخول في قاعدة البيانات الحقيقية قبل إعادة
+  // التشغيل (دفعة التدريب 1): المالك يراجع في سجل
+  // العمليات مين دخل التدريب وإمتى، فلا يبقى الدخول
+  // بلا صاحب. الفاعل هو صاحب الطلب الأصلي المعاد
+  // فحصه، لا من قد يدخل بعد إعادة التشغيل. فشل
+  // التدقيق يلغي العلامة فلا دخول بلا أثر.
+  try {
+    logAudit(
+      'training_enter',
+      'training',
+      null,
+      'بدء دخول وضع التدريب بواسطة ' +
+        (freshActor.display_name || freshActor.username) +
+        ' (' + freshActor.username + ')',
+      freshActor
+    );
+  } catch (error) {
+    try {
+      fs.unlinkSync(TRAINING_FLAG_PATH);
+    } catch (unlinkError) { /* العلامة غير موجودة */ }
+    clearTrainingSidecars();
+    throw userFacingError(error);
+  }
+
   setTimeout(() => {
+    // نافذة الـ200ms نفسها: خروج أو سحب صلاحية فيها
+    // يلغي الدخول ويمسح العلامة حتى لا يدخل البرنامج
+    // التدريب عند أول تشغيل عادي لاحق بلا صاحب.
+    try {
+      requireSameActorPermission(actor.id, 'training:enter');
+    } catch (error) {
+      try {
+        fs.unlinkSync(TRAINING_FLAG_PATH);
+      } catch (unlinkError) { /* العلامة غير موجودة */ }
+      clearTrainingSidecars();
+      return;
+    }
     app.relaunch();
     app.exit(0);
   }, 200);
@@ -2239,11 +3656,7 @@ ipcMain.handle('training:exit', () => {
     // العلامة غير موجودة أصلًا — الخروج يتم على أي حال
   }
 
-  try {
-    fs.unlinkSync(TRAINING_NAME_PATH);
-  } catch (error) {
-    // ملف الاسم غير موجود أصلًا — لا مشكلة
-  }
+  clearTrainingSidecars();
 
   setTimeout(() => {
     app.relaunch();
@@ -2285,6 +3698,35 @@ function syncTrainingPharmacyName() {
   }
 }
 
+// تطبيق طابعة الإيصالات الحقيقية داخل وضع التدريب من
+// الملف الجانبي الذي كتبه معالج الدخول: الطباعة المباشرة
+// تُختبر على طابعة الكاونتر نفسها قبل أول عميل. ملف
+// مفقود (دخول من إصدار أقدم) = تبقى طابعة التدريب كما
+// هي؛ ملف موجود فارغ = لا طابعة مضبوطة حقيقيًا فيُفرَّغ
+// إعداد التدريب أيضًا حتى لا يطبع على طابعة قديمة.
+function syncTrainingPrinter() {
+  if (!TRAINING_MODE) return;
+  if (!fs.existsSync(TRAINING_PRINTER_PATH)) return;
+
+  let realPrinter = '';
+  try {
+    realPrinter = fs.readFileSync(TRAINING_PRINTER_PATH, 'utf8').trim();
+  } catch (error) {
+    return;
+  }
+
+  try {
+    db.prepare(
+      'INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)'
+    ).run('receipt_printer', realPrinter);
+  } catch (error) {
+    console.error(
+      'تعذر كتابة طابعة الإيصالات داخل وضع التدريب:', error
+    );
+    throw error;
+  }
+}
+
 // زرع البيانات الوهمية في قاعدة التدريب عند أول دخول فقط (عند وجود
 // أي مستخدم نتوقف — القاعدة مزروعة من قبل). كل شيء داخل معاملة
 // واحدة: إعدادات ومستخدمون وموردون وأدوية بدفعاتها وعملاء وسجل
@@ -2314,7 +3756,7 @@ function seedTrainingData() {
   };
 
   const stampDaysAgo = (days, hour) => {
-    const d = new Date(
+    const intended = new Date(
       now.getFullYear(),
       now.getMonth(),
       now.getDate() - days,
@@ -2322,13 +3764,31 @@ function seedTrainingData() {
       30,
       0
     );
-    const pad = n => String(n).padStart(2, '0');
 
-    return (
-      d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' +
-      pad(d.getDate()) + ' ' + pad(d.getHours()) + ':' +
-      pad(d.getMinutes()) + ':00'
+    // created_at مخزون UTC في كل الجداول، فالختم بصيغة
+    // UTC للحظة المحلية المقصودة لا بمكوناتها المحلية
+    // الخام — الخام كان يقدّم كل بيع تدريبي بمقدار فرق
+    // التوقيت. وبيع اليوم (10:30) لو زُرع صباحًا قبل
+    // موعده كان يُختم في المستقبل: الرئيسية والربح
+    // يحسبانه داخل اليوم وسلسلة الدرج تستبعد حركته
+    // لأنها بعد الآن، فتختلف الشاشات. والقص عند الآن
+    // نفسه لا يكفي: ختم في ثانية الحساب نفسها تستبعده
+    // سلسلة الدرج بحدّها النصفي المفتوح. فالقص عند
+    // الآن ناقص دقيقة آمنة — وبعد منتصف الليل مباشرة
+    // عند منتصف الليل نفسه حتى يبقى بيع اليوم داخل
+    // يومه — يجعل بيع اليوم لا مستقبليًا أبدًا وتتفق
+    // الشاشات الثلاث صباحًا ومساءً.
+    const localMidnight = new Date(
+      now.getFullYear(), now.getMonth(), now.getDate()
     );
+    const cap = Math.max(
+      now.getTime() - 60000, localMidnight.getTime()
+    );
+    const stamped = intended.getTime() > cap
+      ? new Date(cap)
+      : intended;
+
+    return stamped.toISOString().slice(0, 19).replace('T', ' ');
   };
 
   const seedAll = db.transaction(() => {
@@ -2640,9 +4100,10 @@ function seedTrainingData() {
     db.prepare(`
       INSERT INTO expense_movements (
         expense_id, direction, amount, payment_method,
-        created_by, created_at
+        created_by, created_at, category_snapshot, title_snapshot
       )
-      VALUES (?, 'out', 150, 'cash', ?, ?)
+      VALUES (?, 'out', 150, 'cash', ?, ?, 'أخرى',
+        'أكياس ولوازم (تجريبي)')
     `).run(expenseId, ownerId, expenseAt);
 
     const insertRequest = db.prepare(`
@@ -2690,6 +4151,31 @@ ipcMain.handle('auth:getCurrentUser', () => {
   return publicUser(liveSessionUser());
 });
 
+// مصالحة مفاتيح المحاولة المعلقة عند الدخول (2.19.28،
+// دفعة انقطاع الكهرباء 1): الواجهة ترسل مفاتيحها المعلقة
+// فيرجع المسجل منها في completed_attempt_requests لتُمسح
+// من تخزينها بصمت — مفتاح مسجل باقٍ كان يبتلع عملية جديدة
+// مطابقة بعد شهر ويدّعي النجاح بلا تسجيل. غير المسجل لا
+// يُذكر فيبقى لإعادة الإدخال المحمية بعد قطع. قراءة فقط:
+// لا حركة ولا تدقيق، وبجلسة دخول قائمة فقط.
+ipcMain.handle('attempts:reconcile', (event, data) => {
+  requireLogin();
+  const keys = data && Array.isArray(data.keys) ? data.keys : [];
+  const valid = keys.filter((key) =>
+    typeof key === 'string' && key.trim() &&
+    key.trim().length <= 128
+  ).slice(0, 50).map((key) => key.trim());
+  if (!valid.length) {
+    return { recorded: [] };
+  }
+  const placeholders = valid.map(() => '?').join(', ');
+  const rows = db.prepare(
+    'SELECT attempt_key FROM completed_attempt_requests ' +
+    'WHERE attempt_key IN (' + placeholders + ')'
+  ).all(...valid);
+  return { recorded: rows.map((row) => row.attempt_key) };
+});
+
 ipcMain.handle('auth:setupOwner', (event, data) => {
   // بوابة الترخيص: لا إعداد مالك قبل تفعيل البرنامج.
   requireValidLicense();
@@ -2730,6 +4216,11 @@ ipcMain.handle('auth:setupOwner', (event, data) => {
       VALUES ('first_run_guide_state', 'pending')
       ON CONFLICT(key) DO UPDATE SET value = excluded.value
     `).run();
+
+    // تخمين سابق على الاسم قبل إنشاء الحساب لا يقفل
+    // المالك برّه من أول يوم.
+    clearPasswordAttemptLocks(
+      fields.username, Number(result.lastInsertRowid));
 
     logAudit(
       'setup_owner',
@@ -2792,9 +4283,17 @@ ipcMain.handle('auth:login', (event, data) => {
     throw new Error('اسم المستخدم وكلمة المرور مطلوبان');
   }
 
-  const user = db.prepare(
-    'SELECT * FROM users WHERE username = ?'
-  ).get(username);
+  // سقف قبل أي بحث أو scrypt أو تدقيق أو عدّ محاولة.
+  if (username.length > 50 || password.length > 200) {
+    throw new Error('اسم المستخدم أو كلمة المرور غير صحيحة');
+  }
+
+  const user = db.prepare(`
+    SELECT * FROM users
+    WHERE LOWER(username) = LOWER(?)
+    ORDER BY CASE WHEN username = ? THEN 0 ELSE 1 END, id ASC
+    LIMIT 1
+  `).get(username, username);
 
   // فاعل سجل التدقيق لأحداث الدخول الفاشل: المستخدم نفسه إن
   // وُجد. وإن لم يوجد فلا يُسجَّل النص المكتوب أصلًا — قد
@@ -2805,30 +4304,30 @@ ipcMain.handle('auth:login', (event, data) => {
     ? { id: user.id, username: user.username }
     : { id: null, username: null };
 
-  const attempt = readLoginLock(username);
+  const loginNowMs = effectiveNowMs();
+  const attempt = passwordAttemptState(
+    readLoginLock(username), loginNowMs);
 
-  if (attempt.lockedUntil > effectiveNowMs()) {
-    logAudit(
-      'login_locked',
-      'users',
-      user ? user.id : null,
-      user
-        ? 'محاولة دخول أثناء قفل الحساب مؤقتًا: ' + user.username
-        : 'محاولة دخول أثناء القفل المؤقت باسم غير موجود',
-      auditActor
-    );
+  if (attempt.lockedUntil > loginNowMs) {
+    // سطر تدقيق واحد لكل فترة قفل، لا لكل نقرة أثناءها،
+    // حتى لا يغرق سجل العمليات بمحاولات آلية بلا حد.
+    if (attempt.lockedAuditUntil !== attempt.lockedUntil) {
+      logAudit(
+        'login_locked',
+        'users',
+        user ? user.id : null,
+        user
+          ? 'محاولة دخول أثناء قفل الحساب مؤقتًا: ' + user.username
+          : 'محاولة دخول أثناء القفل المؤقت باسم غير موجود',
+        auditActor
+      );
+      writeLoginLock(username, {
+        ...attempt,
+        lockedAuditUntil: attempt.lockedUntil
+      });
+    }
 
-    throw new Error(
-      'محاولات دخول فاشلة كثيرة؛ انتظر 5 دقائق ثم حاول من جديد'
-    );
-  }
-
-  // قفل سابق انتهت مدته : يُصفَّر عدّاد
-  // الفشل قبل عدّ المحاولة الجديدة، فلا تُقفل أول محاولة خاطئة
-  // بعد انتهاء القفل مباشرة كأنها المحاولة السادسة.
-  if (attempt.lockedUntil > 0) {
-    attempt.failures = 0;
-    attempt.lockedUntil = 0;
+    throw new Error(passwordLockMessage(attempt, loginNowMs));
   }
 
   let passwordOk = false;
@@ -2845,9 +4344,8 @@ ipcMain.handle('auth:login', (event, data) => {
 
     writeLoginLock(username, {
       failures,
-      lockedUntil: failures >= LOGIN_MAX_FAILURES
-        ? effectiveNowMs() + LOGIN_LOCK_MS
-        : 0
+      lockedUntil: passwordLockUntil(failures, loginNowMs),
+      day: attempt.day
     });
 
     logAudit(
@@ -2863,11 +4361,9 @@ ipcMain.handle('auth:login', (event, data) => {
     throw new Error('اسم المستخدم أو كلمة المرور غير صحيحة');
   }
 
-  writeLoginLock(username, null);
-
   // حساب معطّل: يُرفض الدخول ويُدقَّق الرفض نفسه
   // حتى يرى المالك محاولات دخول موظف سابق، وقبل أي تصفير
-  // لعدّادات الاستعادة — الدخول لم ينجح أصلًا.
+  // لعدّادات كلمة المرور أو الاستعادة — الدخول لم ينجح أصلًا.
   if (user.is_active !== 1) {
     logAudit(
       'login_disabled',
@@ -2878,6 +4374,22 @@ ipcMain.handle('auth:login', (event, data) => {
     );
 
     throw new Error('هذا الحساب معطّل، راجع مالك النظام');
+  }
+
+  clearPasswordAttemptLocks(user.username, user.id);
+
+  // ترقية هاش قديم للصيغة ذات المعاملات الصريحة بعد نجاح
+  // الدخول وفحص النشاط، محروسة بالهاش القديم نفسه؛ فشل
+  // كتابتها لا يمنع الدخول.
+  if (passwordHashNeedsUpgrade(user.password_hash)) {
+    try {
+      db.prepare(
+        'UPDATE users SET password_hash = ? ' +
+        'WHERE id = ? AND password_hash = ?'
+      ).run(hashPassword(password), user.id, user.password_hash);
+    } catch (upgradeError) {
+      console.error('تعذرت ترقية هاش كلمة المرور:', upgradeError);
+    }
   }
 
   // دخول ناجح بكلمة المرور يصفّر عدّاد محاولات استعادة سؤال
@@ -2905,6 +4417,7 @@ ipcMain.handle('auth:login', (event, data) => {
     !loginLicenseStatus.licensed &&
     loginLicenseStatus.reason === 'expired';
   sessionLicenseTracked = true;
+  sessionLastActivityAt = Date.now();
 
   logAudit(
     'login',
@@ -2918,7 +4431,23 @@ ipcMain.handle('auth:login', (event, data) => {
   return publicUser(currentUser);
 });
 
+ipcMain.handle('auth:touchActivity', () => {
+  if (!currentUser) {
+    return { success: false, expired: true };
+  }
+  if (expireSessionIfIdle()) {
+    return { success: false, expired: true };
+  }
+  const user = refreshSessionUser();
+  if (!user) {
+    return { success: false, expired: true };
+  }
+  sessionLastActivityAt = Date.now();
+  return { success: true, expired: false };
+});
+
 ipcMain.handle('auth:logout', () => {
+  expireSessionIfIdle();
   // قفل الشاشة أمان قبل أن يكون تدقيقًا: لو فشلت كتابة سجل
   // الخروج (قرص ممتلئ مثلًا) تُصفَّر الجلسة على أي حال، فلا
   // تبقى جلسة مالك حية وراء شاشة دخول تبدو مقفولة. فشل
@@ -2930,9 +4459,7 @@ ipcMain.handle('auth:logout', () => {
   } catch (error) {
     console.error('logout audit failed; session cleared:', error);
   } finally {
-    currentUser = null;
-    sessionReadOnly = false;
-    sessionLicenseTracked = false;
+    endSession();
   }
 
   return { success: true };
@@ -2946,8 +4473,12 @@ ipcMain.handle('auth:logout', () => {
 // أبدًا (تصدر به أداة tools/license-generator من خارج المستودع).
 // صيغة المفتاح: base64url(JSON payload) + "." + base64url(التوقيع
 // على نص الـ payload base64url نفسه)، والـ payload:
-// { v: 1, machine, name, issuedAt, expiresAt } وexpiresAt قد
-// تكون null فيعني ترخيصًا دائمًا. المفتاح المفعّل يُحفظ في جدول
+// { v: 1, machine, name, issuedAt, expiresAt,
+// fingerprintVersion } وexpiresAt قد تكون null فيعني ترخيصًا
+// دائمًا. fingerprintVersion=2 يعني أن الإصدار الجديد لا
+// يقبل إلا بصمة MachineGuid المعروضة حاليًا؛ والبصمة
+// المركبة التاريخية لا تُقبل إلا لترخيص صدر قبل قطع
+// 2026-12-25 حتى لا ينكسر ترخيص قائم. المفتاح المفعّل يُحفظ في جدول
 // settings بمفتاح license_key — وهو ليس ضمن قائمة settings:update
 // البيضاء فلا يمكن تغييره من شاشة الإعدادات، ويُتحقق منه عند
 // كل بدء تشغيل (license:getStatus) وعند بوابة الدخول/الإعداد.
@@ -2957,6 +4488,15 @@ MCowBQYDK2VwAyEADhbSm61wr1XGvLzo4+DIEoA3LCpgRPHpeq39I/g4z6M=
 -----END PUBLIC KEY-----`;
 
 const LICENSE_SETTING_KEY = 'license_key';
+
+// قطع البصمة المركبة التاريخية (hostname + أول MAC + CPU):
+// قابلة للانتحال بتغيير اسم الجهاز وعنوان الشبكة، فلا تُقبل
+// لترخيص أو كود استعادة صدر من هذا التاريخ فصاعدًا متى
+// توفرت بصمة MachineGuid الأقوى. الصادر قبل القطع يبقى
+// مقبولًا كما هو حتى لا ينكسر ترخيص قائم أو يُحبس عميل،
+// والتجديد بعد القطع يصدر للبصمة المعروضة حاليًا.
+const LEGACY_MACHINE_CODE_CUTOFF_MS =
+  Date.parse('2026-12-25T00:00:00.000Z');
 
 let cachedMachineCode = null;
 
@@ -3085,8 +4625,10 @@ function getGuidMachineCode() {
   return cachedGuidMachineCode;
 }
 
-// كل بصمات هذا الجهاز المقبولة عند التحقق، بالأفضلية أولًا:
-// الأساسية (MachineGuid وحده) ثم المركّبة التاريخية.
+// بصمتا هذا الجهاز المعروفتان، بالأفضلية أولًا: الأساسية
+// (MachineGuid وحده) ثم المركّبة التاريخية. الثانية ليست
+// قبولًا دائمًا؛ verifyLicenseKeyForThisMachine يقصرها على
+// الصادر قبل القطع متى وُجدت الأولى.
 function getMachineCodes() {
   const codes = [];
   const guidCode = getGuidMachineCode();
@@ -3111,9 +4653,24 @@ function getMachineCodes() {
 function verifyLicenseKeyForThisMachine(key, publicKeyPem) {
   let firstResult = null;
   let expiredResult = null;
+  let kindResult = null;
+  const codes = getMachineCodes();
+  const guidCode = getGuidMachineCode();
 
-  for (const code of getMachineCodes()) {
-    const attempt = verifyLicenseKey(key, code, publicKeyPem);
+  for (const code of codes) {
+    // مركّبة تاريخية وحدها طابقت، وبصمة MachineGuid
+    // متاحة: قبولها مشروط بصادر قبل القطع وغير موسوم
+    // بصيغة البصمة الجديدة. غياب GUID نفسه استثناء صريح
+    // حتى لا يُحبس جهاز تعذّر قراءة معرّفه؛ عندها المركّبة
+    // هي البصمة المعروضة أصلًا ولا بديل يصدر عليه البائع.
+    const legacyOnly = Boolean(
+      guidCode &&
+      normalizeMachineCode(code) !==
+        normalizeMachineCode(guidCode)
+    );
+    const attempt = verifyLicenseKey(
+      key, code, publicKeyPem, { legacyOnly }
+    );
 
     if (attempt.valid) {
       return attempt;
@@ -3126,9 +4683,13 @@ function verifyLicenseKeyForThisMachine(key, publicKeyPem) {
     if (attempt.reason === 'expired' && !expiredResult) {
       expiredResult = attempt;
     }
+
+    if (attempt.reason === 'kind' && !kindResult) {
+      kindResult = attempt;
+    }
   }
 
-  return expiredResult || firstResult;
+  return kindResult || expiredResult || firstResult;
 }
 
 // تطبيع بصمة للمقارنة: حروف وأرقام فقط بأحرف كبيرة، فلا تفرّق
@@ -3142,7 +4703,7 @@ function normalizeMachineCode(code) {
 // الإنتاج. تعيد { valid, reason?, payload? } وreason إحدى:
 // 'format' صيغة فاسدة، 'signature' توقيع غير صالح،
 // 'machine' لجهاز آخر، 'expired' منتهٍ.
-function verifyLicenseKey(key, machineCode, publicKeyPem) {
+function verifyLicenseKey(key, machineCode, publicKeyPem, options) {
   if (typeof key !== 'string' || !key.trim()) {
     return { valid: false, reason: 'format' };
   }
@@ -3190,11 +4751,32 @@ function verifyLicenseKey(key, machineCode, publicKeyPem) {
     return { valid: false, reason: 'signature' };
   }
 
+  // أي payload يحمل kind ليس ترخيصًا، ولو كان نوعًا آخر
+  // غير كود استعادة المالك المعروف اليوم.
+  if (Object.prototype.hasOwnProperty.call(payload, 'kind')) {
+    return { valid: false, reason: 'kind' };
+  }
+
   if (
     normalizeMachineCode(payload.machine) !==
     normalizeMachineCode(machineCode)
   ) {
     return { valid: false, reason: 'machine' };
+  }
+
+  // مطابقة المركّبة التاريخية وحدها لا تكفي لإصدار جديد:
+  // الوسم الصريح fingerprintVersion=2 يرفضها مباشرة،
+  // والقطع ظهر ضد مولّد قديم لم يعرف الوسم. الصادر قبل
+  // القطع بلا وسم يبقى مقبولًا حتى لا ينكسر قائم.
+  if (options && options.legacyOnly) {
+    const issuedMs = Date.parse(payload.issuedAt);
+    if (
+      Number(payload.fingerprintVersion) >= 2 ||
+      Number.isNaN(issuedMs) ||
+      issuedMs >= LEGACY_MACHINE_CODE_CUTOFF_MS
+    ) {
+      return { valid: false, reason: 'machine' };
+    }
   }
 
   if (payload.expiresAt) {
@@ -3218,6 +4800,248 @@ function readStoredLicenseKey() {
   } catch (error) {
     return '';
   }
+}
+
+// انتهاء مفتاح ترخيص مرشح للدمج: لا يُحسب إلا مفتاح
+// توقيعه سليم وصادر لهذا الجهاز فعلًا (صالح أو منتهٍ
+// المدة وحده)، فمفتاح جهاز قديم أبعد انتهاءً لا يدهس
+// تفعيل الجهاز الجديد عند النقل. الدائم انتهاؤه ما لا
+// نهاية، وكود استعادة المالك ليس ترخيصًا أبدًا.
+function licenseCandidateExpiryMs(key) {
+  if (!key || typeof key !== 'string' || !key.trim()) {
+    return null;
+  }
+  const result = verifyLicenseKeyForThisMachine(
+    key.trim(), LICENSE_PUBLIC_KEY_PEM
+  );
+  if (!result.payload ||
+      result.payload.kind === 'owner-reset' ||
+      (!result.valid && result.reason !== 'expired')) {
+    return null;
+  }
+  if (!result.payload.expiresAt) {
+    return Infinity;
+  }
+  const expiryMs = Date.parse(result.payload.expiresAt);
+  return Number.isNaN(expiryMs) ? null : expiryMs;
+}
+
+// اختيار ترخيص الدمج عند الاستعادة: الأبعد انتهاءً بين
+// الحالي والمستعاد من المرشحين لهذا الجهاز، فاستعادة
+// نسخة قبل الانتهاء بيوم مع ساعة مؤخرة لا تحيي ترخيصًا
+// منتهيًا ولا تلغي تجديدًا دُفع ثمنه. لا مرشح من أي
+// طرف = يبقى الحالي إن وُجد وإلا المستعاد كما كان،
+// فتظهر شاشة التفعيل بسببها الحقيقي بلا اختراع.
+function pickMergedLicenseKey(currentKey, snapshotKey) {
+  const currentExpiry = licenseCandidateExpiryMs(currentKey);
+  const snapshotExpiry = licenseCandidateExpiryMs(snapshotKey);
+  if (currentExpiry === null && snapshotExpiry === null) {
+    return currentKey || snapshotKey || '';
+  }
+  if (snapshotExpiry === null) {
+    return currentKey;
+  }
+  if (currentExpiry === null) {
+    return snapshotKey;
+  }
+  return snapshotExpiry > currentExpiry
+    ? snapshotKey
+    : currentKey;
+}
+
+// قراءة حارسَي الترخيص والساعة من ملف قاعدة بلا لمس
+// الاتصال الحي، متسامحة مع قاعدة تالفة أو مفقودة أو
+// أقدم بلا جدول إعدادات: الفشل يعني «لا حارس حالي»
+// فيبقى حارس اللقطة كما هو.
+function readRestoreGuardsFromFile(dbFilePath) {
+  let other = null;
+  try {
+    if (!dbFilePath || !fs.existsSync(dbFilePath)) {
+      return null;
+    }
+    other = new Database(dbFilePath, {
+      readonly: true, fileMustExist: true
+    });
+    const read = (key) => {
+      try {
+        const row = other.prepare(
+          'SELECT value FROM settings WHERE key = ?'
+        ).get(key);
+        return row && row.value ? String(row.value) : '';
+      } catch (error) {
+        return '';
+      }
+    };
+    return {
+      licenseKey: read(LICENSE_SETTING_KEY),
+      clockFloorMs: Number(read('clock_floor_ms')) || 0,
+      usedRecoveryCodes: read('used_recovery_codes')
+    };
+  } catch (error) {
+    return null;
+  } finally {
+    if (other) {
+      try { other.close(); } catch (e) { /* لا شيء */ }
+    }
+  }
+}
+
+// حارسا القاعدة الحية الحالية من اتصالها نفسه (ملفها
+// قد يحمل آخر إعدادات في WAL لم تُدمج بعد).
+function currentRestoreGuards() {
+  let clockFloorMs = 0;
+  try {
+    const row = db.prepare(
+      "SELECT value FROM settings WHERE key = 'clock_floor_ms'"
+    ).get();
+    clockFloorMs = row ? Number(row.value) || 0 : 0;
+  } catch (error) { /* لا أرضية مقروءة */ }
+  let usedRecoveryCodes = '';
+  try {
+    const row = db.prepare(
+      "SELECT value FROM settings WHERE key = 'used_recovery_codes'"
+    ).get();
+    usedRecoveryCodes = row && row.value ? String(row.value) : '';
+  } catch (error) { /* لا أكواد مقروءة */ }
+  return {
+    licenseKey: readStoredLicenseKey(), clockFloorMs,
+    usedRecoveryCodes
+  };
+}
+
+// دمج حارسَي الحالي داخل لقطة الاستعادة قبل تثبيتها:
+// الترخيص الأبعد انتهاءً وأرضية الساعة الأكبر، بدل
+// دهسهما بقيم النسخة المستعادة. باقي البيانات — كلمات
+// المرور والصلاحيات وسؤال الأمان — ترجع كما وقت النسخة
+// كما يقول حوار التأكيد. الكتابة داخل اللقطة وحدها
+// وتُزامَن قبل الاستبدال، وفشلها يوقف الاستعادة قبل
+// لمس الحالية فلا استعادة بحارس مدهوس صامتًا.
+
+// اتحاد أكواد البائع المستعملة عند الاستعادة: استعادة
+// نسخة قبل استعمال كود لا تحييه. الصيغة العارية بلا
+// انتهاء معروف تغلب المؤرخة، وبين المؤرخة الأبعد انتهاءً.
+// مرشح منتفخ بأكثر من ألف بصمة أو نص ضخم يُرفض بدل أن
+// يضخّم الإعدادات أو يزاحم بصمة مستعملة حقيقية.
+function mergedUsedRecoveryCodes(currentRaw, snapshotRaw) {
+  const parse = (raw, label) => {
+    if (!raw) return [];
+    const text = String(raw);
+    if (text.length > 256 * 1024) {
+      throw new Error(
+        'قائمة أكواد الاستعادة المستعملة في ' + label +
+        ' أكبر من الحد المعقول؛ أُلغيت الاستعادة حفاظًا على البيانات'
+      );
+    }
+    let parsed;
+    try {
+      parsed = JSON.parse(text);
+    } catch (error) {
+      return [];
+    }
+    if (!Array.isArray(parsed)) return [];
+    if (parsed.length > 1000) {
+      throw new Error(
+        'قائمة أكواد الاستعادة المستعملة في ' + label +
+        ' أكبر من الحد المعقول؛ أُلغيت الاستعادة حفاظًا على البيانات'
+      );
+    }
+    return parsed;
+  };
+  const byHash = new Map();
+  const nowMs = effectiveNowMs();
+  for (const entry of [
+    ...parse(snapshotRaw, 'النسخة المستعادة'),
+    ...parse(currentRaw, 'القاعدة الحالية')
+  ]) {
+    let hash = null;
+    let expiresAt = null;
+    if (typeof entry === 'string') {
+      hash = entry.toLowerCase();
+    } else if (entry && typeof entry.hash === 'string') {
+      hash = entry.hash.toLowerCase();
+      expiresAt = entry.expiresAt || null;
+    }
+    if (!hash || !/^[0-9a-f]{64}$/.test(hash)) {
+      continue;
+    }
+    if (expiresAt) {
+      const expiryMs = Date.parse(expiresAt);
+      if (!Number.isNaN(expiryMs) && expiryMs < nowMs) {
+        continue;
+      }
+    }
+    const existing = byHash.get(hash);
+    if (!existing) {
+      byHash.set(hash, expiresAt ? { hash, expiresAt } : hash);
+    } else if (typeof existing !== 'string' && !expiresAt) {
+      byHash.set(hash, hash);
+    } else if (typeof existing !== 'string' && expiresAt) {
+      const existingMs = Date.parse(existing.expiresAt);
+      const newMs = Date.parse(expiresAt);
+      if (Number.isNaN(existingMs) ||
+          (!Number.isNaN(newMs) && newMs > existingMs)) {
+        byHash.set(hash, { hash, expiresAt });
+      }
+    }
+  }
+  return [...byHash.values()];
+}
+
+function mergeRestoreGuardsIntoSnapshot(snapshotPath, currentGuards) {
+  if (TRAINING_MODE || !currentGuards) {
+    return null;
+  }
+  const snapshotGuards =
+    readRestoreGuardsFromFile(snapshotPath) ||
+    { licenseKey: '', clockFloorMs: 0, usedRecoveryCodes: '' };
+  const mergedUsedCodes = mergedUsedRecoveryCodes(
+    currentGuards.usedRecoveryCodes,
+    snapshotGuards.usedRecoveryCodes
+  );
+  const mergedLicenseKey = pickMergedLicenseKey(
+    currentGuards.licenseKey, snapshotGuards.licenseKey
+  );
+  const mergedClockFloorMs = Math.max(
+    Number(currentGuards.clockFloorMs) || 0,
+    Number(snapshotGuards.clockFloorMs) || 0
+  );
+
+  const snapshotDb = new Database(snapshotPath);
+  try {
+    const upsert = snapshotDb.prepare(
+      'INSERT INTO settings (key, value) VALUES (?, ?) ' +
+      'ON CONFLICT(key) DO UPDATE SET value = excluded.value'
+    );
+    snapshotDb.transaction(() => {
+      if (mergedLicenseKey) {
+        upsert.run(LICENSE_SETTING_KEY, mergedLicenseKey);
+      }
+      if (mergedClockFloorMs > 0) {
+        upsert.run('clock_floor_ms', String(mergedClockFloorMs));
+      }
+      if (mergedUsedCodes.length > 0) {
+        upsert.run(
+          'used_recovery_codes', JSON.stringify(mergedUsedCodes));
+      }
+    })();
+    try {
+      snapshotDb.pragma('wal_checkpoint(TRUNCATE)');
+    } catch (checkpointError) { /* الإغلاق يكفي */ }
+  } finally {
+    snapshotDb.close();
+  }
+  fsyncFile(snapshotPath);
+  for (const suffix of ['-wal', '-shm']) {
+    try { fs.unlinkSync(snapshotPath + suffix); } catch (e) {}
+  }
+  return {
+    licenseFromCurrent:
+      !!mergedLicenseKey &&
+      mergedLicenseKey === currentGuards.licenseKey &&
+      mergedLicenseKey !== snapshotGuards.licenseKey,
+    clockFloorMs: mergedClockFloorMs,
+    usedRecoveryCodes: mergedUsedCodes.length
+  };
 }
 
 // حالة الترخيص الحالية: تُحسب طازجة في كل مرة (لا جلسة ولا
@@ -3302,6 +5126,17 @@ ipcMain.handle('license:activate', (event, data) => {
   const key =
     data && typeof data.key === 'string' ? data.key.trim() : '';
 
+  if (key.length > 4096) {
+    throw new Error(
+      'مفتاح التفعيل غير صحيح في صيغته؛ تأكد من نسخه كاملًا كما وصلك'
+    );
+  }
+
+  assertSyntheticAttemptAllowed(
+    'license-activate',
+    'محاولات تفعيل فاشلة كثيرة؛ انتظر 5 دقائق ثم حاول من جديد'
+  );
+
   const result = verifyLicenseKeyForThisMachine(
     key,
     LICENSE_PUBLIC_KEY_PEM
@@ -3312,22 +5147,67 @@ ipcMain.handle('license:activate', (event, data) => {
       format:
         'مفتاح التفعيل غير صحيح في صيغته؛ تأكد من نسخه كاملًا كما وصلك',
       signature: 'مفتاح التفعيل غير صحيح (توقيع غير صالح)',
+      kind:
+        'هذا كود استعادة كلمة مرور المالك وليس مفتاح تفعيل؛ ' +
+        'استخدمه من «استعادة كلمة مرور المالك» في شاشة الدخول',
       machine:
         'مفتاح التفعيل ده صادر لجهاز آخر؛ ابعت بصمة هذا الجهاز للبائع واستلم مفتاحه',
       expired:
         'مفتاح التفعيل منتهي الصلاحية؛ تواصل مع البائع للتجديد'
     };
+    const reasonLabels = {
+      format: 'صيغة غير صحيحة',
+      signature: 'توقيع غير صالح',
+      kind: 'كود استعادة وليس مفتاح تفعيل',
+      machine: 'صادر لجهاز آخر',
+      expired: 'منتهي الصلاحية'
+    };
+    // التخمين وحده يُحتسب؛ مفتاح موقّع صحيح منتهٍ أو لجهاز
+    // آخر خطأ لصق لا يقفل تجديدًا مشروعًا، لكنه يُدقَّق.
+    const counted = ['format', 'signature', 'kind']
+      .includes(result.reason);
+    const failures = counted
+      ? recordSyntheticFailure('license-activate')
+      : null;
+    try {
+      logAudit(
+        'license_activate_failed',
+        'license',
+        null,
+        'محاولة تفعيل فاشلة (' +
+          (reasonLabels[result.reason] || 'سبب غير معروف') + ')' +
+          (failures ? ' — محاولة تخمين رقم ' + failures : '')
+      );
+    } catch (auditError) {
+      console.error('تعذر تدقيق محاولة التفعيل الفاشلة:', auditError);
+    }
 
     throw new Error(messages[result.reason] || 'مفتاح التفعيل غير صحيح');
   }
 
-  // كود استعادة كلمة المرور ليس مفتاح تفعيل
-  // له مساره الخاص أدناه، وقبوله هنا كان سيحوّله
-  // لترخيص قصير بلا معنى.
-  if (result.payload && result.payload.kind === 'owner-reset') {
+  // تجديد أقصر من القائم لا يدهسه: لصق مفتاح قديم
+  // بالغلط فوق ترخيص أبعد انتهاءً (أو دائم) كان يقصّر
+  // مدة مدفوعة صامتًا. القائم المرشح لهذا الجهاز وحده
+  // يحمي نفسه؛ مفتاح جهاز آخر لا يحبس تفعيل هذا الجهاز.
+  const currentExpiryMs =
+    licenseCandidateExpiryMs(readStoredLicenseKey());
+  const newExpiryMs = licenseCandidateExpiryMs(key);
+  if (currentExpiryMs !== null && newExpiryMs !== null &&
+      newExpiryMs < currentExpiryMs) {
+    try {
+      logAudit(
+        'license_activate_failed',
+        'license',
+        null,
+        'محاولة تفعيل فاشلة (مفتاح ينتهي قبل الترخيص الحالي)'
+      );
+    } catch (auditError) {
+      console.error('تعذر تدقيق محاولة التفعيل الفاشلة:', auditError);
+    }
     throw new Error(
-      'هذا كود استعادة كلمة مرور المالك وليس مفتاح تفعيل؛ ' +
-      'استخدمه من «استعادة كلمة مرور المالك» في شاشة الدخول'
+      'المفتاح ده ينتهي قبل الترخيص الحالي المفعّل على ' +
+      'الجهاز، فلم يُستبدل به حتى لا تقصر مدتك؛ الصق ' +
+      'مفتاح التجديد الأحدث من البائع'
     );
   }
 
@@ -3339,6 +5219,8 @@ ipcMain.handle('license:activate', (event, data) => {
       VALUES (?, ?)
       ON CONFLICT(key) DO UPDATE SET value = excluded.value
     `).run(LICENSE_SETTING_KEY, key);
+
+    writeLoginLock('license-activate', null);
 
     logAudit(
       'license_activate',
@@ -3422,10 +5304,30 @@ function verifyRecoveryCode(code) {
     return null;
   }
 
+  const guidCode = getGuidMachineCode();
   const machineMatches = getMachineCodes().some(
-    (machineCode) =>
-      normalizeMachineCode(payload.machine) ===
-      normalizeMachineCode(machineCode)
+    (machineCode) => {
+      if (
+        normalizeMachineCode(payload.machine) !==
+        normalizeMachineCode(machineCode)
+      ) {
+        return false;
+      }
+      // نفس قطع الترخيص: مركّبة تاريخية وحدها لا تقبل
+      // لكود جديد متى توفر MachineGuid، وقبل القطع تبقى.
+      const legacyOnly = Boolean(
+        guidCode &&
+        normalizeMachineCode(machineCode) !==
+          normalizeMachineCode(guidCode)
+      );
+      if (!legacyOnly) {
+        return true;
+      }
+      const issuedMs = Date.parse(payload.issuedAt);
+      return !(Number(payload.fingerprintVersion) >= 2) &&
+        !Number.isNaN(issuedMs) &&
+        issuedMs < LEGACY_MACHINE_CODE_CUTOFF_MS;
+    }
   );
 
   if (!machineMatches) {
@@ -3453,15 +5355,48 @@ ipcMain.handle('auth:recoverOwnerPassword', (event, data) => {
     throw new Error('كود الاستعادة مطلوب');
   }
 
+  if (code.length > 4096) {
+    throw new Error(
+      'كود الاستعادة غير صحيح أو منتهٍ أو صادر لجهاز آخر؛ ' +
+      'تأكد من نسخه كاملًا، وإن انتهت مدته اطلب كودًا جديدًا من البائع'
+    );
+  }
+
   if (newPassword.length < 8 || newPassword.length > 200) {
     throw new Error(
       'كلمة المرور الجديدة يجب أن تكون بين 8 و200 حرف'
     );
   }
 
+  // كلمة شائعة تُرفض قبل التحقق من الكود/الإجابة فلا
+  // تستهلك كود البائع ولا محاولة إجابة.
+  assertNotCommonSecret(newPassword, 'كلمة المرور الجديدة');
+
+  assertSyntheticAttemptAllowed(
+    'seller-recovery-code',
+    'محاولات استعادة فاشلة كثيرة؛ انتظر 5 دقائق ثم حاول من جديد'
+  );
+
   const payload = verifyRecoveryCode(code);
 
   if (!payload) {
+    const failures =
+      recordSyntheticFailure('seller-recovery-code');
+    try {
+      const ownerForAudit = getOwnerUserRow();
+      logAudit(
+        'owner_password_recovery_failed',
+        'users',
+        ownerForAudit ? ownerForAudit.id : null,
+        'محاولة استعادة كلمة مرور المالك بكود بائع غير صحيح ' +
+          'أو منتهٍ أو لجهاز آخر — محاولة رقم ' + failures,
+        ownerForAudit
+          ? { id: ownerForAudit.id, username: ownerForAudit.username }
+          : null
+      );
+    } catch (auditError) {
+      console.error('تعذر تدقيق محاولة الاستعادة الفاشلة:', auditError);
+    }
     throw new Error(
       'كود الاستعادة غير صحيح أو منتهٍ أو صادر لجهاز آخر؛ ' +
       'تأكد من نسخه كاملًا، وإن انتهت مدته اطلب كودًا جديدًا من البائع'
@@ -3510,6 +5445,23 @@ ipcMain.handle('auth:recoverOwnerPassword', (event, data) => {
   );
 
   if (codeAlreadyUsed) {
+    const failures =
+      recordSyntheticFailure('seller-recovery-code');
+    try {
+      const ownerForAudit = getOwnerUserRow();
+      logAudit(
+        'owner_password_recovery_failed',
+        'users',
+        ownerForAudit ? ownerForAudit.id : null,
+        'محاولة استعادة كلمة مرور المالك بكود بائع مستخدم ' +
+          'من قبل — محاولة رقم ' + failures,
+        ownerForAudit
+          ? { id: ownerForAudit.id, username: ownerForAudit.username }
+          : null
+      );
+    } catch (auditError) {
+      console.error('تعذر تدقيق محاولة الاستعادة الفاشلة:', auditError);
+    }
     throw new Error(
       'كود الاستعادة ده استُخدم من قبل ولا يعمل مرة ثانية؛ ' +
       'اطلب كودًا جديدًا من البائع'
@@ -3565,7 +5517,8 @@ ipcMain.handle('auth:recoverOwnerPassword', (event, data) => {
     // إثبات الهوية يفتح قفل الدخول أيضًا: من نسي اسم
     // المستخدم وكلمة السر معًا لا يبقى واقفًا برّه بعد
     // الاستعادة، والاسم يرجع للواجهة لتعرضه وتملأه.
-    writeLoginLock(owner.username, null);
+    clearPasswordAttemptLocks(owner.username, owner.id);
+    writeLoginLock('seller-recovery-code', null);
   });
 
   recover();
@@ -3615,9 +5568,18 @@ ipcMain.handle('auth:getSecurityQuestion', () => {
 ipcMain.handle('auth:recoverWithSecurityAnswer', (event, data) => {
   requireLicenseForRecovery();
 
+  if (data && typeof data.answer === 'string' &&
+      data.answer.length > 1000) {
+    throw new Error('إجابة سؤال الأمان غير صحيحة');
+  }
+
   const answer = data && typeof data.answer === 'string'
     ? normalizeSecurityAnswer(data.answer)
     : '';
+
+  if (answer.length > 200) {
+    throw new Error('إجابة سؤال الأمان غير صحيحة');
+  }
   const newPassword = data &&
     typeof data.newPassword === 'string'
     ? data.newPassword
@@ -3632,6 +5594,10 @@ ipcMain.handle('auth:recoverWithSecurityAnswer', (event, data) => {
       'كلمة المرور الجديدة يجب أن تكون بين 8 و200 حرف'
     );
   }
+
+  // كلمة شائعة تُرفض قبل التحقق من الكود/الإجابة فلا
+  // تستهلك كود البائع ولا محاولة إجابة.
+  assertNotCommonSecret(newPassword, 'كلمة المرور الجديدة');
 
   const owner = getOwnerUserRow();
 
@@ -3756,7 +5722,8 @@ ipcMain.handle('auth:recoverWithSecurityAnswer', (event, data) => {
       'WHERE id = ?'
     ).run(hashPassword(newPassword), owner.id);
 
-    if (answerOkLegacy) {
+    if (answerOkLegacy ||
+        passwordHashNeedsUpgrade(owner.security_answer_hash)) {
       db.prepare(
         'UPDATE users SET security_answer_hash = ? WHERE id = ?'
       ).run(hashPassword(answer), owner.id);
@@ -3775,7 +5742,7 @@ ipcMain.handle('auth:recoverWithSecurityAnswer', (event, data) => {
     // إثبات الهوية يفتح قفل الدخول أيضًا: من نسي اسم
     // المستخدم وكلمة السر معًا لا يبقى واقفًا برّه بعد
     // الاستعادة، والاسم يرجع للواجهة لتعرضه وتملأه.
-    writeLoginLock(owner.username, null);
+    clearPasswordAttemptLocks(owner.username, owner.id);
   });
 
   recover();
@@ -3814,19 +5781,27 @@ ipcMain.handle('auth:getSecurityQuestionStatus', () => {
 // والدرجات، ويُدوَّن في سجل العمليات دون نص السؤال أو
 // الإجابة.
 // حد تخمين كلمة المرور الحالية داخل جلسة مفتوحة:
-// نفس آلية قفل الدخول بمفتاح مستقل لكل مستخدم.
+// نفس تدرج محاولات كلمة المرور اليومي، لكن بمفتاح مستقل
+// لكل مستخدم حتى لا تخلط محاولات الدخول بتحقق داخل جلسة.
 function verifyCurrentPasswordWithLimit(user, password) {
   const key = 'pw_verify:' + user.id;
-  const lock = readLoginLock(key);
   // أرضية الساعة كباقي الأقفال: تأخير ساعة الجهاز لا يفك
   // قفل تخمين كلمة المرور الحالية قبل مدته.
   const nowMs = effectiveNowMs();
+  const lock = passwordAttemptState(readLoginLock(key), nowMs);
   if (lock.lockedUntil > nowMs) {
-    throw new Error(
-      'محاولات خاطئة كثيرة؛ انتظر نحو ' +
-      Math.ceil((lock.lockedUntil - nowMs) / 60000) +
-      ' دقيقة ثم حاول من جديد'
-    );
+    if (lock.lockedAuditUntil !== lock.lockedUntil) {
+      logAudit(
+        'password_verify_locked', 'users', user.id,
+        'محاولة تحقق من كلمة المرور الحالية أثناء قفلها (' +
+          lock.failures + ')'
+      );
+      writeLoginLock(key, {
+        ...lock,
+        lockedAuditUntil: lock.lockedUntil
+      });
+    }
+    throw new Error(passwordLockMessage(lock, nowMs, 'current'));
   }
   const row = db.prepare(
     'SELECT * FROM users WHERE id = ?'
@@ -3835,13 +5810,13 @@ function verifyCurrentPasswordWithLimit(user, password) {
     const failures = lock.failures + 1;
     writeLoginLock(key, {
       failures,
-      lockedUntil: failures >= LOGIN_MAX_FAILURES
-        ? nowMs + LOGIN_LOCK_MS
-        : 0
+      lockedUntil: passwordLockUntil(failures, nowMs),
+      day: lock.day
     });
     logAudit(
       'password_verify_failed', 'users', user.id,
-      'محاولة تحقق خاطئة من كلمة المرور الحالية داخل الجلسة'
+      'محاولة تحقق خاطئة من كلمة المرور الحالية داخل الجلسة (' +
+        failures + ')'
     );
     return null;
   }
@@ -3903,6 +5878,9 @@ ipcMain.handle('auth:setSecurityQuestion', (event, data) => {
 
 ipcMain.handle('auth:changePassword', (event, data) => {
   const user = requireLogin();
+  // تجميد الاستعادة يوقف تغيير الكلمة (دفعة المستخدمين):
+  // كتابة أثناء الاستعادة تضيع صامتًا عند استبدال الملف.
+  assertNotFrozen();
 
   if (
     !data ||
@@ -3916,6 +5894,10 @@ ipcMain.handle('auth:changePassword', (event, data) => {
       '8 و200 حرف'
     );
   }
+
+  assertNotCommonSecret(
+    data.newPassword, 'كلمة المرور الجديدة', user.username
+  );
 
   const row = verifyCurrentPasswordWithLimit(
     user, data.currentPassword
@@ -3951,7 +5933,8 @@ ipcMain.handle('auth:changePassword', (event, data) => {
 
 ipcMain.handle('users:list', () => {
   requireOwner();
-  assertWritable();
+  // قراءة خالصة (دفعة الصلاحيات 2157): وضع قراءة الترخيص
+  // لا يحجبها، فالمالك يراجع حساباته وصلاحياتها وهو منتهٍ.
 
   return db.prepare(`
     SELECT
@@ -3989,6 +5972,19 @@ ipcMain.handle('users:create', (event, data) => {
     );
   }
 
+  // فرادة بلا حساسية حالة أحرف (دفعة المستخدمين):
+  // ahmed وAhmed حسابان لشخص واحد ينجو أحدهما من
+  // التعطيل عند الفصل وتنقسم مبيعاته بين هويتين.
+  const collision = db.prepare(
+    'SELECT username FROM users WHERE LOWER(username) = LOWER(?)'
+  ).get(fields.username);
+  if (collision) {
+    throw new Error(
+      'اسم المستخدم مستخدم من قبل (' + collision.username +
+      ') — حالة الأحرف لا تصنع حسابًا ثانيًا'
+    );
+  }
+
   let newId;
 
   try {
@@ -4004,6 +6000,10 @@ ipcMain.handle('users:create', (event, data) => {
       );
 
       const createdId = Number(result.lastInsertRowid);
+
+      // قفل اسم خُمّن عليه قبل إنشاء الحساب لا ينتقل
+      // لصاحبه الجديد.
+      clearPasswordAttemptLocks(fields.username, createdId);
 
       logAudit(
         'user_create',
@@ -4028,7 +6028,6 @@ ipcMain.handle('users:create', (event, data) => {
 
 ipcMain.handle('users:setActive', (event, data) => {
   const actor = requireOwner();
-  assertWritable();
 
   if (
     !data ||
@@ -4038,6 +6037,9 @@ ipcMain.handle('users:setActive', (event, data) => {
   ) {
     throw new Error('بيانات تفعيل المستخدم غير صحيحة');
   }
+
+  // التعطيل احتواء يمر عند انتهاء الترخيص، والتفعيل لا.
+  assertWritableOrContainment(data.isActive === false);
 
   if (data.id === actor.id) {
     throw new Error('لا يمكنك تعطيل حسابك الحالي');
@@ -4090,7 +6092,8 @@ ipcMain.handle('users:setActive', (event, data) => {
 
 ipcMain.handle('users:resetPassword', (event, data) => {
   const actor = requireOwner();
-  assertWritable();
+  // إعادة التعيين احتواء مالك: تمر عند انتهاء الترخيص.
+  assertOwnerContainment();
 
   if (
     !data ||
@@ -4119,8 +6122,13 @@ ipcMain.handle('users:resetPassword', (event, data) => {
   }
 
   const targetUser = db.prepare(
-    'SELECT id, role FROM users WHERE id = ?'
+    'SELECT id, role, username FROM users WHERE id = ?'
   ).get(data.id);
+
+  assertNotCommonSecret(
+    data.newPassword, 'كلمة المرور الجديدة',
+    targetUser && targetUser.username
+  );
 
   if (targetUser && targetUser.role === 'owner') {
     throw new Error(
@@ -4137,6 +6145,13 @@ ipcMain.handle('users:resetPassword', (event, data) => {
 
     if (result.changes !== 1) {
       throw new Error('المستخدم غير موجود');
+    }
+
+    // إعادة التعيين تفك قفل الدخول داخل معاملتها (دفعة
+    // المستخدمين): كلمة جديدة صحيحة كانت تُرفض حتى
+    // ينتهي القفل فيظن المالك أن الإعادة فشلت.
+    if (targetUser) {
+      clearPasswordAttemptLocks(targetUser.username, targetUser.id);
     }
 
     logAudit(
@@ -4187,6 +6202,12 @@ ipcMain.handle('users:update', (event, data) => {
     throw new Error('لا يمكن تعديل حساب المالك من إدارة المستخدمين');
   }
 
+  // حفظ بلا تغيير لا يكتب سطر تدقيق يوهم بحدث.
+  if (target.display_name === displayName &&
+      target.role === data.role) {
+    return { success: true, unchanged: true };
+  }
+
   db.transaction(() => {
     db.prepare(`
       UPDATE users
@@ -4217,7 +6238,6 @@ ipcMain.handle('users:update', (event, data) => {
 // الفعلية؛ حساب المالك لا يُعدَّل (صلاحياته كاملة دائمًا).
 ipcMain.handle('users:setPermissions', (event, data) => {
   requireOwner();
-  assertWritable();
 
   if (
     !data ||
@@ -4254,13 +6274,44 @@ ipcMain.handle('users:setPermissions', (event, data) => {
   }
 
   const add = [...new Set(data.add)]
-    .filter((permission) => permission !== 'users:manage');
+    .filter((permission) =>
+      !OWNER_ONLY_PERMISSIONS.includes(permission));
   const remove = [...new Set(data.remove)]
     .filter((permission) => !add.includes(permission));
 
   const overrideValue = add.length === 0 && remove.length === 0
     ? null
     : JSON.stringify({ add, remove });
+
+  // الاحتواء عند انتهاء الترخيص بالمقارنة الفعّالة
+  // قبل/بعد (بوابتا المحاسب وكريم): يمر فقط لو
+  // الصلاحيات بعد الحفظ مجموعة جزئية من قبلها. منح
+  // سابق باقٍ لا يحوّل السحب لرفض كامل، وتقليص قائمة
+  // السحب — إعادة تعليم صلاحية قالب مسحوبة — منح فعلي
+  // متنكر في صورة سحب فيُرفض حتى التجديد.
+  const existingOverride = parsePermissionOverride(
+    target.permissions_override);
+  const effectiveBefore = new Set(permissionsForUser(target));
+  const effectiveAfter = permissionsForUser({
+    ...target, permissions_override: overrideValue
+  });
+  assertWritableOrContainment(
+    effectiveAfter.every(
+      (permission) => effectiveBefore.has(permission)));
+
+  // حفظ بلا تغيير فعلي لا يكتب تدقيقًا يوهم بحدث:
+  // مقارنة دلالية بالتجاوز المحفوظ لا بالنص الخام.
+  const existing = existingOverride;
+  const sameList = (a, b) =>
+    a.length === b.length && a.every((v) => b.includes(v));
+  if ((!existing && !overrideValue) ||
+      (existing && sameList(existing.add, add) &&
+        sameList(existing.remove, remove))) {
+    return { success: true, unchanged: true };
+  }
+
+  const labelOf = (permission) =>
+    PERMISSION_LABELS[permission] || permission;
 
   db.transaction(() => {
     db.prepare(
@@ -4272,13 +6323,25 @@ ipcMain.handle('users:setPermissions', (event, data) => {
       'users',
       data.id,
       'تعديل صلاحيات ' + target.username +
-        ': إضافة [' + (add.join('، ') || 'لا شيء') +
-        ']، سحب [' + (remove.join('، ') || 'لا شيء') + ']'
+        ': إضافة [' +
+        (add.map(labelOf).join('، ') || 'لا شيء') +
+        ']، سحب [' +
+        (remove.map(labelOf).join('، ') || 'لا شيء') + ']'
     );
   })();
 
   return { success: true };
 });
+
+// بحث سجل العمليات بنص عربي مطبّع (مجموعة ج): نفس توحيد
+// بحث الأسماء (همزة/تاء مربوطة/ألف مقصورة/أرقام عربية)
+// حتى يصل المالك لسطر النزاع من اسم أو رقم مستند أو مبلغ
+// بعد شهر بلا تنقيب صفحات. مسح عند الطلب مع الفلاتر
+// الحالية؛ لا فهرس نصي جديد لجهاز واحد.
+try {
+  db.function('bershama_norm', { deterministic: true },
+    (value) => normalizeDirectoryName(value || ''));
+} catch (error) { /* مسجلة من قبل */ }
 
 ipcMain.handle('audit:filterOptions', () => {
   requirePermission('audit:view');
@@ -4349,6 +6412,48 @@ ipcMain.handle('audit:getLog', (event, options) => {
     params.push(opts.action.trim());
   }
 
+  // خانة بحث واحدة (مجموعة ج): رقم مستند أو اسم أو مبلغ
+  // أو نص تفاصيل، مع الفلاتر الحالية. % و_ حرفيان لا
+  // وايلدكارد، والمبلغ يقبل فواصل آلاف وأرقامًا عربية
+  // وصيغة .00 فيطابق ما كُتب في التفاصيل.
+  if (typeof opts.search === 'string' && opts.search.trim()) {
+    const rawSearch = normalizeArabicDigits(
+      opts.search.trim().slice(0, 200));
+    const escapeLike = (text) =>
+      text.replace(/[\\%_]/g, (ch) => '\\' + ch);
+    const clauses = [];
+    const norm = normalizeDirectoryName(rawSearch);
+    if (norm) {
+      const like = '%' + escapeLike(norm) + '%';
+      clauses.push(
+        "bershama_norm(details) LIKE ? ESCAPE '\\'",
+        "bershama_norm(username) LIKE ? ESCAPE '\\'",
+        "bershama_norm(actor_display_name) LIKE ? ESCAPE '\\'");
+      params.push(like, like, like);
+    }
+    const amountText = rawSearch.replace(/[,\s]/g, '');
+    if (/^\d+(\.\d{1,2})?$/.test(amountText)) {
+      const variants = new Set([amountText]);
+      if (amountText.includes('.')) {
+        variants.add(amountText.replace(/\.?0+$/, ''));
+        variants.add(Number(amountText).toFixed(2));
+      } else {
+        variants.add(amountText + '.00');
+      }
+      for (const variant of variants) {
+        clauses.push("details LIKE ? ESCAPE '\\'");
+        params.push('%' + escapeLike(variant) + '%');
+      }
+      if (/^\d+$/.test(amountText)) {
+        clauses.push('entity_id = ?');
+        params.push(Number(amountText));
+      }
+    }
+    if (clauses.length) {
+      where.push('(' + clauses.join(' OR ') + ')');
+    }
+  }
+
   if (typeof opts.from === 'string' && opts.from) {
     const fromDate = new Date(opts.from);
 
@@ -4356,8 +6461,8 @@ ipcMain.handle('audit:getLog', (event, options) => {
       throw new Error('تاريخ بداية فلتر السجل غير صحيح');
     }
 
-    where.push('datetime(created_at) >= datetime(?)');
-    params.push(fromDate.toISOString());
+    where.push('created_at >= ?');
+    params.push(utcBoundText(fromDate));
   }
 
   if (typeof opts.to === 'string' && opts.to) {
@@ -4367,8 +6472,8 @@ ipcMain.handle('audit:getLog', (event, options) => {
       throw new Error('تاريخ نهاية فلتر السجل غير صحيح');
     }
 
-    where.push('datetime(created_at) < datetime(?)');
-    params.push(toDate.toISOString());
+    where.push('created_at < ?');
+    params.push(utcBoundText(toDate));
   }
 
   const withLabels = (rows) => rows.map((row) => ({
@@ -4381,7 +6486,7 @@ ipcMain.handle('audit:getLog', (event, options) => {
     return withLabels(db.prepare(`
       SELECT
         id, user_id, username, action, entity, entity_id, details,
-        created_at
+        created_at, actor_display_name, actor_role
       FROM audit_log
       ORDER BY id DESC
       LIMIT ? OFFSET ?
@@ -4390,7 +6495,8 @@ ipcMain.handle('audit:getLog', (event, options) => {
 
   const sql =
     'SELECT id, user_id, username, action, entity, entity_id, ' +
-    'details, created_at FROM audit_log ' +
+    'details, created_at, actor_display_name, actor_role ' +
+    'FROM audit_log ' +
     'WHERE ' + where.join(' AND ') + ' ' +
     'ORDER BY id DESC LIMIT ? OFFSET ?';
 
@@ -4399,12 +6505,29 @@ ipcMain.handle('audit:getLog', (event, options) => {
   return withLabels(db.prepare(sql).all(...params));
 });
 
+// طباعة سجل العمليات المفلتر للمالك وحده (مجموعة ج):
+// خروج بيانات حساسة على ورقة يُدقَّق قبل خروجها بمعيار
+// الفلتر وعدد السطور، كطلب إعادة طباعة المستندات.
+// لا تصدير مفلتر جديد — الشامل موجود أصلًا.
+ipcMain.handle('audit:logPrint', (event, data) => {
+  requireOwner();
+  const criteria = data && typeof data.criteria === 'string'
+    ? data.criteria.trim().slice(0, 500) : '';
+  const count = data && Number.isInteger(data.count) &&
+    data.count >= 0 ? data.count : 0;
+  logAudit(
+    'audit_print', 'audit_log', null,
+    'طباعة سجل عمليات مفلتر (' + count + ' سطر)' +
+      (criteria ? ' — المعيار: ' + criteria : ''));
+  return { success: true };
+});
+
 // ---------------------------------------------------------------------------
 // الإعدادات: تُحفظ في جدول settings في قاعدة البيانات
 // (لا في localStorage كما كان قديمًا)، ولا تُقبل إلا المفاتيح في
 // القائمة البيضاء التالية. القراءة لأي مستخدم مسجل دخوله (تحتاجها
 // الواجهة لعرض بيانات الصيدلية في الطباعة وحساب تنبيهات الصلاحية)،
-// والتعديل للمالك فقط بصلاحية settings:manage.
+// والتعديل للمالك فقط ولا يُمنح لأي مستخدم آخر.
 // ---------------------------------------------------------------------------
 const SETTINGS_KEYS = [
   'pharmacy_name',
@@ -4417,6 +6540,8 @@ const SETTINGS_KEYS = [
   'backup_reminder',
   'receipt_printer',
   'whatsapp_number',
+  'wallet_number',
+  'instapay_number',
   // رقابة المالك على الكاونتر
   // سقف خصم حسابات الوردية كنسبة من إجمالي
   // الفاتورة، يضبطه المالك من شاشة الإعدادات والمالك نفسه غير
@@ -4432,7 +6557,11 @@ const SETTINGS_KEYS = [
   // بدء التشغيل الموجّه: pending عند إنشاء حساب
   // المالك أول مرة فقط، وdone افتراضيًا حتى لا تظهر القائمة
   // لأي منشأة قائمة عند التحديث.
-  'first_run_guide_state'
+  'first_run_guide_state',
+  // آخر شهر أقفله المالك مع المحاسب (YYYY-MM): بيع سابق
+  // بتاريخ داخل شهر مقفول أو قبله مرفوض خادميًا. فارغ =
+  // لا شهر مقفول بعد، وحد 30 يومًا يبقى الحارس.
+  'closed_months_through'
 ];
 
 const SETTINGS_DEFAULTS = {
@@ -4446,10 +6575,13 @@ const SETTINGS_DEFAULTS = {
   backup_reminder: '1',
   receipt_printer: '',
   whatsapp_number: '',
+  wallet_number: '',
+  instapay_number: '',
   shift_discount_cap_percent: '5',
   owner_discount_warn_percent: '25',
   shift_return_limit: '500',
-  first_run_guide_state: 'done'
+  first_run_guide_state: 'done',
+  closed_months_through: ''
 };
 
 // مفاتيح يجب أن تكون أعدادًا صحيحة غير سالبة عند إدخالها.
@@ -4461,15 +6593,61 @@ const SETTINGS_INTEGER_KEYS = [
   'shift_return_limit'
 ];
 
-// رقم واتساب قديم بأرقام عربية (٠١٠...): يُطبَّع عند
-// القراءة والحفظ معًا حتى لا يختفي QR بصمت ولا يرفض
-// حفظ الإعدادات رقمًا صحيحًا كُتب بلوحة عربية.
-function normalizeStoredWhatsApp(value) {
+// أرقام عربية (٠١٢...) في الإعدادات: تُطبَّع عند القراءة
+// والحفظ معًا (واتساب والمفاتيح العددية) حتى لا يختفي QR
+// بصمت ولا يرفض الحفظ رقمًا صحيحًا كُتب بلوحة عربية.
+function normalizeArabicDigits(value) {
   return String(value ?? '')
     .replace(/[٠-٩]/g, d => String(d.charCodeAt(0) - 0x660))
-    .replace(/[۰-۹]/g, d => String(d.charCodeAt(0) - 0x6F0))
-    .trim();
+    .replace(/[۰-۹]/g, d => String(d.charCodeAt(0) - 0x6F0));
 }
+
+function normalizeStoredWhatsApp(value) {
+  return normalizeArabicDigits(value).trim();
+}
+
+// فحص بادئة واتساب المصري (دفعة الإعدادات): الصيغ الصحيحة
+// فقط — محلي 01xxxxxxxxx ببادئة 010/011/012/015، أو دولي
+// 20 ثم 10/11/12/15 وثمانية أرقام، مع + اختياري ومسافات
+// أو شرطات. دولة+صفر (+20 010...) ورقم بزيادة وبادئة غير
+// موجودة كلها مرفوضة (null) بدل QR لرقم غير موجود. الراجع
+// الصيغة الدولية بلا + التي يُبنى منها رابط wa.me، والفارغ
+// فارغًا (لا رمز أصلًا).
+function canonicalEgyptianWhatsApp(value) {
+  const text = normalizeStoredWhatsApp(value);
+  if (text === '') return '';
+  if (!/^\+?[\d\s-]+$/.test(text)) return null;
+  const digits = text.replace(/[\s-]/g, '').replace(/^\+/, '');
+  if (/^01[0125]\d{8}$/.test(digits)) {
+    return '20' + digits.slice(1);
+  }
+  if (/^20(?:10|11|12|15)\d{8}$/.test(digits)) {
+    return digits;
+  }
+  return null;
+}
+
+// أسماء الإعدادات بالعربي لرسائل الخطأ والتدقيق: لا يصل
+// المستخدم ولا سجل العمليات اسم مفتاح إنجليزي.
+const SETTINGS_LABELS = {
+  pharmacy_name: 'اسم الصيدلية',
+  pharmacy_address: 'العنوان',
+  pharmacy_phone: 'رقم التليفون',
+  pharmacy_logo_text: 'نص الشعار',
+  receipt_footer: 'تذييل الإيصال',
+  low_stock_default: 'الحد الأدنى الافتراضي للمخزون',
+  expiry_alert_days: 'أيام تنبيه قرب انتهاء الصلاحية',
+  backup_reminder: 'تذكير النسخ الاحتياطي',
+  receipt_printer: 'طابعة الإيصالات',
+  whatsapp_number: 'رقم واتساب',
+  wallet_number: 'رقم محفظة الصيدلية',
+  instapay_number: 'رقم إنستا باي الصيدلية',
+  shift_discount_cap_percent: 'سقف خصم الوردية ٪',
+  owner_discount_warn_percent: 'حد تنبيه خصم المالك ٪',
+  shift_return_limit: 'حد مرتجع الوردية',
+  first_run_guide_state: 'حالة دليل بدء التشغيل',
+  closed_months_through: 'الشهور المقفولة حتى (شهر-سنة)'
+};
 
 function readAllSettings() {
   const result = { ...SETTINGS_DEFAULTS };
@@ -4582,7 +6760,21 @@ async function printDirectInner(event, data) {
     throw new Error('لم يتم اختيار طابعة للطباعة المباشرة');
   }
 
+  // مهلة للطبعة المعلقة (دفعة الطباعة): تعريف طابعة
+  // معلّق كان يقفل كل طباعة مباشرة حتى إعادة تشغيل
+  // البرنامج. بعد 30 ثانية نرجع خطأ فتسأل الواجهة
+  // «خرجت ورقة؟» قبل أي نسخة ثانية. حد معروف: رد
+  // الطابعة المتأخر بعد المهلة قد يخرج ورقة بعد إجابة
+  // «لم يخرج شيء» — السؤال نفسه ينبّه لمراجعة الطابعة.
   const failure = await new Promise(resolve => {
+    let settled = false;
+    const finish = (value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(value);
+    };
+    const timer = setTimeout(() => finish('timeout'), 30000);
     try {
       event.sender.print(
         {
@@ -4593,12 +6785,19 @@ async function printDirectInner(event, data) {
           pageSize: { width: 80000, height: heightMicrons }
         },
         (success, failureReason) =>
-          resolve(success ? '' : failureReason || 'unknown')
+          finish(success ? '' : failureReason || 'unknown')
       );
     } catch (error) {
-      resolve(error.message || 'unknown');
+      finish(error.message || 'unknown');
     }
   });
+
+  if (failure === 'timeout') {
+    throw new Error(
+      'الطابعة لم ترد خلال 30 ثانية؛ راجع الطابعة نفسها ' +
+      'قبل أي طباعة تانية'
+    );
+  }
 
   if (failure) {
     // سبب Chromium الخام للتسجيل فقط
@@ -4652,6 +6851,27 @@ ipcMain.handle('guide:getStatus', () => {
   };
 });
 
+// فتح دليل الاستخدام المرفق (دفعة أول يوم): الملف داخل
+// الحزمة ومفكوك من asar (asarUnpack) حتى يفتحه نظام
+// التشغيل ببرنامجه الافتراضي؛ في التطوير من مجلد المشروع.
+ipcMain.handle('guide:open', async () => {
+  requireLogin();
+  let guidePath = path.join(__dirname, 'USER_GUIDE.md');
+  if (guidePath.includes('app.asar' + path.sep)) {
+    guidePath = guidePath.replace(
+      'app.asar' + path.sep, 'app.asar.unpacked' + path.sep
+    );
+  }
+  if (!fs.existsSync(guidePath)) {
+    throw new Error('ملف دليل الاستخدام غير موجود مع البرنامج');
+  }
+  const openError = await shell.openPath(guidePath);
+  if (openError) {
+    throw new Error('تعذر فتح دليل الاستخدام على هذا الجهاز');
+  }
+  return { success: true };
+});
+
 // تسجيل تجاوز مؤكد (كمية شاذة) في سجل المراجعة باسم المستخدم
 // ووقته (2.18.0). خصم المالك يُسجل داخل معاملة البيع نفسها.
 ipcMain.handle('audit:logOverride', () => {
@@ -4670,7 +6890,9 @@ ipcMain.handle('settings:getAll', () => {
 });
 
 ipcMain.handle('settings:update', (event, data) => {
-  requirePermission('settings:manage');
+  // للمالك وحده بقرار أحمد: لا صلاحية قابلة للمنح
+  // تفتح الإعدادات، والفحص خادمي لا إخفاء واجهة.
+  requireOwner();
   assertWritable();
 
   if (!data || typeof data !== 'object' || Array.isArray(data)) {
@@ -4694,7 +6916,9 @@ ipcMain.handle('settings:update', (event, data) => {
     pharmacy_logo_text: 100,
     receipt_footer: 500,
     receipt_printer: 200,
-    whatsapp_number: 50
+    whatsapp_number: 50,
+    wallet_number: 50,
+    instapay_number: 50
   };
 
   const upsert = db.prepare(`
@@ -4703,160 +6927,285 @@ ipcMain.handle('settings:update', (event, data) => {
     ON CONFLICT(key) DO UPDATE SET value = excluded.value
   `);
 
-  const saveAll = db.transaction(() => {
-    for (const [key, rawValue] of entries) {
-      if (!SETTINGS_KEYS.includes(key)) {
-        throw new Error('مفتاح إعدادات غير مسموح: ' + key);
-      }
+  const settingsBefore = readAllSettings();
 
-      if (
-        rawValue !== null &&
-        rawValue !== undefined &&
-        typeof rawValue !== 'string' &&
-        typeof rawValue !== 'number' &&
-        typeof rawValue !== 'boolean'
-      ) {
-        throw new Error('قيمة الإعداد غير صحيحة: ' + key);
-      }
+  // مقارنة دلالية لا حرفية: واتساب 010... و+20... لنفس الرقم
+  // وعدد بأصفار بادئة أو بأرقام عربية ليس تغييرًا فعليًا، فلا
+  // سطر تدقيق ضجيجي عند حفظ الهاتف وحده مثلًا.
+  const comparableValue = (key, value) => {
+    const text = String(value ?? '').trim();
+    if (key === 'whatsapp_number') {
+      const canonical = canonicalEgyptianWhatsApp(text);
+      return canonical === null
+        ? normalizeStoredWhatsApp(text)
+        : canonical;
+    }
+    if (SETTINGS_INTEGER_KEYS.includes(key)) {
+      const digits = normalizeArabicDigits(text).trim();
+      return digits === '' ? '' : digits.replace(/^0+(?=\d)/, '');
+    }
+    return text;
+  };
+  const displayValue = (key, value) => {
+    const text = String(value ?? '').trim();
+    if (text === '') return '(فارغ)';
+    if (key === 'whatsapp_number') {
+      return comparableValue(key, text);
+    }
+    if (key === 'backup_reminder') {
+      return text === '0' ? 'غير مفعّل' : 'مفعّل';
+    }
+    if (key === 'first_run_guide_state') {
+      return {
+        pending: 'لم يكتمل بعد',
+        done: 'اكتمل',
+        skipped: 'تم تخطيه'
+      }[text] || text;
+    }
+    return text;
+  };
 
-      const value =
-        rawValue === null || rawValue === undefined
-          ? ''
-          : key === 'whatsapp_number'
-            ? normalizeStoredWhatsApp(rawValue)
-            : String(rawValue).trim();
+  // تحقق وتطبيع الكل قبل أي كتابة (حفظ الكل أو لا شيء)،
+  // ورسائل الخطأ بالعربي باسم الإعداد لا بمفتاحه الإنجليزي.
+  const prepared = entries.map(([key, rawValue]) => {
+    if (!SETTINGS_KEYS.includes(key)) {
+      throw new Error(
+        'في إعداد غير معروف في طلب الحفظ؛ لم تُحفظ الإعدادات'
+      );
+    }
+    const label = SETTINGS_LABELS[key] || 'الإعداد';
 
-      if (
-        key === 'first_run_guide_state' &&
-        !['pending', 'done', 'skipped'].includes(value)
-      ) {
-        throw new Error('قيمة إعداد غير صحيحة: ' + key);
-      }
-
-      if (
-        SETTINGS_TEXT_CAPS[key] &&
-        value.length > SETTINGS_TEXT_CAPS[key]
-      ) {
-        throw new Error(
-          'قيمة الإعداد أطول من اللازم (' +
-          SETTINGS_TEXT_CAPS[key] + ' حرفًا كحد أقصى): ' + key
-        );
-      }
-
-      // سقف خصم الوردية الفارغ لا يتحول صفرًا بصمت: الفارغ
-      // يُرفض، وصفر المكتوب قصدًا مقبول ويقفل خصم الوردية.
-      if (key === 'shift_discount_cap_percent' && value === '') {
-        throw new Error(
-          'سقف خصم الوردية مطلوب؛ اكتب نسبة صحيحة (مثل 5٪)، ' +
-          'أو اكتب 0 لإغلاق خصم الوردية'
-        );
-      }
-
-      if (
-        value !== '' &&
-        SETTINGS_INTEGER_KEYS.includes(key) &&
-        (!/^\d+$/.test(value) || !Number.isSafeInteger(Number(value)))
-      ) {
-        // نسب الخصم في الإعدادات صحيحة فقط كخصم البيع نفسه:
-        // 5٪ أو 25٪، لا 5.5٪ ولا 25.1٪.
-        if (
-          key === 'shift_discount_cap_percent' ||
-          key === 'owner_discount_warn_percent'
-        ) {
-          throw new Error(
-            'نسبة الخصم في الإعدادات يجب أن تكون عددًا صحيحًا ' +
-            'بدون كسور (مثل 5٪ أو 25٪)'
-          );
-        }
-
-        throw new Error(
-          'قيمة الإعداد يجب أن تكون عددًا صحيحًا غير سالب: ' + key
-        );
-      }
-
-      // أسقف معقولة للإعدادات العددية :
-      // نافذة تنبيه صلاحية بلا سقف أو حد نواقص عبثي يفسدان
-      // التنبيهات والافتراضيات بصمت.
-      if (
-        key === 'expiry_alert_days' &&
-        value !== '' &&
-        Number(value) > 3650
-      ) {
-        throw new Error(
-          'أيام تنبيه قرب انتهاء الصلاحية لا تتجاوز 3650 يومًا'
-        );
-      }
-
-      if (
-        key === 'low_stock_default' &&
-        value !== '' &&
-        Number(value) > 1000000
-      ) {
-        throw new Error(
-          'الحد الأدنى الافتراضي للمخزون لا يتجاوز 1000000'
-        );
-      }
-
-      // أسقف إعدادات الرقابة: سقف الخصم نسبة
-      // مئوية فلا يتجاوز 100 أبدًا، وحد المرتجع مبلغ بالجنيه
-      // بسقف المليار العام نفسه.
-      if (
-        key === 'shift_discount_cap_percent' &&
-        value !== '' &&
-        Number(value) > 100
-      ) {
-        throw new Error(
-          'سقف خصم الوردية نسبة مئوية لا تتجاوز 100'
-        );
-      }
-
-      if (
-        key === 'owner_discount_warn_percent' &&
-        value !== '' &&
-        Number(value) > 100
-      ) {
-        throw new Error(
-          'حد تنبيه خصم المالك نسبة مئوية لا تتجاوز 100'
-        );
-      }
-
-      if (
-        key === 'shift_return_limit' &&
-        value !== '' &&
-        Number(value) > 1e9
-      ) {
-        throw new Error(
-          'حد مرتجع الوردية أكبر من الحد المعقول (مليار)'
-        );
-      }
-
-      upsert.run(key, value);
+    if (
+      rawValue !== null &&
+      rawValue !== undefined &&
+      typeof rawValue !== 'string' &&
+      typeof rawValue !== 'number' &&
+      typeof rawValue !== 'boolean'
+    ) {
+      throw new Error('قيمة «' + label + '» غير صحيحة');
     }
 
-    logAudit(
-      'settings_update',
-      'settings',
-      null,
-      'تحديث إعدادات: ' + entries.map(([key]) => key).join(', ')
-    );
+    let value =
+      rawValue === null || rawValue === undefined
+        ? ''
+        : key === 'whatsapp_number'
+          ? normalizeStoredWhatsApp(rawValue)
+          : SETTINGS_INTEGER_KEYS.includes(key)
+            ? normalizeArabicDigits(rawValue).trim()
+            : String(rawValue).trim();
+
+    if (
+      key === 'first_run_guide_state' &&
+      !['pending', 'done', 'skipped'].includes(value)
+    ) {
+      throw new Error('قيمة «' + label + '» غير صحيحة');
+    }
+
+    if (
+      key === 'closed_months_through' &&
+      value !== '' &&
+      !/^\d{4}-(0[1-9]|1[0-2])$/.test(value)
+    ) {
+      throw new Error(
+        'قيمة «' + label + '» يجب أن تكون شهرًا بصيغة ' +
+        'YYYY-MM مثل 2026-11، أو فارغة لو لا شهر مقفول'
+      );
+    }
+
+    if (
+      SETTINGS_TEXT_CAPS[key] &&
+      value.length > SETTINGS_TEXT_CAPS[key]
+    ) {
+      throw new Error(
+        'قيمة «' + label + '» أطول من اللازم (' +
+        SETTINGS_TEXT_CAPS[key] + ' حرفًا كحد أقصى)'
+      );
+    }
+
+    // واتساب: فحص شكل وبادئة خادميًا لا سقف حروف فقط،
+    // والتخزين بالصيغة الدولية الصحيحة التي يُبنى منها QR.
+    if (key === 'whatsapp_number' && value !== '') {
+      const canonical = canonicalEgyptianWhatsApp(value);
+      if (canonical === null || canonical === '') {
+        throw new Error(
+          'رقم واتساب مكتوب بصيغة غير صحيحة فلن يظهر رمز QR ' +
+          'على الفواتير — اكتبه محليًا مثل 01012345678 أو دوليًا ' +
+          'مثل +201012345678 (من غير صفر بعد 20)، أو اتركه ' +
+          'فارغًا لو لا تريد الرمز. لم تُحفظ الإعدادات.'
+        );
+      }
+      value = canonical;
+    }
+
+    // رقم محفظة الصيدلية رقم هاتف لا نص عبثي: يظهر
+    // للعميل عند البيع ليحوّل عليه، فنص غلط يحوّل
+    // الفلوس لغير الصيدلية. أرقام عربية تُطبَّع، وفارغ
+    // يعني لا رقم معروض. إنستا باي قد يكون اسم حساب
+    // فلا يُقيَّد بشكل الهاتف.
+    if (key === 'wallet_number' && value !== '') {
+      const digits = normalizeArabicDigits(value)
+        .replace(/[\s\-()]/g, '');
+      if (!/^\+?\d{7,15}$/.test(digits)) {
+        throw new Error(
+          'رقم محفظة الصيدلية مكتوب بصيغة غير صحيحة ' +
+          'فسيظهر للعميل غلطًا عند البيع — اكتبه أرقامًا ' +
+          'مثل 01012345678 أو +201012345678، أو اتركه ' +
+          'فارغًا. لم تُحفظ الإعدادات.');
+      }
+      value = digits;
+    }
+
+    // أيام تنبيه الصلاحية الفارغة لا تعمل 30 صامتًا
+    // (رحلة الدواء): تُرفض بوضوح، وصفر مكتوب قصدًا يعني
+    // التنبيه يوم الانتهاء نفسه.
+    if (key === 'expiry_alert_days' && value === '') {
+      throw new Error(
+        'أيام تنبيه قرب انتهاء الصلاحية مطلوبة؛ اكتب عدد ' +
+        'الأيام (مثل 30)، أو 0 للتنبيه يوم الانتهاء نفسه'
+      );
+    }
+
+    // سقف خصم الوردية الفارغ لا يتحول صفرًا بصمت: الفارغ
+    // يُرفض، وصفر المكتوب قصدًا مقبول ويقفل خصم الوردية.
+    if (key === 'shift_discount_cap_percent' && value === '') {
+      throw new Error(
+        'سقف خصم الوردية مطلوب؛ اكتب نسبة صحيحة (مثل 5٪)، ' +
+        'أو اكتب 0 لإغلاق خصم الوردية'
+      );
+    }
+
+    if (
+      value !== '' &&
+      SETTINGS_INTEGER_KEYS.includes(key) &&
+      (!/^\d+$/.test(value) || !Number.isSafeInteger(Number(value)))
+    ) {
+      // نسب الخصم في الإعدادات صحيحة فقط كخصم البيع نفسه:
+      // 5٪ أو 25٪، لا 5.5٪ ولا 25.1٪.
+      if (
+        key === 'shift_discount_cap_percent' ||
+        key === 'owner_discount_warn_percent'
+      ) {
+        throw new Error(
+          'نسبة الخصم في الإعدادات يجب أن تكون عددًا صحيحًا ' +
+          'بدون كسور (مثل 5٪ أو 25٪)'
+        );
+      }
+
+      throw new Error(
+        'قيمة «' + label + '» يجب أن تكون عددًا صحيحًا غير سالب'
+      );
+    }
+
+    // أسقف معقولة للإعدادات العددية:
+    // نافذة تنبيه صلاحية بلا سقف أو حد نواقص عبثي يفسدان
+    // التنبيهات والافتراضيات بصمت.
+    if (
+      key === 'expiry_alert_days' &&
+      value !== '' &&
+      Number(value) > 3650
+    ) {
+      throw new Error(
+        'أيام تنبيه قرب انتهاء الصلاحية لا تتجاوز 3650 يومًا'
+      );
+    }
+
+    if (
+      key === 'low_stock_default' &&
+      value !== '' &&
+      Number(value) > 1000000
+    ) {
+      throw new Error(
+        'الحد الأدنى الافتراضي للمخزون لا يتجاوز 1000000'
+      );
+    }
+
+    // أسقف إعدادات الرقابة: سقف الخصم نسبة
+    // مئوية فلا يتجاوز 100 أبدًا، وحد المرتجع مبلغ بالجنيه
+    // بسقف المليار العام نفسه.
+    if (
+      key === 'shift_discount_cap_percent' &&
+      value !== '' &&
+      Number(value) > 100
+    ) {
+      throw new Error(
+        'سقف خصم الوردية نسبة مئوية لا تتجاوز 100'
+      );
+    }
+
+    if (
+      key === 'owner_discount_warn_percent' &&
+      value !== '' &&
+      Number(value) > 100
+    ) {
+      throw new Error(
+        'حد تنبيه خصم المالك نسبة مئوية لا تتجاوز 100'
+      );
+    }
+
+    if (
+      key === 'shift_return_limit' &&
+      value !== '' &&
+      Number(value) > 1e9
+    ) {
+      throw new Error(
+        'حد مرتجع الوردية أكبر من الحد المعقول (مليار)'
+      );
+    }
+
+    return { key, value };
   });
 
-  saveAll();
+  // المتغير فعلًا فقط بقيمته قديم ← جديد بالعربي لكل
+  // المفاتيح (دفعة الإعدادات): اسم/هاتف/واتساب/طابعة/أيام
+  // صلاحية تغيّرت بلا قيمة في السجل كانت سلسلة إثبات ناقصة،
+  // وحفظ بلا أي تغيير لا يصنع سطر ضجيج في سجل العمليات.
+  const changes = prepared.filter(({ key, value }) =>
+    comparableValue(key, settingsBefore[key]) !==
+      comparableValue(key, value));
+
+  if (changes.length > 0) {
+    const saveAll = db.transaction(() => {
+      for (const { key, value } of changes) {
+        upsert.run(key, value);
+      }
+      logAudit(
+        'settings_update',
+        'settings',
+        null,
+        'تحديث إعدادات: ' + changes.map(({ key, value }) =>
+          (SETTINGS_LABELS[key] || 'إعداد') + ': ' +
+          displayValue(key, settingsBefore[key]) +
+          ' ← ' + displayValue(key, value)
+        ).join('، ')
+      );
+    });
+    saveAll();
+  }
 
   return readAllSettings();
 });
 
 ipcMain.handle('medicines:getAll', (event, options) => {
-  requireAnyPermission([
+  const listActor = requireAnyPermission([
     'medicines:view', 'medicines:add', 'medicines:delete',
     'medicines:archive', 'inventory:adjust', 'purchases:create',
-    'sales:create', 'requests:view', 'reports:view'
+    'sales:create', 'requests:view', 'reports:view',
+    'medicines:price'
   ]);
+  // سعر الشراء يظهر لمن شاشته تعرضه أصلًا: عرض الأدوية
+  // (عمود آخر سعر شراء) أو المشتريات (تعبئة الاستلام).
+  // سحب الصلاحيتين معًا يغلقه فعلًا ولو بقي البيع/الطلبات
+  // يفتحان القائمة — لا سرية افتراضية على الوردية العادية.
+  const priceOnlyList = ![
+    'medicines:view', 'purchases:create', 'purchases:view'
+  ].some((permission) => hasPermission(listActor, permission));
 
   // ملاحظة عمود purchase_price في نتيجة هذا
-  // الاستعلام هو آخر سعر شراء معروف للصنف (من أحدث بند شراء،
-  // وإلا قيمة العمود المحفوظة) — قيمة عرض وتعبئة لشاشة
-  // الشراء فقط، لا يقرأها أي حساب مالي أو تقرير. (التعليق
+  // الاستعلام هو «آخر سعر شراء للعلبة» بتعريف واحد يشاركه
+  // التصدير حرفيًا (دفعة بيانات الدواء): آخر سعر شراء موجب
+  // من بنود الشراء، وإلا قيمة العمود المحفوظة إن كانت موجبة،
+  // وإلا فارغ (null) لا صفر — قيمة عرض وتعبئة لشاشة الشراء
+  // فقط، لا يقرأها أي حساب مالي أو تقرير. (التعليق
   // هنا لا داخل نص الاستعلام: بطاريات الاختبار تستخرج نص
   // الاستعلام حرفيًا وتنفذه بعد طيّ المسافات، وأي تعليق SQL
   // بداخله كان سيبتلع بقية الاستعلام.)
@@ -4864,16 +7213,23 @@ ipcMain.handle('medicines:getAll', (event, options) => {
     options && options.includeArchived === true
   );
 
+  // دفعة التشغيلات: أصحاب المخزون أو تنبيه النواقص قبل
+  // قصّ 50000 فلا يختفي الحي خلف دليل فارغ، وexpiry_date
+  // أقرب صالح للتنبيه بينما nearest_expiry_date الأقرب
+  // مطلقًا لعمود العرض (منتهيًا كان أو صالحًا)، وتاريخ
+  // فاسد بكمية موجبة له كمية تنبيه مستقلة لا يبتلعها
+  // الصالح ولا المنتهي، ورقم تشغيلة الأقرب الصالح للشارة.
   // الإصدار 2.6.0 (مراجعة ): الاستعلام أعيدت
   // كتابته من 7 استعلامات فرعية مرتبطة تُنفَّذ لكل صف إلى
   // تجميعات مسبقة واحدة لكل جدول تُربط بـ LEFT JOIN — نفس
   // الأعمدة بنفس الترتيب ونفس المعاني حرفيًا (تُتحقق منها
   // بطارية مقارنة تفاضلية في phase26)، فيبقى زمن القائمة
   // ثابتًا تقريبًا مهما كبر الكتالوج.
-  return db.prepare(`
+  const medicineRows = db.prepare(`
     SELECT
       m.id,
       m.name,
+      m.arabic_name,
       m.barcode,
       m.selling_price,
       m.min_stock,
@@ -4892,8 +7248,55 @@ ipcMain.handle('medicines:getAll', (event, options) => {
         AS expired_opened_tablets_quantity,
       bs.expiry_date AS expiry_date,
       os.opened_expiry_date AS opened_expiry_date,
-      COALESCE(lp.purchase_price, m.purchase_price)
-        AS purchase_price
+      bs.nearest_expiry_date AS nearest_expiry_date,
+      os.opened_nearest_expiry_date
+        AS opened_nearest_expiry_date,
+      COALESCE(bs.invalid_expiry_quantity, 0) +
+        COALESCE(os.invalid_opened_quantity, 0)
+        AS invalid_expiry_quantity,
+      COALESCE(bs.recalled_quantity, 0) AS recalled_quantity,
+      COALESCE(os.recalled_opened_quantity, 0)
+        AS recalled_opened_quantity,
+      COALESCE(os.recalled_opened_tablets_quantity, 0)
+        AS recalled_opened_tablets_quantity,
+      (SELECT b2.batch_number FROM batches b2
+        WHERE b2.medicine_id = m.id AND b2.quantity > 0
+          AND b2.recalled_at IS NULL
+          AND date(b2.expiry_date) >= date('now', 'localtime')
+        ORDER BY date(b2.expiry_date) ASC, b2.id ASC
+        LIMIT 1) AS expiry_batch_number,
+      (SELECT b2.quantity FROM batches b2
+        WHERE b2.medicine_id = m.id AND b2.quantity > 0
+          AND b2.recalled_at IS NULL
+          AND date(b2.expiry_date) >= date('now', 'localtime')
+        ORDER BY date(b2.expiry_date) ASC, b2.id ASC
+        LIMIT 1) AS expiry_batch_quantity,
+      (SELECT b2.batch_number FROM batches b2
+        WHERE b2.medicine_id = m.id AND b2.quantity > 0
+          AND date(b2.expiry_date) < date('now', 'localtime')
+        ORDER BY date(b2.expiry_date) ASC, b2.id ASC
+        LIMIT 1) AS expired_batch_number,
+      (SELECT b3.batch_number FROM opened_stock o2
+        JOIN batches b3 ON b3.id = o2.source_batch_id
+        WHERE o2.medicine_id = m.id
+          AND o2.strips_remaining > 0
+          AND b3.recalled_at IS NULL
+          AND date(o2.expiry_date) >= date('now', 'localtime')
+        ORDER BY date(o2.expiry_date) ASC, o2.id ASC
+        LIMIT 1) AS opened_expiry_batch_number,
+      (SELECT o2.strips_remaining FROM opened_stock o2
+        JOIN batches b3 ON b3.id = o2.source_batch_id
+        WHERE o2.medicine_id = m.id
+          AND o2.strips_remaining > 0
+          AND b3.recalled_at IS NULL
+          AND date(o2.expiry_date) >= date('now', 'localtime')
+        ORDER BY date(o2.expiry_date) ASC, o2.id ASC
+        LIMIT 1) AS opened_expiry_batch_quantity,
+      CASE
+        WHEN lp.purchase_price > 0 THEN lp.purchase_price
+        WHEN m.purchase_price > 0 THEN m.purchase_price
+        ELSE NULL
+      END AS purchase_price
 
     FROM medicines m
 
@@ -4901,14 +7304,25 @@ ipcMain.handle('medicines:getAll', (event, options) => {
       SELECT
         medicine_id,
         SUM(CASE
-          WHEN date(expiry_date) >= date('now', 'localtime')
+          WHEN recalled_at IS NULL
+           AND date(expiry_date) >= date('now', 'localtime')
           THEN quantity ELSE 0 END) AS quantity,
         SUM(CASE
           WHEN date(expiry_date) < date('now', 'localtime')
           THEN quantity ELSE 0 END) AS expired_quantity,
+        SUM(CASE
+          WHEN recalled_at IS NOT NULL
+          THEN quantity ELSE 0 END) AS recalled_quantity,
         MIN(CASE
-          WHEN date(expiry_date) >= date('now', 'localtime')
-          THEN expiry_date END) AS expiry_date
+          WHEN recalled_at IS NULL
+           AND date(expiry_date) >= date('now', 'localtime')
+          THEN expiry_date END) AS expiry_date,
+        MIN(CASE
+          WHEN date(expiry_date) IS NOT NULL
+          THEN expiry_date END) AS nearest_expiry_date,
+        SUM(CASE
+          WHEN date(expiry_date) IS NULL
+          THEN quantity ELSE 0 END) AS invalid_expiry_quantity
       FROM batches
       WHERE quantity > 0
       GROUP BY medicine_id
@@ -4916,49 +7330,294 @@ ipcMain.handle('medicines:getAll', (event, options) => {
 
     LEFT JOIN (
       SELECT
-        medicine_id,
+        o.medicine_id AS medicine_id,
         SUM(CASE
-          WHEN tablets_per_strip IS NULL
-           AND date(expiry_date) >= date('now', 'localtime')
-          THEN strips_remaining ELSE 0 END) AS opened_quantity,
+          WHEN o.tablets_per_strip IS NULL
+           AND sb.recalled_at IS NULL
+           AND date(o.expiry_date) >= date('now', 'localtime')
+          THEN o.strips_remaining ELSE 0 END) AS opened_quantity,
         SUM(CASE
-          WHEN tablets_per_strip IS NULL
-           AND date(expiry_date) < date('now', 'localtime')
-          THEN strips_remaining ELSE 0 END)
+          WHEN o.tablets_per_strip IS NULL
+           AND sb.recalled_at IS NOT NULL
+          THEN o.strips_remaining ELSE 0 END)
+          AS recalled_opened_quantity,
+        SUM(CASE
+          WHEN o.tablets_per_strip IS NOT NULL
+           AND sb.recalled_at IS NOT NULL
+          THEN o.strips_remaining ELSE 0 END)
+          AS recalled_opened_tablets_quantity,
+        SUM(CASE
+          WHEN o.tablets_per_strip IS NULL
+           AND date(o.expiry_date) < date('now', 'localtime')
+          THEN o.strips_remaining ELSE 0 END)
           AS expired_opened_quantity,
         SUM(CASE
-          WHEN tablets_per_strip IS NOT NULL
-           AND date(expiry_date) >= date('now', 'localtime')
-          THEN strips_remaining ELSE 0 END)
+          WHEN o.tablets_per_strip IS NOT NULL
+           AND sb.recalled_at IS NULL
+           AND date(o.expiry_date) >= date('now', 'localtime')
+          THEN o.strips_remaining ELSE 0 END)
           AS opened_tablets_quantity,
         SUM(CASE
-          WHEN tablets_per_strip IS NOT NULL
-           AND date(expiry_date) < date('now', 'localtime')
-          THEN strips_remaining ELSE 0 END)
+          WHEN o.tablets_per_strip IS NOT NULL
+           AND date(o.expiry_date) < date('now', 'localtime')
+          THEN o.strips_remaining ELSE 0 END)
           AS expired_opened_tablets_quantity,
         MIN(CASE
-          WHEN date(expiry_date) >= date('now', 'localtime')
-          THEN expiry_date END) AS opened_expiry_date
-      FROM opened_stock
-      WHERE strips_remaining > 0
-      GROUP BY medicine_id
+          WHEN sb.recalled_at IS NULL
+           AND date(o.expiry_date) >= date('now', 'localtime')
+          THEN o.expiry_date END) AS opened_expiry_date,
+        MIN(CASE
+          WHEN date(o.expiry_date) IS NOT NULL
+          THEN o.expiry_date END) AS opened_nearest_expiry_date,
+        SUM(CASE
+          WHEN date(o.expiry_date) IS NULL
+          THEN o.strips_remaining ELSE 0 END)
+          AS invalid_opened_quantity
+      FROM opened_stock o
+      JOIN batches sb ON sb.id = o.source_batch_id
+      WHERE o.strips_remaining > 0
+      GROUP BY o.medicine_id
     ) os ON os.medicine_id = m.id
 
     LEFT JOIN (
       SELECT medicine_id, MAX(id) AS max_item_id
       FROM purchase_items
+      WHERE purchase_price > 0
       GROUP BY medicine_id
     ) lpi ON lpi.medicine_id = m.id
 
     LEFT JOIN purchase_items lp ON lp.id = lpi.max_item_id
 
     ${includeArchived ? '' : 'WHERE m.is_archived = 0'}
-    ORDER BY m.id DESC
+    ORDER BY
+      CASE WHEN
+        COALESCE(bs.quantity, 0) > 0 OR
+        COALESCE(bs.expired_quantity, 0) > 0 OR
+        COALESCE(os.opened_quantity, 0) > 0 OR
+        COALESCE(os.expired_opened_quantity, 0) > 0 OR
+        COALESCE(os.opened_tablets_quantity, 0) > 0 OR
+        COALESCE(os.expired_opened_tablets_quantity, 0) > 0 OR
+        COALESCE(bs.invalid_expiry_quantity, 0) > 0 OR
+        COALESCE(os.invalid_opened_quantity, 0) > 0 OR
+        COALESCE(bs.recalled_quantity, 0) > 0 OR
+        COALESCE(os.recalled_opened_quantity, 0) > 0 OR
+        COALESCE(os.recalled_opened_tablets_quantity, 0) > 0 OR
+        (m.min_stock > 0 AND m.is_archived = 0 AND
+          (CASE
+            WHEN m.tablets_per_box IS NOT NULL THEN
+              COALESCE(bs.quantity, 0) * m.tablets_per_box +
+                COALESCE(os.opened_tablets_quantity, 0)
+            WHEN m.strips_per_box IS NOT NULL THEN
+              COALESCE(bs.quantity, 0) * m.strips_per_box +
+                COALESCE(os.opened_quantity, 0)
+            ELSE COALESCE(bs.quantity, 0)
+          END) <=
+          m.min_stock *
+            COALESCE(m.tablets_per_box, m.strips_per_box, 1))
+      THEN 0 ELSE 1 END ASC,
+      m.id DESC
     LIMIT 50000
   `).all();
+  if (priceOnlyList) {
+    for (const row of medicineRows) {
+      row.purchase_price = null;
+    }
+  }
+  return medicineRows;
 });
 
   
+
+// مفتاح اسم الدواء للمطابقة: مصدر التطبيع الخادمي واحد هو
+// normalizeDirectoryName أدناه (حالة الأحرف، صور الحروف
+// العربية، التشكيل، الأرقام المشرقية والفارسية ۵۰۰،
+// والمسافات المتكررة) حتى لا يصنع اختلاف كتابة توأمًا في
+// اليدوي ويمر في الاستيراد/الدليل أو العكس. البديل المطابق
+// حرفيًا احتياط فقط إن لم تُحمَّل دالة الدليل في سياق ما.
+function medicineNameKey(text) {
+  if (typeof normalizeDirectoryName === 'function') {
+    return normalizeDirectoryName(text);
+  }
+  return String(text || '')
+    .toLowerCase()
+    .replace(/[ً-ٰٟـ]/g, '')
+    .replace(/[إأآٱ]/g, 'ا')
+    .replace(/ة/g, 'ه')
+    .replace(/ى/g, 'ي')
+    .replace(/ؤ/g, 'و')
+    .replace(/ئ/g, 'ي')
+    .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x660))
+    .replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x6F0))
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+// هوية اسم الدواء اتجاهية: اسم الوارد مطابق لاسم القائم
+// أو لاسمه العربي، أو الاسم العربي الوارد مطابق لاسم
+// القائم — وإلا دخل توأم عبر الاسم العربي (قائم «ون تو
+// ثري 20 قرص» بلا باركود واستيراد الدليل واسمه العربي
+// نفسه، أو قائم Concor 5 واسمه العربي «كونكور 5» وصف
+// «كونكور ٥» بباركود) وانقسم المخزون بين صنفين. أما
+// تطابق الاسم العربي الوارد مع الاسم العربي القائم وحده
+// مع اختلاف الاسمين الأساسيين فليس هوية ولا يحجب: الدليل
+// فيه أصناف اسمها العربي واحد واسمها الأساسي مختلف
+// بتركيزها أو عبوتها (antimigrozan 2.5/5، humulin n/r،
+// ceftriaxone i.m./i.v.، dozova 30/60) وهي أصناف
+// مستقلة، وتعميم الاسم العربي هويةً حجب 151 صنف دليل
+// عند استيراده كله (رجوع كريم والمحاسب، 2.19.28).
+function medicineNameIdentityMatches(
+  name, arabicName, existingName, existingArabicName
+) {
+  const nameKey = medicineNameKey(name);
+  const arabicKey = medicineNameKey(arabicName);
+  const existingNameKey = medicineNameKey(existingName);
+  const existingArabicKey = medicineNameKey(existingArabicName);
+  return Boolean(
+    (nameKey &&
+      (nameKey === existingNameKey ||
+        nameKey === existingArabicKey)) ||
+    (arabicKey && arabicKey === existingNameKey)
+  );
+}
+
+function medicineBarcodeKey(value) {
+  if (typeof barcodeZeroNormalized === 'function') {
+    return barcodeZeroNormalized(value);
+  }
+  const text = medicineNameKey(value).replace(/[\s\-_]+/g, '');
+  return text ? text.replace(/^0+/, '') || '0' : '';
+}
+
+// توأم الاسم اليدوي (رحلة الدواء): إضافة اسم مطابق بعد
+// التطبيع لدواء قائم بلا باركود يميّز أحدهما تقسم المخزون
+// والبحث بين صنفين لا يفرق بينهما الكاشير. الاستيراد
+// والدليل يمنعان ذلك بنفس القاعدة في نواة الاستيراد؛ هنا
+// تُمنع الإضافة/إعادة التسمية اليدوية أيضًا. باركودان
+// مختلفان فعلًا يميّزان صنفين كما في
+// قاعدة الاستيراد المعتمدة فيدخلان. المؤرشف لا يُعاد إنشاؤه
+// توأمًا: إلغاء أرشفته يعيد مخزونه وتاريخه، وإنشاء جديد ثم
+// إلغاء أرشفة القديم كان سيصنع التوأم نفسه.
+function assertNoMedicineNameTwin(name, arabicName, barcode, excludeId) {
+  if (!medicineNameKey(name) && !medicineNameKey(arabicName)) return;
+  const rows = db.prepare(
+    'SELECT id, name, arabic_name, barcode, is_archived ' +
+    'FROM medicines'
+  ).all();
+  const candidates = rows.filter((row) => {
+    if (row.id === excludeId) return false;
+    if (!medicineNameIdentityMatches(
+      name, arabicName, row.name, row.arabic_name)) return false;
+    if (barcode && row.barcode &&
+        medicineBarcodeKey(barcode) !==
+          medicineBarcodeKey(row.barcode)) {
+      return false;
+    }
+    return true;
+  });
+  // النشط هو القائم الذي يُعدَّل؛ المؤرشف يُقال إن وحده.
+  const twin = candidates.find((row) => !row.is_archived) ||
+    candidates[0] || null;
+  if (!twin) return;
+  const twinLabel = twin.arabic_name &&
+      medicineNameKey(twin.arabic_name) !==
+        medicineNameKey(twin.name)
+    ? twin.name + ' (' + twin.arabic_name + ')'
+    : twin.name;
+  if (twin.is_archived) {
+    throw new Error(
+      'يوجد دواء مؤرشف بنفس الاسم (اسم الجديد مطابق لاسمه ' +
+      'أو اسمه العربي، أو الاسم العربي الجديد مطابق لاسمه) «' +
+      twinLabel + '»؛ ' +
+      'لا يُنشأ توأم جديد يقسم المخزون — ألغِ أرشفته من قائمة ' +
+      'الأدوية (إظهار المؤرشفة) فيعود بمخزونه وسعره، أو ميّز ' +
+      'اسم الجديد بتركيزه أو عبواته'
+    );
+  }
+  throw new Error(
+    'يوجد دواء مسجل بنفس الاسم (اسم الجديد مطابق لاسمه ' +
+    'أو اسمه العربي، أو الاسم العربي الجديد مطابق لاسمه) «' +
+    twinLabel + '»' +
+    (twin.barcode ? ' (باركود ' + twin.barcode + ')' : ' بلا باركود') +
+    '؛ إضافة توأم بنفس الاسم تقسم المخزون بين صنفين. عدّل ' +
+    'الدواء القائم، أو ميّز اسم الجديد بتركيزه أو عبواته'
+  );
+}
+
+// بطاقات نشطة بنفس هوية الاسم الاتجاهية وباركود مختلف
+// فعلًا (بطاقة مكررة دفعة 1): إنشاؤها مسموح لعبوة أو
+// شركة مختلفة، لكنه لا يمر صامتًا — التأكيد يعرض
+// القائمة وسعرها ومخزونها وباركودها، وسطر الإضافة
+// يوسمها توأم اسم قائم. الاسم العربي وحده مطابقًا
+// لاسم عربي قائم مع اختلاف الاسمين الأساسيين ليس
+// هوية فلا يدخل هنا أصلًا.
+function medicineNameIdentitySiblings(
+  name, arabicName, barcode, excludeId
+) {
+  if (!barcode) return [];
+  const rows = db.prepare(
+    'SELECT id, name, arabic_name, barcode, selling_price ' +
+    'FROM medicines WHERE is_archived = 0'
+  ).all();
+  return rows.filter((row) =>
+    row.id !== excludeId &&
+    row.barcode &&
+    medicineBarcodeKey(row.barcode) !==
+      medicineBarcodeKey(barcode) &&
+    medicineNameIdentityMatches(
+      name, arabicName, row.name, row.arabic_name)
+  ).map((row) => {
+    const sealed = db.prepare(`
+      SELECT COALESCE(SUM(quantity), 0) AS boxes
+      FROM batches
+      WHERE medicine_id = ? AND quantity > 0
+        AND recalled_at IS NULL
+        AND date(expiry_date) >= date('now', 'localtime')
+    `).get(row.id);
+    const opened = db.prepare(`
+      SELECT
+        COALESCE(SUM(CASE WHEN o.tablets_per_strip IS NULL
+          THEN o.strips_remaining ELSE 0 END), 0) AS strips,
+        COALESCE(SUM(CASE WHEN o.tablets_per_strip IS NOT NULL
+          THEN o.strips_remaining ELSE 0 END), 0) AS tablets
+      FROM opened_stock o
+      JOIN batches sb ON sb.id = o.source_batch_id
+      WHERE o.medicine_id = ? AND o.strips_remaining > 0
+        AND sb.recalled_at IS NULL
+        AND date(o.expiry_date) >= date('now', 'localtime')
+    `).get(row.id);
+    return {
+      ...row,
+      stock_boxes: sealed ? sealed.boxes : 0,
+      opened_strips: opened ? opened.strips : 0,
+      opened_tablets: opened ? opened.tablets : 0
+    };
+  });
+}
+
+function medicineSiblingStockText(sibling) {
+  return sibling.stock_boxes + ' علبة مقفلة متاحة' +
+    (sibling.opened_strips > 0
+      ? ' + ' + sibling.opened_strips + ' شريط مفتوح' : '') +
+    (sibling.opened_tablets > 0
+      ? ' + ' + sibling.opened_tablets + ' برشامة مفتوحة' : '');
+}
+
+function validateArabicName(value) {
+  if (value === undefined) return undefined;
+  if (value === null) return null;
+  if (typeof value !== 'string') {
+    throw new Error('الاسم العربي للدواء يجب أن يكون نصًا');
+  }
+  const trimmed = value.trim();
+  if (trimmed.length > 200) {
+    throw new Error('الاسم العربي للدواء أطول من اللازم (200 حرف كحد أقصى)');
+  }
+  // اسم عربي علامات بس («ـ» أو «---») هوية فارغة كالباركود:
+  // يُحفظ فارغًا لا نصًا لا يطابق بحثًا أبدًا.
+  return trimmed && medicineNameKey(trimmed) &&
+      hasRealMedicineLetterOrNumber(trimmed)
+    ? trimmed : null;
+}
 
 // تعريف البيع بالشريط: عدد الشرائط في العلبة وحده هو التعريف
 // أبدًا، بل يُشتق من سعر بيع العلبة — انظر derivedStripPriceCents
@@ -4978,15 +7637,79 @@ function validateStripDefinition(data) {
     return null;
   }
 
+  // علبة الشريط الواحد (تفكيك دفعة 3): شرائط=1 تعريف
+  // مشروع فقط فوق برشامات (assertSingleStripDefinition
+  // أدناه) — شريطها هو علبتها فلا وحدة شريط تظهر،
+  // والبرشامة تُشتق من سعر العلبة مباشرة. بلا برشامات
+  // كان الالتفاف تعريفًا كاذبًا يفسد السعر والكمية صامتًا.
   if (
-    !Number.isInteger(strips) || strips < 2 || strips > 10000
+    !Number.isInteger(strips) || strips < 1 || strips > 10000
   ) {
     throw new Error(
-      'عدد الشرائط في العلبة يجب أن يكون عددًا صحيحًا بين 2 و 10000'
+      'عدد الشرائط في العلبة يجب أن يكون عددًا صحيحًا بين 1 و 10000'
     );
   }
 
   return { stripsPerBox: strips };
+}
+
+// حرف أو رقم حقيقي بعد تجريد التطويل والتشكيل وعلامات
+// الترقيم والرموز: التطويل «ـ» (U+0640) حرف في Unicode
+// (\p{L}) فكان يعدّي فحص «فيه حرف» وحده، و«---» مفتاحه
+// بعد التطبيع «---» لا يفرغ — وكلاهما هوية فارغة لا اسم
+// ولا باركود. الشرطات والنقط داخل اسم/باركود شرعي مع
+// حروف أو أرقام («ABC-123.99») لا تُمس: التجريد للفحص
+// فقط، والقيمة الشرعية تُحفظ كما كُتبت.
+function hasRealMedicineLetterOrNumber(value) {
+  return /[\p{L}\p{N}]/u.test(
+    String(value || '')
+      .replace(/ـ/g, '')
+      .replace(/[\p{M}\p{P}\p{S}]/gu, '')
+  );
+}
+
+// باركود بلا حرف ولا رقم حقيقي («-» أو «--» عادة شائعة في
+// ملفات الصيدليات لمعنى «لا باركود»، و«ـ» تطويل وحده)
+// ليس باركودًا: يُحفظ فارغًا (null) يدويًا وتعديلًا
+// واستيرادًا، فلا يصطدم صفان به بقيد UNIQUE ولا يُسقط
+// الاستيراد كله بخطأ خام (دفعة بيانات الدواء).
+function cleanMedicineBarcode(value) {
+  if (typeof value !== 'string') {
+    return null;
+  }
+  const trimmed = value.trim();
+  if (!trimmed || !hasRealMedicineLetterOrNumber(trimmed)) {
+    return null;
+  }
+  return trimmed;
+}
+
+// اسم بلا حرف ولا رقم حقيقي («ـ» تطويل وحده أو «---»
+// و«...» و«- -» و«***») هوية فارغة: يُرفض يدويًا ويكون
+// خطأ صف في الاستيراد، فلا يدخل دواء بلا اسم حقيقي
+// يلتبس بحثه وتوأمه على الكاشير.
+function assertMedicineNameIdentity(name) {
+  if (!medicineNameKey(name) ||
+      !hasRealMedicineLetterOrNumber(name)) {
+    throw new Error(
+      'اسم الدواء مكتوب علامات بس بلا حروف أو أرقام حقيقية؛ ' +
+      'اكتب اسم الدواء نفسه'
+    );
+  }
+}
+
+// حد أدنى افتراضي واحد للأصناف الجديدة (دفعة بيانات
+// الدواء): إعداد low_stock_default إن كان عددًا صحيحًا غير
+// سالب ضمن السقف، وإلا 10 — يعبّئ خانة الإضافة اليدوية في
+// الواجهة بنفس القاعدة، ويُستخدم خادميًا عند غياب الحد في
+// الإضافة اليدوية والاستيراد معًا فلا تختلف الطرق.
+function defaultMinStockFromSettings() {
+  const settings = readAllSettings();
+  const parsed = Number.parseInt(settings.low_stock_default, 10);
+  return Number.isInteger(parsed) && parsed >= 0 &&
+      parsed <= 1000000
+    ? parsed
+    : 10;
 }
 
 // سعر بيع العلبة الفعلي (قرار المالك 2026-12-19): البيع لا
@@ -5031,6 +7754,161 @@ function assertTwoDecimals(value, label) {
       'بالقرش (خانتان عشريتان كحد أقصى) — لن يُقرَّب صامتًا'
     );
   }
+}
+
+// مجمع تكلفة التشغيلة (دفعة البونص): شراء 100+10 بونص
+// × 37.43 مجمعه 374,300 قرش على 110 علب مستلمة، وتكلفة
+// أول 30 خارجة F(30) − F(0) = 102,082 قرشًا (1,020.82)
+// بتوزيع تراكمي نصف-لأعلى بعدّ صحيح، فيغلق مجموع كل
+// الخارج على المجمع بالضبط بلا سعر وحدة 34.03 يصنع
+// 30 قرشًا وهمية. تشغيلة قديمة مجمعها NULL تبقى بسعر
+// وحدتها التاريخي حرفيًا. حدث يغيّر أساس المتبقي
+// (مرتجع شراء بخصم مختلف، مرتجع بيع، جرد) يعيد ضبط
+// المقطع: received = كمية المتبقي وpool = أساسه، فتبقى
+// التوزيعات اللاحقة تراكمية على الأساس الجديد.
+function batchHasCostPool(batch) {
+  return batch && batch.cost_pool_cents !== null &&
+    batch.cost_pool_cents !== undefined &&
+    Number(batch.received_quantity) > 0;
+}
+
+function batchPoolCumulativeCents(batch, outQuantity) {
+  const received = Number(batch.received_quantity);
+  const pool = Number(batch.cost_pool_cents);
+  const out = Math.max(
+    0, Math.min(Number(outQuantity) || 0, received)
+  );
+  if (pool <= 500000000) {
+    return Math.floor(
+      (2 * out * pool + received) / (2 * received)
+    );
+  }
+  return Math.round(out * pool / received);
+}
+
+function batchRemainingBasisCents(batch) {
+  if (!batch || Number(batch.quantity || 0) <= 0) return 0;
+  // كل المتبقي صفري القيمة: لا أساس محمول ولو بقي مجمع
+  // تاريخي لم يُستهلك (مجموعة أ).
+  if (Number(batch.quantity) - batchZeroQuantity(batch) <= 0) {
+    return 0;
+  }
+  if (batchHasCostPool(batch)) {
+    return Math.max(
+      0,
+      Number(batch.cost_pool_cents) -
+        Number(batch.cost_out_cents || 0)
+    );
+  }
+  return Math.max(
+    0,
+    Math.round(
+      (Number(batch.quantity || 0) - batchZeroQuantity(batch)) *
+        Math.round(Number(batch.purchase_price || 0) * 100)
+    )
+  );
+}
+
+// كمية صفرية صريحة (مجموعة أ، جرد 04:42 دفعة 2): علب
+// دخلت بفائض منتهٍ/فاسد قيمته صفر. هي جزء من quantity
+// الفيزيائية لكن ليست من مقطع المجمع المقيّم، وتُستهلك
+// صفرًا أولًا في أي خروج فيزيائي (بيع/فتح فرط/مرتجع
+// شراء/عجز جرد) فلا تُخفف تكلفة المقيّمة ولا يبقى أساس
+// شبحي بعد خروج الكل. ثابت: الأساس بعد = قبل + قيمة
+// التسوية المختومة.
+function batchZeroQuantity(batch) {
+  return Math.max(0, Math.min(
+    Number(batch && batch.quantity) || 0,
+    Number(batch && batch.zero_cost_quantity) || 0
+  ));
+}
+
+// تكلفة خروج quantity علبة مقيّمة فقط (بلا صفرية) الآن
+// بالقروش، بلا كتابة: تراكمية على المقطع الحالي.
+function batchValuedOutCostCents(batch, quantity) {
+  const qty = Math.max(0, Number(quantity) || 0);
+  if (qty === 0) return 0;
+  if (batchHasCostPool(batch)) {
+    const outBefore = Number(batch.cost_out_quantity || 0);
+    return Math.max(
+      0,
+      batchPoolCumulativeCents(batch, outBefore + qty) -
+        Number(batch.cost_out_cents || 0)
+    );
+  }
+  return qty *
+    Math.round(Number(batch.purchase_price || 0) * 100);
+}
+
+// تكلفة خروج فيزيائي: الصفرية أولًا بصفر ثم المقيّمة.
+function batchOutCostCents(batch, quantity) {
+  const qty = Math.max(0, Number(quantity) || 0);
+  const zeroPart = Math.min(qty, batchZeroQuantity(batch));
+  return batchValuedOutCostCents(batch, qty - zeroPart);
+}
+
+// تسجيل خروج علب مقفلة (بيع/فتح للفرط/مرتجع شراء) على
+// مجمع التشغيلة وصفرتها داخل معاملة المستدعي، وإرجاع
+// التكلفة وعدد الصفرية المستهلكة. الكمية نفسها يخصمها
+// المستدعي بعبارة التحديث القائمة.
+function recordBatchCostOut(batch, quantity) {
+  const qty = Math.max(0, Number(quantity) || 0);
+  const zeroPart = Math.min(qty, batchZeroQuantity(batch));
+  const valuedPart = qty - zeroPart;
+  const costCents = batchValuedOutCostCents(batch, valuedPart);
+  if (zeroPart > 0) {
+    const zeroAfter =
+      Number(batch.zero_cost_quantity || 0) - zeroPart;
+    db.prepare(
+      'UPDATE batches SET zero_cost_quantity = ? WHERE id = ?'
+    ).run(zeroAfter, batch.id);
+    batch.zero_cost_quantity = zeroAfter;
+  }
+  if (batchHasCostPool(batch) && valuedPart > 0) {
+    const outQuantity =
+      Number(batch.cost_out_quantity || 0) + valuedPart;
+    const outCents =
+      Number(batch.cost_out_cents || 0) + costCents;
+    db.prepare(`
+      UPDATE batches
+      SET cost_out_quantity = ?, cost_out_cents = ?
+      WHERE id = ?
+    `).run(outQuantity, outCents, batch.id);
+    batch.cost_out_quantity = outQuantity;
+    batch.cost_out_cents = outCents;
+  }
+  batch.lastZeroQuantityOut = zeroPart;
+  return costCents;
+}
+
+// إعادة ضبط مقطع المجمع على المتبقي بعد حدث غيّر أساسه،
+// مع مزامنة سعر وحدة التشغيلة المعروض (التكلفة الفعلية
+// المخففة للمقيّمة) حتى تطابق قيمة المخزون الأساس.
+// zeroQuantity: صفرية المتبقي الفيزيائي — ليست من المقطع
+// فلا تُخفف الوحدة. كمية مقيّمة صفر أساسها صفر دائمًا.
+function resetBatchCostPool(
+    batchId, quantity, basisCents, zeroQuantity) {
+  const qty = Math.max(0, Number(quantity) || 0);
+  const zero = Math.max(0, Math.min(
+    qty, Number(zeroQuantity) || 0));
+  const valuedQty = qty - zero;
+  const basis = valuedQty > 0
+    ? Math.max(0, Math.round(Number(basisCents) || 0))
+    : 0;
+  db.prepare(`
+    UPDATE batches
+    SET received_quantity = CASE WHEN ? > 0 THEN ?
+          WHEN received_quantity > 0 THEN received_quantity
+          ELSE 0 END,
+        cost_pool_cents = ?,
+        cost_out_quantity = 0, cost_out_cents = 0,
+        zero_cost_quantity = ?,
+        purchase_price = CASE WHEN ? > 0
+          THEN ? * 1.0 / ? / 100.0 ELSE purchase_price END
+    WHERE id = ?
+  `).run(
+    valuedQty, valuedQty, basis, zero,
+    valuedQty, basis, valuedQty, batchId);
 }
 
 // مبلغ الخصم نفسه (قرار المالك 2026-12-19): التقريب دائمًا
@@ -5081,8 +7959,10 @@ function percentDiscountCents(subtotalCents, pctHundredths) {
 function derivedStripPriceCents(sellingPrice, stripsPerBox) {
   const sellingCents = roundedSellingPriceCents(sellingPrice);
 
+  // شرائط=1: سعر الشريط هو سعر العلبة نفسه داخليًا
+  // لاشتقاق البرشامة منه، ولا يظهر وحدةً في أي سطح.
   if (
-    !Number.isInteger(stripsPerBox) || stripsPerBox < 2 ||
+    !Number.isInteger(stripsPerBox) || stripsPerBox < 1 ||
     !Number.isFinite(sellingCents) || sellingCents <= 0
   ) {
     return 0;
@@ -5140,7 +8020,7 @@ function validateTabletDefinition(data, effectiveStripsPerBox) {
 
   if (
     !Number.isInteger(effectiveStripsPerBox) ||
-    effectiveStripsPerBox < 2
+    effectiveStripsPerBox < 1
   ) {
     throw new Error(
       'البيع بالبرشامة يتطلب تعريف عدد الشرائط في العلبة أولًا؛ ' +
@@ -5157,6 +8037,20 @@ function validateTabletDefinition(data, effectiveStripsPerBox) {
   }
 
   return { tabletsPerBox: tablets };
+}
+
+// شرائط=1 بلا برشامات (أو برشامة واحدة) تعريف فارغ:
+// الشريط هو العلبة نفسها فلا بيع فرط أصلًا، وقبوله كان
+// يفتح وحدة شريط بسعر العلبة وكمية علبة باسم شريط.
+function assertSingleStripDefinition(stripsPerBox, tabletsPerBox) {
+  if (stripsPerBox === 1 &&
+      !(Number.isInteger(tabletsPerBox) && tabletsPerBox >= 2)) {
+    throw new Error(
+      'علبة الشريط الواحد تتباع بالبرشامة: اكتب إجمالي ' +
+      'عدد البرشامات في العلبة (2 فأكثر) مع عدد الشرائط 1، ' +
+      'أو سيب خانة الشرائط فاضية لو البيع بالعلبة بس'
+    );
+  }
 }
 
 // حارس تغيير تعريف الشريط عند وجود رصيد مفتوح:
@@ -5198,38 +8092,78 @@ function assertStripDefinitionChangeable(medicineId, existing, next) {
 function assertPackagingDefinitionChangeable(
   medicineId, existing, nextStripsPerBox, nextTabletsPerBox
 ) {
-  if (!existing || !existing.strips_per_box) {
+  if (!existing) {
     return;
   }
 
   if (
-    nextStripsPerBox === existing.strips_per_box &&
+    nextStripsPerBox === (existing.strips_per_box || null) &&
     nextTabletsPerBox === (existing.tablets_per_box || null)
   ) {
     return;
   }
 
-  const opened = db.prepare(`
+  // تعريف أول مرة (دفعة بيانات الدواء): صنف دليل/استيراد بلا
+  // تعريف شرائط يُستلم ويُباع بالعلبة، ثم تعريف الشرائط (أو
+  // البرشامات فوق شرائط قائمة) أول مرة يجوز رغم مخزون مقفل
+  // ومبيعات علب غير مرتجعة — لا تاريخ فرط يُعاد كتابته،
+  // ومرتجع علبة بيعت قبل التعريف يعود علبة كاملة لتشغيلته
+  // كما هو. شرطه الوحيد: لا رصيد مفتوح، لأن دفعات الفرط
+  // القائمة تحمل وحدة تعريفها لقطةً وخلطها بتعريف جديد
+  // يقرأ شرائطها برشامات أو العكس. أما تغيير تعريف قائم أو
+  // إلغاؤه فيبقى مقفلًا بالمخزون والمبيعات كما كان حرفيًا:
+  // 100 علبة من 3 شرائط إلى شريطين تخفي 100 شريط صامتًا،
+  // ومرتجع علبة بيعت بالتعريف القديم يُقرأ بالجديد فيضيع
+  // شريط منها.
+  const stripsFirstTime =
+    !existing.strips_per_box && Boolean(nextStripsPerBox);
+  const tabletsFirstTime =
+    !existing.tablets_per_box && Boolean(nextTabletsPerBox);
+  const onlyFirstTimeDefinition =
+    (stripsFirstTime || tabletsFirstTime) &&
+    (stripsFirstTime ||
+      nextStripsPerBox === (existing.strips_per_box || null)) &&
+    (tabletsFirstTime ||
+      nextTabletsPerBox === (existing.tablets_per_box || null));
+
+  const locked = db.prepare(`
+    SELECT COALESCE(SUM(quantity), 0) AS boxes
+    FROM batches
+    WHERE medicine_id = ? AND quantity > 0
+  `).get(medicineId);
+  const openedAny = db.prepare(`
     SELECT COALESCE(SUM(strips_remaining), 0) AS remaining
     FROM opened_stock
-    WHERE medicine_id = ?
+    WHERE medicine_id = ? AND strips_remaining > 0
   `).get(medicineId);
 
-  if (opened && opened.remaining > 0) {
+  if (openedAny && openedAny.remaining > 0) {
     throw new Error(
-      'لا يمكن تغيير تعريف الشرائط أو البرشامات أو إلغاؤه وهناك ' +
-      'رصيد مفتوح متبقٍّ لهذا الدواء؛ بِع الرصيد المفتوح أو ' +
-      'سوِّه بالجرد أولًا'
+      'لا يمكن تغيير تعريف شرائط/برشامات العلبة وهناك مخزون ' +
+      'لهذا الدواء (' + (locked ? locked.boxes : 0) + ' علبة مقفلة' +
+      ' ورصيد مفتوح متبقٍّ' +
+      ')؛ تغيير التعريف والمخزون قائم يضيّع شرائط من كل علبة ' +
+      'صامتًا. عرّف التعبئة قبل الاستلام أو بعد نفاد المخزون، ' +
+      'وإن تغيّرت عبوات الدواء فعلًا عرّفها صنفًا جديدًا مستقلًا'
     );
   }
 
-  // امتداد الحارس:
-  // دفعة فرط فارغة ليست ميتة — مرتجع بيع قديم يعيد إليها
-  // وحداتها بلقطة تعريفها الأصلي. فلو تغيّر التعريف وبقي بيع
-  // فرط غير مُرجَع، أمكن أن يعود فيحيي دفعة بتعريف قديم وسط
-  // دفعات التعريف الجديد، وتختلط وحدات العصرين في بيع واحد.
-  // التعريف إذن لا يتغير وهناك أي تخصيص فرط لم يُرجَع كاملًا
-  // بعد؛ من تغيّرت عبوات دوائه فعلًا يعرّفه صنفًا مستقلًا.
+  if (!onlyFirstTimeDefinition && locked && locked.boxes > 0) {
+    throw new Error(
+      'لا يمكن تغيير تعريف شرائط/برشامات العلبة وهناك مخزون ' +
+      'لهذا الدواء (' + locked.boxes + ' علبة مقفلة' +
+      ')؛ تغيير التعريف والمخزون قائم يضيّع شرائط من كل علبة ' +
+      'صامتًا. عرّف التعبئة قبل الاستلام أو بعد نفاد المخزون، ' +
+      'وإن تغيّرت عبوات الدواء فعلًا عرّفها صنفًا جديدًا مستقلًا'
+    );
+  }
+
+  // دفعة فرط فارغة ليست ميتة — مرتجع بيع فرط قديم يعيد إليها
+  // وحداتها بلقطة تعريفها الأصلي. فتعريف البرشامات أول مرة
+  // بعد بيع شرائط لم تُرجَع بعد كان سيحيي مرتجعها دفعةَ
+  // شرائط وسط دفعات برشامات فتُقرأ وحداتها برشامات. التعريف
+  // إذن لا يمس ما دام أي تخصيص فرط لم يُرجَع كاملًا بعد؛
+  // من تغيّرت عبوات دوائه فعلًا يعرّفه صنفًا مستقلًا.
   const unreturned = db.prepare(`
     SELECT COUNT(*) AS count
     FROM sale_item_opened sio
@@ -5251,6 +8185,131 @@ function assertPackagingDefinitionChangeable(
       'فرط لهذا الدواء لم تُرجَع بعد؛ إرجاعها لاحقًا يعيدها ' +
       'بتعريفها الأصلي فيختلط التعريفان. إن تغيّرت عبوات ' +
       'الدواء فعلًا، عرّفه كصنف جديد مستقل'
+    );
+  }
+
+  // بيع العلب نفسه: علبة بيعت بتعريف 3 شرائط ومخزونها صفر
+  // ثم غُيّر التعريف لشريطين، مرتجعها يُقرأ بالتعريف الحالي
+  // فيضيع شريط من العلبة المرتجعة. فتغيير تعريف قائم لا
+  // يجوز ما دام أي بند بيع علب (unit = 0) لم يُرجَع
+  // بالكامل — مرتجع جزئي يبقي الحارس، والكامل يحرره.
+  // أما التعريف أول مرة فلا تعريف قديمًا بيعت به العلبة،
+  // ومرتجعها يعود علبة كاملة كما خرج، فلا يحبسه هذا الحارس.
+  if (!onlyFirstTimeDefinition) {
+    const unreturnedBoxes = db.prepare(`
+      SELECT COUNT(*) AS count
+      FROM sale_items si
+      WHERE si.medicine_id = ?
+        AND si.unit = 0
+        AND si.quantity * ? > COALESCE((
+          SELECT SUM(sri.quantity * CASE
+            COALESCE(sri.unit, si.unit)
+            WHEN 2 THEN 1
+            WHEN 1 THEN ?
+            ELSE ?
+          END)
+          FROM sale_return_items sri
+          WHERE sri.sale_item_id = si.id
+        ), 0)
+    `).get(
+      medicineId,
+      existing.tablets_per_box || existing.strips_per_box || 1,
+      existing.tablets_per_box && existing.strips_per_box
+        ? existing.tablets_per_box / existing.strips_per_box
+        : 1,
+      existing.tablets_per_box || existing.strips_per_box || 1
+    );
+
+    if (unreturnedBoxes && unreturnedBoxes.count > 0) {
+      throw new Error(
+        'لا يمكن تغيير تعريف شرائط/برشامات العلبة وهناك مبيعات ' +
+        'علب لهذا الدواء لم تُرجَع بالكامل بعد؛ مرتجع علبة ' +
+        'بيعت بالتعريف الحالي يُقرأ بالتعريف الجديد فيضيع ' +
+        'شريط منها. أرجع مبيعات العلب كاملة أولًا أو عرّف ' +
+        'العبوة الجديدة صنفًا مستقلًا'
+      );
+    }
+  }
+}
+
+// مرجع قرار التسعير (دفعة الأسعار): عدد العلب القائمة
+// المتأثرة بسعر الرف، وتكلفة أقرب تشغيلة FEFO الفعلية
+// بعد البونص من أساسها المتبقي على كميتها المقيّمة —
+// لا «آخر سعر شراء» المضلل بعد بونص 100+10.
+function medicinePriceDecisionInfo(medicineId) {
+  const batches = db.prepare(`
+    SELECT * FROM batches
+    WHERE medicine_id = ? AND quantity > 0
+    ORDER BY expiry_date ASC, id ASC
+  `).all(medicineId);
+  const stockBoxes = batches.reduce(
+    (sum, batch) => sum + Number(batch.quantity || 0), 0);
+  // الفرط المفتوح يعاد تسعيره مع الرف (جولة تغيير
+  // السعر): «0 علبة» وشريطان مفتوحان كان كذبًا مطمئنًا.
+  let openedStrips = 0;
+  try {
+    const openedRow = db.prepare(`
+      SELECT COALESCE(SUM(strips_remaining), 0) AS total
+      FROM opened_stock
+      WHERE medicine_id = ? AND strips_remaining > 0
+    `).get(medicineId);
+    openedStrips = Number(openedRow ? openedRow.total : 0) || 0;
+  } catch (error) {
+    openedStrips = 0;
+  }
+  let nearestEffectiveCostCents = null;
+  for (const batch of batches) {
+    const valued = Number(batch.quantity) -
+      batchZeroQuantity(batch);
+    if (valued <= 0) continue;
+    const basis = batchRemainingBasisCents(batch);
+    if (basis > 0) {
+      nearestEffectiveCostCents = basis / valued;
+      break;
+    }
+  }
+  return { stockBoxes, openedStrips, nearestEffectiveCostCents };
+}
+
+function priceDecisionStockText(info) {
+  const boxes = Number(info.stockBoxes || 0);
+  const opened = Number(info.openedStrips || 0);
+  if (boxes > 0 && opened > 0) {
+    return boxes + ' علبة قائمة و' + opened + ' شريط مفتوح';
+  }
+  if (opened > 0) {
+    return opened + ' شريط مفتوح (لا علب مقفلة)';
+  }
+  return boxes + ' علبة قائمة';
+}
+
+// حارس غلطة الإصبع: قفزة مضاعفة/تنصيف أو أكثر، أو سعر
+// جديد عند/تحت تكلفة أقرب تشغيلة فعلية، يحتاج تأكيدًا
+// صريحًا موسومًا — تعديل عادي 45 ← 55 يمر بلا سؤال حتى
+// لا يتحول التأكيد لضغطة عمياء. المقارنة بالمقرّب.
+function assertPriceJumpConfirmed(options) {
+  const oldPrice = roundedSellingPrice(options.oldPrice);
+  const newPrice = roundedSellingPrice(options.newPrice);
+  if (!(oldPrice > 0) || oldPrice === newPrice) return;
+  const jump = newPrice >= oldPrice * 2 ||
+    newPrice * 2 <= oldPrice;
+  const info = medicinePriceDecisionInfo(options.medicineId);
+  const underCost = info.nearestEffectiveCostCents !== null &&
+    Math.round(newPrice * 100) <=
+      Math.ceil(info.nearestEffectiveCostCents);
+  if ((jump || underCost) && !options.confirmed) {
+    throw new Error(
+      'PRICE_CONFIRM_REQUIRED:تنبيه سعر بيع «' +
+      (options.name || 'الدواء') + '» هيتغير من ' + oldPrice +
+      ' إلى ' + newPrice + ' جنيه ويسري على ' +
+      priceDecisionStockText(info) +
+      (underCost
+        ? '، والسعر الجديد عند أو تحت التكلفة الفعلية ' +
+          'لأقرب تشغيلة (تقريبًا ' +
+          (Math.round(info.nearestEffectiveCostCents) / 100) +
+          ' جنيه)'
+        : ' — قفزة كبيرة يمكن تكون غلطة إصبع') +
+      '. راجع السعر قبل التأكيد.'
     );
   }
 }
@@ -5290,6 +8349,8 @@ ipcMain.handle('medicines:add', (event, medicine) => {
     throw new Error('اسم الدواء أطول من اللازم (200 حرف كحد أقصى)');
   }
 
+  assertMedicineNameIdentity(medicine.name);
+
   const sellingPrice = roundedSellingPrice(medicine.selling_price);
 
   if (sellingPrice <= 0) {
@@ -5308,16 +8369,18 @@ ipcMain.handle('medicines:add', (event, medicine) => {
     throw new Error('باركود الدواء يجب أن يكون نصًا');
   }
 
-  const barcode = typeof medicine.barcode === 'string'
-    ? medicine.barcode.trim() || null
-    : null;
+  const barcode = cleanMedicineBarcode(medicine.barcode);
 
   if (barcode && barcode.length > 100) {
     throw new Error('باركود الدواء أطول من اللازم (100 حرف كحد أقصى)');
   }
 
-  const minStock = medicine.min_stock === undefined
-    ? 10
+  // الحد الأدنى عند غيابه من إعداد «الحد الأدنى الافتراضي
+  // للأصناف الجديدة» نفسه الذي يعبّئ خانة الإضافة والاستيراد،
+  // لا رقمًا مثبتًا يخالف ما ضبطه المالك.
+  const minStock = medicine.min_stock === undefined ||
+      medicine.min_stock === null
+    ? defaultMinStockFromSettings()
     : medicine.min_stock;
 
   if (
@@ -5337,6 +8400,10 @@ ipcMain.handle('medicines:add', (event, medicine) => {
   const tabletDefinition = validateTabletDefinition(
     medicine,
     stripDefinition ? stripDefinition.stripsPerBox : null
+  );
+  assertSingleStripDefinition(
+    stripDefinition ? stripDefinition.stripsPerBox : null,
+    tabletDefinition ? tabletDefinition.tabletsPerBox : null
   );
 
   // فحص مسبق للباركود المكرر : رسالة
@@ -5364,6 +8431,37 @@ ipcMain.handle('medicines:add', (event, medicine) => {
     }
   }
 
+  const arabicName = validateArabicName(medicine.arabic_name);
+  assertNoMedicineNameTwin(
+    medicine.name, arabicName || null, barcode, null);
+  const identitySiblings = medicineNameIdentitySiblings(
+    medicine.name, arabicName || null, barcode, null);
+  if (identitySiblings.length > 0 &&
+      medicine.confirmDuplicateMedicineCard !== true) {
+    throw new Error(
+      'DUPLICATE_MEDICINE_CARD_CONFIRM: فيه بطاقة قائمة ' +
+      'بنفس هوية الاسم وباركود مختلف: ' +
+      identitySiblings.slice(0, 5).map((sibling) =>
+        '«' + sibling.name + '»' +
+        (sibling.arabic_name &&
+            medicineNameKey(sibling.arabic_name) !==
+              medicineNameKey(sibling.name)
+          ? ' (' + sibling.arabic_name + ')' : '') +
+        ' — باركود ' + sibling.barcode +
+        ' — سعر بيعها ' +
+        roundedSellingPrice(sibling.selling_price).toFixed(2) +
+        ' جنيه — مخزونها ' +
+        medicineSiblingStockText(sibling)
+      ).join('؛ ') +
+      (identitySiblings.length > 5
+        ? '؛ وغيرها ' + (identitySiblings.length - 5) +
+          ' بطاقة بنفس الهوية'
+        : '') +
+      '. لو دي نفس العبوة فعدّل البطاقة القائمة بدل ' +
+      'تقسيم المخزون، ولو عبوة أو شركة مختلفة فعلًا أكد الإنشاء.'
+    );
+  }
+
   // معاملة واحدة لكل كتابات الإضافة
   // الإدخال وتحديثا تعريف الشريط/البرشامة
   // والتدقيق كانوا أربع كتابات متتابعة بلا معاملة؛ عطل بعد
@@ -5375,13 +8473,15 @@ ipcMain.handle('medicines:add', (event, medicine) => {
     result = db.prepare(`
       INSERT INTO medicines (
         name,
+        arabic_name,
         barcode,
         selling_price,
         min_stock
       )
-      VALUES (?, ?, ?, ?)
+      VALUES (?, ?, ?, ?, ?)
     `).run(
       medicine.name.trim(),
+      arabicName === undefined ? null : arabicName,
       barcode,
       sellingPrice,
       minStock
@@ -5425,6 +8525,15 @@ ipcMain.handle('medicines:add', (event, medicine) => {
     'medicines',
     newId,
     'إضافة دواء: ' + medicine.name.trim() +
+      (arabicName ? ' (' + arabicName + ')' : '') +
+      ' — سعر البيع ' + Number(sellingPrice).toFixed(2) + ' جنيه' +
+      ' — الباركود ' + (barcode || 'بلا باركود') +
+      (identitySiblings.length > 0
+        ? ' — توأم اسم قائم بباركود مختلف: ' +
+          identitySiblings.map((sibling) =>
+            '«' + sibling.name + '» باركود ' +
+            sibling.barcode).join('؛ ')
+        : '') +
       (stripDefinition
         ? ' (بيع بالشريط: ' + stripDefinition.stripsPerBox +
           ' شريط/علبة)'
@@ -5443,23 +8552,34 @@ ipcMain.handle('medicines:add', (event, medicine) => {
   );
 });
 
-// تعديل دواء قائم : الاسم والباركود
-// والحد الأدنى وسعر البيع — للمالك بصلاحية الإضافة نفسها. أسعار
-// التشغيلات والفواتير التاريخية لا تُمس؛ سعر البيع الجديد يسري
-// على البيع من لحظته. التدقيق يحفظ القديم والجديد معًا.
+// تعديل دواء قائم: صلاحية الإضافة تعدّل البيانات،
+// وصلاحية تغيير السعر وحدها تعدّل سعر دواء موجود فقط
+// ولا تفتح إضافة جديد ولا أي بيان آخر. أسعار التشغيلات
+// والفواتير التاريخية لا تُمس؛ سعر البيع الجديد يسري على
+// البيع من لحظته. التدقيق يحفظ القديم والجديد معًا.
 ipcMain.handle('medicines:update', (event, data) => {
-  requirePermission('medicines:add');
+  const updateActor = requireAnyPermission([
+    'medicines:add', 'medicines:price'
+  ]);
   assertWritable();
+  const canEditMedicineData =
+    hasPermission(updateActor, 'medicines:add');
 
   if (
     !data ||
     !Number.isInteger(data.id) ||
     data.id < 1 ||
-    typeof data.name !== 'string' ||
-    !data.name.trim() ||
     !Number.isFinite(data.selling_price) ||
-    !Number.isInteger(data.min_stock) ||
-    data.min_stock < 0
+    (canEditMedicineData && (
+      typeof data.name !== 'string' ||
+      !data.name.trim() ||
+      !Number.isInteger(data.min_stock) ||
+      data.min_stock < 0
+    )) ||
+    (!canEditMedicineData && data.name !== undefined &&
+      typeof data.name !== 'string') ||
+    (!canEditMedicineData && data.min_stock !== undefined &&
+      (!Number.isInteger(data.min_stock) || data.min_stock < 0))
   ) {
     throw new Error('بيانات تعديل الدواء غير صحيحة');
   }
@@ -5468,11 +8588,16 @@ ipcMain.handle('medicines:update', (event, data) => {
     throw new Error('سعر بيع الدواء يجب أن يكون أكبر من صفر');
   }
 
-  if (data.name.trim().length > 200) {
+  if (typeof data.name === 'string' &&
+      data.name.trim().length > 200) {
     throw new Error('اسم الدواء أطول من اللازم (200 حرف كحد أقصى)');
   }
 
-  if (data.min_stock > 1000000) {
+  if (canEditMedicineData) {
+    assertMedicineNameIdentity(data.name);
+  }
+
+  if (data.min_stock !== undefined && data.min_stock > 1000000) {
     throw new Error('الحد الأدنى للمخزون غير صحيح');
   }
 
@@ -5494,9 +8619,7 @@ ipcMain.handle('medicines:update', (event, data) => {
     throw new Error('باركود الدواء يجب أن يكون نصًا');
   }
 
-  const barcode = typeof data.barcode === 'string'
-    ? data.barcode.trim() || null
-    : null;
+  let barcode = cleanMedicineBarcode(data.barcode);
 
   if (barcode && barcode.length > 100) {
     throw new Error('باركود الدواء أطول من اللازم (100 حرف كحد أقصى)');
@@ -5510,18 +8633,109 @@ ipcMain.handle('medicines:update', (event, data) => {
     throw new Error('الدواء غير موجود');
   }
 
+  // فصل سلطة التسعير + لا دهس صامت + حارس إصبع (دفعة
+  // الأسعار): تغيير سعر قائم بصلاحية medicines:price
+  // وحدها خادميًا، ونموذج قديم لا يدوس سعرًا أحدث —
+  // إن تغيّر الحالي منذ فتح النموذج والمكتوب مختلف عنه
+  // يقف صريحًا بالرقمين، وإن لم يعدّل المستخدم السعر
+  // أصلًا يبقى الحالي كما هو.
+  const existingRounded =
+    roundedSellingPrice(existing.selling_price);
+  let effectiveSellingPrice = sellingPrice;
+  if (data.expected_selling_price !== undefined &&
+      data.expected_selling_price !== null &&
+      Number.isFinite(data.expected_selling_price)) {
+    const expectedRounded =
+      roundedSellingPrice(data.expected_selling_price);
+    if (expectedRounded !== existingRounded &&
+        sellingPrice === expectedRounded) {
+      effectiveSellingPrice = existingRounded;
+    } else if (expectedRounded !== existingRounded &&
+        sellingPrice !== existingRounded &&
+        !data.confirmStalePrice) {
+      throw new Error(
+        'PRICE_STALE:سعر بيع «' + existing.name +
+        '» اتغير أثناء فتح النموذج: كان ' + expectedRounded +
+        ' وبقى ' + existingRounded + ' جنيه، وانت كاتب ' +
+        sellingPrice + '. التأكيد هيكتب سعرك فوق الحالي.'
+      );
+    }
+  }
+  if (effectiveSellingPrice !== existingRounded) {
+    if (!hasPermission(updateActor, 'medicines:price')) {
+      throw new Error(
+        'تغيير سعر بيع «' + existing.name + '» من ' +
+        existingRounded + ' إلى ' + effectiveSellingPrice +
+        ' جنيه بصلاحية «تغيير سعر البيع» وحدها — تعديل ' +
+        'بيانات الدواء من غير السعر متاح بصلاحيتك');
+    }
+    assertPriceJumpConfirmed({
+      medicineId: data.id,
+      name: existing.name,
+      oldPrice: existingRounded,
+      newPrice: effectiveSellingPrice,
+      confirmed: data.confirmPriceJump === true
+    });
+  }
+
+  // صاحب السعر وحده: أي محاولة لتغيير بيان غير السعر
+  // تُرفض صراحة، والقيم المطابقة/الغائبة تُطبع على
+  // الحالي فلا يكتب التحديث إلا السعر فعليًا.
+  let priceOnlyArabicName;
+  if (!canEditMedicineData) {
+    priceOnlyArabicName = validateArabicName(data.arabic_name);
+    const attemptedStripDefinition =
+      validateStripDefinition(data);
+    const attemptedTabletDefinition = validateTabletDefinition(
+      data,
+      attemptedStripDefinition !== undefined
+        ? (attemptedStripDefinition
+          ? attemptedStripDefinition.stripsPerBox : null)
+        : existing.strips_per_box
+    );
+    const nonPriceChanged =
+      (data.name !== undefined &&
+        data.name.trim() !== existing.name) ||
+      (priceOnlyArabicName !== undefined &&
+        priceOnlyArabicName !== (existing.arabic_name || null)) ||
+      (data.barcode !== undefined &&
+        barcode !== existing.barcode) ||
+      (data.min_stock !== undefined &&
+        data.min_stock !== existing.min_stock) ||
+      (attemptedStripDefinition !== undefined &&
+        (attemptedStripDefinition
+          ? attemptedStripDefinition.stripsPerBox : null) !==
+          (existing.strips_per_box || null)) ||
+      (attemptedTabletDefinition !== undefined &&
+        (attemptedTabletDefinition
+          ? attemptedTabletDefinition.tabletsPerBox : null) !==
+          (existing.tablets_per_box || null));
+    if (nonPriceChanged) {
+      throw new Error(
+        'صلاحية «تغيير سعر البيع» تعدّل سعر دواء موجود ' +
+        'فقط؛ تغيير الاسم أو الباركود أو الحد الأدنى أو ' +
+        'تعريف الشريط/البرشامة بصلاحية إضافة/تعديل بيانات الأدوية');
+    }
+    data = {
+      ...data,
+      name: existing.name,
+      arabic_name: existing.arabic_name || null,
+      barcode: existing.barcode,
+      min_stock: existing.min_stock
+    };
+    barcode = existing.barcode;
+  }
+
   // تعريف البيع بالشريط: غياب مفتاح عدد الشرائط في حمولة
   // التعديل يعني إبقاء التعريف الحالي كما هو؛ حضوره بقيمة
   // يعني تعريفًا جديدًا أو معدّلًا، وحضوره فارغًا يعني إلغاء
   // التعريف — والتغيير الجذري (عدد الشرائط أو الإلغاء) محروس
   // ضد وجود رصيد مفتوح متبقٍّ.
-  const stripDefinition = validateStripDefinition(data);
+  const stripDefinition = canEditMedicineData
+    ? validateStripDefinition(data) : undefined;
 
-  if (stripDefinition !== undefined) {
-    assertStripDefinitionChangeable(
-      data.id, existing, stripDefinition
-    );
-  }
+  // حارس التعبئة الشامل أدناه يغطي الرصيد المفتوح والمقفل
+  // معًا، فلا حارس شرائط منفصل هنا.
 
   // تعريف البيع بالبرشامة: التعريف الفعال بعد
   // هذا التعديل هو المرجع — الشرائط الفعالة (جديدة إن حُملت،
@@ -5533,13 +8747,15 @@ ipcMain.handle('medicines:update', (event, data) => {
     ? (stripDefinition ? stripDefinition.stripsPerBox : null)
     : existing.strips_per_box;
 
-  const tabletDefinition = validateTabletDefinition(
-    data, effectiveStrips
-  );
+  const tabletDefinition = canEditMedicineData
+    ? validateTabletDefinition(data, effectiveStrips)
+    : undefined;
 
   const effectiveTablets = tabletDefinition !== undefined
     ? (tabletDefinition ? tabletDefinition.tabletsPerBox : null)
     : (existing.tablets_per_box || null);
+
+  assertSingleStripDefinition(effectiveStrips, effectiveTablets);
 
   if (effectiveTablets !== null && effectiveStrips === null) {
     throw new Error(
@@ -5564,6 +8780,54 @@ ipcMain.handle('medicines:update', (event, data) => {
     assertPackagingDefinitionChangeable(
       data.id, existing, effectiveStrips, effectiveTablets
     );
+    // تعريف يحرّك سعر شريط/برشامة مشتقًا هو تغيير سعر
+    // بمعناه (تعريف الشرائط دفعة 1): تعريف أول مرة فوق
+    // مخزون قائم يخلق سعر فرط لم يكن، وتغيير عدد
+    // الشرائط عند صفر مخزون قد يرفع الشريط من 30 إلى
+    // 45 بلا لمس سعر العلبة. بصلاحية «تغيير سعر البيع»
+    // خادميًا متى تحرك المشتق فعلًا؛ تعريف لا يحرّك
+    // السعر المقرّب يمر بصلاحية البيانات كما كان.
+    const oldStripPriceCents = existing.strips_per_box
+      ? derivedStripPriceCents(
+          existingRounded, existing.strips_per_box)
+      : 0;
+    const newStripPriceCents = effectiveStrips
+      ? derivedStripPriceCents(
+          effectiveSellingPrice, effectiveStrips)
+      : 0;
+    const oldTabletPriceCents =
+      existing.tablets_per_box && existing.strips_per_box
+        ? derivedTabletPriceCents(
+            oldStripPriceCents,
+            existing.tablets_per_box / existing.strips_per_box)
+        : 0;
+    const newTabletPriceCents =
+      effectiveTablets && effectiveStrips
+        ? derivedTabletPriceCents(
+            newStripPriceCents,
+            effectiveTablets / effectiveStrips)
+        : 0;
+    const definitionChanged =
+      effectiveStrips !== (existing.strips_per_box || null) ||
+      effectiveTablets !== (existing.tablets_per_box || null);
+    if (definitionChanged &&
+        (oldStripPriceCents !== newStripPriceCents ||
+          oldTabletPriceCents !== newTabletPriceCents) &&
+        !hasPermission(updateActor, 'medicines:price')) {
+      throw new Error(
+        'تعريف شرائط/برشامات «' + existing.name +
+        '» هيحرّك سعر الفرط المحسوب' +
+        (oldStripPriceCents !== newStripPriceCents
+          ? ' (الشريط ' + (oldStripPriceCents / 100).toFixed(2) +
+            ' ← ' + (newStripPriceCents / 100).toFixed(2) + ' جنيه)'
+          : '') +
+        (oldTabletPriceCents !== newTabletPriceCents
+          ? ' (البرشامة ' + (oldTabletPriceCents / 100).toFixed(2) +
+            ' ← ' + (newTabletPriceCents / 100).toFixed(2) + ' جنيه)'
+          : '') +
+        '، فهو بصلاحية «تغيير سعر البيع» وحدها — ' +
+        'تعديل بيانات الدواء من غير التعريف متاح بصلاحيتك');
+    }
   }
 
   if (barcode !== null && barcode !== existing.barcode) {
@@ -5593,6 +8857,31 @@ ipcMain.handle('medicines:update', (event, data) => {
     }
   }
 
+  const arabicName = validateArabicName(data.arabic_name);
+  const effectiveArabicName = arabicName === undefined
+    ? (existing.arabic_name || null) : arabicName;
+  // إعادة التسمية — بالاسم أو الاسم العربي — لهوية قائمة
+  // تصنع التوأم نفسه الذي تمنعه الإضافة، وإسقاط باركود
+  // مميّز كذلك؛ تعديل سعر توأم قديم قائم بلا تغيير اسم
+  // ولا إسقاط باركود لا يُحبس به، وحذف اسم عربي وحده لا
+  // يصنع توأمًا فلا يُحبس. تغيير الاسم الأساسي يُفحص
+  // دائمًا ولو صار اسمه العربي القديم نفسه: اسمه العربي
+  // كان يطابق اسمًا عربيًا قائمًا بلا حجب، فإذا صار هو
+  // الاسم الأساسي صار مطابقًا لاسم عربي قائم وهي هوية.
+  // والاسم العربي الجديد يُفحص، لكن مطابقته لاسم عربي
+  // قائم وحده مع اختلاف الاسمين الأساسيين ليست هوية
+  // فيمر كما في الإضافة.
+  const nameKeyChanged =
+    medicineNameKey(data.name) !== medicineNameKey(existing.name);
+  const arabicKeyAdded = Boolean(effectiveArabicName) &&
+    medicineNameKey(effectiveArabicName) !==
+      medicineNameKey(existing.arabic_name);
+  if (nameKeyChanged || arabicKeyAdded ||
+      (existing.barcode && !barcode)) {
+    assertNoMedicineNameTwin(
+      data.name, effectiveArabicName, barcode, data.id);
+  }
+
   // معاملة واحدة لكل كتابات التعديل
   // كما في الإضافة: التحديث الأساسي وتحديثا التعريف والتدقيق
   // ينجحون معًا أو يفشلون معًا.
@@ -5600,12 +8889,14 @@ ipcMain.handle('medicines:update', (event, data) => {
   try {
     db.prepare(`
       UPDATE medicines
-      SET name = ?, barcode = ?, selling_price = ?, min_stock = ?
+      SET name = ?, arabic_name = ?, barcode = ?,
+          selling_price = ?, min_stock = ?
       WHERE id = ?
     `).run(
       data.name.trim(),
+      effectiveArabicName,
       barcode,
-      sellingPrice,
+      effectiveSellingPrice,
       data.min_stock,
       data.id
     );
@@ -5646,13 +8937,17 @@ ipcMain.handle('medicines:update', (event, data) => {
     'medicines',
     data.id,
     'تعديل دواء: الاسم «' + existing.name + '» ← «' +
-      data.name.trim() + '»، الباركود «' +
+      data.name.trim() + '»، الاسم العربي «' +
+      (existing.arabic_name || '—') + '» ← «' +
+      (effectiveArabicName || '—') + '»، الباركود «' +
       (existing.barcode || '—') + '» ← «' + (barcode || '—') +
       '»، سعر البيع ' + existing.selling_price + ' ← ' +
-      sellingPrice + '، الحد الأدنى ' + existing.min_stock +
+      effectiveSellingPrice + '، الحد الأدنى ' + existing.min_stock +
       ' ← ' + data.min_stock +
       (stripDefinition !== undefined
-        ? '، تعريف الشريط ' +
+        ? '، تعريف الشريط' +
+          (!existing.strips_per_box && stripDefinition
+            ? ' أول مرة' : '') + ' ' +
           (existing.strips_per_box
             ? existing.strips_per_box + ' شريط/علبة'
             : 'غير معرّف') +
@@ -5662,7 +8957,9 @@ ipcMain.handle('medicines:update', (event, data) => {
             : 'غير معرّف')
         : '') +
       (tabletDefinition !== undefined
-        ? '، تعريف البرشامات ' +
+        ? '، تعريف البرشامات' +
+          (!existing.tablets_per_box && tabletDefinition
+            ? ' أول مرة' : '') + ' ' +
           (existing.tablets_per_box
             ? existing.tablets_per_box + ' برشامة/علبة'
             : 'غير معرّف') +
@@ -5673,7 +8970,36 @@ ipcMain.handle('medicines:update', (event, data) => {
         : '')
   );
 
-  return { success: true, id: data.id };
+  // توحيد التدقيق (دفعة الأسعار): كل تغيير سعر فعلي
+  // بالمقرّب من أي باب يدخل فلتر «تغيير سعر بيع دواء»
+  // نفسه الذي تُبنى منه قائمة ملصقات اليوم.
+  if (existingRounded !== effectiveSellingPrice) {
+    logAudit(
+      'medicine_price_change',
+      'medicines',
+      data.id,
+      'تغيّر سعر بيع «' + data.name.trim() + '» من ' +
+        (existingRounded > 0
+          ? existingRounded : 'بلا سعر (صفر)') +
+        ' إلى ' + effectiveSellingPrice +
+        ' جنيه عبر تعديل الدواء'
+    );
+  }
+
+  // تغيّر سعر فعلي بالمقرّب يرجع للواجهة لتنبيه إعادة
+  // طباعة ملصق الرف (دفعة الملصقات)؛ بلا تغيّر لا تنبيه.
+  return {
+    success: true,
+    id: data.id,
+    priceChange:
+      existingRounded !== effectiveSellingPrice
+        ? {
+            name: data.name.trim(),
+            oldPrice: existingRounded,
+            newPrice: effectiveSellingPrice
+          }
+        : null
+  };
   });
 
   return updateMedicine();
@@ -5686,11 +9012,11 @@ ipcMain.handle('medicines:update', (event, data) => {
 // البيانات أو المكرر داخل الملف نفسه يُتخطى (أول ورود يفوز) ولا
 // يُعد خطأ. الأدوية المستوردة بلا تشغيلات — الكميات تدخل بالمشتريات
 // كالمعتاد. كل الإدخالات في Transaction واحدة.
-ipcMain.handle('medicines:import', (event, rows) => {
+ipcMain.handle('medicines:import', (event, rows, meta) => {
   requirePermission('medicines:add');
   assertWritable();
 
-  return importMedicineRows(rows, 'CSV');
+  return importMedicineRows(rows, 'CSV', { meta });
 });
 
 // نواة استيراد الأدوية المشتركة
@@ -5726,6 +9052,107 @@ function expandScientificInteger(text) {
   return sign + digits.slice(0, point);
 }
 
+// تطبيع أرقام عربية في قيم الاستيراد (دفعة Excel): ٠-٩
+// والفارسية ۰-۹ والفاصلة العشرية العربية ٫ تصير لاتينية
+// ونقطة، فتدخل «١٢٫٥٠» = 12.50 بدل رفض غامض، والباركود
+// العربي الأرقام يُحفظ لاتينيًا فيطابق المسح.
+function normalizeImportDigits(value) {
+  return String(value)
+    .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x660))
+    .replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x6F0))
+    .replace(/٫/g, '.');
+}
+
+// قراءة قيمة رقمية من صف استيراد (رقم أو نص بأي أرقام):
+// null عند الغياب أو عدم الصلاحية، بنفس قاعدة toNumber
+// داخل النواة حرفيًا حتى يطابق ملخص التأكيد النتيجة.
+function parseImportNumber(value) {
+  if (value === undefined || value === null) {
+    return null;
+  }
+  if (typeof value === 'string' && !value.trim()) {
+    return null;
+  }
+  const number = Number(
+    typeof value === 'string'
+      ? normalizeImportDigits(value.trim())
+      : value
+  );
+  return Number.isFinite(number) ? number : null;
+}
+
+// بيانات ملف الاستيراد الوصفية القادمة من الواجهة/المحلّل:
+// تُنقّى خادميًا (أسماء أعمدة متجاهلة، أخطاء صفوف خاناتها
+// لا تطابق الترويسة، أعمدة/أوراق مخفية) بسقوف معقولة، فلا
+// تصل النتيجة نصوصًا عشوائية من أي مرسل.
+function sanitizeImportMeta(meta) {
+  const cleanNames = (value) => Array.isArray(value)
+    ? value
+      .filter((item) => typeof item === 'string' && item.trim())
+      .map((item) => item.trim().slice(0, 100))
+      .slice(0, 50)
+    : [];
+  const rowErrors = meta && Array.isArray(meta.rowErrors)
+    ? meta.rowErrors
+      .filter((entry) => entry && typeof entry === 'object' &&
+        Number.isInteger(entry.row) && entry.row > 0 &&
+        typeof entry.reason === 'string' && entry.reason.trim())
+      .map((entry) => ({
+        row: entry.row,
+        kind: 'cell_count',
+        reason: entry.reason.trim().slice(0, 300)
+      }))
+      .slice(0, 100000)
+    : [];
+  return {
+    ignoredColumns: cleanNames(meta && meta.ignoredColumns),
+    hiddenColumns: cleanNames(meta && meta.hiddenColumns),
+    hiddenSheetNames: cleanNames(meta && meta.hiddenSheetNames),
+    rowErrors
+  };
+}
+
+// ملخص ملف الاستيراد قبل الحفظ وفي النتيجة معًا (دفعة
+// Excel): أرقام واحدة لا تتبدل بين التأكيد والنتيجة.
+// «بلا سعر شراء» = خانة الشراء غائبة/فارغة في الصف (يدخل
+// شراؤه صفرًا)، و«بيع≤شراء» = السعران رقميان موجبان
+// والبيع لا يزيد على الشراء (لا يُمنع — تصفية مالك
+// مشروعة — لكن يُعلن قبل الحفظ).
+function importFileSummary(rows, meta) {
+  const cleanMeta = sanitizeImportMeta(meta);
+  let withoutPurchasePrice = 0;
+  let sellingNotAbovePurchase = 0;
+
+  (Array.isArray(rows) ? rows : []).forEach((row) => {
+    if (!row || typeof row !== 'object' || Array.isArray(row)) {
+      return;
+    }
+    const purchase = parseImportNumber(row.purchase_price);
+    if (row.purchase_price === undefined ||
+        row.purchase_price === null ||
+        (typeof row.purchase_price === 'string' &&
+          !row.purchase_price.trim())) {
+      withoutPurchasePrice += 1;
+      return;
+    }
+    const selling = parseImportNumber(row.selling_price);
+    if (selling !== null && purchase !== null &&
+        selling > 0 && purchase > 0 && selling <= purchase) {
+      sellingNotAbovePurchase += 1;
+    }
+  });
+
+  return {
+    rowCount: Array.isArray(rows) ? rows.length : 0,
+    ignoredColumns: cleanMeta.ignoredColumns,
+    hiddenColumns: cleanMeta.hiddenColumns,
+    hiddenSheetNames: cleanMeta.hiddenSheetNames,
+    withoutPurchasePrice,
+    sellingNotAbovePurchase,
+    cellCountErrorRows: cleanMeta.rowErrors.length
+  };
+}
+
 function importMedicineRows(rows, sourceLabel, options) {
   const normalizeName =
     typeof normalizeDirectoryName === 'function'
@@ -5740,14 +9167,23 @@ function importMedicineRows(rows, sourceLabel, options) {
           .replace(/ئ/g, 'ي')
           .replace(/[٠-٩]/g,
             (d) => String(d.charCodeAt(0) - 0x660))
+          .replace(/[۰-۹]/g,
+            (d) => String(d.charCodeAt(0) - 0x6F0))
           .replace(/\s+/g, ' ')
           .trim();
-  // قاعدة التخطي (2.14.13 — اعتماد المالك): باركود مختلف
-  // يعني صنفًا مختلفًا حتى لو الاسم واحد، فلا يُتخطى صف
-  // بالاسم وحده إن حمل باركودًا يميّزه؛ التخطي للاسم
-  // والباركود معًا، وللاسم وحده فقط حين لا باركود في الصف
-  // يميّزه — وبذلك تبقى إعادة استيراد نفس الملف بلا باركود
-  // بلا توائم كما حمتها القاعدة.
+  // هوية اسم الصف اتجاهية بالتطبيع نفسه شاملًا الأرقام
+  // الفارسية، كالإضافة اليدوية حرفيًا: اسم الصف مطابق
+  // لاسم القائم أو اسمه العربي، أو الاسم العربي للصف
+  // مطابق لاسم القائم. تطابق الاسم العربي للصف مع الاسم
+  // العربي للقائم وحده مع اختلاف الاسمين الأساسيين ليس
+  // هوية ولا يحجب (أصناف الدليل ذات الاسم العربي الواحد
+  // والتركيزات المختلفة أصناف مستقلة).
+  // قاعدة التخطي: باركودان مختلفان فعلًا يعنيان صنفين
+  // مختلفين حتى لو الهوية واحدة، لكن غياب الباركود من أي
+  // طرف (قائم بلا باركود وصف بباركود، أو العكس، أو صفان
+  // متتابعان داخل الملف) لا يميّز أحدهما فيُتخطى الصف
+  // توأمًا — نفس قاعدة الإضافة اليدوية حرفيًا، وبذلك تبقى
+  // إعادة استيراد نفس الملف بلا باركود بلا توائم.
   const forcedDefaultMinStock =
     options && Number.isInteger(options.defaultMinStock) &&
     options.defaultMinStock >= 0
@@ -5763,15 +9199,12 @@ function importMedicineRows(rows, sourceLabel, options) {
     );
   }
 
-  // الحد الأدنى الافتراضي عند غيابه في الصف: من إعداد low_stock_default
-  // إن كان عددًا صحيحًا غير سالب، وإلا 10 (نفس افتراضي medicines:add).
-  const settings = readAllSettings();
-  const parsedDefault = Number.parseInt(settings.low_stock_default, 10);
+  // الحد الأدنى الافتراضي عند غيابه في الصف: نفس تعريف
+  // الإضافة اليدوية حرفيًا (إعداد low_stock_default عبر
+  // defaultMinStockFromSettings، وإلا 10).
   const defaultMinStock = forcedDefaultMinStock !== null
     ? forcedDefaultMinStock
-    : Number.isInteger(parsedDefault) && parsedDefault >= 0
-      ? parsedDefault
-      : 10;
+    : defaultMinStockFromSettings();
 
   const zeroBarcodeKey =
     typeof barcodeZeroNormalized === 'function'
@@ -5782,31 +9215,86 @@ function importMedicineRows(rows, sourceLabel, options) {
           return text ? text.replace(/^0+/, '') || '0' : '';
         };
   const existingRows = db.prepare(
-    'SELECT name, barcode FROM medicines'
+    'SELECT id, name, barcode, arabic_name, is_archived, ' +
+    'selling_price FROM medicines'
   ).all();
-  // الاسم بعد توحيد الحروف العربية والأرقام، مقترنًا
-  // بباركوده مطبع الأصفار البادئة: الهوية زوج (اسم،
-  // باركود) لا اسم وحده، ونفس الاسم بباركود يفرق بأصفار
-  // بادئة فقط توأم يُتخطى؛ اسم مختلف به يبقى صنفًا شرعيًا.
-  const existingPairs = new Set(existingRows.map((row) =>
-    normalizeName(row.name) + '\u0000' +
-    (row.barcode ? zeroBarcodeKey(row.barcode) : '')));
-  const existingNames = new Set(existingRows.map((row) =>
-    normalizeName(row.name)));
-  const existingBarcodeNames = new Map(
-    existingRows
-      .filter((row) => row.barcode)
-      .map((row) => [
-        zeroBarcodeKey(row.barcode), normalizeName(row.name)
-      ])
-  );
-  const seenPairsInFile = new Set();
-  const seenNamesInFile = new Set();
-  const seenBarcodeNamesInFile = new Map();
+  // فهرس هوية اتجاهي: الأسماء الأساسية والأسماء العربية
+  // مجموعتين منفصلتين — خلطهما في مجموعة واحدة هو ما
+  // جعل الاسم العربي الوارد يطابق الاسم العربي القائم
+  // فيحجب صنفًا مختلف الاسم الأساسي. الاستعلام الوارد
+  // (اسم، اسم عربي): الاسم في أسماء القائم أو أسمائه
+  // العربية، أو الاسم العربي في أسماء القائم فقط. وفهرس
+  // بلا باركود وحده وفهرس لكل باركود (مطبع الأصفار
+  // البادئة) لأزواج (الهوية، الباركود): نفس الهوية
+  // بباركود يفرق بأصفار بادئة فقط توأم يُتخطى، وهوية
+  // مختلفة به تبقى صنفًا شرعيًا.
+  const newIdentityIndex = () => ({
+    names: new Set(),
+    arabics: new Set(),
+    noBarcodeNames: new Set(),
+    noBarcodeArabics: new Set(),
+    barcodes: new Set(),
+    byBarcode: new Map()
+  });
+  const indexIdentityRow = (index, name, arabicName, barcode) => {
+    const nameKey = normalizeName(name);
+    const arabicKey = normalizeName(arabicName);
+    const barcodeKey = barcode ? zeroBarcodeKey(barcode) : '';
+    if (nameKey) index.names.add(nameKey);
+    if (arabicKey) index.arabics.add(arabicKey);
+    if (barcodeKey) {
+      index.barcodes.add(barcodeKey);
+    } else {
+      if (nameKey) index.noBarcodeNames.add(nameKey);
+      if (arabicKey) index.noBarcodeArabics.add(arabicKey);
+    }
+    let pair = index.byBarcode.get(barcodeKey);
+    if (!pair) {
+      pair = { names: new Set(), arabics: new Set() };
+      index.byBarcode.set(barcodeKey, pair);
+    }
+    if (nameKey) pair.names.add(nameKey);
+    if (arabicKey) pair.arabics.add(arabicKey);
+  };
+  const identityMatchesSets = (names, arabics, nameKey, arabicKey) =>
+    Boolean(
+      (nameKey && (names.has(nameKey) || arabics.has(nameKey))) ||
+      (arabicKey && names.has(arabicKey))
+    );
+  const identityMatchesIndex = (index, nameKey, arabicKey) =>
+    identityMatchesSets(index.names, index.arabics, nameKey, arabicKey);
+  const identityMatchesNoBarcode = (index, nameKey, arabicKey) =>
+    identityMatchesSets(
+      index.noBarcodeNames, index.noBarcodeArabics,
+      nameKey, arabicKey);
+  const identityMatchesPair = (index, nameKey, arabicKey, barcodeKey) => {
+    const pair = index.byBarcode.get(barcodeKey);
+    return pair
+      ? identityMatchesSets(pair.names, pair.arabics, nameKey, arabicKey)
+      : false;
+  };
+  const identityIndexOf = (rowsToIndex) => {
+    const index = newIdentityIndex();
+    rowsToIndex.forEach((row) => indexIdentityRow(
+      index, row.name, row.arabic_name, row.barcode));
+    return index;
+  };
+  const existingIdentityIndex = identityIndexOf(existingRows);
+  // النشط والمؤرشف منفصلين حتى يصدق سبب التخطي: قائم
+  // نشط بلا باركود غير مؤرشف بلا باركود، وإن وُجدا معًا
+  // فالنشط هو القائم الذي يُعدَّل لا المؤرشف. والمؤرشف
+  // يُتخطى كالمسجل حتى لا يصنع الاستيراد توأمًا، لكن
+  // سببه يُقال بصراحة: إلغاء أرشفته هو الطريق لا الاستيراد.
+  const activeIdentityIndex = identityIndexOf(
+    existingRows.filter((row) => !row.is_archived));
+  const archivedIdentityIndex = identityIndexOf(
+    existingRows.filter((row) => row.is_archived));
+  const seenIdentityIndex = newIdentityIndex();
 
   const insertMedicine = db.prepare(`
     INSERT INTO medicines (
       name,
+      arabic_name,
       barcode,
       purchase_price,
       selling_price,
@@ -5814,28 +9302,71 @@ function importMedicineRows(rows, sourceLabel, options) {
       strips_per_box,
       tablets_per_box
     )
-    VALUES (?, ?, ?, ?, ?, ?, ?)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
   `);
 
-  // قيم الملف نصية بطبيعتها: نحوّل ما يصلنا (رقمًا كان أو نصًا رقميًا)
-  // إلى رقم، ونعيد null عند الغياب أو عدم الصلاحية الرقمية.
-  const toNumber = (value) => {
-    if (value === undefined || value === null) {
-      return null;
-    }
+  // قيم الملف نصية بطبيعتها: نحوّل ما يصلنا (رقمًا كان أو نصًا
+  // رقميًا، بأرقام لاتينية أو عربية ١٢٫٥٠) إلى رقم، ونعيد
+  // null عند الغياب أو عدم الصلاحية الرقمية.
+  const toNumber = typeof parseImportNumber === 'function'
+    ? parseImportNumber
+    : (value) => {
+        if (value === undefined || value === null ||
+            (typeof value === 'string' && !value.trim())) {
+          return null;
+        }
+        const number = Number(typeof value === 'string'
+          ? value.trim()
+            .replace(/[٠-٩]/g,
+              (d) => String(d.charCodeAt(0) - 0x660))
+            .replace(/[۰-۹]/g,
+              (d) => String(d.charCodeAt(0) - 0x6F0))
+            .replace(/٫/g, '.')
+          : value);
+        return Number.isFinite(number) ? number : null;
+      };
 
-    if (typeof value === 'string' && !value.trim()) {
-      return null;
-    }
-
-    const number = Number(value);
-
-    return Number.isFinite(number) ? number : null;
-  };
-
-  const errors = [];
+  // أخطاء صفوف خاناتها لا تطابق الترويسة (CSV مزحّف بفاصلة
+  // عشرية مثلًا) تأتي من محلّل الواجهة في meta: خطأ صف
+  // برقمه لا يدخل، ويُحسب في ملخص الأسباب كغيره.
+  const importMeta = typeof sanitizeImportMeta === 'function'
+    ? sanitizeImportMeta(options && options.meta)
+    : { ignoredColumns: [], hiddenColumns: [],
+        hiddenSheetNames: [], rowErrors: [] };
+  const errors = [...importMeta.rowErrors];
   const skippedDetails = [];
+  // فروق أسعار القائم عن الملف (دفعة الأسعار): الاستيراد
+  // يضيف الجديد فقط ولا يحدّث أسعار الموجود، فالفرق يُقال
+  // بعدده وقائمته بدل انطباع التطبيق الصامت.
+  const priceDifferences = [];
+  const notePriceDifference = (rowNumber, name, barcode,
+      nameKey, arabicKey, filePrice) => {
+    const barcodeKey = barcode ? zeroBarcodeKey(barcode) : '';
+    const candidate = existingRows.find(row =>
+      barcodeKey && row.barcode &&
+      zeroBarcodeKey(row.barcode) === barcodeKey) ||
+      existingRows.find(row =>
+        identityMatchesSets(
+          new Set([normalizeName(row.name)]),
+          new Set([normalizeName(row.arabic_name)]),
+          nameKey, arabicKey));
+    if (!candidate) return;
+    const existingPrice =
+      roundedSellingPrice(candidate.selling_price);
+    if (existingPrice > 0 && existingPrice !== filePrice &&
+        !priceDifferences.some(diff =>
+          diff.medicineId === candidate.id)) {
+      priceDifferences.push({
+        row: rowNumber,
+        medicineId: candidate.id,
+        name: candidate.name,
+        existingPrice,
+        filePrice
+      });
+    }
+  };
   let inserted = 0;
+  const insertedAuditLines = [];
   let skipped = 0;
 
   const importAll = db.transaction(() => {
@@ -5846,23 +9377,84 @@ function importMedicineRows(rows, sourceLabel, options) {
         : index + 2;
 
       if (!row || typeof row !== 'object' || Array.isArray(row)) {
-        errors.push({ row: rowNumber, reason: 'صف غير صالح' });
+        errors.push({ row: rowNumber, kind: 'invalid_row', reason: 'صف غير صالح' });
         return;
       }
 
       const name = typeof row.name === 'string' ? row.name.trim() : '';
 
       if (!name) {
-        errors.push({ row: rowNumber, reason: 'اسم الدواء فارغ' });
+        errors.push({ row: rowNumber, kind: 'empty_name', reason: 'اسم الدواء فارغ' });
         return;
       }
 
       if (name.length > 200) {
         errors.push({
           row: rowNumber,
+          kind: 'name_too_long',
           reason: 'اسم الدواء أطول من اللازم (200 حرف كحد أقصى)'
         });
         return;
+      }
+
+      // اسم فيه حرف الاستبدال � = ترميز ملف مشوّه (CSV
+      // محفوظ بترميز غير مقروء): يُرفض برقم صفه بدل دخول
+      // اسم لا يجده بحث الكاونتر ويصنع توائم عند الإعادة.
+      if (name.includes('�')) {
+        errors.push({
+          row: rowNumber,
+          kind: 'name_encoding',
+          reason: 'اسم الدواء فيه حروف مشوهة (�) من ترميز ' +
+            'الملف؛ احفظ الملف بترميز UTF-8 أو Windows-1256 ' +
+            'ثم أعد الاستيراد'
+        });
+        return;
+      }
+
+      // اسم بلا حرف ولا رقم حقيقي («ـ» أو «---» و«...»)
+      // خطأ صف وحده، وبقية الصفوف الصحيحة تكمل الاستيراد.
+      if (!normalizeName(name) ||
+          !hasRealMedicineLetterOrNumber(name)) {
+        errors.push({
+          row: rowNumber,
+          kind: 'name_marks_only',
+          reason: 'اسم الدواء مكتوب علامات بس بلا حروف أو ' +
+            'أرقام حقيقية؛ اكتب اسم الدواء نفسه في الملف'
+        });
+        return;
+      }
+
+      let arabicName = null;
+      if (row.arabic_name !== undefined &&
+          row.arabic_name !== null &&
+          !(typeof row.arabic_name === 'string' &&
+            !row.arabic_name.trim())) {
+        if (typeof row.arabic_name !== 'string' ||
+            row.arabic_name.trim().length > 200) {
+          errors.push({
+            row: rowNumber,
+            kind: 'arabic_name_invalid',
+            reason: 'الاسم العربي للدواء غير صحيح (نص حتى 200 حرف)'
+          });
+          return;
+        }
+        arabicName = row.arabic_name.trim();
+        if (arabicName.includes('�')) {
+          errors.push({
+            row: rowNumber,
+            kind: 'name_encoding',
+            reason: 'الاسم العربي فيه حروف مشوهة (�) من ' +
+              'ترميز الملف؛ احفظ الملف بترميز UTF-8 أو ' +
+              'Windows-1256 ثم أعد الاستيراد'
+          });
+          return;
+        }
+        // اسم عربي علامات بس («ـ» أو «---») يُحفظ فارغًا
+        // كاليدوي.
+        if (!normalizeName(arabicName) ||
+            !hasRealMedicineLetterOrNumber(arabicName)) {
+          arabicName = null;
+        }
       }
 
       if (
@@ -5872,7 +9464,8 @@ function importMedicineRows(rows, sourceLabel, options) {
         typeof row.barcode !== 'number'
       ) {
         errors.push({
-          row: rowNumber, reason: 'باركود الدواء غير صحيح'
+          row: rowNumber,
+          kind: 'barcode_invalid', reason: 'باركود الدواء غير صحيح'
         });
         return;
       }
@@ -5882,6 +9475,7 @@ function importMedicineRows(rows, sourceLabel, options) {
       if (sellingPrice === null) {
         errors.push({
           row: rowNumber,
+          kind: 'selling_price_missing',
           reason: 'سعر البيع مفقود أو غير صحيح'
         });
         return;
@@ -5890,6 +9484,7 @@ function importMedicineRows(rows, sourceLabel, options) {
       if (sellingPrice <= 0) {
         errors.push({
           row: rowNumber,
+          kind: 'selling_price_not_positive',
           reason: 'سعر البيع يجب أن يكون أكبر من صفر'
         });
         return;
@@ -5902,6 +9497,7 @@ function importMedicineRows(rows, sourceLabel, options) {
       if (sellingPrice <= 0) {
         errors.push({
           row: rowNumber,
+          kind: 'selling_price_not_positive',
           reason: 'سعر البيع يجب أن يكون أكبر من صفر'
         });
         return;
@@ -5910,6 +9506,7 @@ function importMedicineRows(rows, sourceLabel, options) {
       if (sellingPrice > 1e9) {
         errors.push({
           row: rowNumber,
+          kind: 'selling_price_too_large',
           reason: 'سعر البيع أكبر من الحد المعقول (مليار)'
         });
         return;
@@ -5927,6 +9524,7 @@ function importMedicineRows(rows, sourceLabel, options) {
         if (purchasePrice === null) {
           errors.push({
             row: rowNumber,
+            kind: 'purchase_price_invalid',
             reason: 'سعر الشراء غير صحيح'
           });
           return;
@@ -5935,6 +9533,7 @@ function importMedicineRows(rows, sourceLabel, options) {
         if (purchasePrice <= 0) {
           errors.push({
             row: rowNumber,
+            kind: 'purchase_price_not_positive',
             reason: 'سعر الشراء يجب أن يكون أكبر من صفر'
           });
           return;
@@ -5946,6 +9545,7 @@ function importMedicineRows(rows, sourceLabel, options) {
         if (hasMoreThanTwoDecimals(purchasePrice)) {
           errors.push({
             row: rowNumber,
+            kind: 'purchase_price_decimals',
             reason: 'سعر الشراء مكتوب بأكثر من خانتين ' +
               'عشريتين؛ اكتبه بالقرش في الملف'
           });
@@ -5957,6 +9557,7 @@ function importMedicineRows(rows, sourceLabel, options) {
         if (purchasePrice <= 0) {
           errors.push({
             row: rowNumber,
+            kind: 'purchase_price_not_positive',
             reason: 'سعر الشراء يجب أن يكون أكبر من صفر'
           });
           return;
@@ -5965,6 +9566,7 @@ function importMedicineRows(rows, sourceLabel, options) {
         if (purchasePrice > 1e9) {
           errors.push({
             row: rowNumber,
+            kind: 'purchase_price_too_large',
             reason: 'سعر الشراء أكبر من الحد المعقول (مليار)'
           });
           return;
@@ -5984,6 +9586,7 @@ function importMedicineRows(rows, sourceLabel, options) {
             minStock < 0 || minStock > 1000000) {
           errors.push({
             row: rowNumber,
+            kind: 'min_stock_invalid',
             reason: 'الحد الأدنى للمخزون غير صحيح'
           });
           return;
@@ -6011,14 +9614,24 @@ function importMedicineRows(rows, sourceLabel, options) {
             ? undefined : toNumber(row.tablets_per_box)
         }, stripsPerBox);
         tabletsPerBox = tabletDef ? tabletDef.tabletsPerBox : null;
+        assertSingleStripDefinition(stripsPerBox, tabletsPerBox);
       } catch (definitionError) {
-        errors.push({ row: rowNumber, reason: definitionError.message });
+        errors.push({ row: rowNumber, kind: 'definition_invalid', reason: definitionError.message });
         return;
       }
 
       const nameKey = normalizeName(name);
+      const arabicKey = normalizeName(arabicName);
+      // باركود بأرقام عربية (٦٢٢١٠٠٠٠٠٠٠١) يُحفظ لاتينيًا
+      // فيطابق مسح الكاونتر وكتابته اليدوية.
       let barcode = typeof row.barcode === 'string'
-        ? row.barcode.trim() || null
+        ? (typeof normalizeImportDigits === 'function'
+            ? normalizeImportDigits(row.barcode.trim())
+            : row.barcode.trim()
+              .replace(/[٠-٩]/g,
+                (d) => String(d.charCodeAt(0) - 0x660))
+              .replace(/[۰-۹]/g,
+                (d) => String(d.charCodeAt(0) - 0x6F0))) || null
         : typeof row.barcode === 'number'
           ? String(row.barcode)
           : null;
@@ -6032,6 +9645,7 @@ function importMedicineRows(rows, sourceLabel, options) {
         if (!expanded) {
           errors.push({
             row: rowNumber,
+            kind: 'barcode_scientific',
             reason: 'الباركود مكتوب بصيغة علمية غير صحيحة (' +
               barcode + ')؛ اكتبه كنص كامل في الملف'
           });
@@ -6043,85 +9657,186 @@ function importMedicineRows(rows, sourceLabel, options) {
       if (barcode && barcode.length > 100) {
         errors.push({
           row: rowNumber,
+          kind: 'barcode_too_long',
           reason: 'باركود الدواء أطول من اللازم (100 حرف كحد أقصى)'
         });
         return;
       }
-      const pairKey = nameKey + '\u0000' +
-        (barcode ? zeroBarcodeKey(barcode) : '');
 
-      // التخطي للاسم والباركود معًا: نفس الزوج مسجل أو
-      // سبق في الملف نفسه.
-      if (existingPairs.has(pairKey) ||
-          seenPairsInFile.has(pairKey)) {
+      // باركود علامات بس («-»/«--») معناه «لا باركود» في
+      // ملفات الصيدليات: يُحفظ فارغًا فلا يصطدم صفان به
+      // بقيد UNIQUE ولا يسقط الاستيراد كله.
+      barcode = cleanMedicineBarcode(barcode);
+      const barcodeKey = barcode ? zeroBarcodeKey(barcode) : '';
+      const pairInExisting = identityMatchesPair(
+        existingIdentityIndex, nameKey, arabicKey, barcodeKey);
+      const pairInFile = identityMatchesPair(
+        seenIdentityIndex, nameKey, arabicKey, barcodeKey);
+      const pairInArchived = identityMatchesPair(
+        archivedIdentityIndex, nameKey, arabicKey, barcodeKey);
+      const pairInActive = identityMatchesPair(
+        activeIdentityIndex, nameKey, arabicKey, barcodeKey);
+
+      // التخطي لهوية الاسم والباركود معًا: نفس الزوج مسجل
+      // أو سبق في الملف نفسه. الاسم العربي وحده مطابقًا
+      // لاسم عربي قائم مع اختلاف الاسمين الأساسيين لا
+      // يصنع زوجًا ولا يُتخطى.
+      if (pairInExisting || pairInFile) {
+        if (pairInExisting) {
+          notePriceDifference(rowNumber, name, barcode,
+            nameKey, arabicKey, sellingPrice);
+        }
         skipped += 1;
         skippedDetails.push({
           row: rowNumber,
-          reason: seenPairsInFile.has(pairKey) &&
-              !existingPairs.has(pairKey)
+          kind: pairInFile && !pairInExisting
+            ? 'duplicate_in_file'
+            : pairInArchived && !pairInActive
+              ? 'archived' : 'already_registered',
+          reason: pairInFile && !pairInExisting
             ? (barcode
-              ? 'نفس الاسم والباركود مكرران داخل الملف (ولو باختلاف أصفار بادئة): «' +
+              ? 'نفس هوية الاسم والباركود مكرران داخل الملف (ولو باختلاف أصفار بادئة): «' +
                 name + '» (' + barcode + ')'
-              : 'الاسم مكرر داخل الملف بلا باركود: «' + name +
+              : 'هوية الاسم مكررة داخل الملف بلا باركود: «' + name +
                 '» — لا يُدخَل توأمًا')
-            : (barcode
-              ? 'نفس الاسم والباركود مسجلان مسبقًا (ولو باختلاف أصفار بادئة): «' + name +
+            : pairInArchived && !pairInActive
+              ? 'الدواء مؤرشف عندك بهوية الاسم نفسها' +
+                (barcode ? ' والباركود' : ' بلا باركود') +
+                ': «' + name +
+                '» — ألغِ أرشفته من قائمة الأدوية بدل استيراده توأمًا'
+              : (barcode
+              ? 'هوية الاسم ونفس الباركود مسجلان مسبقًا (ولو باختلاف أصفار بادئة): «' + name +
                 '» (' + barcode + ')'
-              : 'الاسم مسجل مسبقًا بلا باركود: «' + name +
+              : 'هوية الاسم مسجلة مسبقًا بلا باركود: «' + name +
                 '» — إعادة الاستيراد لا تصنع توأمًا')
         });
         return;
       }
 
       if (barcode !== null) {
-        // باركود مسجل لاسم مختلف: الباركود هوية فريدة في
-        // قاعدة البيانات فلا يدخل، ويُقال سببه بوضوح.
-        if (existingBarcodeNames.has(zeroBarcodeKey(barcode))) {
+        // باركود مسجل لهوية اسم مختلفة: الباركود هوية
+        // فريدة في قاعدة البيانات فلا يدخل، ويُقال سببه
+        // بوضوح. مطابقة الهوية بنفس الباركود عولجت أعلاه زوجًا.
+        if (existingIdentityIndex.barcodes.has(barcodeKey)) {
+          notePriceDifference(rowNumber, name, barcode,
+            nameKey, arabicKey, sellingPrice);
+          const archivedOnlyBarcode =
+            archivedIdentityIndex.barcodes.has(barcodeKey) &&
+            !activeIdentityIndex.barcodes.has(barcodeKey);
           skipped += 1;
           skippedDetails.push({
             row: rowNumber,
+            kind: archivedOnlyBarcode
+              ? 'archived' : 'barcode_other_name',
             reason: 'الباركود ' + barcode +
-              ' مسجل مسبقًا لدواء باسم مختلف عن «' + name + '»'
+              (archivedOnlyBarcode
+                ? ' مسجل لدواء مؤرشف بهوية اسم مختلفة عن «' + name +
+                  '» — ألغِ أرشفته أو راجع باركوده'
+                : ' مسجل مسبقًا لدواء بهوية اسم مختلفة عن «' +
+                  name + '»')
           });
           return;
         }
 
-        if (seenBarcodeNamesInFile.has(zeroBarcodeKey(barcode))) {
+        if (seenIdentityIndex.barcodes.has(barcodeKey)) {
           skipped += 1;
           skippedDetails.push({
             row: rowNumber,
-            reason: seenBarcodeNamesInFile.get(
-                zeroBarcodeKey(barcode)) === nameKey
-              ? 'نفس الاسم والباركود مكرران داخل الملف (ولو باختلاف أصفار بادئة): «' +
+            kind: 'duplicate_in_file',
+            reason: identityMatchesPair(
+                seenIdentityIndex, nameKey, arabicKey, barcodeKey)
+              ? 'نفس هوية الاسم والباركود مكرران داخل الملف (ولو باختلاف أصفار بادئة): «' +
                 name + '» (' + barcode + ')'
               : 'الباركود ' + barcode +
                 ' مكرر داخل الملف باسم مختلف عن «' + name + '»'
           });
           return;
         }
-      } else if (existingNames.has(nameKey) ||
-                 seenNamesInFile.has(nameKey)) {
-        // صف بلا باركود لا شيء يميّزه عن المسجل بنفس الاسم:
-        // يُتخطى حتى لا تصنع إعادة الاستيراد توائم.
+
+        // صف بباركود وهوية اسمه مطابقة لقائم بلا باركود:
+        // لا شيء يميّز القائم عن الوارد فيُتخطى توأمًا،
+        // بنفس قاعدة الإضافة اليدوية — نشطًا كان القائم أو
+        // مؤرشفًا أو صفًا سابقًا داخل الملف نفسه. باركودان
+        // مختلفان فعلًا لا يصطدمان هنا فيبقيان صنفين،
+        // واسم عربي وارد مطابق لاسم عربي قائم وحده مع
+        // اختلاف الاسمين الأساسيين لا يصطدم أصلًا.
+        const activeNoBarcodeMatch = identityMatchesNoBarcode(
+          activeIdentityIndex, nameKey, arabicKey);
+        const archivedNoBarcodeMatch = identityMatchesNoBarcode(
+          archivedIdentityIndex, nameKey, arabicKey);
+        const seenNoBarcodeMatch = identityMatchesNoBarcode(
+          seenIdentityIndex, nameKey, arabicKey);
+        if (activeNoBarcodeMatch || archivedNoBarcodeMatch ||
+            seenNoBarcodeMatch) {
+          if (activeNoBarcodeMatch || archivedNoBarcodeMatch) {
+            notePriceDifference(rowNumber, name, barcode,
+              nameKey, arabicKey, sellingPrice);
+          }
+          skipped += 1;
+          skippedDetails.push({
+            row: rowNumber,
+            kind: activeNoBarcodeMatch
+              ? 'name_no_barcode'
+              : seenNoBarcodeMatch
+                ? 'duplicate_in_file' : 'archived',
+            reason: activeNoBarcodeMatch
+              ? 'هوية الاسم مسجلة مسبقًا لدواء قائم بلا باركود: «' +
+                name + '» — صف الاستيراد بباركود لا يُدخَل ' +
+                'توأمًا يقسم المخزون؛ أضف الباركود للدواء ' +
+                'القائم أو ميّز اسم الجديد'
+              : seenNoBarcodeMatch
+                ? 'الاسم مكرر داخل الملف: صف سابق بهوية ' +
+                  'الاسم نفسها بلا باركود وهذا الصف بباركود: «' +
+                  name + '» — لا يُدخَل توأمًا'
+                : 'هوية الاسم مؤرشفة عندك لدواء بلا باركود: «' +
+                  name + '» — ألغِ أرشفته من قائمة الأدوية ' +
+                  'بدل استيراده توأمًا'
+          });
+          return;
+        }
+      } else if (identityMatchesIndex(
+                   existingIdentityIndex, nameKey, arabicKey) ||
+                 identityMatchesIndex(
+                   seenIdentityIndex, nameKey, arabicKey)) {
+        if (identityMatchesIndex(
+              existingIdentityIndex, nameKey, arabicKey)) {
+          notePriceDifference(rowNumber, name, barcode,
+            nameKey, arabicKey, sellingPrice);
+        }
+        // صف بلا باركود لا شيء يميّزه عن القائم بنفس هوية
+        // الاسم: يُتخطى حتى لا تصنع إعادة الاستيراد توائم،
+        // وسببه بحسب مصدره فعلًا: نشط مسجل، أو مكرر داخل
+        // الملف، أو مؤرشف — لا «مسجل مسبقًا» لمكرر الملف.
+        const activeMatch = identityMatchesIndex(
+          activeIdentityIndex, nameKey, arabicKey);
+        const seenMatch = identityMatchesIndex(
+          seenIdentityIndex, nameKey, arabicKey);
         skipped += 1;
         skippedDetails.push({
           row: rowNumber,
-          reason: 'الاسم مسجل مسبقًا وصف الاستيراد بلا باركود ' +
-            'يميّزه: «' + name + '»'
+          kind: activeMatch
+            ? 'name_no_barcode'
+            : seenMatch
+              ? 'duplicate_in_file' : 'archived',
+          reason: activeMatch
+            ? 'هوية الاسم مسجلة مسبقًا وصف الاستيراد بلا باركود ' +
+              'يميّزه: «' + name + '»'
+            : seenMatch
+              ? 'الاسم مكرر داخل الملف وصف الاستيراد بلا ' +
+                'باركود يميّزه عن صف سابق بهوية الاسم نفسها: «' +
+                name + '» — لا يُدخَل توأمًا'
+              : 'هوية الاسم مؤرشفة عندك وصف الاستيراد بلا باركود ' +
+                'يميّزه: «' + name + '» — ألغِ أرشفته من ' +
+                'قائمة الأدوية بدل استيراده توأمًا'
         });
         return;
       }
 
-      seenPairsInFile.add(pairKey);
-      seenNamesInFile.add(nameKey);
-      if (barcode !== null) {
-        seenBarcodeNamesInFile.set(
-          zeroBarcodeKey(barcode), nameKey
-        );
-      }
+      indexIdentityRow(seenIdentityIndex, name, arabicName, barcode);
 
       insertMedicine.run(
         name,
+        arabicName,
         barcode,
         purchasePrice,
         sellingPrice,
@@ -6131,6 +9846,13 @@ function importMedicineRows(rows, sourceLabel, options) {
       );
 
       inserted += 1;
+      if (insertedAuditLines.length <= 20) {
+        insertedAuditLines.push(
+          '«' + name + '»' +
+          (arabicName ? ' (' + arabicName + ')' : '') +
+          ' بسعر بيع ' + Number(sellingPrice).toFixed(2) + ' جنيه' +
+          ' وباركود ' + (barcode || 'بلا باركود'));
+      }
     });
 
     logAudit(
@@ -6140,23 +9862,75 @@ function importMedicineRows(rows, sourceLabel, options) {
       'استيراد أدوية من ملف ' + sourceLabel + ': ' +
         'أُدخل ' + inserted +
         '، تُخطي ' + skipped +
-        '، أخطاء ' + errors.length
+        '، أخطاء ' + errors.length +
+        (inserted > 0 && inserted <= 20
+          ? ' — المدخلة: ' +
+            insertedAuditLines.slice(0, inserted).join('؛ ')
+          : '')
     );
   });
 
   importAll();
 
-  return { inserted, skipped, errors, skippedDetails };
+  // ملخص أسباب التخطي بعدد كل سبب: استيراد الدليل كله قد
+  // يتخطى آلافًا، فلا تُرمى الأسباب ولا تُعرض آلاف الأسطر.
+  const skippedSummary = {};
+  skippedDetails.forEach((entry) => {
+    const kind = entry.kind || 'other';
+    skippedSummary[kind] = (skippedSummary[kind] || 0) + 1;
+  });
+  // ملخص أسباب الأخطاء مرآةً لملخص المتخطاة (دفعة Excel):
+  // سبب كامل لا يختفي خلف أول خمسة معروضة، ومجموعه يساوي
+  // عدد الأخطاء حرفيًا. الأخطاء مرتبة برقم الصف فتندمج
+  // أخطاء خانات CSV مع أخطاء النواة بترتيب الملف.
+  errors.sort((a, b) => a.row - b.row);
+  const errorSummary = {};
+  errors.forEach((entry) => {
+    const kind = entry.kind || 'other';
+    errorSummary[kind] = (errorSummary[kind] || 0) + 1;
+  });
+  return {
+    inserted, skipped, errors, skippedDetails, skippedSummary,
+    priceDifferences,
+    priceDifferenceCount: priceDifferences.length,
+    errorSummary,
+    fileSummary: typeof importFileSummary === 'function'
+      ? importFileSummary(rows, importMeta)
+      : null
+  };
 }
+
+// ملخص تأكيد الاستيراد قبل الحفظ (دفعة Excel): نفس أرقام
+// إعلان النتيجة حرفيًا — الأعمدة المتجاهلة بالاسم، وعدد
+// الصفوف بلا سعر شراء، وعدد بيع≤شراء، وصفوف خاناتها لا
+// تطابق الترويسة — محسوبًا خادميًا بلا أي كتابة، فتؤكّد
+// الواجهة مرة واحدة قبل الحفظ بدل اكتشاف الغلط بعده.
+// بلا شاشة ربط أعمدة ولا منتقي أوراق (حنيكة مقتولة).
+ipcMain.handle('medicines:importSummary', (event, rows, meta) => {
+  requirePermission('medicines:add');
+
+  if (!Array.isArray(rows) || rows.length > 100000) {
+    throw new Error('بيانات الاستيراد غير صحيحة');
+  }
+
+  return importFileSummary(rows, meta);
+});
+
 
 // أسماء ترويسات استيراد الأدوية المستعارة — نفس قائمة الواجهة
 // (CSV_HEADER_ALIASES) حرفيًا، حتى يقبل مسار Excel نفس الملفات
 // التي يقبلها مسار CSV بالترويسات العربية أو الإنجليزية.
+// «price» العامة و«code» الداخلية محذوفتان عمدًا (دفعة
+// Excel): price عند المورد تعني سعر التوريد فكانت تدخل
+// سعر بيع بصمت، وcode كوده الداخلي لا باركود المسح. يبقى
+// «cost» لسعر الشراء. عمود price/code الآن عمود متجاهل
+// يُعلن بالاسم في ملخص التأكيد قبل الحفظ.
 const MEDICINE_IMPORT_HEADER_ALIASES = {
   name: ['name', 'الاسم', 'اسم الدواء', 'medicine', 'medicine_name'],
-  barcode: ['barcode', 'الباركود', 'باركود', 'code', 'الكود'],
+  arabic_name: ['arabic_name', 'الاسم العربي', 'اسم عربي'],
+  barcode: ['barcode', 'الباركود', 'باركود', 'الكود'],
   selling_price: [
-    'selling_price', 'سعر البيع', 'sell_price', 'price', 'سعر بيع الوحدة'
+    'selling_price', 'سعر البيع', 'sell_price', 'سعر بيع الوحدة'
   ],
   purchase_price: [
     'purchase_price', 'سعر الشراء', 'buy_price', 'cost', 'سعر شراء الوحدة'
@@ -6237,10 +10011,34 @@ function medicineObjectsFromTableRows(rows) {
   }
 
   if (headerIndex < 0) {
+    // عمود سعر بيع مخفي فُرّغت خلاياه: يُقال صراحة بدل
+    // «ترويسات غير مكتملة» وحدها.
+    const hiddenCols = Array.isArray(rows.hiddenColumns)
+      ? rows.hiddenColumns : [];
     throw new Error(
-      'ترويسات الملف غير مكتملة: عمودا الاسم وسعر البيع مطلوبان'
+      'ترويسات الملف غير مكتملة: عمودا الاسم وسعر البيع مطلوبان' +
+      (hiddenCols.length > 0
+        ? ' (فيه أعمدة مخفية فُرّغت: ' + hiddenCols.join('، ') +
+          '؛ أظهر عمود سعر البيع في الملف لو كان مخفيًا)'
+        : '')
     );
   }
+
+  // أعمدة لا يعرفها الاستيراد تُعلن بالاسم في ملخص التأكيد
+  // قبل الحفظ ولا تُرفض (إعادة استيراد الورقة المصدّرة
+  // بأعمدتها الزائدة مشروعة) — عمود «سعر الشراء (جنيه)»
+  // غير المعروف لا يختفي بصمت وشراؤه صفر.
+  const knownHeaders = new Set(
+    Object.values(MEDICINE_IMPORT_HEADER_ALIASES).flat()
+  );
+  const ignoredColumns = [];
+  tableRows[headerIndex].cells.forEach((rawHeader, index) => {
+    const original = String(rawHeader || '').trim();
+    if (original && !knownHeaders.has(headers[index]) &&
+        !ignoredColumns.includes(original)) {
+      ignoredColumns.push(original);
+    }
+  });
 
   // ترويسة مكررة لنفس الحقل: اختيار أول عمود بصمت كان
   // يضيّع بيانات العمود الثاني؛ تُرفض بوضوح ليُصلح الملف.
@@ -6273,7 +10071,11 @@ function medicineObjectsFromTableRows(rows) {
       return undefined;
     }
 
-    const number = Number(value);
+    // أرقام عربية ١٢٫٥٠ = 12.50، بنفس تطبيع الخادم.
+    const number = Number(String(value)
+      .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x660))
+      .replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x6F0))
+      .replace(/٫/g, '.'));
 
     return Number.isFinite(number) ? number : value;
   };
@@ -6312,6 +10114,12 @@ function medicineObjectsFromTableRows(rows) {
       ),
       source_row: tableRow.rowNumber
     };
+
+    const arabicName = cell(tableRow.cells, 'arabic_name');
+
+    if (arabicName !== '') {
+      medicine.arabic_name = arabicName;
+    }
 
     const barcode = cell(tableRow.cells, 'barcode');
 
@@ -6354,6 +10162,12 @@ function medicineObjectsFromTableRows(rows) {
 
   medicines.hiddenRows = hiddenRows;
   medicines.repeatedHeaderRows = repeatedHeaderRows;
+  medicines.ignoredColumns = ignoredColumns;
+  medicines.hiddenColumns = Array.isArray(rows.hiddenColumns)
+    ? rows.hiddenColumns : [];
+  medicines.hiddenSheetNames =
+    Array.isArray(rows.hiddenSheetNames)
+      ? rows.hiddenSheetNames : [];
   return medicines;
 }
 
@@ -6362,10 +10176,7 @@ function medicineObjectsFromTableRows(rows) {
 // نفس نواة الاستيراد المشتركة مع CSV حرفيًا. ملف فاسد أو مقطوع
 // أو ليس xlsx أصلًا يُرفض برسالة عربية واضحة من parseXlsx قبل
 // إدخال أي صف.
-ipcMain.handle('medicines:importXlsx', (event, base64) => {
-  assertWritable();
-  requirePermission('medicines:add');
-
+function parseImportXlsxMedicines(base64) {
   if (typeof base64 !== 'string' || !base64) {
     throw new Error('بيانات ملف Excel غير صحيحة');
   }
@@ -6383,7 +10194,40 @@ ipcMain.handle('medicines:importXlsx', (event, base64) => {
     throw new Error('الملف لا يحتوي على صفوف بيانات');
   }
 
-  const result = importMedicineRows(medicines, 'Excel');
+  return medicines;
+}
+
+function importXlsxMeta(medicines) {
+  return {
+    ignoredColumns: medicines.ignoredColumns || [],
+    hiddenColumns: medicines.hiddenColumns || [],
+    hiddenSheetNames: medicines.hiddenSheetNames || []
+  };
+}
+
+// ملخص تأكيد ملف Excel قبل الحفظ: تحليل خادمي بلا كتابة،
+// بنفس أرقام إعلان النتيجة (دفعة Excel).
+ipcMain.handle('medicines:importXlsxSummary', (event, base64) => {
+  requirePermission('medicines:add');
+
+  const medicines = parseImportXlsxMedicines(base64);
+  const summary = importFileSummary(
+    medicines, importXlsxMeta(medicines));
+  summary.hiddenRows = medicines.hiddenRows || [];
+  summary.repeatedHeaderRows =
+    medicines.repeatedHeaderRows || [];
+  return summary;
+});
+
+ipcMain.handle('medicines:importXlsx', (event, base64) => {
+  assertWritable();
+  requirePermission('medicines:add');
+
+  const medicines = parseImportXlsxMedicines(base64);
+
+  const result = importMedicineRows(medicines, 'Excel', {
+    meta: importXlsxMeta(medicines)
+  });
   result.hiddenRows = medicines.hiddenRows || [];
   result.repeatedHeaderRows =
     medicines.repeatedHeaderRows || [];
@@ -6402,6 +10246,11 @@ ipcMain.handle('medicines:importXlsx', (event, base64) => {
 // تتغير؛ المالك يراجعها عند الاستلام كما يفعل دائمًا.
 let drugDirectoryCache = null;
 
+// مصدر التطبيع الخادمي الواحد للهوية والبحث والباركود:
+// اليدوي (medicineNameKey) والاستيراد وشارة/بحث الدليل
+// كلها تمر هنا، بنفس قواعد بحث الواجهة — صور الحروف
+// العربية والتشكيل والأرقام المشرقية ٥٠٠ والفارسية ۵۰۰
+// معًا، فلا يطابق اسمٌ يدويًا ويفلت استيرادًا أو العكس.
 function normalizeDirectoryName(text) {
   return String(text || '')
     .toLowerCase()
@@ -6412,6 +10261,7 @@ function normalizeDirectoryName(text) {
     .replace(/ؤ/g, 'و')
     .replace(/ئ/g, 'ي')
     .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x660))
+    .replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x6F0))
     .replace(/\s+/g, ' ')
     .trim();
 }
@@ -6476,8 +10326,16 @@ function loadDrugDirectory() {
     arabic: String(entry[1] || ''),
     barcode: String(entry[2] || '') || null,
     selling_price: Number(entry[3]) || 0,
-    strips_per_box: Number(entry[4]) >= 2 ? Number(entry[4]) : null,
-    tablets_per_box: Number(entry[5]) >= 1 ? Number(entry[5]) : null,
+    // علبة شريط واحد في الدليل تبقى ببرشاماتها؛ برشامات
+    // بلا شرائط صالحة تسقط معها حتى لا يسقط صف الاستيراد.
+    strips_per_box: Number(entry[4]) >= 2
+      ? Number(entry[4])
+      : (Number(entry[4]) === 1 && Number(entry[5]) >= 2
+          ? 1 : null),
+    tablets_per_box: (Number(entry[4]) >= 2 ||
+        (Number(entry[4]) === 1 && Number(entry[5]) >= 2)) &&
+        Number(entry[5]) >= 1
+      ? Number(entry[5]) : null,
     searchKey: normalizeDirectoryName(
       String(entry[0] || '') + ' ' + String(entry[1] || '') +
       ' ' + String(entry[2] || '')
@@ -6498,16 +10356,51 @@ ipcMain.handle('medicines:directorySearch', (event, query) => {
     typeof query === 'string' ? query.slice(0, 200) : ''
   );
   const existingRows = db.prepare(
-    'SELECT name, barcode FROM medicines'
+    'SELECT name, arabic_name, barcode, selling_price, ' +
+    'is_archived FROM medicines'
   ).all();
-  const existingPairs = new Set(existingRows.map((row) =>
-    normalizeDirectoryName(row.name) + '\u0000' +
-    (row.barcode ? barcodeZeroNormalized(row.barcode) : '')));
-  const existingNames = new Set(existingRows.map((row) =>
-    normalizeDirectoryName(row.name)));
-  const existingBarcodes = new Set(existingRows
-    .filter((row) => row.barcode)
-    .map((row) => barcodeZeroNormalized(row.barcode)));
+  // «مسجل أصلًا» بنفس قاعدة الاستيراد حرفيًا: هوية اسم
+  // اتجاهية (اسم صنف الدليل مطابق لاسم القائم أو اسمه
+  // العربي، أو الاسم العربي لصنف الدليل مطابق لاسم
+  // القائم) وغياب الباركود من أي طرف (قائم بلا باركود
+  // وصنف دليل بباركود أو العكس) توأم يُتخطى، أو باركود
+  // مسجل لهوية مختلفة؛ باركودان مختلفان فعلًا صنف جديد.
+  // تطابق الاسم العربي لصنف الدليل مع الاسم العربي
+  // للقائم وحده مع اختلاف الاسمين الأساسيين ليس مسجلًا:
+  // الشارة تعرض سعر الدليل لا سعر الحاجب، والاستيراد
+  // يدخله صنفًا مستقلًا بسعره هو. المؤرشف لا يُحسب
+  // «موجودًا» متاحًا: يُوسم مؤرشفًا وحده، والمسجل فعلًا
+  // يعرض سعره القائم لا سعر الدليل.
+  const preparedExisting = existingRows.map((row) => ({
+    row,
+    nameKey: normalizeDirectoryName(row.name),
+    arabicKey: normalizeDirectoryName(row.arabic_name),
+    barcodeKey: row.barcode
+      ? barcodeZeroNormalized(row.barcode) : ''
+  }));
+  const matchExisting = (item) => {
+    const itemNameKey = normalizeDirectoryName(item.name);
+    const itemArabicKey = normalizeDirectoryName(item.arabic);
+    const barcodeKey = item.barcode
+      ? barcodeZeroNormalized(item.barcode) : '';
+    const candidates = preparedExisting.filter((entry) => {
+      const identityMatch = Boolean(
+        (itemNameKey &&
+          (itemNameKey === entry.nameKey ||
+            itemNameKey === entry.arabicKey)) ||
+        (itemArabicKey && itemArabicKey === entry.nameKey)
+      );
+      if (identityMatch &&
+          (!entry.barcodeKey || !barcodeKey ||
+            entry.barcodeKey === barcodeKey)) {
+        return true;
+      }
+      return item.barcode !== null && entry.barcodeKey &&
+        entry.barcodeKey === barcodeKey;
+    }).map((entry) => entry.row);
+    return candidates.find((row) => !row.is_archived) ||
+      candidates[0] || null;
+  };
 
   const matches = wanted
     ? directory.filter((item) =>
@@ -6518,29 +10411,23 @@ ipcMain.handle('medicines:directorySearch', (event, query) => {
   return {
     total: directory.length,
     matched: matches.length,
-    items: matches.slice(0, 100).map((item) => ({
-      id: item.id,
-      name: item.name,
-      arabic: item.arabic,
-      barcode: item.barcode,
-      selling_price: roundedSellingPrice(item.selling_price),
-      strips_per_box: item.strips_per_box,
-      tablets_per_box: item.tablets_per_box,
-      // «مسجل أصلًا» بنفس قاعدة الاستيراد: نفس
-      // الاسم والباركود معًا، أو باركود مسجل لاسم مختلف،
-      // أو اسم مسجل لصنف بلا باركود يميّزه؛ نفس الاسم
-      // بباركود مختلف صنف جديد لا يُوسم موجودًا.
-      exists: existingPairs.has(
-          normalizeDirectoryName(item.name) + '\u0000' +
-          (item.barcode
-            ? barcodeZeroNormalized(item.barcode) : '')
-        ) ||
-        (item.barcode !== null &&
-          existingBarcodes.has(
-            barcodeZeroNormalized(item.barcode))) ||
-        (item.barcode === null &&
-          existingNames.has(normalizeDirectoryName(item.name)))
-    }))
+    items: matches.slice(0, 100).map((item) => {
+      const existing = matchExisting(item);
+      const archived = Boolean(existing && existing.is_archived);
+      return {
+        id: item.id,
+        name: item.name,
+        arabic: item.arabic,
+        barcode: item.barcode,
+        selling_price: roundedSellingPrice(item.selling_price),
+        strips_per_box: item.strips_per_box,
+        tablets_per_box: item.tablets_per_box,
+        exists: Boolean(existing && !archived),
+        archived,
+        existing_selling_price: existing && !archived
+          ? roundedSellingPrice(existing.selling_price) : null
+      };
+    })
   };
 });
 
@@ -6585,6 +10472,7 @@ ipcMain.handle('medicines:directoryImport', (event, payload) => {
   return importMedicineRows(
     selected.map((item) => ({
       name: item.name,
+      arabic_name: item.arabic || undefined,
       barcode: item.barcode || undefined,
       selling_price: item.selling_price,
       // أصناف الدليل تعريفات بداية بلا مخزون: حدها
@@ -6622,8 +10510,25 @@ ipcMain.handle('medicines:delete', (event, id) => {
       (SELECT COUNT(*) FROM purchase_items
         WHERE medicine_id = ?) AS purchase_items_count,
       (SELECT COUNT(*) FROM sale_items
-        WHERE medicine_id = ?) AS sale_items_count
-  `).get(id, id, id);
+        WHERE medicine_id = ?) AS sale_items_count,
+      (SELECT COUNT(*) FROM customer_requests
+        WHERE medicine_id = ? AND status = 'pending')
+        AS pending_requests_count
+  `).get(id, id, id, id);
+
+  // طلب عميل معلق على هذا الدواء: حذفه ييتم الطلب فلا تنبيه
+  // وصول أبدًا ولو عاد الدواء للرف بصنف جديد — وعد «هنكلمك
+  // لما يوصل» ينكسر بصمت. يُمنع الحذف بعدد الطلبات حتى
+  // تُتمم أو تُلغى، أو تُستخدم الأرشفة.
+  if (usage.pending_requests_count > 0) {
+    throw new Error(
+      'لا يمكن حذف هذا الدواء نهائيًا لأن له ' +
+      usage.pending_requests_count +
+      ' طلب عميل معلق منتظر وصوله؛ أتمم الطلبات أو ألغها ' +
+      'أولًا من «طلبات العملاء»، أو استخدم الأرشفة بدلًا ' +
+      'من الحذف لإخفائه مع بقاء طلباته مربوطة به.'
+    );
+  }
 
   if (
     usage.batches_count > 0 ||
@@ -6650,6 +10555,203 @@ ipcMain.handle('medicines:delete', (event, id) => {
   return { success: true };
 });
 
+// كمية الدواء وقيمة شرائه لحظة الأرشفة، محسوبة خادميًا من
+// التشغيلات المقفلة (كمية × سعر شراء تشغيلتها) والرصيد
+// المفتوح بمتبقيه الحقيقي لكل دفعة (تكلفة علبتها ناقص ما
+// خُصّص منها لتكلفة المبيعات cost_out_cents، لا إعادة
+// تقسيم تناسبي مستقلة: علبة 83.37 شريطان بيع شريط
+// تكلفته المسجلة 41.69 فمتبقيه 41.68، وإعادة التقسيم
+// كانت تقيّمه 41.69 ثانية فيصير مجموع العلبة 83.38).
+// والمنتهي — مقفلًا ومفتوحًا — مذكور عددًا وقيمته منفصلة
+// (مقفل + مفتوح) فلا تُقرأ القيمة الإجمالية كلها حية.
+// تأكيد الأرشفة وتدقيقها يقولان الاسم والكمية والقيمة،
+// فلا تتجمد قيمة صامتة بلا أثر يعيد بناءها وقتها.
+function medicineArchiveInfo(medicineId) {
+  const medicine = db.prepare(
+    'SELECT id, name, arabic_name, is_archived ' +
+    'FROM medicines WHERE id = ?'
+  ).get(medicineId);
+
+  if (!medicine) {
+    return null;
+  }
+
+  const lockedRows = db.prepare(`
+    SELECT *,
+      CASE WHEN date(expiry_date) < date('now', 'localtime')
+        THEN 1 ELSE 0 END AS is_expired
+    FROM batches
+    WHERE medicine_id = ? AND quantity > 0
+  `).all(medicineId);
+  const locked = {
+    boxes: lockedRows.reduce(
+      (sum, batch) => sum + batch.quantity, 0),
+    expired_boxes: lockedRows.reduce(
+      (sum, batch) => sum +
+        (batch.is_expired ? batch.quantity : 0), 0),
+    // قيمة المقفل أساسه المتبقي بالقروش (البونص): بيع 30
+    // من 100+10 يترك 80 قيمتها 2,722.18 لا 80 × 34.03.
+    value: lockedRows.reduce(
+      (sum, batch) =>
+        sum + batchRemainingBasisCents(batch), 0) / 100,
+    expired_value: lockedRows.reduce(
+      (sum, batch) => sum + (batch.is_expired
+        ? batchRemainingBasisCents(batch) : 0), 0) / 100,
+    recalled_boxes: lockedRows.reduce(
+      (sum, batch) => sum +
+        (batch.recalled_at ? batch.quantity : 0), 0),
+    recalled_value: lockedRows.reduce(
+      (sum, batch) => sum + (batch.recalled_at
+        ? batchRemainingBasisCents(batch) : 0), 0) / 100
+  };
+
+  const opened = db.prepare(`
+    SELECT
+      COALESCE(SUM(CASE WHEN o.tablets_per_strip IS NULL
+        THEN o.strips_remaining ELSE 0 END), 0) AS strips,
+      COALESCE(SUM(CASE WHEN o.tablets_per_strip IS NOT NULL
+        THEN o.strips_remaining ELSE 0 END), 0) AS tablets,
+      COALESCE(SUM(CASE
+        WHEN o.tablets_per_strip IS NULL
+          AND date(o.expiry_date) < date('now', 'localtime')
+        THEN o.strips_remaining ELSE 0 END), 0) AS expired_strips,
+      COALESCE(SUM(CASE
+        WHEN o.tablets_per_strip IS NOT NULL
+          AND date(o.expiry_date) < date('now', 'localtime')
+        THEN o.strips_remaining ELSE 0 END), 0) AS expired_tablets,
+      0 AS value_cents,
+      0 AS expired_value_cents,
+      COALESCE(SUM(CASE
+        WHEN sb.recalled_at IS NOT NULL AND
+          o.tablets_per_strip IS NULL
+        THEN o.strips_remaining ELSE 0 END), 0)
+        AS recalled_strips,
+      COALESCE(SUM(CASE
+        WHEN sb.recalled_at IS NOT NULL AND
+          o.tablets_per_strip IS NOT NULL
+        THEN o.strips_remaining ELSE 0 END), 0)
+        AS recalled_tablets,
+      0 AS recalled_value_cents
+    FROM opened_stock o
+    JOIN batches sb ON sb.id = o.source_batch_id
+    WHERE o.medicine_id = ? AND o.strips_remaining > 0
+  `).get(medicineId);
+
+  // أساس المفتوح موحّد openedBasisCents لكل دفعة كما في
+  // مطابقة الافتتاح: جمع الخام كان يُبقي أساسًا شبحيًا
+  // لدفعة باقيها كله صفرية القيمة فيختلف سطح عن سطح.
+  const openedToday = db.prepare(
+    "SELECT date('now', 'localtime') AS d").get().d;
+  for (const lot of db.prepare(`
+      SELECT o.*, sb.recalled_at AS source_recalled_at
+      FROM opened_stock o
+      JOIN batches sb ON sb.id = o.source_batch_id
+      WHERE o.medicine_id = ? AND o.strips_remaining > 0`)
+      .all(medicineId)) {
+    const basis = openedBasisCents(lot);
+    opened.value_cents += basis;
+    if (lot.expiry_date < openedToday) {
+      opened.expired_value_cents += basis;
+    }
+    if (lot.source_recalled_at) {
+      opened.recalled_value_cents += basis;
+    }
+  }
+
+  const valueCents = Math.round(locked.value * 100) +
+    Math.round(opened.value_cents);
+  const expiredLockedValueCents =
+    Math.round(locked.expired_value * 100);
+  const expiredOpenedValueCents =
+    Math.round(opened.expired_value_cents);
+
+  return {
+    id: medicine.id,
+    name: medicine.name,
+    arabic_name: medicine.arabic_name,
+    is_archived: medicine.is_archived,
+    locked_boxes: locked.boxes,
+    expired_locked_boxes: locked.expired_boxes,
+    opened_strips: opened.strips,
+    opened_tablets: opened.tablets,
+    expired_opened_strips: opened.expired_strips,
+    expired_opened_tablets: opened.expired_tablets,
+    purchase_value: valueCents / 100,
+    expired_locked_purchase_value: expiredLockedValueCents / 100,
+    expired_opened_purchase_value: expiredOpenedValueCents / 100,
+    expired_purchase_value:
+      (expiredLockedValueCents + expiredOpenedValueCents) / 100,
+    recalled_locked_boxes: locked.recalled_boxes,
+    recalled_locked_value: locked.recalled_value,
+    recalled_opened_strips: opened.recalled_strips,
+    recalled_opened_tablets: opened.recalled_tablets,
+    recalled_opened_value:
+      Math.round(opened.recalled_value_cents) / 100,
+    recalled_value: (Math.round(locked.recalled_value * 100) +
+      Math.round(opened.recalled_value_cents)) / 100
+  };
+}
+
+function medicineArchiveInfoText(info) {
+  const hasExpired = info.expired_locked_boxes > 0 ||
+    info.expired_opened_strips > 0 ||
+    info.expired_opened_tablets > 0;
+  return '«' + info.name + '» — المخزون: ' +
+    info.locked_boxes + ' علبة مقفلة' +
+    (info.expired_locked_boxes > 0
+      ? ' (منها ' + info.expired_locked_boxes +
+        ' منتهية الصلاحية)'
+      : '') +
+    ' + ' + info.opened_strips + ' شريط مفتوح' +
+    (info.expired_opened_strips > 0
+      ? ' (المنتهي منه ' + info.expired_opened_strips + ')'
+      : '') +
+    (info.opened_tablets > 0
+      ? ' + ' + info.opened_tablets + ' برشامة مفتوحة' +
+        (info.expired_opened_tablets > 0
+          ? ' (المنتهي منها ' + info.expired_opened_tablets + ')'
+          : '')
+      : '') +
+    (info.recalled_locked_boxes > 0 ||
+        info.recalled_opened_strips > 0 ||
+        info.recalled_opened_tablets > 0
+      ? '، منها محجور ' + info.recalled_locked_boxes +
+        ' علبة مقفلة' +
+        (info.recalled_opened_strips > 0
+          ? ' + ' + info.recalled_opened_strips + ' شريط مفتوح'
+          : '') +
+        (info.recalled_opened_tablets > 0
+          ? ' + ' + info.recalled_opened_tablets +
+            ' برشامة مفتوحة'
+          : '') +
+        ' بقيمة ' + info.recalled_value.toFixed(2) + ' جنيه'
+      : '') +
+    '، قيمة الشراء ' + info.purchase_value.toFixed(2) + ' جنيه' +
+    (hasExpired
+      ? '، منها قيمة المنتهي ' +
+        info.expired_purchase_value.toFixed(2) + ' جنيه (' +
+        info.expired_locked_purchase_value.toFixed(2) +
+        ' مقفل + ' +
+        info.expired_opened_purchase_value.toFixed(2) + ' مفتوح)'
+      : '');
+}
+
+ipcMain.handle('medicines:archiveInfo', (event, id) => {
+  requirePermission('medicines:archive');
+
+  if (!Number.isInteger(id) || id < 1) {
+    throw new Error('رقم الدواء غير صحيح');
+  }
+
+  const info = medicineArchiveInfo(id);
+
+  if (!info) {
+    throw new Error('الدواء غير موجود');
+  }
+
+  return info;
+});
+
 ipcMain.handle('medicines:setArchived', (event, data) => {
   requirePermission('medicines:archive');
   assertWritable();
@@ -6663,7 +10765,17 @@ ipcMain.handle('medicines:setArchived', (event, data) => {
     throw new Error('بيانات الأرشفة غير صحيحة');
   }
 
+  let info = null;
+
   db.transaction(() => {
+    // القيمة تُحسب داخل المعاملة نفسها قبل قلب العلم، فهي
+    // قيمة لحظة الأرشفة فعلًا لا لقطة شاشة قديمة.
+    info = medicineArchiveInfo(data.id);
+
+    if (!info) {
+      throw new Error('الدواء غير موجود');
+    }
+
     const result = db.prepare(`
       UPDATE medicines
       SET is_archived = ?
@@ -6678,14 +10790,27 @@ ipcMain.handle('medicines:setArchived', (event, data) => {
       data.archived ? 'medicine_archive' : 'medicine_unarchive',
       'medicines',
       data.id,
-      data.archived ? 'أرشفة دواء' : 'إلغاء أرشفة دواء'
+      (data.archived ? 'أرشفة دواء: ' : 'إلغاء أرشفة دواء: ') +
+        medicineArchiveInfoText(info)
     );
   })();
 
   return {
     success: true,
     id: data.id,
-    is_archived: data.archived ? 1 : 0
+    is_archived: data.archived ? 1 : 0,
+    locked_boxes: info.locked_boxes,
+    expired_locked_boxes: info.expired_locked_boxes,
+    opened_strips: info.opened_strips,
+    opened_tablets: info.opened_tablets,
+    expired_opened_strips: info.expired_opened_strips,
+    expired_opened_tablets: info.expired_opened_tablets,
+    purchase_value: info.purchase_value,
+    expired_purchase_value: info.expired_purchase_value,
+    recalled_locked_boxes: info.recalled_locked_boxes,
+    recalled_opened_strips: info.recalled_opened_strips,
+    recalled_opened_tablets: info.recalled_opened_tablets,
+    recalled_value: info.recalled_value
   };
 });
 
@@ -6699,6 +10824,7 @@ ipcMain.handle('sales:complete', (event, payload) => {
     if (saleAttempt && saleAttempt.previousResult) {
       return saleAttempt.previousResult;
     }
+    assertClockNotRolledBackForSale(saleActor);
 
     // الحمولة إما مصفوفة أصناف مباشرة (الشكل الأصلي)
     // أو كائن { items, discount, paidCash, paidCard }. الخصم
@@ -6719,6 +10845,8 @@ ipcMain.handle('sales:complete', (event, payload) => {
     let paidDeferredInput;
     let confirmedOverridesInput;
     let confirmBelowCostInput = false;
+    let receivedCashInput;
+    let backdatedInput;
 
     if (
       payload &&
@@ -6738,6 +10866,8 @@ ipcMain.handle('sales:complete', (event, payload) => {
       confirmedOverridesInput = payload.confirmedOverrides;
       confirmBelowCostInput =
         payload.confirmBelowCost === true;
+      receivedCashInput = payload.receivedCash;
+      backdatedInput = payload.backdated;
     }
 
     // confirmedOverridesInput توافق خلفي مهمل عمدًا: الخادم
@@ -6818,6 +10948,17 @@ ipcMain.handle('sales:complete', (event, payload) => {
         value < 0
       );
 
+    // «المستلم» حارس خادمي ويُحفظ عند كتابته (دفعة
+    // الطباعة): حضوره بأقل من الكاش المسجل يرفض البيع،
+    // وغيابه NULL فلا سطر مستلم/باقي مخترع لقديم.
+    if (receivedCashInput !== undefined &&
+        receivedCashInput !== null) {
+      if (paymentValueInvalid(receivedCashInput)) {
+        throw new Error('بيانات المستلم غير صحيحة');
+      }
+      assertTwoDecimals(receivedCashInput, 'المستلم من العميل');
+    }
+
     if (
       hasPaymentSplit &&
       (paymentValueInvalid(paidCashInput) ||
@@ -6829,6 +10970,21 @@ ipcMain.handle('sales:complete', (event, payload) => {
       throw new Error('بيانات الدفع غير صحيحة');
     }
 
+    // تقسيم الدفع بالقرش كما عُدّ فعلًا، ككل مبلغ آخر:
+    // كسر قرش في أي مكوّن يُرفض صراحة ولا يُقرَّب صامتًا
+    // فيختلف المسجل عن مبلغ الفيزا/المحفظة الفعلي بقرش.
+    for (const [splitValue, splitLabel] of [
+      [paidCashInput, 'المدفوع نقدًا'],
+      [paidCardInput, 'المدفوع بالفيزا'],
+      [paidWalletInput, 'المدفوع بالمحفظة'],
+      [paidInstapayInput, 'المدفوع بإنستا باي'],
+      [paidDeferredInput, 'المبلغ الآجل']
+    ]) {
+      if (splitValue !== undefined && splitValue !== null) {
+        assertTwoDecimals(splitValue, splitLabel);
+      }
+    }
+
     // رقم العميل إن حضر يجب أن يكون عددًا صحيحًا
     // موجبًا؛ وجوده الفعلي في جدول العملاء يُتحقق منه داخل
     // المعاملة قبل الحفظ.
@@ -6838,6 +10994,122 @@ ipcMain.handle('sales:complete', (event, payload) => {
       (!Number.isInteger(customerIdInput) || customerIdInput < 1)
     ) {
       throw new Error('بيانات العميل غير صحيحة');
+    }
+
+    // فاتورة «بيع سابق» مسجلة متأخرًا (قرار أحمد): مالك
+    // فقط خادميًا بالدور نفسه، فلا صلاحية قابلة للمنح
+    // تتجاوز ذلك. تاريخ البيع الفعلي منفصل عن تاريخ
+    // التسجيل الحقيقي (created_at لا يُمس)، وسبب قصير
+    // إجباري، وسؤال صريح عن مكان الفلوس يقرر حركة الدرج.
+    // حد أقصى 30 يومًا، لا مستقبلي، لا شهر مقفول.
+    let backdated = null;
+    if (backdatedInput !== undefined &&
+        backdatedInput !== null) {
+      if (saleActor.role !== 'owner') {
+        throw new Error(
+          'تسجيل بيع سابق للمالك فقط؛ كلّم المالك يسجله بنفسه'
+        );
+      }
+      if (typeof backdatedInput !== 'object' ||
+          Array.isArray(backdatedInput)) {
+        throw new Error('بيانات البيع السابق غير صحيحة');
+      }
+      const saleDate = backdatedInput.saleDate;
+      const reason = typeof backdatedInput.reason === 'string'
+        ? backdatedInput.reason.trim() : '';
+      const moneyLocation = backdatedInput.moneyLocation;
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(String(saleDate || ''))) {
+        throw new Error('تاريخ البيع السابق غير صحيح');
+      }
+      const parts = saleDate.split('-').map(Number);
+      const saleDay = new Date(parts[0], parts[1] - 1, parts[2]);
+      if (saleDay.getFullYear() !== parts[0] ||
+          saleDay.getMonth() !== parts[1] - 1 ||
+          saleDay.getDate() !== parts[2]) {
+        throw new Error('تاريخ البيع السابق غير صحيح');
+      }
+      const nowLocal = new Date();
+      const todayLocal = new Date(
+        nowLocal.getFullYear(), nowLocal.getMonth(),
+        nowLocal.getDate());
+      const ageDays = Math.round(
+        (todayLocal - saleDay) / 86400000);
+      if (ageDays < 0) {
+        throw new Error(
+          'تاريخ البيع السابق في المستقبل؛ البيع السابق ' +
+          'يكون بتاريخ فات فعلًا'
+        );
+      }
+      if (ageDays === 0) {
+        throw new Error(
+          'تاريخ البيع السابق هو النهاردة؛ سجّله بيعًا عاديًا'
+        );
+      }
+      const closedThroughRow = db.prepare(
+        "SELECT value FROM settings " +
+        "WHERE key = 'closed_months_through'"
+      ).get();
+      const closedThrough = closedThroughRow
+        ? String(closedThroughRow.value || '').trim() : '';
+      if (/^\d{4}-\d{2}$/.test(closedThrough) &&
+          saleDate.slice(0, 7) <= closedThrough) {
+        throw new Error(
+          'تاريخ البيع السابق داخل شهر مقفول (' +
+          closedThrough + ' وما قبله)؛ لا تسجيل رجعيًا ' +
+          'في شهر أُقفل مع المحاسب'
+        );
+      }
+      if (ageDays > 30) {
+        throw new Error(
+          'البيع السابق أقدم من 30 يومًا (' + ageDays +
+          ' يومًا)؛ الحد الأقصى لتسجيله متأخرًا 30 يومًا'
+        );
+      }
+      if (reason.length < 3 || reason.length > 200) {
+        throw new Error(
+          'سبب التسجيل المتأخر إجباري وقصير (من 3 إلى ' +
+          '200 حرف)؛ اكتب ليه الفاتورة اتسجلت متأخر'
+        );
+      }
+      if (!['today_drawer', 'previous_closing',
+            'deferred_or_transfer'].includes(moneyLocation)) {
+        throw new Error(
+          'حدد مكان الفلوس: دخلت درج النهاردة، أم كانت ' +
+          'في تقفيل سابق، أم آجل/تحويل'
+        );
+      }
+      // «كانت في تقفيل سابق مختوم» ادعاء عن ورقة موجودة
+      // فعلًا، لا مكان فلوس افتراضي: بلا تقفيل مختوم يغطي
+      // يوم البيع يُرفض التسجيل خادميًا قبل أي فاتورة أو
+      // مخزون أو درج، حتى لا تختفي نقدية من كل تسوية بلا
+      // تفسير. التقفيل الموجود لا يفتح ولا تتغير أرقامه
+      // أبدًا، والفاتورة تشير إليه فقط.
+      let closingId = null;
+      if (moneyLocation === 'previous_closing') {
+        const dayStart = saleDay.toISOString();
+        const dayEnd = new Date(
+          saleDay.getTime() + 86400000).toISOString();
+        const covering = db.prepare(`
+          SELECT id FROM shift_closings
+          WHERE datetime(period_from) < datetime(?)
+            AND datetime(period_to) > datetime(?)
+          ORDER BY id DESC LIMIT 1
+        `).get(dayEnd, dayStart);
+        if (!covering) {
+          throw new Error(
+            'لا يوجد تقفيل مختوم يغطي يوم البيع السابق (' +
+            saleDate + ')؛ اختر مكان الفلوس الصحيح: لو ' +
+            'الكاش دخل درج النهاردة اختر «دخلت درج ' +
+            'النهاردة»، ولو يوم البيع لسه ما اتقفلش اعمل ' +
+            'تقفيله الأول أو سجّل البيع تسجيلًا عاديًا ' +
+            'حسب الحالة'
+          );
+        }
+        closingId = Number(covering.id);
+      }
+      backdated = {
+        saleDate, reason, moneyLocation, closingId
+      };
     }
 
     // دمج بنود الدواء الواحد المكررة في الحمولة (دفعة إصلاحات
@@ -6901,6 +11173,7 @@ ipcMain.handle('sales:complete', (event, payload) => {
        FROM batches
        WHERE medicine_id = ?
        AND quantity > 0
+       AND recalled_at IS NULL
        AND date(expiry_date) >= date('now', 'localtime')
        ORDER BY date(expiry_date) ASC, id ASC
   `);
@@ -6910,12 +11183,14 @@ ipcMain.handle('sales:complete', (event, payload) => {
     // وخصم شرائط دفعة — تُنفَّذ داخل المعاملة نفسها فتفشل أو
     // تنجح مع البيع كله.
     const getOpenedLots = db.prepare(`
-       SELECT *
-       FROM opened_stock
-       WHERE medicine_id = ?
-       AND strips_remaining > 0
-       AND date(expiry_date) >= date('now', 'localtime')
-       ORDER BY date(expiry_date) ASC, id ASC
+       SELECT o.*
+       FROM opened_stock o
+       JOIN batches sb ON sb.id = o.source_batch_id
+       WHERE o.medicine_id = ?
+       AND o.strips_remaining > 0
+       AND sb.recalled_at IS NULL
+       AND date(o.expiry_date) >= date('now', 'localtime')
+       ORDER BY date(o.expiry_date) ASC, o.id ASC
   `);
 
     const insertOpenedLot = db.prepare(`
@@ -6926,14 +11201,16 @@ ipcMain.handle('sales:complete', (event, payload) => {
         strips_total,
         strips_remaining,
         box_cost_cents,
-        tablets_per_strip
+        tablets_per_strip,
+        zero_cost_quantity
        )
-       VALUES (?, ?, ?, ?, ?, ?, ?)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
      `);
 
     const updateOpenedLot = db.prepare(`
        UPDATE opened_stock
-       SET strips_remaining = ?, cost_out_cents = ?
+       SET strips_remaining = ?, cost_out_cents = ?,
+           zero_cost_quantity = ?, strips_total = ?
        WHERE id = ?
      `);
 
@@ -6951,15 +11228,18 @@ ipcMain.handle('sales:complete', (event, payload) => {
     // حد الأمان (علبة تتجاوز نصف مليون جنيه) يسلك التقريب
     // العائم كما في مسار المرتجعات الاحتياطي.
     const stripCumulativeCents = (lot, outCount) => {
+      const valuedTotal = Math.max(
+        0, lot.strips_total - (lot.zero_cost_quantity || 0));
+      if (valuedTotal <= 0) return 0;
       if (lot.box_cost_cents <= 50000000) {
         return Math.floor(
-          (2 * outCount * lot.box_cost_cents + lot.strips_total) /
-            (2 * lot.strips_total)
+          (2 * outCount * lot.box_cost_cents +
+            valuedTotal) / (2 * valuedTotal)
         );
       }
 
       return Math.round(
-        outCount * lot.box_cost_cents / lot.strips_total
+        outCount * lot.box_cost_cents / valuedTotal
       );
     };
 
@@ -7078,13 +11358,19 @@ ipcMain.handle('sales:complete', (event, payload) => {
 
             const taken = Math.min(batch.quantity, remaining);
 
+            // تكلفة الخروج من مجمع التشغيلة التراكمي
+            // (البونص): بيع 30 من 100+10 تكلفته 1,020.82
+            // لا 30 × 34.03.
+            const takenCostCents =
+              recordBatchCostOut(batch, taken);
             allocations.push({
               batchId: batch.id,
               quantity: taken,
-              unitCost: batch.purchase_price
+              zeroQuantity: batch.lastZeroQuantityOut || 0,
+              unitCost: takenCostCents / taken / 100
             });
 
-            totalCost += taken * batch.purchase_price;
+            totalCost += takenCostCents / 100;
             remaining -= taken;
           }
 
@@ -7098,6 +11384,7 @@ ipcMain.handle('sales:complete', (event, payload) => {
           details.push({
             id: medicine.id,
             name: medicine.name,
+            arabic_name: medicine.arabic_name || null,
             quantity: group.boxQuantity,
             unit: 0,
             unitCost: totalCost / group.boxQuantity,
@@ -7112,6 +11399,16 @@ ipcMain.handle('sales:complete', (event, payload) => {
 
         // ===== مسار البيع بالشريط (الإصدار 2.0.0) =====
         const stripsPerBox = medicine.strips_per_box;
+
+        // علبة الشريط الواحد: وحدة «شريط» مخفية في كل
+        // سطح، والخادم يرفضها لأي حمولة تصل بها — بيعها
+        // بالعلبة أو البرشامة فقط حتى لا تُقرأ علبة شريطًا.
+        if (stripsPerBox === 1 && group.stripQuantity > 0) {
+          throw new Error(
+            'الدواء «' + medicine.name + '» علبته شريط واحد؛ ' +
+            'يتباع بالعلبة أو البرشامة بس، مش بالشريط'
+          );
+        }
 
         if (!stripsPerBox) {
           throw new Error(
@@ -7239,23 +11536,37 @@ ipcMain.handle('sales:complete', (event, payload) => {
         // خصم شرائط من دفعة فرط واحدة بتكلفة قروش دقيقة،
         // ويُحدَّث صف الدفعة فورًا داخل المعاملة.
         const takeFromLot = (lot, take, sink) => {
-          const outBefore = lot.strips_total - lot.strips_remaining;
-          const costCents = Math.max(
+          // الصفرية أولًا بصفر (مجموعة أ): لا تُخفف تكلفة
+          // الشرائط المقيّمة ولا يبقى أساس بعد خروج الكل.
+          const zeroPart = Math.min(
+            take, lot.zero_cost_quantity || 0);
+          const valuedTake = take - zeroPart;
+          const valuedTotal = Math.max(
+            0, lot.strips_total - (lot.zero_cost_quantity || 0));
+          const valuedRemaining =
+            lot.strips_remaining - (lot.zero_cost_quantity || 0);
+          const outBefore = valuedTotal - valuedRemaining;
+          const costCents = valuedTake > 0 ? Math.max(
             0,
-            stripCumulativeCents(lot, outBefore + take) -
+            stripCumulativeCents(lot, outBefore + valuedTake) -
               lot.cost_out_cents
-          );
+          ) : 0;
 
           lot.strips_remaining -= take;
+          lot.zero_cost_quantity =
+            (lot.zero_cost_quantity || 0) - zeroPart;
+          lot.strips_total -= zeroPart;
           lot.cost_out_cents += costCents;
 
           updateOpenedLot.run(
-            lot.strips_remaining, lot.cost_out_cents, lot.id
+            lot.strips_remaining, lot.cost_out_cents,
+            lot.zero_cost_quantity, lot.strips_total, lot.id
           );
 
           sink.push({
             openedId: lot.id,
             quantity: take,
+            zeroQuantity: zeroPart,
             totalCost: costCents / 100,
             stripsPerBox,
             tabletsPerStrip: lot.tablets_per_strip != null
@@ -7289,14 +11600,21 @@ ipcMain.handle('sales:complete', (event, payload) => {
 
           batch.quantity -= 1;
 
+          // تكلفة العلبة المفتوحة من مجمع تشغيلتها
+          // التراكمي بالقروش (البونص)، لا تقريب سعر وحدة.
+          const openedBoxCostCents =
+            recordBatchCostOut(batch, 1);
+          const openedZeroQuantity =
+            batch.lastZeroQuantityOut > 0 ? unitsPerBox : 0;
           const lotResult = insertOpenedLot.run(
             medicine.id,
             batch.id,
             batch.expiry_date,
             unitsPerBox,
             unitsPerBox,
-            Math.round(batch.purchase_price * 100),
-            tabletsPerStrip
+            openedBoxCostCents,
+            tabletsPerStrip,
+            openedZeroQuantity
           );
 
           const lotId = Number(lotResult.lastInsertRowid);
@@ -7310,8 +11628,9 @@ ipcMain.handle('sales:complete', (event, payload) => {
             expiry_date: batch.expiry_date,
             strips_total: unitsPerBox,
             strips_remaining: unitsPerBox,
-            box_cost_cents: Math.round(batch.purchase_price * 100),
+            box_cost_cents: openedBoxCostCents,
             cost_out_cents: 0,
+            zero_cost_quantity: openedZeroQuantity,
             tablets_per_strip: tabletsPerStrip
           };
 
@@ -7389,13 +11708,16 @@ ipcMain.handle('sales:complete', (event, payload) => {
 
           if (taken <= 0) continue;
 
+          const takenCostCents =
+            recordBatchCostOut(batch, taken);
           boxAllocations.push({
             batchId: batch.id,
             quantity: taken,
-            unitCost: batch.purchase_price
+            zeroQuantity: batch.lastZeroQuantityOut || 0,
+            unitCost: takenCostCents / taken / 100
           });
 
-          boxCost += taken * batch.purchase_price;
+          boxCost += takenCostCents / 100;
           batch.quantity -= taken;
           boxesRemaining -= taken;
         }
@@ -7431,6 +11753,7 @@ ipcMain.handle('sales:complete', (event, payload) => {
           details.push({
             id: medicine.id,
             name: medicine.name,
+            arabic_name: medicine.arabic_name || null,
             quantity: totalBoxes,
             unit: 0,
             unitCost: boxCost / totalBoxes,
@@ -7451,6 +11774,7 @@ ipcMain.handle('sales:complete', (event, payload) => {
           details.push({
             id: medicine.id,
             name: medicine.name,
+            arabic_name: medicine.arabic_name || null,
             quantity: remainderStrips,
             unit: 1,
             unitCost: stripCost / remainderStrips,
@@ -7471,6 +11795,7 @@ ipcMain.handle('sales:complete', (event, payload) => {
           details.push({
             id: medicine.id,
             name: medicine.name,
+            arabic_name: medicine.arabic_name || null,
             quantity: remainderTablets,
             unit: 2,
             unitCost: tabletCost / remainderTablets,
@@ -7596,20 +11921,32 @@ ipcMain.handle('sales:complete', (event, payload) => {
         }
       }
       if (belowCostLines.length > 0) {
-        const first = belowCostLines[0];
+        // كل البنود تحت التكلفة بالكمية والوحدة في الرفض
+        // والتأكيد معًا: تسمية أول بند فقط كانت تخلي المالك
+        // يؤكد وهو شايف بندًا واحدًا وخسارة الثاني أكبر.
+        const belowCostUnitLabel = (unit) =>
+          unit === 1 ? 'شريط' : unit === 2 ? 'برشامة' : 'علبة';
+        const belowCostText = belowCostLines.map((line) =>
+          '«' + line.name + '» × ' + line.quantity + ' ' +
+          belowCostUnitLabel(line.unit) +
+          ': صافيها ' + line.net.toFixed(2) +
+          ' جنيه وتكلفتها ' + line.cost.toFixed(2) + ' جنيه'
+        ).join('؛ ');
         if (saleActor.role !== 'owner') {
+          // بلا أرقام تكلفة للكاشير: الرفض يكفيه، والتفاصيل
+          // للمالك في تأكيده وتدقيقه.
           throw new Error(
-            'البيع أقل من التكلفة للمالك فقط: «' + first.name +
-            '» صافيها ' + first.net.toFixed(2) +
-            ' جنيه وتكلفتها ' + first.cost.toFixed(2) +
-            ' جنيه؛ يتمم المالك البيع بحسابه'
+            'البيع أقل من التكلفة للمالك فقط: ' +
+            belowCostLines.map((line) =>
+              '«' + line.name + '» × ' + line.quantity + ' ' +
+              belowCostUnitLabel(line.unit)).join('؛ ') +
+            '؛ يتمم المالك البيع بحسابه'
           );
         }
         if (!confirmBelowCostInput) {
           throw new Error(
-            'BELOW_COST_CONFIRM: بيع أقل من التكلفة: «' +
-            first.name + '» صافيها ' + first.net.toFixed(2) +
-            ' جنيه وتكلفتها ' + first.cost.toFixed(2) + ' جنيه'
+            'BELOW_COST_CONFIRM: بيع أقل من التكلفة: ' +
+            belowCostText
           );
         }
       }
@@ -7717,11 +12054,88 @@ ipcMain.handle('sales:complete', (event, payload) => {
         throw new Error('البيع الآجل يتطلب اختيار عميل');
       }
 
+      // مصفوفة مكان فلوس البيع السابق كاملة، على الكاش
+      // المسجل فعلًا بعد تثبيت تقسيم الدفع على الصافي:
+      // «دخلت درج النهاردة» و«كانت في تقفيل سابق مختوم»
+      // كلام عن كاش، فبلا كاش موجب لا معنى لهما؛ و«آجل/
+      // تحويل» يعني لا كاش درج أصلًا فكاش مسجل معه تناقض
+      // يصنع درجًا وهميًا أو يخفي نقدًا؛ و«المستلم» الموجب
+      // بلا كاش مسجل تناقض في أي مكان. الدفع المقسم:
+      // الكاش وحده يحكمه الاختيار، وغير النقدي من البيع
+      // السابق سُوّي يوم بيعه فمستبعد من تسوية وسائل يوم
+      // التسجيل أيًا كان الاختيار — لا مكان منفصل لكل
+      // وسيلة. الرفض هنا قبل إدخال الفاتورة والمخزون
+      // والدرج، وداخل المعاملة فلا أثر جزئي له.
+      if (backdated) {
+        const receivedCash = receivedCashInput === undefined ||
+            receivedCashInput === null
+          ? 0
+          : Math.round(receivedCashInput * 100) / 100;
+        if (receivedCash > 0 && paidCash <= 0) {
+          throw new Error(
+            'فيه «مستلم من العميل» ' + receivedCash +
+            ' جنيه لكن الفاتورة بلا كاش مسجل؛ المستلم ' +
+            'النقدي لازم يقابله كاش في تقسيم الدفع ومكان ' +
+            'فلوسه الصحيح، أو امسح المستلم لو الدفع ' +
+            'آجل/تحويل'
+          );
+        }
+        if (backdated.moneyLocation === 'today_drawer' &&
+            paidCash <= 0) {
+          throw new Error(
+            'مكان الفلوس «دخلت درج النهاردة» لكن الفاتورة ' +
+            'بلا كاش؛ لو الدفع فيزا/محفظة/إنستا باي/آجل ' +
+            'اختر «آجل/تحويل»، ولو دخل كاش فعلًا سجّله ' +
+            'في تقسيم الدفع'
+          );
+        }
+        if (backdated.moneyLocation === 'previous_closing' &&
+            paidCash <= 0) {
+          throw new Error(
+            'مكان الفلوس «كانت في تقفيل سابق مختوم» لكن ' +
+            'الفاتورة بلا كاش؛ التقفيل السابق مكان كاش ' +
+            'كان في الدرج، فلو الدفع فيزا/محفظة/إنستا ' +
+            'باي/آجل اختر «آجل/تحويل»'
+          );
+        }
+        if (backdated.moneyLocation ===
+              'deferred_or_transfer' &&
+            paidCash > 0) {
+          throw new Error(
+            'مكان الفلوس «آجل/تحويل» لكن الفاتورة فيها كاش ' +
+            paidCash + ' جنيه؛ إما الكاش دخل درج النهاردة ' +
+            'أو كان في تقفيل سابق مختوم، اختر مكانه الصحيح'
+          );
+        }
+      }
+
+      if (receivedCashInput !== undefined &&
+          receivedCashInput !== null &&
+          Math.round(receivedCashInput * 100) <
+            Math.round(paidCash * 100)) {
+        throw new Error(
+          'المستلم من العميل (' +
+          receivedCashInput.toFixed(2) +
+          ' جنيه) أقل من الكاش المستحق (' +
+          paidCash.toFixed(2) +
+          ' جنيه) — البيع ما اتمش'
+        );
+      }
+
       const result = db.prepare(
-        'INSERT INTO sales (total, discount, paid_cash, paid_card, customer_id, deferred_amount, paid_wallet, paid_instapay) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+        'INSERT INTO sales (total, discount, paid_cash, paid_card, customer_id, deferred_amount, paid_wallet, paid_instapay, received_cash, is_backdated, sale_date, backdated_reason, backdated_money_location, backdated_closing_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
       ).run(
         netTotal, discount, paidCash, paidCard, customerId,
-        paidDeferred, paidWallet, paidInstapay
+        paidDeferred, paidWallet, paidInstapay,
+        receivedCashInput === undefined ||
+        receivedCashInput === null
+          ? null
+          : Math.round(receivedCashInput * 100) / 100,
+        backdated ? 1 : 0,
+        backdated ? backdated.saleDate : null,
+        backdated ? backdated.reason : null,
+        backdated ? backdated.moneyLocation : null,
+        backdated ? backdated.closingId : null
       );
 
       const saleId = Number(result.lastInsertRowid);
@@ -7760,9 +12174,10 @@ ipcMain.handle('sales:complete', (event, payload) => {
         sale_item_id,
         batch_id,
         quantity,
-        unit_cost
+        unit_cost,
+        zero_quantity
        )
-       VALUES (?, ?, ?, ?)
+       VALUES (?, ?, ?, ?, ?)
      `);
 
       // البيع بالشريط: وحدة البند تُختم بتحديث
@@ -7782,9 +12197,10 @@ ipcMain.handle('sales:complete', (event, payload) => {
         quantity,
         total_cost,
         strips_per_box,
-        tablets_per_strip
+        tablets_per_strip,
+        zero_quantity
        )
-       VALUES (?, ?, ?, ?, ?, ?)
+       VALUES (?, ?, ?, ?, ?, ?, ?)
      `);
 
       const updateBatch = db.prepare(`
@@ -7797,7 +12213,15 @@ ipcMain.handle('sales:complete', (event, payload) => {
   const itemResult = insertItem.run(
     saleId,
     item.id,
-    item.name,
+    // لقطة الفاتورة تحمل الاسم العربي المميز للتركيز
+    // (LASA دفعة 1): Concor وحده لا يفرق 5 من 10 على
+    // الورقة، و«Concor (كونكور 5)» يفرقهما بلا باركود
+    // مطبوع. اسم عربي مطابق للأساسي لا يتكرر.
+    item.arabic_name &&
+        medicineNameKey(item.arabic_name) !==
+          medicineNameKey(item.name)
+      ? item.name + ' (' + item.arabic_name + ')'
+      : item.name,
     item.quantity,
     item.unitPrice,
     item.lineTotal,
@@ -7822,7 +12246,8 @@ ipcMain.handle('sales:complete', (event, payload) => {
       saleItemId,
       allocation.batchId,
       allocation.quantity,
-      allocation.unitCost
+      allocation.unitCost,
+      allocation.zeroQuantity || 0
     );
   }
 
@@ -7839,7 +12264,8 @@ ipcMain.handle('sales:complete', (event, payload) => {
       openedAllocation.stripsPerBox,
       openedAllocation.tabletsPerStrip != null
         ? openedAllocation.tabletsPerStrip
-        : null
+        : null,
+      openedAllocation.zeroQuantity || 0
     );
   }
 }
@@ -7847,7 +12273,12 @@ ipcMain.handle('sales:complete', (event, payload) => {
       // الخزينة تسجل النقد الفعلي الداخل إلى الدرج فقط (paidCash)؛
       // مدفوعات الفيزا والمحفظة وإنستا باي ليست نقد درج فلا
       // تُسجل كحركة خزينة أبدًا .
-      if (paidCash > 0) {
+      // بيع سابق فلوسه كانت في تقفيل مختوم: لا حركة درج
+      // اليوم، فلا يزيد درج النهاردة ولا يصنع عجزًا وهميًا
+      // بقيمته عند تقفيلها. دخلت درج النهاردة = حركة عادية.
+      if (paidCash > 0 &&
+          !(backdated &&
+            backdated.moneyLocation === 'previous_closing')) {
         recordCashbox('in', 'sale', saleId, paidCash);
       }
 
@@ -7922,12 +12353,37 @@ ipcMain.handle('sales:complete', (event, payload) => {
           ' — الآجل: ' + paidDeferred
       );
 
+      // تدقيق كامل للبيع السابق: من سجل (ختم الجلسة في
+      // logAudit) ومتى فعليًا (created_at السجل) والسبب
+      // ومكان الفلوس والتقفيل المرتبط إن وجد. لا تعديل
+      // ولا حذف للفاتورة؛ تصحيحها بمرتجع/عكس موثق فقط.
+      if (backdated) {
+        const locationText = {
+          today_drawer: 'دخلت درج النهاردة',
+          previous_closing: 'كانت في تقفيل سابق مختوم' +
+            ' (تقفيل رقم ' + backdated.closingId + ')',
+          deferred_or_transfer: 'آجل/تحويل بلا كاش درج'
+        }[backdated.moneyLocation];
+        logAudit(
+          'sale_backdated', 'sales', saleId,
+          'فاتورة بيع سابق رقم ' + saleId +
+            ' مسجلة متأخرًا: تاريخ البيع ' +
+            backdated.saleDate +
+            ' وتاريخ التسجيل الحقيقي اليوم، بإجمالي ' +
+            netTotal + ' جنيه — السبب: ' + backdated.reason +
+            ' — مكان الفلوس: ' + locationText
+        );
+      }
+
       if (belowCostLines.length > 0) {
         logAudit(
           'sale_below_cost', 'sales', saleId,
           'بيع أقل من التكلفة بموافقة المالك في فاتورة ' +
             saleId + ': ' + belowCostLines.map((line) =>
-              '«' + line.name + '» × ' + line.quantity +
+              '«' + line.name + '» × ' + line.quantity + ' ' +
+              (line.unit === 1
+                ? 'شريط'
+                : line.unit === 2 ? 'برشامة' : 'علبة') +
               ' صافي ' + line.net.toFixed(2) +
               ' وتكلفة ' + line.cost.toFixed(2)
             ).join('، ')
@@ -7944,7 +12400,50 @@ ipcMain.handle('sales:complete', (event, payload) => {
         paidWallet,
         paidInstapay,
         paidDeferred,
-        customerId
+        isBackdated: backdated ? 1 : 0,
+        saleDate: backdated ? backdated.saleDate : null,
+        backdatedReason: backdated ? backdated.reason : null,
+        backdatedMoneyLocation:
+          backdated ? backdated.moneyLocation : null,
+        backdatedClosingId:
+          backdated ? backdated.closingId : null,
+        customerId,
+        // هوية عميل الآجل ومتبقيه لسطر نجاح البيع: الاسم
+        // دائمًا (هو من اختاره الكاشير توًا)، والمتبقي الكلي
+        // لمن معه صلاحية عملاء فقط — سحبها يحجب الأرصدة
+        // خادميًا ولو بقي آجل الكاونتر شغالًا.
+        customerName: saleCustomer ? saleCustomer.name : null,
+        customerBalanceAfter: customerId !== null &&
+            (hasPermission(saleActor, 'customers:view') ||
+             hasPermission(saleActor, 'customers:manage'))
+          ? Math.max(0, customerBalanceCents(customerId)) / 100
+          : null,
+        // تذكير إغلاق بعد بيع صنف له طلبات معلّقة (صدق
+        // الدفتر): عدد واسم صنف فقط بلا أسماء عملاء أو
+        // هواتف، ولا إغلاق تلقائي — البيع قد يكون لغير
+        // الطالب أصلًا، فالكاشير يقفل يدويًا بعد التسليم.
+        pendingRequestReminders:
+          hasPermission(saleActor, 'requests:view')
+            ? [...new Set(mergedItems.map((item) => item.id))]
+                .map((medicineId) => {
+                  const row = db.prepare(`
+                    SELECT m.name AS medicine_name,
+                      COUNT(cr.id) AS pending_count
+                    FROM medicines m
+                    JOIN customer_requests cr
+                      ON cr.medicine_id = m.id
+                     AND cr.status = 'pending'
+                    WHERE m.id = ?
+                    GROUP BY m.id, m.name
+                  `).get(medicineId);
+                  return row ? {
+                    medicineId,
+                    medicineName: row.medicine_name,
+                    pendingCount: row.pending_count
+                  } : null;
+                })
+                .filter(Boolean)
+            : []
       };
     });
 
@@ -7971,13 +12470,11 @@ ipcMain.handle('sales:complete', (event, payload) => {
 // تخرج فلوسًا ثانية. مرتجع جزئي جديد لاحقًا بمفتاح جديد
 // يبقى مسموحًا كالمعتاد. الذاكرة قصيرة العمر ومحدودة الحجم.
 
-// وسيلة رد المرتجع الافتراضية (موافقة المالك،
-// نفس وسيلة دفع الفاتورة الأصلية، والكاشير يقدر
-// يغيرها لو الرد الفعلي بوسيلة تانية. المختلط: الوسيلة
-// الأكبر مبلغًا في الدفع الأصلي (وعند التساوي أولها بترتيب
-// كاش/فيزا/محفظة/إنستا باي). فاتورة آجلة بالكامل أو قديمة
-// بلا تقسيم دفع: كاش، لأن وسيلة سداد الدين غير محفوظة على
-// الفاتورة والكاش هو الرد العملي المعتاد.
+// وسيلة رد فائض المرتجع الافتراضية كاش دائمًا
+// (دفعة رحلة البيع 2.19.27): الجزء الأصلي يعود على
+// وسيلته بنسبته، والفائض فوق الدين لا يتلزق على أكبر
+// وسيلة أصلية فيرد فيزا أكثر مما دُفع بها. الكاشير
+// يقدر يغيرها صراحة لو الرد الفعلي بوسيلة تانية.
 const REFUND_METHOD_LABELS = {
   cash: 'كاش',
   card: 'فيزا/كارت',
@@ -8006,6 +12503,17 @@ function originalPaymentMethod(saleRow) {
 }
 
 const completedSaleReturnRequests = new Map();
+
+function markDuplicateSaleReturn(result) {
+  return {
+    ...result,
+    duplicateAttempt: true,
+    printed_before:
+      documentPrintedBefore('sale_return', result.returnId),
+    originalReturnId: result.returnId,
+    originalReturnDate: result.returnDate || null
+  };
+}
 
 function handleSaleReturn(data, previewOnly) {
   const returnActor = requirePermission('sales:return');
@@ -8049,12 +12557,12 @@ function handleSaleReturn(data, previewOnly) {
   // غياب الاختيار يعني الافتراضي: وسيلة دفع الفاتورة
   // الأصلية نفسها (لا كاش دائمًا) — فمرتجع فاتورة فيزا
   // يرد على الفيزا ما لم يغير الكاشير الوسيلة صراحة.
-  const originalMethodRow = db.prepare(
-    'SELECT paid_cash, paid_card, paid_wallet, paid_instapay ' +
-    'FROM sales WHERE id = ?'
-  ).get(data.saleId);
-  const defaultExcessRefundMethod =
-    originalPaymentMethod(originalMethodRow);
+  // افتراضي فائض الآجل كاش دائمًا (دفعة رحلة البيع):
+  // فيزا 200 وآجل 800 اتسدد ثم مرتجع كامل كان يرد
+  // فيزا 1000 من عملية أصلها 200 لأن الفائض تلزق على
+  // أكبر وسيلة. الجزء الأصلي يعود على وسيلته بنسبته،
+  // والفائض وحده كاش افتراضيًا والكاشير يغيره صراحة.
+  const defaultExcessRefundMethod = 'cash';
   const excessRefundMethod =
     data.excessRefundMethod === undefined ||
     data.excessRefundMethod === null ||
@@ -8069,6 +12577,48 @@ function handleSaleReturn(data, previewOnly) {
     );
   }
 
+  // وسيلة رد مختارة صراحة (دفعة مرتجعات البيع، قرار
+  // المالك): غياب refundMethod يعني الرد بنسب وسائل دفع
+  // الفاتورة الأصلية كما كان حرفيًا، وفائض الآجل وحده
+  // بوسيلة excessRefundMethod القديمة (افتراضيها كاش).
+  // وحضورها يعني أن كل جزء الرد المدفوع للعميل فعلًا —
+  // لا الفائض وحده — يُنفذ بها ويتسجل في عمودها وتسوية
+  // وسيلتها والدرج والتدقيق والطباعة، مع بقاء تخفيض
+  // الدين الآجل القائم كما هو لا يتحول لمدفوع. اختيار
+  // لا يمكن تنفيذه (لا جزء مدفوع أصلًا) يُرفض صراحة
+  // داخل المعاملة بدل تجاهله صامتًا، ووسيلتان مختلفتان
+  // في طلب واحد تُرفضان بدل اختيار واحدة بصمت.
+  const refundMethod =
+    data.refundMethod === undefined ||
+    data.refundMethod === null ||
+    data.refundMethod === ''
+      ? null
+      : data.refundMethod;
+
+  if (refundMethod !== null && !isPaymentMethod(refundMethod)) {
+    throw new Error(
+      'وسيلة رد المرتجع المختارة غير صحيحة؛ اختر كاش أو ' +
+      'فيزا/كارت أو محفظة إلكترونية أو إنستا باي، أو اتركها ' +
+      'على الرد بنسب وسائل الدفع الأصلية'
+    );
+  }
+
+  if (
+    refundMethod !== null &&
+    data.excessRefundMethod !== undefined &&
+    data.excessRefundMethod !== null &&
+    data.excessRefundMethod !== '' &&
+    data.excessRefundMethod !== refundMethod
+  ) {
+    throw new Error(
+      'وسيلتا رد مختلفتان في طلب المرتجع نفسه؛ اختر وسيلة ' +
+      'واحدة لجزء الرد المدفوع للعميل'
+    );
+  }
+
+  const effectiveExcessRefundMethod =
+    refundMethod || excessRefundMethod;
+
   const requestKey = previewOnly ? null : attemptKeyOf(data);
   const requestFingerprint = requestKey
     ? stableAttemptStringify({
@@ -8078,7 +12628,10 @@ function handleSaleReturn(data, previewOnly) {
           'sale_return', { items: data.items }
         ).items,
         reason: returnReason,
-        excessRefundMethod
+        excessRefundMethod,
+        // الحقل الجديد يدخل البصمة عند حضوره فقط، فإعادة
+        // طلب قديم بلا اختيار تظل بصمته كما حُفظت.
+        ...(refundMethod ? { refundMethod } : {})
       })
     : null;
 
@@ -8099,33 +12652,28 @@ function handleSaleReturn(data, previewOnly) {
           'مفتاح محاولة المرتجع مستخدم لطلب مختلف؛ أعد فتح المرتجع وحاول من جديد'
         );
       }
-      return JSON.parse(JSON.stringify(previous.result));
+      // نتيجة معادة معلّمة (دفعة مرتجع البيع): لا نجاح صامت
+      // يوهم الكاشير أن مرتجعًا جديدًا سُجّل؛ الرقم والوقت
+      // الأصليان يرافقانها والواجهة تسأل «نفسه ولا جديد؟».
+      return markDuplicateSaleReturn(
+        JSON.parse(JSON.stringify(previous.result))
+      );
     }
     const durable = durableAttemptLookup(
       requestKey, requestFingerprint, 'sale_return'
     );
     if (durable) {
-      return durable;
+      return markDuplicateSaleReturn(durable);
     }
   }
 
-  const salePaymentRow = db.prepare(
-    'SELECT paid_cash FROM sales WHERE id = ?'
-  ).get(data.saleId);
-
-  if (
-    salePaymentRow &&
-    (salePaymentRow.paid_cash === null ||
-      salePaymentRow.paid_cash > 0) &&
-    !returnReason
-  ) {
-    throw new Error(
-      'سبب المرتجع مطلوب لأن هذا المرتجع يُخرج نقدًا من ' +
-      'الدرج؛ اكتب سببًا واضحًا (مثال: العميل غيّر رأيه، ' +
-      'صنف خاطئ) ثم أعد المحاولة'
+  if (!previewOnly) {
+    assertClockNotRolledBackForFinancial(
+      returnActor, 'مرتجع بيع', 'sale_returns'
     );
   }
 
+  let saleReturnExecutedFresh = false;
   const completeReturn = db.transaction(() => {
     const sale = db.prepare(
       'SELECT id, total, customer_id, deferred_amount FROM sales WHERE id = ?'
@@ -8269,7 +12817,66 @@ function handleSaleReturn(data, previewOnly) {
             ON sri.id = srib.sale_return_item_id
           WHERE sri.sale_item_id = MAX(sib.sale_item_id)
             AND srib.batch_id = sib.batch_id
-        ), 0) AS remaining_quantity
+        ), 0) AS remaining_quantity,
+        COALESCE((
+          SELECT SUM(srib.quantity * srib.unit_cost)
+          FROM sale_return_item_batches srib
+          JOIN sale_return_items sri
+            ON sri.id = srib.sale_return_item_id
+          WHERE sri.sale_item_id = MAX(sib.sale_item_id)
+            AND srib.batch_id = sib.batch_id
+        ), 0) AS returned_cost,
+        COALESCE((
+          SELECT SUM(srib.quantity)
+          FROM sale_return_item_batches srib
+          JOIN sale_return_items sri
+            ON sri.id = srib.sale_return_item_id
+          WHERE sri.sale_item_id = MAX(sib.sale_item_id)
+            AND srib.batch_id = sib.batch_id
+        ), 0) AS sealed_returned_quantity,
+        COALESCE((
+          SELECT SUM(srib.quantity * srib.unit_cost)
+          FROM sale_return_item_batches srib
+          JOIN sale_return_items sri
+            ON sri.id = srib.sale_return_item_id
+          WHERE sri.sale_item_id = MAX(sib.sale_item_id)
+            AND srib.batch_id = sib.batch_id
+        ), 0) AS sealed_returned_cost,
+        COALESCE((
+          SELECT SUM(srio.quantity)
+          FROM sale_return_item_opened srio
+          JOIN sale_return_items sri
+            ON sri.id = srio.sale_return_item_id
+          JOIN opened_stock os ON os.id = srio.opened_id
+          WHERE sri.sale_item_id = MAX(sib.sale_item_id)
+            AND os.source_batch_id = sib.batch_id
+            AND os.from_sale_return = 1
+        ), 0) AS loose_returned_quantity,
+        COALESCE((
+          SELECT SUM(srio.total_cost)
+          FROM sale_return_item_opened srio
+          JOIN sale_return_items sri
+            ON sri.id = srio.sale_return_item_id
+          JOIN opened_stock os ON os.id = srio.opened_id
+          WHERE sri.sale_item_id = MAX(sib.sale_item_id)
+            AND os.source_batch_id = sib.batch_id
+            AND os.from_sale_return = 1
+        ), 0) AS loose_returned_cost,
+        (SELECT b.expiry_date FROM batches b
+          WHERE b.id = sib.batch_id) AS batch_expiry_date,
+        (SELECT b.batch_number FROM batches b
+          WHERE b.id = sib.batch_id) AS batch_number,
+        (SELECT b.recalled_at FROM batches b
+          WHERE b.id = sib.batch_id) AS batch_recalled_at,
+        SUM(sib.zero_quantity) AS zero_quantity,
+        COALESCE((
+          SELECT SUM(srib.zero_quantity)
+          FROM sale_return_item_batches srib
+          JOIN sale_return_items sri
+            ON sri.id = srib.sale_return_item_id
+          WHERE sri.sale_item_id = MAX(sib.sale_item_id)
+            AND srib.batch_id = sib.batch_id
+        ), 0) AS zero_returned_quantity
       FROM sale_item_batches sib
       WHERE sib.sale_item_id = ?
       GROUP BY sib.batch_id
@@ -8303,7 +12910,24 @@ function handleSaleReturn(data, previewOnly) {
             ON sri.id = srio.sale_return_item_id
           WHERE sri.sale_item_id = MAX(sio.sale_item_id)
             AND srio.opened_id = sio.opened_id
-        ), 0) AS returned_cost
+        ), 0) AS returned_cost,
+        SUM(sio.zero_quantity) AS zero_quantity,
+        COALESCE((
+          SELECT SUM(srio.zero_quantity)
+          FROM sale_return_item_opened srio
+          JOIN sale_return_items sri
+            ON sri.id = srio.sale_return_item_id
+          WHERE sri.sale_item_id = MAX(sio.sale_item_id)
+            AND srio.opened_id = sio.opened_id
+        ), 0) AS zero_returned_quantity,
+        (SELECT b.batch_number FROM opened_stock os
+          JOIN batches b ON b.id = os.source_batch_id
+          WHERE os.id = sio.opened_id) AS batch_number,
+        (SELECT os.expiry_date FROM opened_stock os
+          WHERE os.id = sio.opened_id) AS batch_expiry_date,
+        (SELECT b.recalled_at FROM opened_stock os
+          JOIN batches b ON b.id = os.source_batch_id
+          WHERE os.id = sio.opened_id) AS batch_recalled_at
       FROM sale_item_opened sio
       WHERE sio.sale_item_id = ?
       GROUP BY sio.opened_id
@@ -8316,9 +12940,10 @@ function handleSaleReturn(data, previewOnly) {
         sale_item_id,
         quantity,
         unit_price,
-        line_total
+        line_total,
+        unit
       )
-      VALUES (?, ?, ?, ?, ?)
+      VALUES (?, ?, ?, ?, ?, ?)
     `);
 
     const insertReturnBatch = db.prepare(`
@@ -8326,9 +12951,10 @@ function handleSaleReturn(data, previewOnly) {
         sale_return_item_id,
         batch_id,
         quantity,
-        unit_cost
+        unit_cost,
+        zero_quantity
       )
-      VALUES (?, ?, ?, ?)
+      VALUES (?, ?, ?, ?, ?)
     `);
 
     const insertReturnOpened = db.prepare(`
@@ -8336,9 +12962,10 @@ function handleSaleReturn(data, previewOnly) {
         sale_return_item_id,
         opened_id,
         quantity,
-        total_cost
+        total_cost,
+        zero_quantity
       )
-      VALUES (?, ?, ?, ?)
+      VALUES (?, ?, ?, ?, ?)
     `);
 
     const updateBatch = db.prepare(`
@@ -8365,23 +12992,63 @@ function handleSaleReturn(data, previewOnly) {
     // شريط يعود للدفعة التي خرج منها.
     const getOpenedLotState = db.prepare(`
       SELECT strips_total, strips_remaining, cost_out_cents,
-        tablets_per_strip
+        tablets_per_strip, zero_cost_quantity
       FROM opened_stock
       WHERE id = ?
     `);
 
     const applyOpenedRestore = db.prepare(`
       UPDATE opened_stock
-      SET strips_remaining = ?, cost_out_cents = ?
+      SET strips_remaining = ?, cost_out_cents = ?,
+          zero_cost_quantity = ?, strips_total = ?
       WHERE id = ?
     `);
 
     const lotSettlementNotes = [];
 
+    const returnBatchWarnings = [];
+    const noteReturnBatchWarning = (allocation, medicineName) => {
+      const expiryState = expiryStateOf(
+        allocation.batch_expiry_date);
+      if (allocation.batch_recalled_at) {
+        returnBatchWarnings.push(
+          '«' + (medicineName || '') + '» تشغيلة «' +
+          allocation.batch_number +
+          '» محجورة — العائد يدخل الحجر ومش هيتباع');
+      } else if (expiryState !== 'valid') {
+        returnBatchWarnings.push(
+          '«' + (medicineName || '') + '» تشغيلة «' +
+          allocation.batch_number + '» ' +
+          (expiryState === 'expired'
+            ? 'منتهية الصلاحية (' +
+              allocation.batch_expiry_date + ')'
+            : 'صلاحيتها فاسدة الصيغة') +
+          ' — هتتحجر ومش هتتباع');
+      }
+    };
+    // صفرية عائدة تناسبيًا بتراكم: بيع 20 (10 صفرية +
+    // 10 مقيّمة) ومرتجع 10 يرد 5 صفرية و5 مقيّمة فلا
+    // تُخفف وحدة المقيّمة ولا يبقى أساس شبحي.
+    const zeroReturnChunk = (
+      allocation, returnQty, returnedBeforeQty) => {
+      const zeroTotal = Number(allocation.zero_quantity) || 0;
+      if (zeroTotal <= 0 || allocation.quantity <= 0) return 0;
+      const zeroBefore =
+        Number(allocation.zero_returned_quantity) || 0;
+      const target = Math.floor(
+        (2 * (returnedBeforeQty + returnQty) * zeroTotal +
+          allocation.quantity) / (2 * allocation.quantity));
+      const chunk = Math.max(0, Math.min(
+        returnQty, target - zeroBefore));
+      allocation.zero_returned_quantity = zeroBefore + chunk;
+      return chunk;
+    };
+
     const restoreOpenedLotCapped = (
       openedId,
       addQuantity,
-      costCents
+      costCents,
+      zeroQuantity
     ) => {
       const lot = getOpenedLotState.get(openedId);
 
@@ -8389,9 +13056,12 @@ function handleSaleReturn(data, previewOnly) {
         return false;
       }
 
+      const zeroPart = Math.max(
+        0, Math.min(addQuantity, zeroQuantity || 0));
+      const totalAfter = lot.strips_total + zeroPart;
       const wantedRemaining = lot.strips_remaining + addQuantity;
       const newRemaining = Math.min(
-        lot.strips_total,
+        totalAfter,
         wantedRemaining
       );
       const wantedCostOut = lot.cost_out_cents - costCents;
@@ -8420,12 +13090,671 @@ function handleSaleReturn(data, previewOnly) {
         );
       }
 
-      applyOpenedRestore.run(newRemaining, newCostOut, openedId);
+      const zeroAfter = Math.min(
+        newRemaining,
+        (lot.zero_cost_quantity || 0) + zeroPart);
+      applyOpenedRestore.run(
+        newRemaining, newCostOut, zeroAfter, totalAfter,
+        openedId);
 
       return true;
     };
 
+    // قيمة مستردة من قيمة قبل الخصم بالقروش: نفس الهدف
+    // التراكمي المقرب بمعامل خصم الفاتورة وسقف صافيها
+    // الذي كان داخل حلقة البنود، مستخرجًا ليخدم البند
+    // القديم والمرتجع العابر للوحدات بحساب واحد حرفيًا.
+    const refundForGrossCents = (grossCents) => {
+      let factoredLineTotal;
+
+      if (useCentsMath && subtotalCentsTotal > 0) {
+        cumulativeGrossCents = Math.min(
+          subtotalCentsTotal,
+          cumulativeGrossCents + grossCents
+        );
+        const cumulativeTargetCents = Math.floor(
+          (2 * cumulativeGrossCents * netCentsTotal +
+            subtotalCentsTotal) /
+            (2 * subtotalCentsTotal)
+        );
+        factoredLineTotal = Math.max(
+          0,
+          cumulativeTargetCents - cumulativeRefundedCents
+        ) / 100;
+      } else {
+        cumulativeGross = Math.min(
+          itemsSubtotal, cumulativeGross + grossCents / 100
+        );
+        const cumulativeTarget =
+          Math.round(cumulativeGross * discountFactor * 100) / 100;
+        factoredLineTotal = Math.max(
+          0,
+          Math.round(
+            (cumulativeTarget - cumulativeRefunded) * 100
+          ) / 100
+        );
+      }
+
+      const lineTotal = Math.max(
+        0,
+        Math.min(factoredLineTotal, refundAllowance)
+      );
+
+      cumulativeRefundedCents += Math.round(lineTotal * 100);
+      cumulativeRefunded =
+        Math.round((cumulativeRefunded + lineTotal) * 100) / 100;
+      refundAllowance =
+        Math.round((refundAllowance - lineTotal) * 100) / 100;
+
+      return lineTotal;
+    };
+
+    const roundHalfUpRatio = (numerator, denominator) => {
+      if (denominator <= 0 || numerator <= 0) return 0;
+      if (numerator <= 4503599627370495) {
+        return Math.floor(
+          (2 * numerator + denominator) / (2 * denominator)
+        );
+      }
+      return Math.round(numerator / denominator);
+    };
+
+    // تطبيع تخصيص تشغيلة مقفلة بأصغر وحدة: ما عاد علبًا
+    // مقفلة وما عاد شرائط/برشامات مفتوحة من العلبة نفسها
+    // يجتمعان على متبقٍّ واحد، فلا تُرجع العلبة مرتين ولا
+    // تتحول شرائط مفتوحة لعلبة مقفلة قابلة لمرتجع مورد.
+    const normalizeSealedAllocations = (allocations, unitsPerBox) => {
+      for (const allocation of allocations) {
+        const sealedReturned =
+          allocation.sealed_returned_quantity || 0;
+        const looseReturned =
+          allocation.loose_returned_quantity || 0;
+        allocation.units_per_box = unitsPerBox;
+        allocation.returned_before_smallest =
+          sealedReturned * unitsPerBox + looseReturned;
+        allocation.remaining_smallest = Math.max(
+          0,
+          allocation.quantity * unitsPerBox -
+            allocation.returned_before_smallest
+        );
+        allocation.remaining_quantity = Math.floor(
+          allocation.remaining_smallest / unitsPerBox
+        );
+        allocation.returned_cost =
+          (allocation.sealed_returned_cost || 0) +
+          (allocation.loose_returned_cost || 0);
+        allocation.returned_cost_cents = Math.round(
+          allocation.returned_cost * 100
+        );
+      }
+      return allocations;
+    };
+
+    const sealedChunkCostCents = (allocation, smallestQty) => {
+      const unitsPerBox = allocation.units_per_box || 1;
+      const allocationCostCents = Math.round(
+        allocation.quantity * allocation.unit_cost * 100
+      );
+      const totalSmallest = allocation.quantity * unitsPerBox;
+      const targetCents = roundHalfUpRatio(
+        (allocation.returned_before_smallest + smallestQty) *
+          allocationCostCents,
+        totalSmallest
+      );
+      const costCents = Math.max(
+        0, targetCents - allocation.returned_cost_cents
+      );
+      allocation.returned_before_smallest += smallestQty;
+      allocation.returned_cost_cents += costCents;
+      return costCents;
+    };
+
+    // مرتجع عابر للوحدات عبر بنود الدواء الواحد في
+    // الفاتورة (دفعة مرتجعات البيع): علب مقفلة كما هي
+    // لتشغيلاتها، وشرائط/برشامات مفتوحة بأصغر وحدة تعود
+    // أولًا لدفعات الفرط التي خرجت منها ثم من حصة العلب
+    // المقفلة إلى دفعات فرط جديدة موسومة بمرتجع البيع —
+    // لا إلى كمية التشغيلة علبةً مقفلة أبدًا. التقييم
+    // نسبي من المدفوع عن الدواء كله بهدف تراكمي: 4 شرائط
+    // بـ133.50 يرجع شريطان 66.75 ثم شريطان 66.75، ولا
+    // يتجاوز التراكمي ما دُفع عن الدواء ولا صافي الفاتورة
+    // بمعامل خصمها في refundForGrossCents.
+    const processGroupedReturn = (request) => {
+      const lines = db.prepare(`
+        SELECT * FROM sale_items
+        WHERE sale_id = ? AND medicine_id = ?
+        ORDER BY id ASC
+      `).all(data.saleId, request.medicineId);
+      const medicine = db.prepare(
+        'SELECT * FROM medicines WHERE id = ?'
+      ).get(request.medicineId);
+
+      if (lines.length === 0 || !medicine) {
+        throw new Error('الصنف غير موجود في فاتورة البيع');
+      }
+
+      const lineAllocations = lines.map(line => ({
+        line,
+        sealed: getAllocations.all(line.id),
+        opened: getOpenedAllocations.all(line.id)
+      }));
+      const snapshotStrips = lineAllocations
+        .flatMap(entry => entry.opened)
+        .map(allocation => allocation.strips_per_box)
+        .find(value => value) || null;
+      const snapshotTps = lineAllocations
+        .flatMap(entry => entry.opened)
+        .map(allocation => allocation.tablets_per_strip)
+        .find(value => value && value > 1) || null;
+      const stripsPerBox =
+        snapshotStrips || medicine.strips_per_box || null;
+
+      if (request.looseEntries.length > 0 && !stripsPerBox) {
+        throw new Error(
+          'الدواء «' + medicine.name + '» غير معرّف له البيع ' +
+          'بالشريط؛ مرتجعه بالعلبة المقفلة كما بيع'
+        );
+      }
+
+      const tabletsPerStrip = snapshotTps ||
+        (medicine.tablets_per_box && stripsPerBox
+          ? medicine.tablets_per_box / stripsPerBox
+          : null);
+
+      if (
+        tabletsPerStrip &&
+        !Number.isInteger(tabletsPerStrip)
+      ) {
+        throw new Error(
+          'تعريف برشامات «' + medicine.name + '» غير متسق؛ ' +
+          'راجع عدد الشرائط والبرشامات قبل المرتجع'
+        );
+      }
+
+      const smallestUnit =
+        (tabletsPerStrip && tabletsPerStrip > 1) ||
+        lines.some(line => line.unit === 2)
+          ? 'tablet'
+          : 'strip';
+
+      if (smallestUnit === 'tablet' && !tabletsPerStrip) {
+        throw new Error(
+          'لا يمكن إرجاع برشامات «' + medicine.name +
+          '» لعدم وجود تعريف برشامات الشريط وقت البيع'
+        );
+      }
+
+      const unitsPerStrip =
+        smallestUnit === 'tablet' ? tabletsPerStrip : 1;
+      const unitsPerBox = stripsPerBox
+        ? stripsPerBox * unitsPerStrip
+        : 1;
+      const lineFactor = line => line.unit === 2
+        ? 1
+        : line.unit === 1
+          ? unitsPerStrip
+          : unitsPerBox;
+
+      let looseSmallest = 0;
+      for (const entry of request.looseEntries) {
+        if (entry.unit === 'tablet' && smallestUnit !== 'tablet') {
+          throw new Error(
+            'الدواء «' + medicine.name + '» غير معرّف له البيع ' +
+            'بالبرشامة؛ أصغر وحدة مرتجعه الشريط'
+          );
+        }
+        looseSmallest += entry.quantity *
+          (entry.unit === 'strip' ? unitsPerStrip : 1);
+      }
+
+      const sealedSources = [];
+      const openedSources = [];
+      let groupSoldSmallest = 0;
+      let groupGrossCents = 0;
+
+      for (const entry of lineAllocations) {
+        const soldSmallest =
+          entry.line.quantity * lineFactor(entry.line);
+        groupSoldSmallest += soldSmallest;
+        groupGrossCents += Math.round(entry.line.line_total * 100);
+        let sourceSmallest = 0;
+
+        normalizeSealedAllocations(entry.sealed, unitsPerBox);
+        for (const allocation of entry.sealed) {
+          sourceSmallest += allocation.quantity * unitsPerBox;
+          sealedSources.push({
+            kind: 'sealed',
+            line: entry.line,
+            allocation,
+            remainingSmallest: allocation.remaining_smallest
+          });
+        }
+
+        for (const allocation of entry.opened) {
+          const nativeFactor =
+            allocation.tablets_per_strip &&
+            allocation.tablets_per_strip > 1
+              ? 1
+              : unitsPerStrip;
+          sourceSmallest += allocation.quantity * nativeFactor;
+          openedSources.push({
+            kind: 'opened',
+            line: entry.line,
+            allocation,
+            nativeFactor,
+            remainingSmallest:
+              allocation.remaining_quantity * nativeFactor
+          });
+        }
+
+        if (sourceSmallest !== soldSmallest) {
+          throw new Error(
+            entry.line.unit === 0
+              ? 'لا يمكن إرجاع هذا الصنف لعدم وجود بيانات ' +
+                'التشغيلات الأصلية'
+              : 'لا يمكن إرجاع هذا الصنف لعدم وجود بيانات ' +
+                'الرصيد المفتوح الأصلية'
+          );
+        }
+      }
+
+      const totalRemainingSmallest = [
+        ...sealedSources, ...openedSources
+      ].reduce((sum, source) => sum + source.remainingSmallest, 0);
+      const requestSmallest =
+        request.sealedBoxes * unitsPerBox + looseSmallest;
+      const smallestLabel =
+        smallestUnit === 'tablet' ? 'برشامة' : 'شريط';
+
+      const sealedReturnable = sealedSources.reduce(
+        (sum, source) =>
+          sum + Math.floor(source.remainingSmallest / unitsPerBox),
+        0
+      );
+
+      if (request.sealedBoxes > sealedReturnable) {
+        throw new Error(
+          'العلب المقفلة المتاحة للإرجاع من ' + medicine.name +
+          ' هي ' + sealedReturnable + ' علبة؛ الباقي يرجع ' +
+          smallestLabel + ' مفتوحًا لا علبة مقفلة'
+        );
+      }
+
+      if (requestSmallest > totalRemainingSmallest) {
+        throw new Error(
+          'الكمية المرتجعة أكبر من الكمية المتبقية من ' +
+          medicine.name + ' (المتاح ' +
+          totalRemainingSmallest + ' ' + smallestLabel + ')'
+        );
+      }
+
+      const previousGroupGross = db.prepare(`
+        SELECT COALESCE(SUM(sri.quantity * sri.unit_price), 0)
+          AS gross
+        FROM sale_return_items sri
+        JOIN sale_items si ON si.id = sri.sale_item_id
+        WHERE si.sale_id = ? AND si.medicine_id = ?
+      `).get(data.saleId, request.medicineId).gross;
+      const previousReturnedSmallest =
+        groupSoldSmallest - totalRemainingSmallest;
+      const targetGrossCents = roundHalfUpRatio(
+        (previousReturnedSmallest + requestSmallest) *
+          groupGrossCents,
+        groupSoldSmallest
+      );
+      const requestGrossCents = Math.max(
+        0,
+        targetGrossCents - Math.round(previousGroupGross * 100)
+      );
+      const requestLineTotal = refundForGrossCents(requestGrossCents);
+      const requestLineTotalCents =
+        Math.round(requestLineTotal * 100);
+
+      const chunks = [];
+      let sealedNeed = request.sealedBoxes;
+
+      for (const source of sealedSources) {
+        if (sealedNeed === 0) break;
+        const boxes = Math.min(
+          Math.floor(source.remainingSmallest / unitsPerBox),
+          sealedNeed
+        );
+        if (boxes <= 0) continue;
+        chunks.push({
+          source, sealedBoxes: boxes,
+          smallestQty: boxes * unitsPerBox
+        });
+        source.remainingSmallest -= boxes * unitsPerBox;
+        sealedNeed -= boxes;
+      }
+
+      let looseNeed = looseSmallest;
+      for (const source of [...openedSources, ...sealedSources]) {
+        if (looseNeed === 0) break;
+        const take = Math.min(source.remainingSmallest, looseNeed);
+        if (take <= 0) continue;
+        chunks.push({
+          source, sealedBoxes: 0, smallestQty: take
+        });
+        source.remainingSmallest -= take;
+        looseNeed -= take;
+      }
+
+      if (sealedNeed !== 0 || looseNeed !== 0) {
+        throw new Error('تعذر توزيع كمية المرتجع على التشغيلات');
+      }
+
+      let chunkSmallestBefore = 0;
+      let chunkGrossBeforeCents = 0;
+      let chunkLineBeforeCents = 0;
+      const mergedItems = new Map();
+
+      for (const chunk of chunks) {
+        chunkSmallestBefore += chunk.smallestQty;
+        const chunkGrossCents = roundHalfUpRatio(
+          chunkSmallestBefore * requestGrossCents,
+          requestSmallest
+        ) - chunkGrossBeforeCents;
+        chunkGrossBeforeCents += chunkGrossCents;
+        const chunkLineCents = roundHalfUpRatio(
+          chunkSmallestBefore * requestLineTotalCents,
+          requestSmallest
+        ) - chunkLineBeforeCents;
+        chunkLineBeforeCents += chunkLineCents;
+
+        const isSealed = chunk.sealedBoxes > 0;
+        const quantity = isSealed
+          ? chunk.sealedBoxes
+          : chunk.smallestQty;
+        const unitCode = isSealed
+          ? 0
+          : smallestUnit === 'tablet' ? 2 : 1;
+        const returnItemResult = insertReturnItem.run(
+          returnId,
+          chunk.source.line.id,
+          quantity,
+          quantity > 0
+            ? chunkGrossCents / 100 / quantity
+            : 0,
+          chunkLineCents / 100,
+          unitCode
+        );
+        const returnItemId = Number(
+          returnItemResult.lastInsertRowid
+        );
+        const allocation = chunk.source.allocation;
+
+        noteReturnBatchWarning(allocation, medicine.name);
+        if (isSealed) {
+          const zeroBoxes = zeroReturnChunk(
+            allocation, chunk.sealedBoxes,
+            allocation.quantity - allocation.remaining_quantity);
+          const costCents = sealedChunkCostCents(
+            allocation, chunk.smallestQty
+          );
+          const batchBeforeReturn = db.prepare(
+            'SELECT * FROM batches WHERE id = ?'
+          ).get(allocation.batch_id);
+          const update = updateBatch.run(
+            chunk.sealedBoxes, allocation.batch_id
+          );
+          if (update.changes !== 1) {
+            throw new Error('تعذر إعادة الكمية للمخزون');
+          }
+          resetBatchCostPool(
+            allocation.batch_id,
+            batchBeforeReturn.quantity + chunk.sealedBoxes,
+            batchRemainingBasisCents(batchBeforeReturn) +
+              costCents,
+            batchZeroQuantity(batchBeforeReturn) + zeroBoxes
+          );
+          insertReturnBatch.run(
+            returnItemId,
+            allocation.batch_id,
+            chunk.sealedBoxes,
+            costCents / chunk.sealedBoxes / 100,
+            zeroBoxes
+          );
+        } else if (chunk.source.kind === 'opened') {
+          const nativeQty =
+            chunk.smallestQty / chunk.source.nativeFactor;
+          if (!Number.isInteger(nativeQty)) {
+            throw new Error(
+              'كمية المرتجع لا تقسم وحدة دفعة الفرط الأصلية؛ ' +
+              'راجع الكمية بأصغر وحدة'
+            );
+          }
+          const returnedBeforeNative =
+            allocation.quantity - allocation.remaining_quantity;
+          const allocationCostCents = Math.round(
+            allocation.total_cost * 100
+          );
+          const returnedCostBeforeCents = Math.round(
+            allocation.returned_cost * 100
+          );
+          const costCents = Math.max(
+            0,
+            roundHalfUpRatio(
+              (returnedBeforeNative + nativeQty) *
+                allocationCostCents,
+              allocation.quantity
+            ) - returnedCostBeforeCents
+          );
+          const zeroNative = zeroReturnChunk(
+            allocation, nativeQty, returnedBeforeNative);
+          const restored = restoreOpenedLotCapped(
+            allocation.opened_id, nativeQty, costCents,
+            zeroNative
+          );
+          if (!restored) {
+            throw new Error('تعذر إعادة الكمية للمخزون');
+          }
+          insertReturnOpened.run(
+            returnItemId,
+            allocation.opened_id,
+            nativeQty,
+            costCents / 100,
+            zeroNative
+          );
+          allocation.remaining_quantity -= nativeQty;
+          allocation.returned_cost += costCents / 100;
+        } else {
+          if (!allocation._zeroTracker) {
+            allocation._zeroTracker = {
+              quantity: allocation.quantity * unitsPerBox,
+              zero_quantity:
+                (Number(allocation.zero_quantity) || 0) *
+                unitsPerBox,
+              zero_returned_quantity:
+                (Number(allocation.zero_returned_quantity) || 0) *
+                unitsPerBox
+            };
+          }
+          const zeroSmallest = zeroReturnChunk(
+            allocation._zeroTracker, chunk.smallestQty,
+            allocation.returned_before_smallest || 0);
+          const costCents = sealedChunkCostCents(
+            allocation, chunk.smallestQty
+          );
+          let portionLeft = chunk.smallestQty;
+          let portionBefore = 0;
+          let portionCostBeforeCents = 0;
+          let portionZeroBefore = 0;
+
+          while (portionLeft > 0) {
+            const portion = Math.min(unitsPerBox, portionLeft);
+            portionBefore += portion;
+            const portionCostCents = roundHalfUpRatio(
+              portionBefore * costCents, chunk.smallestQty
+            ) - portionCostBeforeCents;
+            portionCostBeforeCents += portionCostCents;
+            const portionZero = Math.max(0,
+              roundHalfUpRatio(
+                portionBefore * zeroSmallest,
+                chunk.smallestQty) - portionZeroBefore);
+            portionZeroBefore += portionZero;
+            const valuedPortion = portion - portionZero;
+            const boxCostCents = valuedPortion > 0
+              ? Math.round(
+                  portionCostCents *
+                  (unitsPerBox - portionZero) / valuedPortion)
+              : 0;
+            const lotResult = db.prepare(`
+              INSERT INTO opened_stock (
+                medicine_id, source_batch_id, expiry_date,
+                strips_total, strips_remaining, box_cost_cents,
+                cost_out_cents, tablets_per_strip,
+                from_sale_return, zero_cost_quantity
+              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
+            `).run(
+              request.medicineId,
+              allocation.batch_id,
+              allocation.batch_expiry_date,
+              unitsPerBox,
+              portion,
+              boxCostCents,
+              Math.max(0, boxCostCents - portionCostCents),
+              smallestUnit === 'tablet' ? tabletsPerStrip : null,
+              portionZero
+            );
+            const lotId = Number(lotResult.lastInsertRowid);
+            stampCreatedBy('opened_stock', lotId);
+            insertReturnOpened.run(
+              returnItemId, lotId, portion,
+              portionCostCents / 100, portionZero
+            );
+            portionLeft -= portion;
+          }
+        }
+
+        const mergeKey = unitCode;
+        const merged = mergedItems.get(mergeKey) || {
+          medicine_name: medicine.name,
+          quantity: 0,
+          grossCents: 0,
+          lineCents: 0,
+          unit: isSealed ? 'box' : smallestUnit
+        };
+        merged.quantity += quantity;
+        merged.grossCents += chunkGrossCents;
+        merged.lineCents += chunkLineCents;
+        mergedItems.set(mergeKey, merged);
+      }
+
+      for (const merged of mergedItems.values()) {
+        returnedItems.push({
+          medicine_name: merged.medicine_name,
+          quantity: merged.quantity,
+          unit_price: merged.quantity > 0
+            ? merged.grossCents / 100 / merged.quantity
+            : 0,
+          gross_total: merged.grossCents / 100,
+          line_total: merged.lineCents / 100,
+          unit: merged.unit
+        });
+      }
+
+      totalRefund += requestLineTotal;
+    };
+
+    // تجميع الطلب: بند بلا وحدة صريحة هو المسار القديم
+    // بوحدة بند البيع حرفيًا، وبند بوحدة صريحة يدخل تجميع
+    // دوائه عبر بنود الفاتورة. خلط المسارين لدواء واحد أو
+    // تكرار نفس البند والوحدة يُرفض صراحة لا يُدمج بصمت.
+    const returnRequests = [];
+    const groupedByMedicine = new Map();
+    const medicineMode = new Map();
+    const groupedEntryKeys = new Set();
+
     for (const item of data.items) {
+      if (
+        !item ||
+        !Number.isInteger(item.saleItemId) ||
+        item.saleItemId < 1 ||
+        !Number.isInteger(item.quantity) ||
+        item.quantity < 1 ||
+        (item.unit !== undefined &&
+          !['box', 'strip', 'tablet'].includes(item.unit))
+      ) {
+        throw new Error('بيانات صنف المرتجع غير صحيحة أو مكررة');
+      }
+
+      const anchor = getSaleItem.get(item.saleItemId, data.saleId);
+      if (!anchor) {
+        throw new Error('الصنف غير موجود في فاتورة البيع');
+      }
+
+      const mode = item.unit === undefined ? 'legacy' : 'grouped';
+      if (
+        medicineMode.has(anchor.medicine_id) &&
+        medicineMode.get(anchor.medicine_id) !== mode
+      ) {
+        throw new Error(
+          'لا تخلط مرتجعًا بوحدة صريحة ومرتجعًا بوحدة البند ' +
+          'للدواء نفسه في طلب واحد؛ وحّد الإدخال'
+        );
+      }
+      medicineMode.set(anchor.medicine_id, mode);
+
+      if (mode === 'legacy') {
+        returnRequests.push({ type: 'legacy', item });
+        continue;
+      }
+
+      const entryKey = item.saleItemId + '|' + item.unit;
+      if (groupedEntryKeys.has(entryKey)) {
+        throw new Error('بيانات صنف المرتجع غير صحيحة أو مكررة');
+      }
+      groupedEntryKeys.add(entryKey);
+
+      let group = groupedByMedicine.get(anchor.medicine_id);
+      if (!group) {
+        group = {
+          type: 'grouped',
+          medicineId: anchor.medicine_id,
+          sealedBoxes: 0,
+          looseEntries: []
+        };
+        groupedByMedicine.set(anchor.medicine_id, group);
+        returnRequests.push(group);
+      }
+
+      // علبة الشريط الواحد: مرتجع «شريط» مرفوض خادميًا
+      // كبيعه — علبة مقفلة أو برشامات مفتوحة فقط.
+      if (item.unit === 'strip') {
+        const packaging = db.prepare(
+          'SELECT strips_per_box FROM medicines WHERE id = ?'
+        ).get(anchor.medicine_id);
+        if (packaging && packaging.strips_per_box === 1) {
+          throw new Error(
+            'الدواء «' + anchor.medicine_name + '» علبته شريط ' +
+            'واحد؛ مرتجعه علبة مقفلة أو برشامات مفتوحة بس، ' +
+            'مش بالشريط'
+          );
+        }
+      }
+
+      if (item.unit === 'box') {
+        if (anchor.unit !== 0) {
+          throw new Error(
+            'العلبة المقفلة تُرجع على بند علبة في الفاتورة؛ ' +
+            'بند الشريط أو البرشامة يرجع مفتوحًا بأصغر وحدة'
+          );
+        }
+        group.sealedBoxes += item.quantity;
+      } else {
+        group.looseEntries.push({
+          unit: item.unit, quantity: item.quantity
+        });
+      }
+    }
+
+    for (const returnRequest of returnRequests) {
+      if (returnRequest.type === 'grouped') {
+        processGroupedReturn(returnRequest);
+        continue;
+      }
+      const item = returnRequest.item;
       if (
         !item ||
         !Number.isInteger(item.saleItemId) ||
@@ -8446,6 +13775,43 @@ function handleSaleReturn(data, previewOnly) {
 
       if (!saleItem) {
         throw new Error('الصنف غير موجود في فاتورة البيع');
+      }
+
+      // قديم بلا وحدة بعد عابر لنفس الدواء يُرفض: شريط
+      // مفتوح عابر قُيّم نسبيًا 33.38 ثم علبة بلا وحدة
+      // بسعر بندها 100 كانا يغلقان على 133.38 من 133.50
+      // (نقص 12 قرشًا على العميل). العابر يُعرف من بنوده
+      // المخزونة: وحدة تخالف وحدة بند البيع أو إجمالي
+      // يخالف سعر البند؛ بنود القديم النقي تطابق الاثنين
+      // حرفيًا فلا يمسها الرفض، وعابر سعره يساوي سعر
+      // البند بالصدفة يغلق بأسعار البنود نفسها بلا نقص.
+      // الواجهة ترسل وحدة صريحة دائمًا، فالإكمال بها
+      // (علبة مقفلة 100.12) متاح ويغلق على المدفوع.
+      const priorCrossUnit = db.prepare(`
+        SELECT COUNT(*) AS c
+        FROM sale_return_items sri
+        JOIN sale_returns sr ON sr.id = sri.sale_return_id
+        JOIN sale_items si ON si.id = sri.sale_item_id
+        WHERE sr.sale_id = ? AND si.medicine_id = ?
+          AND sri.sale_return_id != ?
+          AND (
+            (sri.unit IS NOT NULL AND sri.unit != si.unit)
+            OR ABS(sri.quantity * sri.unit_price -
+              sri.quantity * si.unit_price) > 0.005
+          )
+      `).get(
+        data.saleId, saleItem.medicine_id, returnId
+      ).c;
+
+      if (priorCrossUnit > 0) {
+        throw new Error(
+          'بدأ مرتجع «' + saleItem.medicine_name +
+          '» بوحدة صريحة عابرة للوحدات؛ أكمل مرتجعه ' +
+          'بوحدة صريحة (علبة مقفلة أو شريط/برشامة ' +
+          'مفتوحة) حتى يغلق إجماليه على المدفوع ' +
+          'بالضبط، ولا تستخدم مرتجع بند بلا وحدة ' +
+          'لهذا الدواء'
+        );
       }
 
       const allocations = getAllocations.all(saleItem.id);
@@ -8523,6 +13889,21 @@ function handleSaleReturn(data, previewOnly) {
         );
       }
 
+      // شرائط عائدة قبلًا من علبة هذا البند تخصم من
+      // متاحه المقفل بأصغر وحدة، فلا تعود العلبة مقفلة
+      // بعد ما رجع منها شريط مفتوح.
+      const medicinePackaging = db.prepare(
+        'SELECT strips_per_box, tablets_per_box ' +
+        'FROM medicines WHERE id = ?'
+      ).get(saleItem.medicine_id) || {};
+      normalizeSealedAllocations(
+        allocations,
+        openedStripsPerBox
+          ? openedStripsPerBox * openedTps
+          : medicinePackaging.tablets_per_box ||
+            medicinePackaging.strips_per_box || 1
+      );
+
       const batchAvailable = allocations.reduce(
         (sum, a) => sum + a.remaining_quantity,
         0
@@ -8552,52 +13933,17 @@ function handleSaleReturn(data, previewOnly) {
       // التقريب بعدّ قروش صحيح (انظر تعريف useCentsMath أعلاه)
       // وبسقف المتبقي من صافي الفاتورة، فلا يتجاوز جزئيٌّ
       // المدفوع ولا ينقص الكامل عنه.
-      const grossLineTotal = item.quantity * saleItem.unit_price;
-      let factoredLineTotal;
-
-      if (useCentsMath && subtotalCentsTotal > 0) {
-        const grossCents = Math.round(grossLineTotal * 100);
-        cumulativeGrossCents = Math.min(
-          subtotalCentsTotal,
-          cumulativeGrossCents + grossCents
-        );
-        const cumulativeTargetCents = Math.floor(
-          (2 * cumulativeGrossCents * netCentsTotal +
-            subtotalCentsTotal) /
-            (2 * subtotalCentsTotal)
-        );
-        factoredLineTotal = Math.max(
-          0,
-          cumulativeTargetCents - cumulativeRefundedCents
-        ) / 100;
-      } else {
-        cumulativeGross = Math.min(
-          itemsSubtotal, cumulativeGross + grossLineTotal
-        );
-        const cumulativeTarget =
-          Math.round(cumulativeGross * discountFactor * 100) / 100;
-        factoredLineTotal = Math.max(
-          0,
-          Math.round(
-            (cumulativeTarget - cumulativeRefunded) * 100
-          ) / 100
-        );
-      }
-      const lineTotal = Math.max(
-        0,
-        Math.min(factoredLineTotal, refundAllowance)
+      const lineTotal = refundForGrossCents(
+        Math.round(item.quantity * saleItem.unit_price * 100)
       );
-
-      cumulativeRefundedCents += Math.round(lineTotal * 100);
-      cumulativeRefunded =
-        Math.round((cumulativeRefunded + lineTotal) * 100) / 100;
-      refundAllowance =
-        Math.round((refundAllowance - lineTotal) * 100) / 100;
 
       returnedItems.push({
         medicine_name: saleItem.medicine_name,
         quantity: item.quantity,
         unit_price: saleItem.unit_price,
+        gross_total:
+          Math.round(item.quantity * saleItem.unit_price * 100) /
+          100,
         line_total: lineTotal,
         unit: isTabletLine
           ? 'tablet'
@@ -8611,7 +13957,8 @@ function handleSaleReturn(data, previewOnly) {
         saleItem.id,
         item.quantity,
         saleItem.unit_price,
-        lineTotal
+        lineTotal,
+        isTabletLine ? 2 : isStripLine ? 1 : 0
       );
 
       const returnItemId = Number(
@@ -8630,6 +13977,24 @@ function handleSaleReturn(data, previewOnly) {
 
         if (canReturn <= 0) continue;
 
+        // تكلفة العودة تراكمية على تخصيص البيع الأصلي
+        // بالقروش (البونص): إرجاع 30 مباعة على ثلاث دفعات
+        // يرد 102,082 قرشًا كلها لا 102,081. وبأصغر وحدة
+        // حتى تشمل شرائط عائدة قبلًا من العلبة نفسها.
+        noteReturnBatchWarning(
+          allocation, saleItem.medicine_name);
+        const zeroBoxes = zeroReturnChunk(
+          allocation, canReturn,
+          allocation.quantity - allocation.remaining_quantity);
+        const returnCostCents = sealedChunkCostCents(
+          allocation,
+          canReturn * (allocation.units_per_box || 1)
+        );
+
+        const batchBeforeReturn = db.prepare(
+          'SELECT * FROM batches WHERE id = ?'
+        ).get(allocation.batch_id);
+
         const update = updateBatch.run(
           canReturn,
           allocation.batch_id
@@ -8637,11 +14002,27 @@ function handleSaleReturn(data, previewOnly) {
 
         if (update.changes !== 1) {
           throw new Error('تعذر إعادة الكمية للمخزون');
-        }insertReturnBatch.run(
+        }
+
+        // أساس التشغيلة يزيد بتكلفة ما عاد إليها ويُعاد
+        // ضبط مقطع مجمعها على المتبقي، فلا تتلوث
+        // توزيعات الخروج اللاحقة.
+        resetBatchCostPool(
+          allocation.batch_id,
+          batchBeforeReturn.quantity + canReturn,
+          batchRemainingBasisCents(batchBeforeReturn) +
+            returnCostCents,
+          batchZeroQuantity(batchBeforeReturn) + zeroBoxes
+        );
+
+        insertReturnBatch.run(
           returnItemId,
           allocation.batch_id,
           canReturn,
-          allocation.unit_cost
+          canReturn > 0
+            ? returnCostCents / canReturn / 100
+            : allocation.unit_cost,
+          zeroBoxes
         );
 
         remaining -= canReturn;
@@ -8692,10 +14073,15 @@ function handleSaleReturn(data, previewOnly) {
         const returnCostCents =
           cumulativeAfterCents - returnedCostBeforeCents;
 
+        noteReturnBatchWarning(
+          allocation, saleItem.medicine_name);
+        const zeroNative = zeroReturnChunk(
+          allocation, returnStrips, returnedBefore);
         const restored = restoreOpenedLotCapped(
           allocation.opened_id,
           returnStrips,
-          returnCostCents
+          returnCostCents,
+          zeroNative
         );
 
         if (!restored) {
@@ -8706,7 +14092,8 @@ function handleSaleReturn(data, previewOnly) {
           returnItemId,
           allocation.opened_id,
           returnStrips,
-          returnCostCents / 100
+          returnCostCents / 100,
+          zeroNative
         );
 
         remainingNative -= returnStrips;
@@ -8933,31 +14320,10 @@ function handleSaleReturn(data, previewOnly) {
       // فواتيره − دفعاته − تخفيضات مرتجعاته المخزونة سابقًا.
       // صف هذا المرتجع نفسه ما زالت deferred_credit فيه صفرًا
       // في هذه اللحظة فلا يدخل الحساب.
-      const debtRow = db.prepare(`
-        SELECT
-          COALESCE((
-            SELECT SUM(deferred_amount)
-            FROM sales
-            WHERE customer_id = ?
-          ), 0)
-          - COALESCE((
-            SELECT SUM(amount)
-            FROM customer_payments
-            WHERE customer_id = ?
-          ), 0)
-          - COALESCE((
-            SELECT SUM(sr.deferred_credit)
-            FROM sale_returns sr
-            JOIN sales s ON s.id = sr.sale_id
-            WHERE s.customer_id = ?
-          ), 0) AS balance
-      `).get(
-        sale.customer_id, sale.customer_id, sale.customer_id
-      );
-
-      const currentDebt = Math.round(
-        (debtRow ? debtRow.balance : 0) * 100
-      ) / 100;
+      // الدين القائم شامل الافتتاحي: تخفيض المرتجع يقابله
+      // كأي دين (ترحيل دفعة 3).
+      const currentDebt =
+        customerBalanceCents(sale.customer_id) / 100;
 
       if (deferredGrossCents !== null) {
         // سقف الدين بالقروش الصحيحة على مسار القروش.
@@ -8990,31 +14356,144 @@ function handleSaleReturn(data, previewOnly) {
     // الفائض فوق الدين يُرد بوسيلة اختيار الكاشير
     // فيدخل عمود وسيلته وتسويتها وتقاريرها؛ الكاش وحده نقد
     // درج وحركة خزينة، وغير النقدي ينقص تسوية وسيلته.
-    if (deferredExcess > 0) {
-      if (excessRefundMethod === 'card') {
-        cardRefund = Math.round(
-          (cardRefund + deferredExcess) * 100) / 100;
-      } else if (excessRefundMethod === 'wallet') {
-        walletRefund = Math.round(
-          (walletRefund + deferredExcess) * 100) / 100;
-      } else if (excessRefundMethod === 'instapay') {
-        instapayRefund = Math.round(
-          (instapayRefund + deferredExcess) * 100) / 100;
-      }
-    }
-    const cashRefund = Math.round(
-      (cashPart +
-        (excessRefundMethod === 'cash' ? deferredExcess : 0)) * 100
-    ) / 100;
+    // ووسيلة مختارة صراحة لجزء الرد كله تنقل المدفوع
+    // للعميل كله — أصليًا وفائضًا — لعمودها، وتخفيض
+    // الدين القائم وحده يبقى كما هو. لا جزء مدفوع أصلًا
+    // يعني اختيارًا لا يمكن تنفيذه فيُرفض صراحة هنا في
+    // المعاينة والتنفيذ معًا بدل تجاهله صامتًا.
+    const paidOutRefundCents = Math.round(
+      (totalRefund - deferredCredit) * 100
+    );
 
-    // سبب إلزامي لأي مبلغ مصروف فعليًا (2.13.1، وموسع
-    // فائض الآجل فوق الدين يُصرف للعميل بأي وسيلة
-    // حتى لو الفاتورة بلا كاش أصلي، فسببه مكتوب دائمًا.
-    if ((cashRefund > 0 || deferredExcess > 0) && !returnReason) {
+    if (refundMethod && paidOutRefundCents <= 0) {
       throw new Error(
-        'سبب المرتجع مطلوب لأن هذا المرتجع يُخرج نقدًا من ' +
-        'الدرج؛ اكتب سببًا واضحًا ثم أعد المحاولة'
+        'وسيلة الرد المختارة (' +
+        paymentMethodLabel(REFUND_METHOD_LABELS, refundMethod) +
+        ') لا يمكن تنفيذها لأن المرتجع كله تخفيض دين ' +
+        'ولا مبلغ مدفوعًا للعميل؛ اترك الوسيلة على الرد ' +
+        'بنسب وسائل الدفع الأصلية'
       );
+    }
+
+    let cashRefund;
+    if (refundMethod) {
+      cashRefund = refundMethod === 'cash'
+        ? paidOutRefundCents / 100
+        : 0;
+      cardRefund = refundMethod === 'card'
+        ? paidOutRefundCents / 100
+        : 0;
+      walletRefund = refundMethod === 'wallet'
+        ? paidOutRefundCents / 100
+        : 0;
+      instapayRefund = refundMethod === 'instapay'
+        ? paidOutRefundCents / 100
+        : 0;
+    } else {
+      if (deferredExcess > 0) {
+        if (effectiveExcessRefundMethod === 'card') {
+          cardRefund = Math.round(
+            (cardRefund + deferredExcess) * 100) / 100;
+        } else if (effectiveExcessRefundMethod === 'wallet') {
+          walletRefund = Math.round(
+            (walletRefund + deferredExcess) * 100) / 100;
+        } else if (effectiveExcessRefundMethod === 'instapay') {
+          instapayRefund = Math.round(
+            (instapayRefund + deferredExcess) * 100) / 100;
+        }
+      }
+      cashRefund = Math.round(
+        (cashPart +
+          (effectiveExcessRefundMethod === 'cash'
+            ? deferredExcess
+            : 0)) * 100
+      ) / 100;
+    }
+
+    // سبب إلزامي لأي مبلغ مصروف للعميل فعلًا بأي وسيلة،
+    // لا للكاش وفائض الآجل فقط؛ ما امتصه تخفيض الدين
+    // كله لا يحتاج سببًا. المعاينة لا تُحجب لغياب السبب
+    // حتى تحسب الواجهة المبلغ ثم تطلبه قبل التأكيد.
+    if (!previewOnly && paidOutRefundCents > 0 && !returnReason) {
+      throw new Error(
+        'سبب المرتجع مطلوب لأن فيه مبلغ هيتصرف للعميل؛ ' +
+        'اكتب سببًا واضحًا (مثال: العميل غيّر رأيه، صنف خاطئ) ' +
+        'ثم أعد المحاولة'
+      );
+    }
+    // مستلم لكل وسيلة وحدها: رد محفظة وإنستا معًا برقم
+    // واحد يكذب لإحداهما. الرقم القديم الواحد يُقبل فقط
+    // لو وسيلة إلكترونية واحدة هي الخارجة.
+    const returnRecipientFor = (method) => {
+      const specific = method === 'wallet'
+        ? {
+            recipientNumber: data.walletRecipientNumber,
+            recipientReference: data.walletRecipientReference
+          }
+        : {
+            recipientNumber: data.instapayRecipientNumber,
+            recipientReference:
+              data.instapayRecipientReference
+          };
+      if (specific.recipientNumber !== undefined &&
+          String(specific.recipientNumber || '').trim()) {
+        return electronicRecipientText(specific, method);
+      }
+      const bothElectronic =
+        walletRefund > 0 && instapayRefund > 0;
+      if (bothElectronic) {
+        throw new Error(
+          'الرد محفظة وإنستا باي معًا: اكتب رقم مستلم ' +
+          (method === 'wallet' ? 'المحفظة' : 'إنستا باي') +
+          ' وحدها — رقم واحد للوسيلتين لا يثبت أيهما ' +
+          'وصلته فلوسه');
+      }
+      return electronicRecipientText(data, method);
+    };
+    const returnRecipientText = !previewOnly
+      ? [
+          walletRefund > 0
+            ? returnRecipientFor('wallet') : '',
+          instapayRefund > 0
+            ? returnRecipientFor('instapay') : ''
+        ].filter(Boolean).join('؛ ')
+      : '';
+
+    // حارس الدرج السالب (غياب مالك 1): مرتجع كاش أكبر
+    // من الدرج الحالي مستحيل فيزيائيًا، وقبوله يقلب
+    // إشارة الفرق ويتهم الوردية التالية بفائض وهمي.
+    // الدرج بسلسلة التقفيل/التسوية نفسها التي تعرضه
+    // الشاشة الرئيسية، لا مجموع حركات منذ الأزل. المعاينة
+    // لا تُحجب حتى يرى الكاشير المبلغ والنقص، والتنفيذ
+    // يُرفض داخل المعاملة فيتراجع كل شيء بلا حركة جزئية
+    // ولا حرق لمفتاح المحاولة. غير النقدي وتخفيض الدين
+    // لا يمسان الدرج فلا يوقفهما الحارس.
+    let drawerBeforeCents = null;
+    let drawerShortageCents = 0;
+    const cashRefundCents = Math.round(cashRefund * 100);
+    if (cashRefundCents > 0) {
+      const drawerNowCeil = new Date(
+        Math.ceil(Date.now() / 1000) * 1000
+      ).toISOString();
+      drawerBeforeCents = shiftChainContext(
+        drawerNowCeil, drawerNowCeil, { forSettlement: true }
+      ).expected_cents;
+      drawerShortageCents = Math.max(
+        0, cashRefundCents - drawerBeforeCents
+      );
+      if (!previewOnly && drawerShortageCents > 0) {
+        throw new Error(
+          'الدرج فيه ' + (drawerBeforeCents / 100).toFixed(2) +
+          ' جنيه والمرتجع الكاش ' +
+          (cashRefundCents / 100).toFixed(2) +
+          ' جنيه، فالدرج لا يكفي. سجّل دخول مال من الخزنة ' +
+          'أو من المالك بحركة خزينة يدوية واردة بمبلغ ' +
+          (drawerShortageCents / 100).toFixed(2) +
+          ' جنيه على الأقل أولًا، أو رد بوسيلة غير نقدية، ' +
+          'ثم أعد المرتجع. لو ده استبدال، بِع البديل الأول ' +
+          'وبعدين اعمل المرتجع'
+        );
+      }
     }
 
     db.prepare(`
@@ -9038,9 +14517,18 @@ function handleSaleReturn(data, previewOnly) {
     if (deferredExcess > 0) {
       db.prepare(
         'UPDATE sale_returns SET excess_refund_method = ? WHERE id = ?'
-      ).run(excessRefundMethod, returnId);
+      ).run(effectiveExcessRefundMethod, returnId);
     }
 
+    if (returnRecipientText) {
+      db.prepare(
+        'UPDATE sale_returns SET reason = ? WHERE id = ?'
+      ).run(
+        (returnReason ? returnReason + ' — ' : '') +
+          returnRecipientText,
+        returnId
+      );
+    }
     stampCreatedBy('sale_returns', returnId);
 
     // حركة الخزينة الخارجة هي الجزء النقدي فقط: الفيزا
@@ -9050,29 +14538,63 @@ function handleSaleReturn(data, previewOnly) {
       recordCashbox('out', 'sale_return', returnId, cashRefund);
     }
 
+    const returnCustomerRow = db.prepare(`
+      SELECT COALESCE(s.customer_name, c.name) AS customer_name
+      FROM sales s
+      LEFT JOIN customers c ON c.id = s.customer_id
+      WHERE s.id = ?
+    `).get(data.saleId);
+    const returnUnitAuditLabel = (unit) =>
+      unit === 'strip' ? 'شريط'
+        : unit === 'tablet' ? 'برشامة' : 'علبة';
     logAudit(
       'sale_return',
       'sale_returns',
       returnId,
       'مرتجع بيع لفاتورة ' + data.saleId +
+        ' — العميل: ' +
+        ((returnCustomerRow &&
+            returnCustomerRow.customer_name) || 'عميل نقدي') +
+        ' — الأصناف: ' +
+        returnedItems.map((item) =>
+          '«' + item.medicine_name + '» × ' + item.quantity +
+          ' ' + returnUnitAuditLabel(item.unit)).join('؛ ') +
         ' بمبلغ مسترد ' + totalRefund +
         // تسويات فائض استعادة دفعات الفرط
         // ) تُدوَّن صراحة هنا فلا تضيع بصمت.
         ' — نقد خارج من الدرج ' + cashRefund +
+        '، فيزا ' + cardRefund + '، محفظة ' + walletRefund +
+        '، إنستا باي ' + instapayRefund +
         '، تخفيض دين العميل ' + deferredCredit +
+        (returnRecipientText
+          ? ' — ' + returnRecipientText : '') +
+        (refundMethod
+          ? '، جزء الرد المدفوع للعميل ' +
+            (paidOutRefundCents / 100) +
+            ' رُد بوسيلة مختارة: ' +
+            paymentMethodLabel(REFUND_METHOD_LABELS, refundMethod)
+          : '') +
         (deferredExcess > 0
           ? '، فائض فوق الدين رُد ' + deferredExcess +
             ' بوسيلة: ' +
-        paymentMethodLabel(REFUND_METHOD_LABELS, excessRefundMethod) +
-            (excessRefundMethod !== defaultExcessRefundMethod
-              ? ' (مختلفة عن وسيلة الدفع الأصلية: ' +
+        paymentMethodLabel(
+          REFUND_METHOD_LABELS, effectiveExcessRefundMethod
+        ) +
+            (effectiveExcessRefundMethod !==
+              defaultExcessRefundMethod
+              ? ' (مختلفة عن الافتراضي: ' +
                 paymentMethodLabel(
                   REFUND_METHOD_LABELS, defaultExcessRefundMethod
                 ) + ')'
               : '')
           : '') +
+        (returnReason ? ' — السبب: ' + returnReason : '') +
         (lotSettlementNotes.length > 0
           ? ' — ' + lotSettlementNotes.join('؛ ')
+          : '') +
+        (returnBatchWarnings.length > 0
+          ? ' — تنبيه تشغيلة: ' +
+            [...new Set(returnBatchWarnings)].join('؛ ')
           : '')
     );
 
@@ -9096,16 +14618,23 @@ function handleSaleReturn(data, previewOnly) {
       reason: returnReason,
       totalRefund,
       cashRefund,
+      drawerBefore: drawerBeforeCents === null
+        ? null : drawerBeforeCents / 100,
+      drawerShortage: drawerShortageCents / 100,
       cardRefund,
       walletRefund,
       instapayRefund,
       deferredRefund: deferredCredit,
+      paidOutRefund: paidOutRefundCents / 100,
+      refundMethod,
       excessRefund: deferredExcess,
       excessRefundMethod:
-        deferredExcess > 0 ? excessRefundMethod : null,
+        deferredExcess > 0 ? effectiveExcessRefundMethod : null,
       defaultExcessRefundMethod,
       saleDiscount: salePayment.discount || 0,
-      items: returnedItems
+      printed_before: false,
+      items: returnedItems,
+      batchWarnings: [...new Set(returnBatchWarnings)]
     };
 
     // معاينة: نفس الحساب حرفيًا ثم تراجع كامل،
@@ -9114,6 +14643,7 @@ function handleSaleReturn(data, previewOnly) {
       throw new Error('RETURN_PREVIEW:' + JSON.stringify(result));
     }
 
+    saleReturnExecutedFresh = true;
     return result;
   });
 
@@ -9127,6 +14657,12 @@ function handleSaleReturn(data, previewOnly) {
     } : null,
     () => completeReturn()
   );
+
+  if (requestKey && !saleReturnExecutedFresh && !previewOnly) {
+    // مسار durable داخل executeDurableAttempt أعاد نتيجة
+    // سابقة بلا تنفيذ: تُعلَّم كسائر النتائج المعادة.
+    return markDuplicateSaleReturn(result);
+  }
 
   if (requestKey) {
     completedSaleReturnRequests.set(requestKey, {
@@ -9202,6 +14738,13 @@ ipcMain.handle('sales:getAll', (event, options) => {
                s.paid_wallet, s.paid_instapay,
                s.customer_id, s.deferred_amount,
                COALESCE(s.customer_name, c.name) AS customer_name,
+               COALESCE((
+                 SELECT SUM(sr.total_refund) FROM sale_returns sr
+                 WHERE sr.sale_id = s.id
+               ), 0) AS returned_total,
+               s.is_backdated, s.sale_date,
+               s.backdated_reason, s.backdated_money_location,
+               s.backdated_closing_id,
                s.created_at
         FROM sales s
         LEFT JOIN customers c ON c.id = s.customer_id
@@ -9213,16 +14756,16 @@ ipcMain.handle('sales:getAll', (event, options) => {
     const where = [];
     const params = [];
 
-    if (search) {
-      if (/^\d+$/.test(search)) {
-        where.push('s.id = ?');
-        params.push(Number(search));
-      } else {
-        where.push(
-          'COALESCE(s.customer_name, c.name) LIKE ?'
-        );
-        params.push('%' + search + '%');
-      }
+    // بحث فواتير مطبّع (دفعة الأسماء): «احمد» يجد «أحمد»
+    // و% حرف عادي لا وايلدكارد — LIKE الخام كان يفوّت
+    // الهمزة ويوسّع % لكل الفواتير. الترشيح في الذاكرة
+    // بالتطبيع نفسه وطيّ المسافات.
+    const searchKey = normalizeCustomerNameForCompare(search);
+    const searchDigits = searchKey.replace(/\D/g, '');
+    if (search && /^\d+$/.test(searchDigits) &&
+        searchDigits === searchKey.replace(/\s/g, '')) {
+      where.push('s.id = ?');
+      params.push(Number(searchDigits));
     }
 
     let sql =
@@ -9230,6 +14773,11 @@ ipcMain.handle('sales:getAll', (event, options) => {
       's.paid_wallet, s.paid_instapay, ' +
       's.customer_id, s.deferred_amount, ' +
       'COALESCE(s.customer_name, c.name) AS customer_name, ' +
+      'COALESCE((SELECT SUM(sr.total_refund) ' +
+      'FROM sale_returns sr WHERE sr.sale_id = s.id), 0) ' +
+      'AS returned_total, ' +
+      's.is_backdated, s.sale_date, s.backdated_reason, ' +
+      's.backdated_money_location, s.backdated_closing_id, ' +
       's.created_at ' +
       'FROM sales s ' +
       'LEFT JOIN customers c ON c.id = s.customer_id ';
@@ -9240,6 +14788,13 @@ ipcMain.handle('sales:getAll', (event, options) => {
 
     sql += 'ORDER BY s.id DESC';
 
+    if (search && where.length === 0) {
+      const rows = db.prepare(sql + ' LIMIT 5000').all(...params)
+        .filter((row) =>
+          normalizeCustomerNameForCompare(row.customer_name)
+            .includes(searchKey));
+      return rows.slice(0, limit === null ? 5000 : limit);
+    }
     sql += ' LIMIT ?';
     params.push(limit === null ? 5000 : limit);
 
@@ -9251,8 +14806,43 @@ ipcMain.handle('sales:getAll', (event, options) => {
 // فيها عن فاتورة واحدة، وقد تفشل المطبوعة برسالة «مش لاقي
 // بيانات الفاتورة» إن اختلفت لحظة الجلبين. الآن معالج واحد
 // يعيد الفاتورة وبنودها معًا من مصدر واحد.
+// إنشاء البيع وحده، بعد سحب العرض والمرتجع معًا، لا يفتح
+// إلا فواتير صاحبه اليوم محليًا أو المنشأة قبل 30 دقيقة
+// (طباعة بعد منتصف الليل). الوردية الافتراضية بعرضها
+// ومرتجعها لا تتأثر، فيبقى الكاشير يرى القديم للمرتجع.
+function assertSaleReadableByActor(actor, sale) {
+  if (!sale) return;
+  if (hasPermission(actor, 'sales:view') ||
+      hasPermission(actor, 'sales:return')) {
+    return;
+  }
+  const createdText = String(sale.created_at || '');
+  const createdMs = Date.parse(
+    /[zZ]|[+-]\d{2}:?\d{2}$/.test(createdText)
+      ? createdText
+      : createdText.replace(' ', 'T') + 'Z'
+  );
+  const now = new Date();
+  const created = new Date(createdMs);
+  const sameLocalDay = !Number.isNaN(createdMs) &&
+    created.getFullYear() === now.getFullYear() &&
+    created.getMonth() === now.getMonth() &&
+    created.getDate() === now.getDate();
+  const justCreated = !Number.isNaN(createdMs) &&
+    Date.now() - createdMs >= 0 &&
+    Date.now() - createdMs <= 30 * 60 * 1000;
+  if (Number(sale.created_by) !== Number(actor.id) ||
+      !(sameLocalDay || justCreated)) {
+    throw new Error(
+      'ليست لديك صلاحية فتح هذه الفاتورة؛ حسابك يفتح ' +
+      'فواتيرك أنت اليوم فقط لطباعتها'
+    );
+  }
+}
+
 ipcMain.handle('sales:getById', (event, saleId) => {
-  requireAnyPermission(['sales:view', 'sales:return', 'sales:create']);
+  const saleActor = requireAnyPermission(
+    ['sales:view', 'sales:return', 'sales:create']);
 
   if (!Number.isInteger(saleId) || saleId < 1) {
     throw new Error('رقم الفاتورة غير صحيح');
@@ -9260,25 +14850,34 @@ ipcMain.handle('sales:getById', (event, saleId) => {
 
   const sale = db.prepare(`
     SELECT s.id, s.total, s.discount, s.paid_cash, s.paid_card,
-           s.paid_wallet, s.paid_instapay,
+           s.paid_wallet, s.paid_instapay, s.received_cash,
            s.customer_id, s.deferred_amount,
            COALESCE(s.customer_name, c.name) AS customer_name,
-           s.created_at
+           s.is_backdated, s.sale_date, s.backdated_reason,
+           s.backdated_money_location, s.backdated_closing_id,
+           s.executor_name, s.created_at, s.created_by
     FROM sales s
     LEFT JOIN customers c ON c.id = s.customer_id
     WHERE s.id = ?
   `).get(saleId);
+  if (sale) {
+    sale.printed_before = documentPrintedBefore('sale', saleId);
+  }
 
   if (!sale) {
     return null;
   }
+  assertSaleReadableByActor(saleActor, sale);
+  delete sale.created_by;
 
   const items = db.prepare(`
-    SELECT id, medicine_id, medicine_name, quantity,
-           unit_price, line_total, unit
-    FROM sale_items
-    WHERE sale_id = ?
-    ORDER BY id ASC
+    SELECT si.id, si.medicine_id, si.medicine_name,
+           si.quantity, si.unit_price, si.line_total, si.unit,
+           m.arabic_name, m.barcode
+    FROM sale_items si
+    LEFT JOIN medicines m ON m.id = si.medicine_id
+    WHERE si.sale_id = ?
+    ORDER BY si.id ASC
   `).all(saleId);
 
   return { ...sale, items };
@@ -9291,41 +14890,96 @@ ipcMain.handle('sales:getById', (event, saleId) => {
 // «طلب» لا فعل مؤكد: في مسار حوار ويندوز تنادي الواجهة هذا
 // المعالج قبل فتح الحوار، فإلغاء الحوار قد يترك طلبًا
 // مسجلًا بلا ورقة. لا آلية تأكيد ورقة هنا.
+const DOCUMENT_PRINT_ACTIONS = {
+  sale: ['sales', 'sale_print', 'sale_reprint'],
+  sale_return: [
+    'sale_returns', 'sale_return_print', 'sale_return_reprint'],
+  purchase: ['purchases', 'purchase_print', 'purchase_reprint'],
+  customer_payment: [
+    'customer_payments', 'customer_payment_print',
+    'customer_payment_reprint']
+};
+function documentPrintedBefore(kind, id) {
+  const config = DOCUMENT_PRINT_ACTIONS[kind];
+  if (!config) return false;
+  return !!db.prepare(
+    'SELECT 1 AS x FROM audit_log WHERE entity = ? ' +
+    'AND entity_id = ? AND action IN (?, ?) LIMIT 1'
+  ).get(config[0], id, config[1], config[2]);
+}
+
 function logDocumentReprint(kind, id) {
   assertNotFrozen();
   const config = {
     sale: {
-      permissions: ['sales:view', 'sales:create'],
-      action: 'sale_reprint', entity: 'sales',
-      table: 'sales', label: 'طلب إعادة طباعة فاتورة بيع رقم '
+      // حساب المرتجع وحده يفتح فاتورة البيع ويطبعها
+      // (sales:getDetails يقبله)، فتدقيق إعادة طباعتها
+      // يقبله كذلك وإلا فشل التدقيق دائمًا وخرجت الورقة
+      // بلا أثر (دفعة الطباعة).
+      permissions: ['sales:view', 'sales:create', 'sales:return'],
+      action: 'sale_reprint', firstAction: 'sale_print',
+      entity: 'sales',
+      table: 'sales', label: 'طلب إعادة طباعة فاتورة بيع رقم ',
+      firstLabel: 'طباعة فاتورة بيع رقم '
     },
     sale_return: {
       permissions: ['sales:return', 'sales:view'],
-      action: 'sale_return_reprint', entity: 'sale_returns',
+      action: 'sale_return_reprint',
+      firstAction: 'sale_return_print',
+      entity: 'sale_returns',
       table: 'sale_returns',
-      label: 'طلب إعادة طباعة إيصال مرتجع بيع رقم '
+      label: 'طلب إعادة طباعة إيصال مرتجع بيع رقم ',
+      firstLabel: 'طباعة إيصال مرتجع بيع رقم '
     },
     purchase: {
       permissions: ['purchases:view', 'purchases:return'],
-      action: 'purchase_reprint', entity: 'purchases',
-      table: 'purchases', label: 'طلب إعادة طباعة فاتورة شراء رقم '
+      action: 'purchase_reprint', firstAction: 'purchase_print',
+      entity: 'purchases',
+      table: 'purchases', label: 'طلب إعادة طباعة فاتورة شراء رقم ',
+      firstLabel: 'طباعة فاتورة شراء رقم '
+    },
+    customer_payment: {
+      permissions: ['customers:view', 'customers:manage'],
+      action: 'customer_payment_reprint',
+      firstAction: 'customer_payment_print',
+      entity: 'customer_payments',
+      table: 'customer_payments',
+      label: 'طلب إعادة طباعة إيصال تحصيل آجل رقم ',
+      firstLabel: 'طباعة إيصال تحصيل آجل رقم '
     }
   }[kind];
   if (!config) {
     throw new Error('نوع المستند غير صحيح');
   }
-  requireAnyPermission(config.permissions);
+  const printActor = requireAnyPermission(config.permissions);
   if (!Number.isInteger(id) || id < 1) {
     throw new Error('رقم المستند غير صحيح');
   }
   const exists = db.prepare(
-    'SELECT id FROM ' + config.table + ' WHERE id = ?'
+    kind === 'sale'
+      ? 'SELECT id, created_by, created_at FROM sales WHERE id = ?'
+      : 'SELECT id FROM ' + config.table + ' WHERE id = ?'
   ).get(id);
+  if (kind === 'sale' && exists) {
+    assertSaleReadableByActor(printActor, exists);
+  }
   if (!exists) {
     throw new Error('المستند غير موجود');
   }
+  // أول طبعة ليست إعادة لأي مستند (دفعة الطباعة): علم
+  // الذاكرة كان يضيع بانقطاع التيار فتُوسم أول ورقة
+  // حقيقية «إعادة طباعة» ويُتهم كاشير لم يطبع شيئًا.
+  // علامة «طُبعت قبلًا» خادمية في سجل العمليات نفسه:
+  // أول طلب يُسجل «طباعة» والتالي «طلب إعادة طباعة».
+  if (!documentPrintedBefore(kind, id)) {
+    logAudit(
+      config.firstAction, config.entity, id,
+      config.firstLabel + id
+    );
+    return { success: true, firstPrint: true };
+  }
   logAudit(config.action, config.entity, id, config.label + id);
-  return { success: true };
+  return { success: true, firstPrint: false };
 }
 
 ipcMain.handle('sales:logReprint', (event, saleId) =>
@@ -9360,18 +15014,54 @@ ipcMain.handle('sales:getReturnPrint', (event, returnId) => {
   if (!row) {
     throw new Error('المرتجع غير موجود');
   }
-  const items = db.prepare(`
-    SELECT si.medicine_name, sri.quantity,
-      sri.unit_price, sri.line_total, si.unit
+  // وحدة بند المرتجع نفسه (عابر للوحدات) لا وحدة بند
+  // البيع، وبنود الدواء والوحدة الواحدة مدمجة على
+  // الورقة كما أُدخلت: شريطان سطر واحد لا شريط وشريط.
+  const printItemsByKey = new Map();
+  for (const item of db.prepare(`
+    SELECT si.medicine_id, si.medicine_name,
+      m.arabic_name, m.barcode, sri.quantity,
+      sri.unit_price, sri.line_total,
+      COALESCE(sri.unit, si.unit) AS unit
     FROM sale_return_items sri
     JOIN sale_items si ON si.id = sri.sale_item_id
+    LEFT JOIN medicines m ON m.id = si.medicine_id
     WHERE sri.sale_return_id = ?
     ORDER BY sri.id ASC
-  `).all(returnId).map(item => ({
-    ...item,
-    unit: item.unit === 1 ? 'strip'
-      : item.unit === 2 ? 'tablet' : 'box'
-  }));
+  `).all(returnId)) {
+    const unit = item.unit === 1 ? 'strip'
+      : item.unit === 2 ? 'tablet' : 'box';
+    const key = item.medicine_id + '|' + unit;
+    const merged = printItemsByKey.get(key) || {
+      medicine_id: item.medicine_id,
+      medicine_name: item.medicine_name,
+      arabic_name: item.arabic_name || null,
+      barcode: item.barcode || null,
+      quantity: 0,
+      gross_total: 0,
+      line_total: 0,
+      unit
+    };
+    merged.quantity += item.quantity;
+    merged.gross_total += item.quantity * item.unit_price;
+    merged.line_total += item.line_total;
+    printItemsByKey.set(key, merged);
+  }
+  // سعر الوحدة من إجمالي السطر المقرب بالقروش نفسه:
+  // شريطان 66.75 سعر وحدتهما 33.375 بالضبط فيضرب في
+  // الكمية ويساوي الإجمالي المطبوع، لا غبار فاصلة عائمة
+  // من جمع بنود الشظايا قبل التقريب.
+  const items = [...printItemsByKey.values()].map(item => {
+    const grossTotal = Math.round(item.gross_total * 100) / 100;
+    return {
+      ...item,
+      gross_total: grossTotal,
+      line_total: Math.round(item.line_total * 100) / 100,
+      unit_price: item.quantity > 0
+        ? grossTotal / item.quantity
+        : 0
+    };
+  });
   return {
     returnId: row.id,
     saleId: row.sale_id,
@@ -9386,6 +15076,7 @@ ipcMain.handle('sales:getReturnPrint', (event, returnId) => {
     instapayRefund: row.instapay_refund,
     deferredRefund: row.deferred_credit,
     saleDiscount: row.sale_discount || 0,
+    printed_before: documentPrintedBefore('sale_return', returnId),
     items
   };
 });
@@ -9398,42 +15089,183 @@ ipcMain.handle('sales:getReturnDetails', (event, saleId) => {
   }
 
   const sale = db.prepare(`
-    SELECT id, total, created_at,
-      paid_cash, paid_card, paid_wallet, paid_instapay,
-      deferred_amount
-    FROM sales
-    WHERE id = ?
+    SELECT s.id, s.total, s.created_at,
+      s.paid_cash, s.paid_card, s.paid_wallet, s.paid_instapay,
+      s.deferred_amount, s.customer_id,
+      COALESCE(s.customer_name, c.name) AS customer_name
+    FROM sales s
+    LEFT JOIN customers c ON c.id = s.customer_id
+    WHERE s.id = ?
   `).get(saleId);
 
   if (!sale) {
     throw new Error('فاتورة البيع غير موجودة');
   }
 
-  const items = db.prepare(`
+  const rawItems = db.prepare(`
     SELECT
       si.id,
+      si.medicine_id,
       si.medicine_name,
       si.quantity,
       si.unit_price,
       si.line_total,
       si.unit,
-
-      COALESCE((
+      m.arabic_name,
+      m.barcode,
+      m.is_archived,
+      m.strips_per_box,
+      m.tablets_per_box,
+      (SELECT MIN(sio.strips_per_box)
+        FROM sale_item_opened sio
+        WHERE sio.sale_item_id = si.id) AS snapshot_strips_per_box,
+      (SELECT MAX(sio.tablets_per_strip)
+        FROM sale_item_opened sio
+        WHERE sio.sale_item_id = si.id) AS snapshot_tablets_per_strip,
+      (si.quantity - COALESCE((
         SELECT SUM(sri.quantity)
         FROM sale_return_items sri
         WHERE sri.sale_item_id = si.id
-      ), 0) AS returned_quantity,
-
-      si.quantity - COALESCE((
-        SELECT SUM(sri.quantity)
-        FROM sale_return_items sri
-        WHERE sri.sale_item_id = si.id
-      ), 0) AS remaining_quantity
+          AND COALESCE(sri.unit, si.unit) = si.unit
+      ), 0)) AS remaining_quantity
 
     FROM sale_items si
+    LEFT JOIN medicines m ON m.id = si.medicine_id
     WHERE si.sale_id = ?
     ORDER BY si.id ASC
   `).all(saleId);
+
+  // متاح كل بند بأصغر وحدة وعلب مقفلة متاحة فعلًا
+  // (دفعة مرتجعات البيع): الواجهة تجمع بنود الدواء
+  // الواحد فلا تعد بأكثر مما يقبله التنفيذ، وصنف مؤرشف
+  // يظهر تنبيهه inline والرد نفسه لا يُمنع.
+  const returnedRows = db.prepare(`
+    SELECT sri.sale_item_id,
+      COALESCE(sri.unit, si.unit) AS unit,
+      SUM(sri.quantity) AS quantity
+    FROM sale_return_items sri
+    JOIN sale_items si ON si.id = sri.sale_item_id
+    WHERE si.sale_id = ?
+    GROUP BY sri.sale_item_id, COALESCE(sri.unit, si.unit)
+  `).all(saleId);
+  const sealedAllocationRows = db.prepare(`
+    SELECT sib.sale_item_id, sib.batch_id,
+      SUM(sib.quantity) AS quantity,
+      COALESCE((
+        SELECT SUM(srib.quantity)
+        FROM sale_return_item_batches srib
+        JOIN sale_return_items sri
+          ON sri.id = srib.sale_return_item_id
+        WHERE sri.sale_item_id = sib.sale_item_id
+          AND srib.batch_id = sib.batch_id
+      ), 0) AS sealed_returned,
+      COALESCE((
+        SELECT SUM(srio.quantity)
+        FROM sale_return_item_opened srio
+        JOIN sale_return_items sri
+          ON sri.id = srio.sale_return_item_id
+        JOIN opened_stock os ON os.id = srio.opened_id
+        WHERE sri.sale_item_id = sib.sale_item_id
+          AND os.source_batch_id = sib.batch_id
+          AND os.from_sale_return = 1
+      ), 0) AS loose_returned
+    FROM sale_item_batches sib
+    JOIN sale_items si ON si.id = sib.sale_item_id
+    WHERE si.sale_id = ?
+    GROUP BY sib.sale_item_id, sib.batch_id
+  `).all(saleId);
+
+  const batchAllocationRows = db.prepare(`
+    SELECT sib.sale_item_id, b.batch_number, b.expiry_date,
+           b.recalled_at, SUM(sib.quantity) AS quantity
+    FROM sale_item_batches sib
+    JOIN batches b ON b.id = sib.batch_id
+    JOIN sale_items si ON si.id = sib.sale_item_id
+    WHERE si.sale_id = ?
+    GROUP BY sib.sale_item_id, sib.batch_id
+    UNION ALL
+    SELECT sio.sale_item_id, b.batch_number, o.expiry_date,
+           b.recalled_at, SUM(sio.quantity) AS quantity
+    FROM sale_item_opened sio
+    JOIN opened_stock o ON o.id = sio.opened_id
+    JOIN batches b ON b.id = o.source_batch_id
+    JOIN sale_items si ON si.id = sio.sale_item_id
+    WHERE si.sale_id = ?
+    GROUP BY sio.sale_item_id, sio.opened_id
+  `).all(saleId, saleId);
+
+  const items = rawItems.map(item => {
+    const stripsPerBox =
+      item.snapshot_strips_per_box || item.strips_per_box || null;
+    const tabletsPerStrip =
+      item.snapshot_tablets_per_strip && item.snapshot_tablets_per_strip > 1
+        ? item.snapshot_tablets_per_strip
+        : item.tablets_per_box && stripsPerBox
+          ? item.tablets_per_box / stripsPerBox
+          : null;
+    const smallestUnit =
+      (tabletsPerStrip && tabletsPerStrip > 1) || item.unit === 2
+        ? 'tablet'
+        : 'strip';
+    const unitsPerStrip =
+      smallestUnit === 'tablet' && tabletsPerStrip
+        ? tabletsPerStrip
+        : 1;
+    const unitsPerBox = stripsPerBox
+      ? stripsPerBox * unitsPerStrip
+      : 1;
+    const factorOfUnit = unit => unit === 2
+      ? 1
+      : unit === 1
+        ? unitsPerStrip
+        : unitsPerBox;
+    const soldSmallest = item.quantity * factorOfUnit(item.unit);
+    const returnedSmallest = returnedRows
+      .filter(row => row.sale_item_id === item.id)
+      .reduce(
+        (sum, row) => sum + row.quantity * factorOfUnit(row.unit),
+        0
+      );
+    const remainingSmallest = Math.max(
+      0, soldSmallest - returnedSmallest
+    );
+    const sealedReturnableBoxes = item.unit === 0
+      ? sealedAllocationRows
+        .filter(row => row.sale_item_id === item.id)
+        .reduce((sum, row) => sum + Math.floor(Math.max(
+          0,
+          row.quantity * unitsPerBox -
+            row.sealed_returned * unitsPerBox -
+            row.loose_returned
+        ) / unitsPerBox), 0)
+      : 0;
+
+    return {
+      ...item,
+      strips_per_box: stripsPerBox,
+      tablets_per_strip: tabletsPerStrip,
+      smallest_unit: smallestUnit,
+      units_per_box: unitsPerBox,
+      units_per_strip: unitsPerStrip,
+      sold_smallest_quantity: soldSmallest,
+      returned_smallest_quantity: returnedSmallest,
+      remaining_smallest_quantity: remainingSmallest,
+      sealed_returnable_boxes: sealedReturnableBoxes,
+      returned_quantity:
+        returnedSmallest / factorOfUnit(item.unit),
+      remaining_quantity:
+        remainingSmallest / factorOfUnit(item.unit),
+      batch_allocations: batchAllocationRows
+        .filter(row => row.sale_item_id === item.id)
+        .map(row => ({
+          batch_number: row.batch_number,
+          expiry_date: row.expiry_date,
+          expiry_state: expiryStateOf(row.expiry_date),
+          recalled: !!row.recalled_at,
+          quantity: row.quantity
+        }))
+    };
+  });
 
   // ما استُرد لهذه الفاتورة سابقًا:
   // تحتاجه الواجهة لحساب مبلغ تأكيد المرتجع بنفس حساب
@@ -9458,7 +15290,7 @@ ipcMain.handle('sales:getReturnDetails', (event, saleId) => {
     items,
     previouslyRefunded,
     previousReturns,
-    defaultExcessRefundMethod: originalPaymentMethod(sale)
+    defaultExcessRefundMethod: 'cash'
   };
 });
 
@@ -9487,6 +15319,11 @@ ipcMain.handle('expenses:add', (event, expense) => {
   const category = String(expense.category || '').trim();
   const notes = String(expense.notes || '').trim();
   const paymentMethod = expensePaymentMethodOf(expense);
+  const recipientText =
+    electronicRecipientText(expense, paymentMethod);
+  const notesWithRecipient = recipientText
+    ? (notes ? notes + ' — ' + recipientText : recipientText)
+    : notes;
 
   if (!title || !category || amount <= 0) {
     throw new Error(
@@ -9523,7 +15360,8 @@ ipcMain.handle('expenses:add', (event, expense) => {
         title, amount, category, notes, payment_method
       )
       VALUES (?, ?, ?, ?, ?)
-    `).run(title, amount, category, notes, paymentMethod);
+    `).run(title, amount, category, notesWithRecipient,
+      paymentMethod);
 
     const expenseId = Number(result.lastInsertRowid);
 
@@ -9541,14 +15379,24 @@ ipcMain.handle('expenses:add', (event, expense) => {
       'expenses',
       expenseId,
       'مصروف: ' + title + ' — ' + amount +
-      ' — ' + EXPENSE_PAYMENT_METHOD_LABELS[paymentMethod]
+      ' — ' + EXPENSE_PAYMENT_METHOD_LABELS[paymentMethod] +
+      (recipientText ? ' — ' + recipientText : '')
     );
 
     return expenseId;
   });
 
-  return runWithDurableAttemptKey(
-    'expense-add', expenseActor, expense,
+  const expenseAttempt = beginAttempt(
+    'expense-add', expenseActor, expense
+  );
+  if (expenseAttempt && expenseAttempt.previousResult) {
+    return expenseAttempt.previousResult;
+  }
+  assertClockNotRolledBackForFinancial(
+    expenseActor, 'إضافة مصروف', 'expenses'
+  );
+  return executeDurableAttempt(
+    expenseAttempt,
     () => ({ success: true, id: addExpense() })
   );
 });
@@ -9556,31 +15404,43 @@ ipcMain.handle('expenses:add', (event, expense) => {
 ipcMain.handle('expenses:getAll', (event, options) => {
   requireAnyPermission(['expenses:view', 'expenses:manage']);
 
-  // حدّ اختياري: بلا خيارات يبقى
-  // السلوك التاريخي الكامل كما هو.
+  // حدّ وبحث اختياريان (دفعة الأداء): الواجهة تطلب
+  // سقف عرض صغيرًا وتبحث بالعنوان/التصنيف/الملاحظات
+  // فتصل لأي مصروف قديم، وtotal_matching في كل صف
+  // يقول عدد كل المطابق. بلا خيارات يبقى السلوك
+  // التاريخي (أحدث 5000) كما هو.
   const limit = options &&
     Number.isInteger(options.limit) &&
     options.limit >= 1
     ? Math.min(options.limit, 1000)
     : null;
+  const search = options && typeof options.search === 'string'
+    ? normalizeDirectoryName(options.search.slice(0, 200))
+    : '';
 
-  if (limit === null) {
-    return db.prepare(`
-      SELECT e.*, u.display_name AS created_by_name
-      FROM expenses e
-      LEFT JOIN users u ON u.id = e.created_by
-      ORDER BY datetime(e.created_at) DESC, e.id DESC
-      LIMIT 5000
-    `).all();
-  }
-
-  return db.prepare(`
-    SELECT e.*, u.username AS created_by_name
+  let rows = db.prepare(`
+    SELECT e.*, u.display_name AS created_by_name
     FROM expenses e
     LEFT JOIN users u ON u.id = e.created_by
-    ORDER BY datetime(e.created_at) DESC, e.id DESC
-    LIMIT ?
-  `).all(limit);
+    ORDER BY e.created_at DESC, e.id DESC
+    ${search ? '' : 'LIMIT ?'}
+  `).all(...(search ? [] : [limit === null ? 5000 : limit]));
+
+  if (search) {
+    rows = rows.filter((row) =>
+      normalizeDirectoryName(row.title).includes(search) ||
+      normalizeDirectoryName(row.category).includes(search) ||
+      normalizeDirectoryName(row.notes).includes(search) ||
+      String(row.id) === search
+    );
+  }
+
+  const totalMatching = rows.length;
+  rows = rows.slice(0, limit === null ? 5000 : limit);
+  for (const row of rows) {
+    row.total_matching = totalMatching;
+  }
+  return rows;
 });
 
 ipcMain.handle('expenses:getSummary', () => {
@@ -9590,14 +15450,25 @@ ipcMain.handle('expenses:getSummary', () => {
   // الخام بشهر «الآن» المحلي كانت تُسقط مصروف أول
   // الشهر محليًا من كل الشهور وتُدخل مصروف أول الشهر
   // التالي في الشهر الحالي.
+  // «مصروفات الشهر» من حركات المصروفات بأساس تقرير الربح
+  // نفسه (دفعة المصروفات 2): تعديل مصروف يناير في فبراير
+  // يظهر فرقه في فبراير في الشاشتين، لا يعيد كتابة يناير
+  // في واحدة ويظهر فرقًا في الأخرى. العدد من جدول المصروفات
+  // الحالي، والإجمالي والشهر من الحركات (خارج − داخل).
+  const monthBounds = salesPeriodBounds('month');
   const row = db.prepare(`
-    SELECT COUNT(*) AS count,
-      COALESCE(SUM(ROUND(amount * 100)), 0) AS total_cents,
+    SELECT (SELECT COUNT(*) FROM expenses) AS count,
+      COALESCE(SUM(CASE WHEN direction = 'out'
+        THEN ROUND(amount * 100)
+        ELSE -ROUND(amount * 100) END), 0) AS total_cents,
       COALESCE(SUM(CASE
-        WHEN strftime('%Y-%m', created_at, 'localtime') =
-             strftime('%Y-%m', 'now', 'localtime')
-        THEN ROUND(amount * 100) ELSE 0 END), 0) AS month_cents
-    FROM expenses
+        WHEN created_at >= '${monthBounds[0]}'
+         AND created_at < '${monthBounds[1]}'
+        THEN CASE WHEN direction = 'out'
+          THEN ROUND(amount * 100)
+          ELSE -ROUND(amount * 100) END
+        ELSE 0 END), 0) AS month_cents
+    FROM expense_movements
   `).get();
   return {
     count: row.count,
@@ -9606,21 +15477,49 @@ ipcMain.handle('expenses:getSummary', () => {
   };
 });
 
-ipcMain.handle('expenses:delete', (event, id) => {
-  requirePermission('expenses:manage');
+ipcMain.handle('expenses:delete', (event, idOrData) => {
+  const expenseDeleteActor =
+    requirePermission('expenses:manage');
   assertWritable();
 
-  const expenseId = Number(id);
+  // سبب حذف مصروف إلزامي خادميًا (مجموعة ج 11): كل
+  // تصحيح مالي له «ليه» مكتوبة بنفس قاعدة حذف/نقل
+  // دفعة عميل وعكس دفعة مورد. الرقم وحده بلا سبب
+  // يُرفض ولا يُحذف شيء.
+  const expenseId = Number(
+    idOrData && typeof idOrData === 'object'
+      ? idOrData.id : idOrData);
+  const deleteReason = idOrData &&
+      typeof idOrData === 'object' &&
+      typeof idOrData.reason === 'string'
+    ? idOrData.reason.trim() : '';
+  // حارس الساعة قبل فحص السبب: منع الساعة يُدقَّق
+  // كمنع مالي لا كخطأ إدخال.
+  assertClockNotRolledBackForFinancial(
+    expenseDeleteActor, 'حذف مصروف', 'expenses'
+  );
+  if (!deleteReason) {
+    throw new Error(
+      'اكتب سبب حذف المصروف أولًا ليُحفظ مع العملية ' +
+      'في سجل العمليات');
+  }
+  if (deleteReason.length > 500) {
+    throw new Error(
+      'سبب حذف المصروف أطول من اللازم (500 حرف كحد أقصى)');
+  }
 
   if (!Number.isInteger(expenseId) || expenseId <= 0) {
     throw new Error('رقم المصروف غير صحيح');
   }
 
   const expense = db.prepare(`
-    SELECT id, title, amount, created_by,
-      COALESCE(payment_method, 'cash') AS payment_method
-    FROM expenses
-    WHERE id = ?
+    SELECT e.id, e.title, e.amount, e.category, e.notes,
+      e.created_by, e.created_at,
+      u.display_name AS created_by_name,
+      COALESCE(e.payment_method, 'cash') AS payment_method
+    FROM expenses e
+    LEFT JOIN users u ON u.id = e.created_by
+    WHERE e.id = ?
   `).get(expenseId);
 
   if (!expense) {
@@ -9642,10 +15541,10 @@ ipcMain.handle('expenses:delete', (event, id) => {
     // مع بقاء السجل التاريخي كاملًا وقابلًا للتدقيق.
     // العكس يُنسب لصاحب المصروف الأصلي لا للحاذف، فيبقى
     // ملخص ورديته متسقًا كما في عكس دفعة العميل.
-    recordExpenseMovement(
-      expenseId, 'in', expense.amount,
-      expense.payment_method, expense.created_by
-    );
+    reverseExpenseMovements(
+      expenseId, expense.created_by,
+      { amount: expense.amount, method: expense.payment_method,
+        title: expense.title, category: expense.category });
     if (expense.payment_method === 'cash') {
       recordCashbox(
         'in',
@@ -9663,7 +15562,13 @@ ipcMain.handle('expenses:delete', (event, id) => {
       expenseId,
       'حذف مصروف: ' + expense.title + ' — ' + expense.amount +
       ' — ' +
-      EXPENSE_PAYMENT_METHOD_LABELS[expense.payment_method]
+      EXPENSE_PAYMENT_METHOD_LABELS[expense.payment_method] +
+      ' — التصنيف «' + (expense.category || '') +
+      '» — الملاحظات «' + (expense.notes || '') +
+      '» — كتبه ' +
+      (expense.created_by_name || ('#' + expense.created_by)) +
+      ' في ' + expense.created_at +
+      ' — السبب: ' + deleteReason
     );
   });
 
@@ -9673,7 +15578,8 @@ ipcMain.handle('expenses:delete', (event, id) => {
 });
 
 ipcMain.handle('expenses:update', (event, expense) => {
-  requirePermission('expenses:manage');
+  const expenseUpdateActor =
+    requirePermission('expenses:manage');
   assertWritable();
 
   // حارس حمولة ورفض مبلغ غير رقمي النوع
@@ -9727,6 +15633,43 @@ ipcMain.handle('expenses:update', (event, expense) => {
   const paymentMethod = expensePaymentMethodOf(
     expense, existing.payment_method
   );
+  // تعديل يصنع خروجًا إلكترونيًا جديدًا (تغيير الوسيلة
+  // لمحفظة/إنستا أو زيادة مبلغها) يخضع لقاعدة رقم
+  // المستلم نفسها؛ تعديل عنوان مصروف إلكتروني قائم أو
+  // نقصانه لا يصنع خروجًا جديدًا فلا يطلب رقمًا من جديد.
+  const createsElectronicOut =
+    (paymentMethod === 'wallet' ||
+      paymentMethod === 'instapay') &&
+    (paymentMethod !== existing.payment_method ||
+      Math.round(amount * 100) >
+        Math.round(existing.amount * 100));
+  const recipientText = createsElectronicOut
+    ? electronicRecipientText(expense, paymentMethod) : '';
+  const notesWithRecipient = recipientText &&
+      !notes.includes(recipientText)
+    ? (notes ? notes + ' — ' + recipientText : recipientText)
+    : notes;
+
+  // سبب إلزامي عند تغيير المبلغ أو الوسيلة فقط
+  // (مجموعة ج 11): تعديل ملاحظة/تصنيف/عنوان وحده بلا
+  // سبب، والإنشاء بلا سبب كما كان.
+  assertClockNotRolledBackForFinancial(
+    expenseUpdateActor, 'تعديل مصروف', 'expenses'
+  );
+  const updateReason = typeof expense.reason === 'string'
+    ? expense.reason.trim() : '';
+  if ((Math.round(amount * 100) !==
+        Math.round(existing.amount * 100) ||
+      paymentMethod !== existing.payment_method) &&
+      !updateReason) {
+    throw new Error(
+      'اكتب سبب تعديل المصروف أولًا ليُحفظ مع العملية ' +
+      'في سجل العمليات');
+  }
+  if (updateReason.length > 500) {
+    throw new Error(
+      'سبب تعديل المصروف أطول من اللازم (500 حرف كحد أقصى)');
+  }
 
   const updateExpense = db.transaction(() => {
     const result = db.prepare(`
@@ -9734,7 +15677,8 @@ ipcMain.handle('expenses:update', (event, expense) => {
       SET title = ?, amount = ?, category = ?, notes = ?,
         payment_method = ?
       WHERE id = ?
-    `).run(title, amount, category, notes, paymentMethod, id);
+    `).run(title, amount, category, notesWithRecipient,
+      paymentMethod, id);
 
     if (result.changes === 0) {
       throw new Error('المصروف غير موجود');
@@ -9756,31 +15700,33 @@ ipcMain.handle('expenses:update', (event, expense) => {
       // تغيير الوسيلة: عكس القديم كاملًا بوسيلته وإثبات
       // الجديد كاملًا بوسيلته، فلا يبقى أثر في درج أو
       // تسوية وسيلة لم يخرج منها المال فعلًا.
+      reverseExpenseMovements(
+        id, expenseUpdateActor.id,
+        { amount: existing.amount,
+          method: existing.payment_method,
+          title: existing.title, category: existing.category });
       recordExpenseMovement(
-        id, 'in', existing.amount,
-        existing.payment_method, existing.created_by
-      );
-      recordExpenseMovement(
-        id, 'out', amount, paymentMethod, existing.created_by
+        id, 'out', amount, paymentMethod, expenseUpdateActor.id,
+        { title, category }
       );
       if (existing.payment_method === 'cash') {
         recordCashbox(
           'in', 'expense_adjustment', id, existing.amount,
           'عكس وسيلة دفع مصروف: ' + title,
-          existing.created_by
+          expenseUpdateActor.id
         );
       }
       if (paymentMethod === 'cash') {
         recordCashbox(
           'out', 'expense_adjustment', id, amount,
           'تسوية وسيلة دفع مصروف: ' + title,
-          existing.created_by
+          expenseUpdateActor.id
         );
       }
     } else if (difference > 0) {
       recordExpenseMovement(
         id, 'out', difference, paymentMethod,
-        existing.created_by
+        expenseUpdateActor.id, { title, category }
       );
       if (paymentMethod === 'cash') {
         recordCashbox(
@@ -9789,13 +15735,13 @@ ipcMain.handle('expenses:update', (event, expense) => {
           id,
           difference,
           'تسوية زيادة مبلغ مصروف: ' + title,
-          existing.created_by
+          expenseUpdateActor.id
         );
       }
     } else if (difference < 0) {
       recordExpenseMovement(
         id, 'in', -difference, paymentMethod,
-        existing.created_by
+        expenseUpdateActor.id, { title, category }
       );
       if (paymentMethod === 'cash') {
         recordCashbox(
@@ -9804,7 +15750,7 @@ ipcMain.handle('expenses:update', (event, expense) => {
           id,
           -difference,
           'تسوية نقص مبلغ مصروف: ' + title,
-          existing.created_by
+          expenseUpdateActor.id
         );
       }
     }
@@ -9817,10 +15763,12 @@ ipcMain.handle('expenses:update', (event, expense) => {
         title + '»، المبلغ ' + existing.amount + ' ← ' + amount +
         '، التصنيف «' + existing.category + '» ← «' + category +
         '»، الملاحظات «' + (existing.notes || '') + '» ← «' +
-        notes + '»، وسيلة الدفع «' +
+        notesWithRecipient + '»، وسيلة الدفع «' +
         EXPENSE_PAYMENT_METHOD_LABELS[existing.payment_method] +
         '» ← «' +
-        EXPENSE_PAYMENT_METHOD_LABELS[paymentMethod] + '»'
+        EXPENSE_PAYMENT_METHOD_LABELS[paymentMethod] + '»' +
+        (recipientText ? ' — ' + recipientText : '') +
+        (updateReason ? ' — السبب: ' + updateReason : '')
     );
   });
 
@@ -9837,84 +15785,39 @@ ipcMain.handle('reports:getProfit', (event, period) => {
   let expenseDateFilter = '';
   let returnDateFilter = '';
   let adjustmentDateFilter = '';
+  let purchaseReturnDateFilter = '';
 
   if (period === 'today') {
     dateFilter = salesPeriodFilter('today');
 
-    expenseDateFilter = `
-      AND date(e.created_at, 'localtime') =
-          date('now', 'localtime')
-    `;
-
-    returnDateFilter = `
-      AND date(sr.created_at, 'localtime') =
-          date('now', 'localtime')
-    `;
-
-    adjustmentDateFilter = `
-      AND date(ic.created_at, 'localtime') =
-          date('now', 'localtime')
-    `;
+    expenseDateFilter = periodFilter('today', 'e');
+    returnDateFilter = periodFilter('today', 'sr');
+    adjustmentDateFilter = periodFilter('today', 'ic');
+    purchaseReturnDateFilter = periodFilter('today', 'pr');
   } else if (period === 'week') {
     dateFilter = salesPeriodFilter('week');
 
-    expenseDateFilter = `
-      AND date(e.created_at, 'localtime') >=
-          date('now', 'localtime', '-6 days')
-      AND date(e.created_at, 'localtime') <=
-          date('now', 'localtime')
-    `;
-
-    returnDateFilter = `
-      AND date(sr.created_at, 'localtime') >=
-          date('now', 'localtime', '-6 days')
-      AND date(sr.created_at, 'localtime') <=
-          date('now', 'localtime')
-    `;
-
-    adjustmentDateFilter = `
-      AND date(ic.created_at, 'localtime') >=
-          date('now', 'localtime', '-6 days')
-      AND date(ic.created_at, 'localtime') <=
-          date('now', 'localtime')
-    `;
+    expenseDateFilter = periodFilter('week', 'e');
+    returnDateFilter = periodFilter('week', 'sr');
+    adjustmentDateFilter = periodFilter('week', 'ic');
+    purchaseReturnDateFilter = periodFilter('week', 'pr');
   } else if (period === 'month') {
     dateFilter = salesPeriodFilter('month');
 
-    expenseDateFilter = `
-      AND strftime('%Y-%m', e.created_at, 'localtime') =
-          strftime('%Y-%m', 'now', 'localtime')
-   ` ;
-
-    returnDateFilter = `
-      AND strftime('%Y-%m', sr.created_at, 'localtime') =
-          strftime('%Y-%m', 'now', 'localtime')
-    `;
-
-    adjustmentDateFilter = `
-      AND strftime('%Y-%m', ic.created_at, 'localtime') =
-          strftime('%Y-%m', 'now', 'localtime')
-    `;
+    expenseDateFilter = periodFilter('month', 'e');
+    returnDateFilter = periodFilter('month', 'sr');
+    adjustmentDateFilter = periodFilter('month', 'ic');
+    purchaseReturnDateFilter = periodFilter('month', 'pr');
   } else if (period === 'year') {
     // فترة «السنة الحالية» بنفس أسلوب
     // periodFilter في التقارير الذكية، وكانت مفقودة هنا فيُعامل
     // طلبها سابقًا كأنه «كل الفترات» بصمت.
     dateFilter = salesPeriodFilter('year');
 
-    expenseDateFilter = `
-      AND strftime('%Y', e.created_at, 'localtime') =
-          strftime('%Y', 'now', 'localtime')
-    `;
-
-    returnDateFilter = `
-      AND strftime('%Y', sr.created_at, 'localtime') =
-          strftime('%Y', 'now', 'localtime')
-    `;
-
-    adjustmentDateFilter = `
-      AND strftime('%Y', ic.created_at, 'localtime') =
-          strftime('%Y', 'now', 'localtime')
-    `;
+    expenseDateFilter = periodFilter('year', 'e');
+    returnDateFilter = periodFilter('year', 'sr');
+    adjustmentDateFilter = periodFilter('year', 'ic');
+    purchaseReturnDateFilter = periodFilter('year', 'pr');
   } else if (
     period &&
     typeof period === 'object' &&
@@ -9950,19 +15853,15 @@ ipcMain.handle('reports:getProfit', (event, period) => {
       throw new Error('تاريخ بداية الفترة بعد تاريخ نهايتها');
     }
 
-    const rangeFilter = (alias) => `
-      AND date(${alias}.created_at, 'localtime') >=
-          date('${period.from}')
-      AND date(${alias}.created_at, 'localtime') <=
-          date('${period.to}')
-    `;
-
-    // حدود خام مكافئة لفترة المبيعات وحدها حتى يستخدم
-    // فهرس sales.created_at؛ باقي الجداول كما كانت حرفيًا.
+    // حدود خام نصف مفتوحة من منتصف الليل المحلي لكل
+    // الجداول (دفعة الأداء): نفس اليوم المحلي ونفس
+    // الأرقام بالقرش، وفهارس created_at تعمل بدل لفّ
+    // date() على كل صف.
     dateFilter = salesPeriodFilter(period);
-    expenseDateFilter = rangeFilter('e');
-    returnDateFilter = rangeFilter('sr');
-    adjustmentDateFilter = rangeFilter('ic');
+    expenseDateFilter = periodFilter(period, 'e');
+    returnDateFilter = periodFilter(period, 'sr');
+    adjustmentDateFilter = periodFilter(period, 'ic');
+    purchaseReturnDateFilter = periodFilter(period, 'pr');
   }
   // «كل الفترات» بطلب صريح 'all' فقط (2.14.12 — تقرير ربح
   // بفترة محددة): قيمة غير معروفة كانت تسقط صامتة إلى كل
@@ -9985,6 +15884,13 @@ ipcMain.handle('reports:getProfit', (event, period) => {
   }
 
 
+  // تكلفة التخصيصات مقيدة بفترة التقرير نفسها (دفعة
+  // الأداء): كانت تُجمَّع من عمر الصيدلية كله حتى لفترة
+  // اليوم. التقييد بفاتورة البند نفسه فالنتيجة مطابقة
+  // بالقرش، وبديل quantity × unit_cost عند غياب
+  // التخصيصات باقٍ حرفيًا كما هو. CROSS JOIN يثبّت
+  // ترتيب القيادة من مبيعات الفترة (فهرس التاريخ) إلى
+  // بنودها ثم تخصيصاتها بدل مسح التخصيصات كلها.
   const salesReport = db.prepare(`
     SELECT
       COUNT(DISTINCT si.sale_id) AS invoice_count,
@@ -10018,17 +15924,27 @@ ipcMain.handle('reports:getProfit', (event, period) => {
     JOIN sales s ON s.id = si.sale_id
     LEFT JOIN (
      SELECT
-      sale_item_id,
-      SUM(quantity * unit_cost) AS total_cost
-     FROM sale_item_batches
-     GROUP BY sale_item_id
+      sib.sale_item_id,
+      SUM(sib.quantity * sib.unit_cost) AS total_cost
+     FROM sales s2
+     CROSS JOIN sale_items si2 ON si2.sale_id = s2.id
+     CROSS JOIN sale_item_batches sib
+       ON sib.sale_item_id = si2.id
+     WHERE 1 = 1
+     ${periodFilter(period, 's2')}
+     GROUP BY sib.sale_item_id
     ) batch_costs ON batch_costs.sale_item_id = si.id
     LEFT JOIN (
      SELECT
-      sale_item_id,
-      SUM(total_cost) AS total_cost
-     FROM sale_item_opened
-     GROUP BY sale_item_id
+      sio.sale_item_id,
+      SUM(sio.total_cost) AS total_cost
+     FROM sales s3
+     CROSS JOIN sale_items si3 ON si3.sale_id = s3.id
+     CROSS JOIN sale_item_opened sio
+       ON sio.sale_item_id = si3.id
+     WHERE 1 = 1
+     ${periodFilter(period, 's3')}
+     GROUP BY sio.sale_item_id
     ) opened_costs ON opened_costs.sale_item_id = si.id
     WHERE 1 = 1
     ${dateFilter}
@@ -10065,6 +15981,30 @@ ipcMain.handle('reports:getProfit', (event, period) => {
     WHERE 1 = 1
     ${expenseDateFilter}
   `).get();
+
+  // تفصيل مصروفات الفترة بالتصنيف من ختم الحركة وقتها
+  // (نهاية سنة 2): تعديل تصنيف أو حذف في يناير لا يعيد
+  // تصنيف ديسمبر؛ حركة قبل الختم بلا تصنيف تُعرض
+  // بوسمها الصريح لا تُنسب لتصنيف اليوم. مجموع التفصيل
+  // يساوي إجمالي المصروفات أعلاه بالقرش (نفس الحركات
+  // ونفس الفلتر، بقروش صحيحة).
+  const expensesByCategory = db.prepare(`
+    SELECT
+      COALESCE(NULLIF(TRIM(e.category_snapshot), ''),
+        'تصنيف غير مسجل قبل الختم') AS category,
+      COALESCE(SUM(CASE WHEN e.direction = 'out'
+        THEN ROUND(e.amount * 100)
+        ELSE -ROUND(e.amount * 100) END), 0) AS total_cents
+    FROM expense_movements e
+    WHERE 1 = 1
+    ${expenseDateFilter}
+    GROUP BY category
+    HAVING total_cents != 0
+    ORDER BY total_cents DESC, category ASC
+  `).all().map((row) => ({
+    category: row.category,
+    total: row.total_cents / 100
+  }));
 
   // الحركات اليدوية سطر مستقل في تقرير الربح: قبضها وصرفها
   // وصافيها بنفس فلتر الفترة، فحركة يدوية تغطي عجزًا لا
@@ -10109,6 +16049,19 @@ ipcMain.handle('reports:getProfit', (event, period) => {
     WHERE 1 = 1
     ${adjustmentDateFilter}
   `).get();
+
+  // فرق تسوية مرتجع شراء لم يُمتص في تكلفة متبقٍّ
+  // (تشغيلة صفرت أو خصم تجاوز أساسها): ربح/خسارة فعلي
+  // بسطر مستقل، لا يُدفن في تكلفة مبيعات ولا مخزون.
+  const purchaseReturnSettlementReport = db.prepare(`
+    SELECT COALESCE(SUM(pr.settlement_pnl_cents), 0) / 100.0
+      AS settlement_pnl
+    FROM purchase_returns pr
+    WHERE 1 = 1
+    ${purchaseReturnDateFilter}
+  `).get();
+  const purchaseReturnSettlementPnl = Math.round(
+    purchaseReturnSettlementReport.settlement_pnl * 100) / 100;
 
   const returnsReport = db.prepare(`
     SELECT
@@ -10180,7 +16133,14 @@ ipcMain.handle('reports:getProfit', (event, period) => {
         JOIN sale_returns sr ON sr.id = sri.sale_return_id
         WHERE 1 = 1
         ${returnDateFilter}
-      ) AS uncosted_returns
+      ) AS uncosted_returns,
+      (
+        SELECT COALESCE(SUM(si.line_total), 0)
+        FROM sale_items si
+        JOIN sales s ON s.id = si.sale_id
+        WHERE si.cost_recorded = 0
+        ${dateFilter}
+      ) AS uncosted_gross_sales
   `).get();
 
   const totalReturns = returnsReport.total_returns;
@@ -10211,13 +16171,114 @@ ipcMain.handle('reports:getProfit', (event, period) => {
       returnsReport.uncosted_returns) * 100
   ) / 100;
   const grossProfit = (netSales - uncostedNet) - netCost;
+  // عرض فقط (جزء 6): الخام قبل الخصم والمرتجعات،
+  // والمطروح منه = الخام − الصافي المطروح من الربح،
+  // فتطابق الشاشة والمطبوعة المتخزن: خام − مطروح = صافي.
+  const uncostedGross = Math.round(
+    returnsReport.uncosted_gross_sales * 100) / 100;
+  const uncostedDeductions = Math.round(
+    (uncostedGross - uncostedNet) * 100) / 100;
+
+  // البيع السابق يقع ربحه في فترة تسجيله (created_at)
+  // موسومًا مسجلًا متأخرًا، لا في فترة تاريخ بيعه. السطر
+  // جزء من ربح الفترة فيُبنى بصيغته نفسها: مبيعات مسجلة
+  // في الفترة ناقص مرتجعات الفترة من فواتير بيع سابق
+  // وناقص صافي بلا تكلفة، والتكلفة ناقص تكلفة مرتجعها —
+  // وإلا تجاوز الجزء الكل بعد مرتجع كامل (ربح 0 وسطر
+  // «منه مسجل متأخرًا» 600) وكذبت الشاشة.
+  const backdatedReport = db.prepare(`
+    SELECT
+      COUNT(*) AS invoice_count,
+      COALESCE(SUM(s.total), 0) AS sales_total,
+      COALESCE((
+        SELECT SUM(CASE WHEN si.cost_recorded = 1
+          THEN si.quantity * si.unit_cost ELSE 0 END)
+        FROM sale_items si
+        JOIN sales s2 ON s2.id = si.sale_id
+        WHERE s2.is_backdated = 1
+        ${dateFilter.replace(/s\./g, 's2.')}
+      ), 0) AS cost_total,
+      COALESCE((
+        SELECT SUM(sri.line_total)
+        FROM sale_return_items sri
+        JOIN sale_items si ON si.id = sri.sale_item_id
+        JOIN sales s2 ON s2.id = si.sale_id
+          AND s2.is_backdated = 1
+        JOIN sale_returns sr ON sr.id = sri.sale_return_id
+        WHERE 1 = 1
+        ${returnDateFilter}
+      ), 0) AS returns_total,
+      COALESCE((
+        SELECT SUM(srib.quantity * srib.unit_cost)
+        FROM sale_return_item_batches srib
+        JOIN sale_return_items sri
+          ON sri.id = srib.sale_return_item_id
+        JOIN sale_items si
+          ON si.id = sri.sale_item_id AND si.cost_recorded = 1
+        JOIN sales s2 ON s2.id = si.sale_id
+          AND s2.is_backdated = 1
+        JOIN sale_returns sr ON sr.id = sri.sale_return_id
+        WHERE 1 = 1
+        ${returnDateFilter}
+      ), 0) + COALESCE((
+        SELECT SUM(srio.total_cost)
+        FROM sale_return_item_opened srio
+        JOIN sale_return_items sri
+          ON sri.id = srio.sale_return_item_id
+        JOIN sale_items si
+          ON si.id = sri.sale_item_id AND si.cost_recorded = 1
+        JOIN sales s2 ON s2.id = si.sale_id
+          AND s2.is_backdated = 1
+        JOIN sale_returns sr ON sr.id = sri.sale_return_id
+        WHERE 1 = 1
+        ${returnDateFilter}
+      ), 0) AS return_cost_total,
+      COALESCE((
+        SELECT SUM(
+          si.line_total * s2.total / NULLIF((
+            SELECT SUM(si3.line_total) FROM sale_items si3
+            WHERE si3.sale_id = si.sale_id
+          ), 0)
+        )
+        FROM sale_items si
+        JOIN sales s2 ON s2.id = si.sale_id
+          AND s2.is_backdated = 1
+        WHERE si.cost_recorded = 0
+        ${dateFilter.replace(/s\./g, 's2.')}
+      ), 0) - COALESCE((
+        SELECT SUM(sri.line_total)
+        FROM sale_return_items sri
+        JOIN sale_items si
+          ON si.id = sri.sale_item_id AND si.cost_recorded = 0
+        JOIN sales s2 ON s2.id = si.sale_id
+          AND s2.is_backdated = 1
+        JOIN sale_returns sr ON sr.id = sri.sale_return_id
+        WHERE 1 = 1
+        ${returnDateFilter}
+      ), 0) AS uncosted_net
+    FROM sales s
+    WHERE s.is_backdated = 1
+    ${dateFilter}
+  `).get();
+  const backdatedNetSales =
+    backdatedReport.sales_total - backdatedReport.returns_total;
+  const backdatedNetCost =
+    backdatedReport.cost_total - backdatedReport.return_cost_total;
 
   return {
+    backdated_invoice_count: backdatedReport.invoice_count,
+    backdated_sales_total:
+      Math.round(backdatedNetSales * 100) / 100,
+    backdated_profit: Math.round(
+      (backdatedNetSales - backdatedReport.uncosted_net -
+        backdatedNetCost) * 100) / 100,
     invoice_count: salesReport.invoice_count,
     total_sales: netSales,
     total_cost: netCost,
     gross_profit: grossProfit,
     uncosted_sales: uncostedNet,
+    uncosted_gross_sales: uncostedGross,
+    uncosted_deductions: uncostedDeductions,
     total_returns: totalReturns,
     total_return_cost: totalReturnCost,
     total_discount: salesMoney.total_discount,
@@ -10227,17 +16288,22 @@ ipcMain.handle('reports:getProfit', (event, period) => {
     total_instapay:
       salesMoney.total_instapay - returnsReport.instapay_refunds,
     total_expenses: expenseReport.total_expenses,
+    expenses_by_category: expensesByCategory,
     total_inventory_adjustment:
       adjustmentReport.total_inventory_adjustment,
+    purchase_return_settlement_pnl:
+      purchaseReturnSettlementPnl,
     total_manual_in: manualIn,
     total_manual_out: manualOut,
     total_manual_net: manualNet,
     net_profit:
       grossProfit - expenseReport.total_expenses +
-      adjustmentReport.total_inventory_adjustment,
+      adjustmentReport.total_inventory_adjustment +
+      purchaseReturnSettlementPnl,
     net_profit_after_manual:
       grossProfit - expenseReport.total_expenses +
-      adjustmentReport.total_inventory_adjustment + manualNet
+      adjustmentReport.total_inventory_adjustment +
+      purchaseReturnSettlementPnl + manualNet
   };
 });
 
@@ -10294,63 +16360,35 @@ function salesPeriodFilter(period) {
 }
 
 function periodFilter(period, alias) {
-  // المبيعات وحدها بحدود خام مكافئة (2.19.2) لتفعيل
-  // idx_sales_created؛ المعنى المحلي والحسابات بلا تغيير،
-  // وباقي الجداول تبقى بصيغتها التاريخية حرفيًا.
-  if (alias === 's') {
-    return salesPeriodFilter(period);
-  }
+  // حدود خام نصف مفتوحة من منتصف الليل المحلي لكل
+  // الجداول (دفعة الأداء، بعد أن كانت للمبيعات وحدها):
+  // created_at مخزون UTC بصيغة CURRENT_TIMESTAMP،
+  // والحدّان محسوبان بجافاسكربت فيحترمان التوقيت
+  // الصيفي (يوم 23/25 ساعة) ولا يزيحهما تحويل SQL،
+  // وفهارس created_at تُستخدم بدل لفّ date() على الصف.
+  // المعنى المحلي والأرقام بلا تغيير: [منتصف ليل أول
+  // يوم، منتصف ليل ما بعد آخر يوم).
+  const bounds = salesPeriodBounds(period);
+  if (!bounds) return '';
+  return `
+    AND ${alias}.created_at >= '${bounds[0]}'
+    AND ${alias}.created_at < '${bounds[1]}'
+  `;
+}
 
-  if (period === 'today') {
-    return `
-      AND date(${alias}.created_at, 'localtime') =
-          date('now', 'localtime')
-    `;
-  }
-
-  if (period === 'week') {
-    return `
-      AND date(${alias}.created_at, 'localtime') >=
-          date('now', 'localtime', '-6 days')
-      AND date(${alias}.created_at, 'localtime') <=
-          date('now', 'localtime')
-    `;
-  }
-
-  if (period === 'month') {
-    return `
-      AND strftime('%Y-%m', ${alias}.created_at, 'localtime') =
-          strftime('%Y-%m', 'now', 'localtime')
-    `;
-  }
-
-  if (period === 'year') {
-    return `
-      AND strftime('%Y', ${alias}.created_at, 'localtime') =
-          strftime('%Y', 'now', 'localtime')
-    `;
-  }
-
-  // مدى تاريخ مخصص
-  // period كائن {from, to} بصيغة YYYY-MM-DD بعد تحقق
-  // صارم من المعالج المستدعي؛ يُعاد التحقق هنا بالنمط نفسه
-  // قبل أي إلصاق في SQL، وأي خلل يعني بلا قيد بدل SQL مكسور.
-  // (الفرع أخيرًا عمدًا: بطاريات التقارير تقرأ قوالب الفترات
-  // المسماة بترتيبها today/week/month/year.)
-  if (
-    period && typeof period === 'object' &&
-    /^\d{4}-\d{2}-\d{2}$/.test(period.from || '') &&
-    /^\d{4}-\d{2}-\d{2}$/.test(period.to || '')
-  ) {
-    return `
-      AND date(${alias}.created_at, 'localtime') >=
-          date('${period.from}')
-      AND date(${alias}.created_at, 'localtime') <=
-          date('${period.to}')
-    `;
-  }
-
-  return '';
+// حدّ زمني خام بصيغة created_at المخزنة لاستعلامات
+// الفترة [من، إلى): datetime() في SQLite كانت تسقط
+// أجزاء الثانية من الحدّ، فالحدّ الخام يقطعها قطعًا
+// لا تقريبًا لأعلى — نفس الصفوف داخلة وخارجة حرفيًا
+// كما قبل، وفهارس created_at تعمل.
+function utcBoundText(value) {
+  const date = value instanceof Date
+    ? value
+    : new Date(String(value).replace(' ', 'T') +
+        (/[zZ]|[+-]\d{2}:?\d{2}$/.test(String(value))
+          ? '' : 'Z'));
+  const floor = new Date(Math.floor(date.getTime() / 1000) * 1000);
+  return floor.toISOString().slice(0, 19).replace('T', ' ');
 }
 
 // تاريخ حقيقي بصيغة YYYY-MM-DD: مرفوض لا
@@ -10453,6 +16491,10 @@ ipcMain.handle('reports:topMedicines', (event, payload) => {
       ? 'revenue DESC, profit DESC'
       : 'net_qty DESC, revenue DESC';
 
+  // إيراد بلا تكلفة (دفعة الدليل والمستندات): عمود
+  // الإيراد يشمل بيع بلا تكلفة مسجلة (20×500 إيراده
+  // 10,000 لا صفر) والربح يستبعده وحده كما في تقرير
+  // الأرباح، وuncosted_revenue يفصح عنه للواجهة.
   // الأكثر مبيعًا في الفترة: لكل دواء كمية مباعة ومرتجعة من
   // المبيعات وإيراد من بنود الفواتير والمرتجعات، وتكلفة من
   // تشغيلات البيع مطروحًا منها تكلفة تشغيلات المرتجعات
@@ -10481,11 +16523,16 @@ ipcMain.handle('reports:topMedicines', (event, payload) => {
         COALESCE(ret.returned_qty, 0) AS net_qty,
       COALESCE(sold.revenue, 0) -
         COALESCE(ret.revenue, 0) AS revenue,
+      COALESCE(sold.uncosted_revenue, 0) -
+        COALESCE(ret.uncosted_revenue, 0)
+        AS uncosted_revenue,
       (COALESCE(sold_cost.cost, 0) +
         COALESCE(sold_opened_cost.cost, 0)) -
         (COALESCE(ret_cost.cost, 0) +
           COALESCE(ret_opened_cost.cost, 0)) AS cost,
-      (COALESCE(sold.revenue, 0) - COALESCE(ret.revenue, 0)) -
+      ((COALESCE(sold.revenue, 0) - COALESCE(ret.revenue, 0)) -
+        (COALESCE(sold.uncosted_revenue, 0) -
+          COALESCE(ret.uncosted_revenue, 0))) -
         ((COALESCE(sold_cost.cost, 0) +
           COALESCE(sold_opened_cost.cost, 0)) -
           (COALESCE(ret_cost.cost, 0) +
@@ -10501,13 +16548,18 @@ ipcMain.handle('reports:topMedicines', (event, payload) => {
           ELSE COALESCE(
             med.tablets_per_box, med.strips_per_box, 1)
         END) AS sold_qty,
-        SUM(CASE WHEN si.cost_recorded = 1
-          THEN si.line_total * s.total / NULLIF((
+        SUM(si.line_total * s.total / NULLIF((
             SELECT SUM(si2.line_total)
             FROM sale_items si2
             WHERE si2.sale_id = si.sale_id
-          ), 0)
-          ELSE 0 END) AS revenue
+          ), 0)) AS revenue,
+        SUM(CASE WHEN si.cost_recorded = 1
+          THEN 0
+          ELSE si.line_total * s.total / NULLIF((
+            SELECT SUM(si2.line_total)
+            FROM sale_items si2
+            WHERE si2.sale_id = si.sale_id
+          ), 0) END) AS uncosted_revenue
       FROM sale_items si
       JOIN sales s ON s.id = si.sale_id
       JOIN medicines med ON med.id = si.medicine_id
@@ -10543,14 +16595,16 @@ ipcMain.handle('reports:topMedicines', (event, payload) => {
       SELECT
         si.medicine_id AS medicine_id,
         SUM(sri.quantity * CASE
-          WHEN si.unit = 2 THEN 1
-          WHEN si.unit = 1 THEN COALESCE(
+          WHEN COALESCE(sri.unit, si.unit) = 2 THEN 1
+          WHEN COALESCE(sri.unit, si.unit) = 1 THEN COALESCE(
             med.tablets_per_box / med.strips_per_box, 1)
           ELSE COALESCE(
             med.tablets_per_box, med.strips_per_box, 1)
         END) AS returned_qty,
+        SUM(sri.line_total) AS revenue,
         SUM(CASE WHEN si.cost_recorded = 1
-          THEN sri.line_total ELSE 0 END) AS revenue
+          THEN 0 ELSE sri.line_total END)
+          AS uncosted_revenue
       FROM sale_return_items sri
       JOIN sale_items si ON si.id = sri.sale_item_id
       JOIN medicines med ON med.id = si.medicine_id
@@ -10635,12 +16689,20 @@ ipcMain.handle('reports:medicineMovement', (event, payload) => {
   const movement = db.prepare(`
     SELECT
       (
-        SELECT COALESCE(SUM(pi.quantity), 0)
+        SELECT COALESCE(SUM(pi.quantity + pi.bonus_quantity), 0)
         FROM purchase_items pi
         JOIN purchases p ON p.id = pi.purchase_id
         WHERE pi.medicine_id = ?
         ${periodFilter(period, 'p')}
       ) AS purchased_qty,
+
+      (
+        SELECT COALESCE(SUM(pi.bonus_quantity), 0)
+        FROM purchase_items pi
+        JOIN purchases p ON p.id = pi.purchase_id
+        WHERE pi.medicine_id = ?
+        ${periodFilter(period, 'p')}
+      ) AS bonus_qty,
 
       (
         SELECT COALESCE(SUM(pi.quantity * pi.purchase_price), 0)
@@ -10695,7 +16757,31 @@ ipcMain.handle('reports:medicineMovement', (event, payload) => {
         JOIN purchase_items pi ON pi.id = pri.purchase_item_id
         WHERE pi.medicine_id = ?
         ${periodFilter(period, 'pr')}
+      ) - (
+        SELECT COALESCE(SUM(rvi.quantity), 0)
+        FROM purchase_return_reversal_items rvi
+        JOIN purchase_returns rv ON rv.id = rvi.reversal_id
+        JOIN purchase_items pi ON pi.id = rvi.purchase_item_id
+        WHERE pi.medicine_id = ?
+        ${periodFilter(period, 'rv')}
       ) AS purchase_returned_qty,
+
+      (
+        SELECT COALESCE(SUM(pri.line_total), 0)
+        FROM purchase_return_items pri
+        JOIN purchase_returns pr ON pr.id = pri.purchase_return_id
+        JOIN purchase_items pi ON pi.id = pri.purchase_item_id
+        WHERE pi.medicine_id = ?
+        ${periodFilter(period, 'pr')}
+      ) - (
+        SELECT COALESCE(
+          SUM(rvi.supplier_deduction_cents), 0) / 100.0
+        FROM purchase_return_reversal_items rvi
+        JOIN purchase_returns rv ON rv.id = rvi.reversal_id
+        JOIN purchase_items pi ON pi.id = rvi.purchase_item_id
+        WHERE pi.medicine_id = ?
+        ${periodFilter(period, 'rv')}
+      ) AS purchase_returned_value,
 
       (
         SELECT COALESCE(SUM(ic.difference), 0)
@@ -10709,6 +16795,7 @@ ipcMain.handle('reports:medicineMovement', (event, payload) => {
         FROM batches b
         WHERE b.medicine_id = ?
           AND b.quantity > 0
+          AND b.recalled_at IS NULL
           AND date(b.expiry_date) >= date('now', 'localtime')
       ) AS current_stock,
 
@@ -10717,9 +16804,19 @@ ipcMain.handle('reports:medicineMovement', (event, payload) => {
         FROM batches b
         WHERE b.medicine_id = ?
           AND b.quantity > 0
+          AND b.recalled_at IS NULL
           AND date(b.expiry_date) < date('now', 'localtime')
-      ) AS expired_stock
+      ) AS expired_stock,
+
+      (
+        SELECT COALESCE(SUM(b.quantity), 0)
+        FROM batches b
+        WHERE b.medicine_id = ?
+          AND b.quantity > 0
+          AND b.recalled_at IS NOT NULL
+      ) AS recalled_stock
   `).get(
+    medicineId, medicineId, medicineId, medicineId, medicineId,
     medicineId, medicineId, medicineId, medicineId, medicineId,
     medicineId, medicineId, medicineId, medicineId, medicineId
   );
@@ -10728,33 +16825,63 @@ ipcMain.handle('reports:medicineMovement', (event, payload) => {
   // شرائطه — رصيده المفتوح الحالي (صالح/منتهٍ)، ومبيعاته
   // ومرتجعاته مقسمة علبًا وشرائط في الفترة نفسها، وتسويات جرد
   // شرائطه، ورصيده الكلي متقسمًا (علب + شرائط) كما في كل
-  // عروض المخزون. الحقول التاريخية أعلاه تبقى كما هي (كمية
-  // مباعة/مرتجعة بمجموع وحدات بنودها) لتوافق العروض القائمة،
+  // قوائم المخزون. الحقول التاريخية أعلاه تبقى كما هي (كمية
+  // مباعة/مرتجعة بمجموع وحدات بنودها) لتوافق القوائم القائمة،
   // والتقسيم الدقيق في الحقول الجديدة. الاستعلامات هنا منفصلة
   // حتى يبقى استعلام الحركة الأساسي أعلاه كما هو حرفيًا.
+  const openingMovement = db.prepare(`
+    SELECT
+      COALESCE(SUM(pi.quantity), 0) AS opening_qty,
+      COALESCE(SUM(pi.quantity * pi.purchase_price), 0)
+        AS opening_cost
+    FROM purchase_items pi
+    JOIN purchases p ON p.id = pi.purchase_id
+    WHERE pi.medicine_id = ?
+      AND COALESCE(p.is_opening_stock, 0) = 1
+      ${periodFilter(period, 'p')}
+  `).get(medicineId);
+
   const stripsPerBox = medicine.strips_per_box || null;
   const tabletsPerBox = medicine.tablets_per_box || null;
 
   const openedRow = db.prepare(`
     SELECT
       COALESCE(SUM(CASE
-        WHEN tablets_per_strip IS NULL AND
-          date(expiry_date) >= date('now', 'localtime')
-        THEN strips_remaining ELSE 0 END), 0) AS opened_stock,
+        WHEN o.tablets_per_strip IS NULL AND
+          sb.recalled_at IS NULL AND
+          date(o.expiry_date) >= date('now', 'localtime')
+        THEN o.strips_remaining ELSE 0 END), 0) AS opened_stock,
       COALESCE(SUM(CASE
-        WHEN tablets_per_strip IS NULL AND
-          date(expiry_date) < date('now', 'localtime')
-        THEN strips_remaining ELSE 0 END), 0) AS expired_opened_stock,
+        WHEN o.tablets_per_strip IS NULL AND
+          sb.recalled_at IS NULL AND
+          date(o.expiry_date) < date('now', 'localtime')
+        THEN o.strips_remaining ELSE 0 END), 0)
+        AS expired_opened_stock,
       COALESCE(SUM(CASE
-        WHEN tablets_per_strip IS NOT NULL AND
-          date(expiry_date) >= date('now', 'localtime')
-        THEN strips_remaining ELSE 0 END), 0) AS opened_tablets_stock,
+        WHEN o.tablets_per_strip IS NOT NULL AND
+          sb.recalled_at IS NULL AND
+          date(o.expiry_date) >= date('now', 'localtime')
+        THEN o.strips_remaining ELSE 0 END), 0)
+        AS opened_tablets_stock,
       COALESCE(SUM(CASE
-        WHEN tablets_per_strip IS NOT NULL AND
-          date(expiry_date) < date('now', 'localtime')
-        THEN strips_remaining ELSE 0 END), 0) AS expired_opened_tablets_stock
-    FROM opened_stock
-    WHERE medicine_id = ? AND strips_remaining > 0
+        WHEN o.tablets_per_strip IS NOT NULL AND
+          sb.recalled_at IS NULL AND
+          date(o.expiry_date) < date('now', 'localtime')
+        THEN o.strips_remaining ELSE 0 END), 0)
+        AS expired_opened_tablets_stock,
+      COALESCE(SUM(CASE
+        WHEN o.tablets_per_strip IS NULL AND
+          sb.recalled_at IS NOT NULL
+        THEN o.strips_remaining ELSE 0 END), 0)
+        AS recalled_opened_stock,
+      COALESCE(SUM(CASE
+        WHEN o.tablets_per_strip IS NOT NULL AND
+          sb.recalled_at IS NOT NULL
+        THEN o.strips_remaining ELSE 0 END), 0)
+        AS recalled_opened_tablets_stock
+    FROM opened_stock o
+    JOIN batches sb ON sb.id = o.source_batch_id
+    WHERE o.medicine_id = ? AND o.strips_remaining > 0
   `).get(medicineId);
 
   const unitSplit = db.prepare(`
@@ -10778,7 +16905,7 @@ ipcMain.handle('reports:medicineMovement', (event, payload) => {
         FROM sale_return_items sri
         JOIN sale_items si ON si.id = sri.sale_item_id
         JOIN sale_returns sr ON sr.id = sri.sale_return_id
-        WHERE si.medicine_id = ? AND si.unit = 0
+        WHERE si.medicine_id = ? AND COALESCE(sri.unit, si.unit) = 0
         ${periodFilter(period, 'sr')}
       ) AS returned_boxes_qty,
       (
@@ -10786,7 +16913,7 @@ ipcMain.handle('reports:medicineMovement', (event, payload) => {
         FROM sale_return_items sri
         JOIN sale_items si ON si.id = sri.sale_item_id
         JOIN sale_returns sr ON sr.id = sri.sale_return_id
-        WHERE si.medicine_id = ? AND si.unit = 1
+        WHERE si.medicine_id = ? AND COALESCE(sri.unit, si.unit) = 1
         ${periodFilter(period, 'sr')}
       ) AS returned_strips_qty,
       (
@@ -10807,7 +16934,7 @@ ipcMain.handle('reports:medicineMovement', (event, payload) => {
         FROM sale_return_items sri
         JOIN sale_items si ON si.id = sri.sale_item_id
         JOIN sale_returns sr ON sr.id = sri.sale_return_id
-        WHERE si.medicine_id = ? AND si.unit = 2
+        WHERE si.medicine_id = ? AND COALESCE(sri.unit, si.unit) = 2
         ${periodFilter(period, 'sr')}
       ) AS returned_tablets_qty,
       (
@@ -10826,6 +16953,179 @@ ipcMain.handle('reports:medicineMovement', (event, payload) => {
     medicineId, medicineId, medicineId, medicineId, medicineId,
     medicineId, medicineId, medicineId, medicineId
   );
+
+  // دفتر حركة زمني للصنف/التشغيلة المختارة (مجموعة ج 7)
+  // من الجداول القائمة بلا مخطط جديد وبلا سعر شراء في
+  // المطبوعة: تاريخ ومستند ومنفذ و+/− ورصيد جارٍ
+  // وتشغيلة/صلاحية، فيضيق نافذة اختفاء علب. العلب في
+  // التشغيلات فقط؛ فتح علبة لبيع شريط/برشامة سطر خروج
+  // علبة. الرصيد الجاري يُبنى من كل الحركات ثم يُعرض
+  // ما داخل الفترة، وأي رصيد قبل أول حركة مسجلة يظهر
+  // صراحة بدل اختراع بداية صفرية.
+  let timelineBatchId = null;
+  if (options.batchId !== undefined &&
+      options.batchId !== null && options.batchId !== '') {
+    timelineBatchId = Number(options.batchId);
+    if (!Number.isInteger(timelineBatchId) ||
+        timelineBatchId < 1) {
+      throw new Error('رقم التشغيلة غير صحيح');
+    }
+    const batchRow = db.prepare(
+      'SELECT id FROM batches WHERE id = ? AND medicine_id = ?'
+    ).get(timelineBatchId, medicineId);
+    if (!batchRow) {
+      throw new Error('التشغيلة غير موجودة لهذا الدواء');
+    }
+  }
+  const batchFilter = (alias) => timelineBatchId
+    ? ' AND ' + alias + ' = ' + timelineBatchId : '';
+  const timelineEvents = [
+    ...db.prepare(`
+      SELECT p.created_at, pi.batch_id,
+        pi.quantity + pi.bonus_quantity AS delta,
+        pi.bonus_quantity, pi.expiry_date,
+        'فاتورة شراء رقم ' || p.id ||
+          CASE WHEN p.invoice_number IS NOT NULL AND
+            p.invoice_number <> ''
+            THEN ' (' || p.invoice_number || ')' ELSE '' END
+          AS document,
+        COALESCE(p.executor_name, u.display_name, u.username)
+          AS executor_name,
+        CASE WHEN COALESCE(p.is_opening_stock, 0) = 1
+          THEN 'مخزون افتتاحي' ELSE 'شراء' END AS kind
+      FROM purchase_items pi
+      JOIN purchases p ON p.id = pi.purchase_id
+      LEFT JOIN users u ON u.id = p.created_by
+      WHERE pi.medicine_id = ? ${batchFilter('pi.batch_id')}
+    `).all(medicineId),
+    ...db.prepare(`
+      SELECT s.created_at, sib.batch_id,
+        -sib.quantity AS delta, 0 AS bonus_quantity,
+        b.expiry_date,
+        'فاتورة بيع رقم ' || s.id AS document,
+        COALESCE(s.executor_name, u.display_name, u.username)
+          AS executor_name,
+        'بيع' AS kind
+      FROM sale_item_batches sib
+      JOIN sale_items si ON si.id = sib.sale_item_id
+      JOIN sales s ON s.id = si.sale_id
+      JOIN batches b ON b.id = sib.batch_id
+      LEFT JOIN users u ON u.id = s.created_by
+      WHERE si.medicine_id = ? ${batchFilter('sib.batch_id')}
+    `).all(medicineId),
+    ...db.prepare(`
+      SELECT sr.created_at, srib.batch_id,
+        srib.quantity AS delta, 0 AS bonus_quantity,
+        b.expiry_date,
+        'مرتجع بيع رقم ' || sr.id ||
+          ' من فاتورة ' || sr.sale_id AS document,
+        COALESCE(u.display_name, u.username) AS executor_name,
+        'مرتجع بيع' AS kind
+      FROM sale_return_item_batches srib
+      JOIN sale_return_items sri
+        ON sri.id = srib.sale_return_item_id
+      JOIN sale_items si ON si.id = sri.sale_item_id
+      JOIN sale_returns sr ON sr.id = sri.sale_return_id
+      JOIN batches b ON b.id = srib.batch_id
+      LEFT JOIN users u ON u.id = sr.created_by
+      WHERE si.medicine_id = ? ${batchFilter('srib.batch_id')}
+    `).all(medicineId),
+    ...db.prepare(`
+      SELECT pr.created_at, pri.batch_id,
+        -pri.quantity AS delta, 0 AS bonus_quantity,
+        b.expiry_date,
+        'مرتجع شراء رقم ' || pr.id ||
+          ' من فاتورة شراء ' || pr.purchase_id AS document,
+        COALESCE(u.display_name, u.username) AS executor_name,
+        'مرتجع شراء' AS kind
+      FROM purchase_return_items pri
+      JOIN purchase_returns pr ON pr.id = pri.purchase_return_id
+      JOIN purchase_items pi ON pi.id = pri.purchase_item_id
+      JOIN batches b ON b.id = pri.batch_id
+      LEFT JOIN users u ON u.id = pr.created_by
+      WHERE pi.medicine_id = ? ${batchFilter('pri.batch_id')}
+    `).all(medicineId),
+    ...db.prepare(`
+      SELECT rv.created_at, rvi.batch_id,
+        rvi.quantity AS delta, 0 AS bonus_quantity,
+        b.expiry_date,
+        'عكس مرتجع شراء رقم ' || rv.id ||
+          ' من مرتجع ' || rv.reversal_of_id ||
+          ' لفاتورة شراء ' || rv.purchase_id AS document,
+        COALESCE(u.display_name, u.username) AS executor_name,
+        'عكس مرتجع شراء' AS kind
+      FROM purchase_return_reversal_items rvi
+      JOIN purchase_returns rv ON rv.id = rvi.reversal_id
+      JOIN purchase_items pi ON pi.id = rvi.purchase_item_id
+      JOIN batches b ON b.id = rvi.batch_id
+      LEFT JOIN users u ON u.id = rv.created_by
+      WHERE pi.medicine_id = ? ${batchFilter('rvi.batch_id')}
+    `).all(medicineId),
+    ...db.prepare(`
+      SELECT ic.created_at, ic.batch_id,
+        ic.difference AS delta, 0 AS bonus_quantity,
+        b.expiry_date,
+        'جرد رقم ' || ic.id ||
+          CASE WHEN ic.reason IS NOT NULL AND ic.reason <> ''
+            THEN ' — ' || ic.reason ELSE '' END AS document,
+        COALESCE(u.display_name, u.username) AS executor_name,
+        'تسوية جرد' AS kind
+      FROM inventory_counts ic
+      JOIN batches b ON b.id = ic.batch_id
+      LEFT JOIN users u ON u.id = ic.created_by
+      WHERE ic.medicine_id = ? AND COALESCE(ic.unit, 0) = 0
+        ${batchFilter('ic.batch_id')}
+    `).all(medicineId),
+    ...db.prepare(`
+      SELECT os.created_at, os.source_batch_id AS batch_id,
+        -1 AS delta, 0 AS bonus_quantity, os.expiry_date,
+        'فتح علبة للبيع بالشريط/البرشامة' AS document,
+        COALESCE(u.display_name, u.username) AS executor_name,
+        'فتح علبة' AS kind
+      FROM opened_stock os
+      LEFT JOIN users u ON u.id = os.created_by
+      WHERE os.medicine_id = ?
+        AND COALESCE(os.from_sale_return, 0) = 0
+        AND os.opening_loose_quantity IS NULL
+        ${batchFilter('os.source_batch_id')}
+    `).all(medicineId)
+  ].sort((a, b) => a.created_at === b.created_at
+    ? 0 : (a.created_at < b.created_at ? -1 : 1));
+  const batchNumbers = {};
+  for (const row of db.prepare(
+      'SELECT id, batch_number FROM batches ' +
+      'WHERE medicine_id = ?').all(medicineId)) {
+    batchNumbers[row.id] = row.batch_number;
+  }
+  const currentBoxesTotal = timelineBatchId
+    ? (db.prepare(
+        'SELECT quantity FROM batches WHERE id = ?'
+      ).get(timelineBatchId) || { quantity: 0 }).quantity
+    : movement.current_stock + movement.expired_stock +
+      movement.recalled_stock +
+      (db.prepare(`
+        SELECT COALESCE(SUM(quantity), 0) AS q FROM batches
+        WHERE medicine_id = ? AND quantity < 0
+      `).get(medicineId).q || 0);
+  const timelineDeltaTotal = timelineEvents.reduce(
+    (sum, event) => sum + Number(event.delta || 0), 0);
+  const timelineOpeningBalance =
+    currentBoxesTotal - timelineDeltaTotal;
+  let timelineBalance = timelineOpeningBalance;
+  for (const event of timelineEvents) {
+    timelineBalance += Number(event.delta || 0);
+    event.balance_after = timelineBalance;
+    event.batch_number = batchNumbers[event.batch_id] || null;
+  }
+  const timelineBounds = salesPeriodBounds(period);
+  const timelineInPeriod = timelineBounds
+    ? timelineEvents.filter((event) =>
+        event.created_at >= timelineBounds[0] &&
+        event.created_at < timelineBounds[1])
+    : timelineEvents;
+  const timelineShown = timelineInPeriod.length > 1000
+    ? timelineInPeriod.slice(timelineInPeriod.length - 1000)
+    : timelineInPeriod;
 
   const totalStripsNow = stripsPerBox && !tabletsPerBox
     ? movement.current_stock * stripsPerBox + openedRow.opened_stock
@@ -10848,6 +17148,10 @@ ipcMain.handle('reports:medicineMovement', (event, payload) => {
     name: medicine.name,
     barcode: medicine.barcode,
     purchased_qty: movement.purchased_qty,
+    opening_qty: openingMovement.opening_qty,
+    opening_cost:
+      Math.round(openingMovement.opening_cost * 100) / 100,
+    bonus_qty: movement.bonus_qty,
     purchase_cost: movement.purchase_cost,
     sold_qty: movement.sold_qty,
     revenue: movement.revenue - movement.returns_value,
@@ -10855,9 +17159,23 @@ ipcMain.handle('reports:medicineMovement', (event, payload) => {
     sales_returned_qty: movement.sales_returned_qty,
     net_qty: movement.sold_qty - movement.sales_returned_qty,
     purchase_returned_qty: movement.purchase_returned_qty,
+    // قيمة مرتجع المشتريات وصافي تكلفة الشراء (دفعة
+    // التقارير والربح): الكمية وحدها لا تحسب الصافي —
+    // شراء 100×80 و50×100 ومرتجع 40 من الأولى صافيها
+    // 9,800. الصافي مشتريات الفترة ناقص مرتجعها،
+    // مقرّبًا للقرش.
+    purchase_returned_value:
+      Math.round(movement.purchase_returned_value * 100) / 100,
+    net_purchase_cost: Math.round(
+      (movement.purchase_cost -
+        movement.purchase_returned_value) * 100) / 100,
     adjustments_net: movement.adjustments_net,
     current_stock: movement.current_stock,
     expired_stock: movement.expired_stock,
+    recalled_stock: movement.recalled_stock,
+    recalled_opened_stock: openedRow.recalled_opened_stock,
+    recalled_opened_tablets_stock:
+      openedRow.recalled_opened_tablets_stock,
     strips_per_box: stripsPerBox,
     tablets_per_box: tabletsPerBox,
     opened_stock: openedRow.opened_stock,
@@ -10887,9 +17205,15 @@ ipcMain.handle('reports:medicineMovement', (event, payload) => {
         : totalStripsNow % stripsPerBox,
     current_tablets: totalTabletsNow !== null
       ? (totalTabletsNow % tabletsPerBox) % tabletsPerStripNow
-      : null
+      : null,
+    timeline: timelineShown,
+    timeline_total: timelineInPeriod.length,
+    timeline_truncated: timelineInPeriod.length > 1000,
+    timeline_opening_balance: timelineOpeningBalance,
+    timeline_batch_id: timelineBatchId
   };
 });
+
 
 // سلسلة الدرج التكاملية: الورديات تكمل بعضها طول اليوم في
 // كل وسائل الدفع، فلا خانة فكة. المتوقع = معدود آخر تقفيل
@@ -10911,10 +17235,14 @@ ipcMain.handle('reports:medicineMovement', (event, payload) => {
 // تقفيل صفري الطول أُدخل بعد فترته الماضية بزمن لا يصلح
 // أساسًا للسلسلة، فلا يزرع معدوده رصيد أول وهميًا.
 function shiftChainContext(fromIso, toIso, options) {
+  // اتصال بديل اختياري (دفعة النسخ 2057): درج نسخة مرشحة
+  // للاستعادة يُحسب بنفس سلسلة الدرج الحية على ملفها، لا
+  // بصيغة ثانية قد تختلف عنه.
+  const conn = (options && options.conn) || db;
   const forSettlement = Boolean(options && options.forSettlement);
   const previousBoundIso = forSettlement ? toIso : fromIso;
 
-  const previous = db.prepare(`
+  const previous = conn.prepare(`
     SELECT id, period_from, period_to, counted_cents,
            created_at, cashbox_cutoff_id
     FROM shift_closings
@@ -10928,7 +17256,7 @@ function shiftChainContext(fromIso, toIso, options) {
     LIMIT 1
   `).get(previousBoundIso);
 
-  const settlement = db.prepare(`
+  const settlement = conn.prepare(`
     SELECT id, amount_cents, created_at, cashbox_cutoff_id,
            sales_cutoff_id, customer_payments_cutoff_id,
            sale_returns_cutoff_id, purchases_cutoff_id,
@@ -10965,13 +17293,13 @@ function shiftChainContext(fromIso, toIso, options) {
       } else if (settlementTime < previousFromTime) {
         settlementCuts = false;
       } else {
-        const settlementAudit = db.prepare(`
+        const settlementAudit = conn.prepare(`
           SELECT MAX(id) AS id FROM audit_log
           WHERE action = 'owner_settlement'
             AND entity = 'owner_settlements'
             AND entity_id = ?
         `).get(settlement.id);
-        const closingAudit = db.prepare(`
+        const closingAudit = conn.prepare(`
           SELECT MAX(id) AS id FROM audit_log
           WHERE action = 'shift_close'
             AND entity = 'shift_closings'
@@ -11059,17 +17387,18 @@ function shiftChainContext(fromIso, toIso, options) {
         FROM cashbox_transactions
         WHERE source <> 'owner_settlement'`;
   const chain = cutoffId !== null && cutoffId !== undefined
-    ? db.prepare(chainSelect + `
+    ? conn.prepare(chainSelect + `
           AND id > ?
-          AND datetime(created_at) >= datetime(?)
-          AND datetime(created_at) < datetime(?)
+          AND created_at >= ?
+          AND created_at < ?
       `).get(splitTargetId, splitTargetId, splitTargetId,
-        cutoffId, cutoffFromIso, toIso)
-    : db.prepare(chainSelect + `
-          AND datetime(created_at) >= datetime(?)
-          AND datetime(created_at) < datetime(?)
+        cutoffId, utcBoundText(cutoffFromIso),
+        utcBoundText(toIso))
+    : conn.prepare(chainSelect + `
+          AND created_at >= ?
+          AND created_at < ?
       `).get(splitTargetId, splitTargetId, splitTargetId,
-        chainFromIso, toIso);
+        utcBoundText(chainFromIso), utcBoundText(toIso));
 
   const chainNetCents = Math.round(chain.net * 100);
 
@@ -11104,38 +17433,37 @@ function shiftChainContext(fromIso, toIso, options) {
       return {
         clause:
           'id > ? ' +
-          'AND datetime(created_at) >= datetime(?) ' +
-          'AND datetime(created_at) < datetime(?)',
+          'AND created_at >= ? ' +
+          'AND created_at < ?',
         params: [
           cutoff,
-          new Date(
+          utcBoundText(new Date(
             new Date(settlement.created_at).getTime() - 1000
-          ).toISOString(),
-          toIso
+          ).toISOString()),
+          utcBoundText(toIso)
         ]
       };
     }
     return {
-      clause:
-        'datetime(created_at) >= datetime(?) ' +
-        'AND datetime(created_at) < datetime(?)',
-      params: [dayFromIso, toIso]
+      clause: 'created_at >= ? AND created_at < ?',
+      params: [utcBoundText(dayFromIso), utcBoundText(toIso)]
     };
   };
 
   const salesWindow = dayWindow('sales_cutoff_id');
-  const daySales = db.prepare(`
+  const daySales = conn.prepare(`
     SELECT
       COALESCE(SUM(paid_card), 0) AS card_total,
       COALESCE(SUM(paid_wallet), 0) AS wallet_total,
       COALESCE(SUM(paid_instapay), 0) AS instapay_total
     FROM sales
     WHERE ${salesWindow.clause}
+      AND COALESCE(is_backdated, 0) = 0
   `).get(...salesWindow.params);
 
   const paymentsWindow =
     dayWindow('customer_payments_cutoff_id');
-  const dayPayments = db.prepare(`
+  const dayPayments = conn.prepare(`
     SELECT
       COALESCE(SUM(CASE WHEN payment_method = 'card'
         THEN amount ELSE 0 END), 0) AS card_total,
@@ -11148,7 +17476,7 @@ function shiftChainContext(fromIso, toIso, options) {
   `).get(...paymentsWindow.params);
 
   const returnsWindow = dayWindow('sale_returns_cutoff_id');
-  const dayReturns = db.prepare(`
+  const dayReturns = conn.prepare(`
     SELECT
       COALESCE(SUM(card_refund), 0) AS card_total,
       COALESCE(SUM(wallet_refund), 0) AS wallet_total,
@@ -11161,7 +17489,7 @@ function shiftChainContext(fromIso, toIso, options) {
   // وفائض مرتجع شراء غير نقدي يرجع إليها فيزيدها: الصافي
   // هو ما يطابق كشف الوسيلة. الكاش داخل حركات الدرج.
   const purchasesWindow = dayWindow('purchases_cutoff_id');
-  const dayPurchaseOut = db.prepare(`
+  const dayPurchaseOut = conn.prepare(`
     SELECT
       COALESCE(SUM(CASE WHEN payment_method = 'card'
         THEN paid ELSE 0 END), 0) AS card_total,
@@ -11181,7 +17509,7 @@ function shiftChainContext(fromIso, toIso, options) {
 
   const supplierPaymentsWindow =
     dayWindow('supplier_payments_cutoff_id');
-  const daySupplierPayments = db.prepare(`
+  const daySupplierPayments = conn.prepare(`
     SELECT
       COALESCE(SUM(CASE WHEN payment_method = 'card'
         THEN amount ELSE 0 END), 0) AS card_total,
@@ -11196,7 +17524,7 @@ function shiftChainContext(fromIso, toIso, options) {
 
   const purchaseReturnsWindow =
     dayWindow('purchase_returns_cutoff_id');
-  const dayPurchaseReturns = db.prepare(`
+  const dayPurchaseReturns = conn.prepare(`
     SELECT
       COALESCE(SUM(card_refund), 0) AS card_total,
       COALESCE(SUM(wallet_refund), 0) AS wallet_total,
@@ -11207,7 +17535,7 @@ function shiftChainContext(fromIso, toIso, options) {
 
   const expenseMovementsWindow =
     dayWindow('expense_movements_cutoff_id');
-  const dayExpenseMovements = db.prepare(`
+  const dayExpenseMovements = conn.prepare(`
     SELECT
       COALESCE(SUM(CASE WHEN payment_method = 'card'
         THEN CASE WHEN direction = 'out'
@@ -11226,8 +17554,26 @@ function shiftChainContext(fromIso, toIso, options) {
       AND ${expenseMovementsWindow.clause}
   `).get(...expenseMovementsWindow.params);
 
+  // تصحيحات الدفعات غير النقدية في إجمالي اليوم بنفس
+  // قاعدة الفترة: الأصل في يومه والعكس في يوم تصحيحه،
+  // فعكس اليوم لدفعة أمس يظهر حركة مقابلة اليوم ولا
+  // يمحو أمس. حد الثانية عند تسوية اليوم نفسها بلا
+  // معرّف قطع لجدول التصحيحات — حد موثق لا يمس الدرج.
+  const dayCorrectionFrom = utcBoundText(dayFromIso);
+  const dayCorrectionTo = utcBoundText(toIso);
+  const dayCustomerCorrections = paymentCorrectionAdjustment(
+    conn, 'customer', null, dayCorrectionFrom, dayCorrectionTo);
+  const daySupplierCorrections = paymentCorrectionAdjustment(
+    conn, 'supplier', null, dayCorrectionFrom, dayCorrectionTo);
+  for (const method of ['card', 'wallet', 'instapay']) {
+    dayPayments[method + '_total'] +=
+      dayCustomerCorrections[method].net_cents / 100;
+    daySupplierPayments[method + '_total'] +=
+      daySupplierCorrections[method].net_cents / 100;
+  }
+
   const cashWindow = dayWindow('cashbox_cutoff_id');
-  const dayCash = db.prepare(`
+  const dayCash = conn.prepare(`
     SELECT COALESCE(SUM(CASE
       WHEN direction = 'in' THEN amount ELSE -amount END), 0) AS net
     FROM cashbox_transactions
@@ -11285,8 +17631,8 @@ function maxRowId(table) {
 function cutoffIdBefore(table, boundIso) {
   const row = db.prepare(
     'SELECT COALESCE(MAX(id), 0) AS max_id FROM ' + table +
-    ' WHERE datetime(created_at) < datetime(?)'
-  ).get(boundIso);
+    ' WHERE created_at < ?'
+  ).get(utcBoundText(boundIso));
   return row ? Number(row.max_id) || 0 : 0;
 }
 
@@ -11300,6 +17646,201 @@ function cutoffIdBefore(table, boundIso) {
 // مجمعة بالمصدر والاتجاه، وصافي الدرج المتوقع = داخل حركاته
 // − خارجها في الفترة بالضبط. الفترات تُقارن بـ datetime
 // لأن created_at مخزنة بتوقيت UTC وصيغة ISO المرسلة كذلك.
+
+// تصحيح دفعة غير نقدية في ملخصات الفترة (جولة 2026-12-24
+// 18:27، عيب مرقم من جولتي 17:12 و17:57): حذف/عكس دفعة
+// إنستا باي بعد إغلاق الوردية كان يعيد كتابة ملخص الفترة
+// المقفولة فيخالف لقطتها المختومة، ولا يظهر العكس حركةً
+// في فترة التصحيح. القاعدة: الأصل يبقى في فترته بجامعه
+// فيطابق الورقة الموقعة، والعكس حركة مقابلة بتاريخ
+// التصحيح وبمنفذه، غير نقدي فقط (النقدي عكسه حركة درج
+// حقيقية أصلًا)، للعميل والمورد معًا. النقل لا يدخل:
+// صف الدفعة باقٍ بتاريخه فلا أثر فترة له. بلا عمود جديد:
+// يقرأ payment_corrections الموجود كما هو.
+function paymentCorrectionAdjustment(
+  conn, partyType, targetId, fromBound, toBound
+) {
+  // دفعة 2: الدفعة التاريخية المعكوسة يبقى صفها موسومًا
+  // في فترتها، فلا يولّد التصحيح أصلًا ثانيًا فوقه؛
+  // التوليد لحذف الوردية المفتوحة وحده حيث غاب الصف.
+  // وسطر العكس منسوب للجامع/المسدد الأصلي لا للمالك
+  // المصحح، والفاعل محفوظ في سطر التصحيح والتدقيق.
+  const paymentTable = partyType === 'customer'
+    ? 'customer_payments' : 'supplier_payments';
+  const rows = conn.prepare(`
+    SELECT payment_method,
+      COALESCE(SUM(CASE
+        WHEN original_created_at >= ? AND original_created_at < ?
+          AND (? IS NULL OR collected_by = ?)
+          AND NOT EXISTS (
+            SELECT 1 FROM ${paymentTable} live_payment
+            WHERE live_payment.id = payment_corrections.payment_id
+          )
+        THEN amount_cents ELSE 0 END), 0) AS original_cents,
+      COALESCE(SUM(CASE
+        WHEN original_created_at >= ? AND original_created_at < ?
+          AND (? IS NULL OR collected_by = ?)
+          AND NOT EXISTS (
+            SELECT 1 FROM ${paymentTable} live_payment
+            WHERE live_payment.id = payment_corrections.payment_id
+          )
+        THEN 1 ELSE 0 END), 0) AS original_count,
+      COALESCE(SUM(CASE
+        WHEN created_at >= ? AND created_at < ?
+          AND (? IS NULL OR collected_by = ?)
+        THEN amount_cents ELSE 0 END), 0) AS correction_cents,
+      COALESCE(SUM(CASE
+        WHEN created_at >= ? AND created_at < ?
+          AND (? IS NULL OR collected_by = ?)
+        THEN 1 ELSE 0 END), 0) AS correction_count
+    FROM payment_corrections
+    WHERE party_type = ?
+      AND kind IN ('delete', 'reverse')
+      AND payment_method IN ('card', 'wallet', 'instapay')
+    GROUP BY payment_method
+  `).all(
+    fromBound, toBound, targetId, targetId,
+    fromBound, toBound, targetId, targetId,
+    fromBound, toBound, targetId, targetId,
+    fromBound, toBound, targetId, targetId,
+    partyType
+  );
+  const result = {};
+  for (const method of ['card', 'wallet', 'instapay']) {
+    const row = rows.find((r) => r.payment_method === method);
+    result[method] = {
+      original_cents: row ? row.original_cents : 0,
+      original_count: row ? row.original_count : 0,
+      correction_cents: row ? row.correction_cents : 0,
+      correction_count: row ? row.correction_count : 0,
+      net_cents: row
+        ? row.original_cents - row.correction_cents : 0,
+      count: row
+        ? row.original_count + row.correction_count : 0
+    };
+  }
+  return result;
+}
+
+// إجماليات الوسائل غير النقدية الصافية لفترة مستخدم،
+// بنفس صيغة ملخص الوردية حرفيًا (مبيعات + تحصيلات −
+// مرتجعات بيع − خارج للموردين + فائض مرتجع شراء −
+// مصروفات) وبعدد عمليات كل وسيلة. تُختم بصف التقفيل
+// لحظة إغلاقه (مجموعة ج 4) فحذف تحصيل فيزا لاحقًا
+// يظهر تصحيحًا لا يغير ورقة موقعة من 6,000 إلى 5,500.
+// بيع سابق غير نقدي سُوّي يوم بيعه لا يوم تسجيله، فلا
+// يدخل عدّاد وسائل فترة التسجيل أيًا كان مكان فلوسه.
+function shiftMethodTotals(targetId, fromBound, toBound) {
+  const sales = db.prepare(`
+    SELECT
+      COALESCE(SUM(paid_card), 0) AS card_total,
+      COALESCE(SUM(CASE WHEN paid_card > 0 THEN 1 ELSE 0 END), 0) AS card_count,
+      COALESCE(SUM(paid_wallet), 0) AS wallet_total,
+      COALESCE(SUM(CASE WHEN paid_wallet > 0 THEN 1 ELSE 0 END), 0) AS wallet_count,
+      COALESCE(SUM(paid_instapay), 0) AS instapay_total,
+      COALESCE(SUM(CASE WHEN paid_instapay > 0 THEN 1 ELSE 0 END), 0) AS instapay_count
+    FROM sales
+    WHERE created_by = ? AND created_at >= ? AND created_at < ?
+      AND COALESCE(is_backdated, 0) = 0
+  `).get(targetId, fromBound, toBound);
+  const returns = db.prepare(`
+    SELECT
+      COALESCE(SUM(card_refund), 0) AS card_total,
+      COALESCE(SUM(wallet_refund), 0) AS wallet_total,
+      COALESCE(SUM(instapay_refund), 0) AS instapay_total,
+      COALESCE(SUM(CASE WHEN card_refund > 0 THEN 1 ELSE 0 END), 0) AS card_count,
+      COALESCE(SUM(CASE WHEN wallet_refund > 0 THEN 1 ELSE 0 END), 0) AS wallet_count,
+      COALESCE(SUM(CASE WHEN instapay_refund > 0 THEN 1 ELSE 0 END), 0) AS instapay_count
+    FROM sale_returns
+    WHERE created_by = ? AND created_at >= ? AND created_at < ?
+  `).get(targetId, fromBound, toBound);
+  const payments = db.prepare(`
+    SELECT
+      COALESCE(SUM(CASE WHEN payment_method = 'card' THEN amount ELSE 0 END), 0) AS card_total,
+      COALESCE(SUM(CASE WHEN payment_method = 'wallet' THEN amount ELSE 0 END), 0) AS wallet_total,
+      COALESCE(SUM(CASE WHEN payment_method = 'instapay' THEN amount ELSE 0 END), 0) AS instapay_total,
+      COALESCE(SUM(CASE WHEN payment_method = 'card' THEN 1 ELSE 0 END), 0) AS card_count,
+      COALESCE(SUM(CASE WHEN payment_method = 'wallet' THEN 1 ELSE 0 END), 0) AS wallet_count,
+      COALESCE(SUM(CASE WHEN payment_method = 'instapay' THEN 1 ELSE 0 END), 0) AS instapay_count
+    FROM customer_payments
+    WHERE created_by = ? AND created_at >= ? AND created_at < ?
+  `).get(targetId, fromBound, toBound);
+  const supplierOut = db.prepare(`
+    SELECT
+      COALESCE(SUM(CASE WHEN payment_method = 'card' THEN amount ELSE 0 END), 0) AS card_total,
+      COALESCE(SUM(CASE WHEN payment_method = 'wallet' THEN amount ELSE 0 END), 0) AS wallet_total,
+      COALESCE(SUM(CASE WHEN payment_method = 'instapay' THEN amount ELSE 0 END), 0) AS instapay_total,
+      COALESCE(SUM(CASE WHEN payment_method = 'card' THEN 1 ELSE 0 END), 0) AS card_count,
+      COALESCE(SUM(CASE WHEN payment_method = 'wallet' THEN 1 ELSE 0 END), 0) AS wallet_count,
+      COALESCE(SUM(CASE WHEN payment_method = 'instapay' THEN 1 ELSE 0 END), 0) AS instapay_count
+    FROM (
+      SELECT COALESCE(paid_now, total) AS amount,
+             COALESCE(payment_method, 'cash') AS payment_method,
+             created_at, created_by
+      FROM purchases WHERE COALESCE(paid_now, total) > 0
+      UNION ALL
+      SELECT amount, payment_method, created_at, created_by
+      FROM supplier_payments
+    )
+    WHERE created_by = ? AND created_at >= ? AND created_at < ?
+  `).get(targetId, fromBound, toBound);
+  const purchaseReturns = db.prepare(`
+    SELECT
+      COALESCE(SUM(card_refund), 0) AS card_total,
+      COALESCE(SUM(wallet_refund), 0) AS wallet_total,
+      COALESCE(SUM(instapay_refund), 0) AS instapay_total,
+      COALESCE(SUM(CASE WHEN card_refund <> 0 THEN 1 ELSE 0 END), 0) AS card_count,
+      COALESCE(SUM(CASE WHEN wallet_refund <> 0 THEN 1 ELSE 0 END), 0) AS wallet_count,
+      COALESCE(SUM(CASE WHEN instapay_refund <> 0 THEN 1 ELSE 0 END), 0) AS instapay_count
+    FROM purchase_returns
+    WHERE created_by = ? AND created_at >= ? AND created_at < ?
+  `).get(targetId, fromBound, toBound);
+  const expenses = db.prepare(`
+    SELECT
+      COALESCE(SUM(CASE WHEN payment_method = 'card'
+        THEN CASE WHEN direction = 'out' THEN amount ELSE -amount END
+        ELSE 0 END), 0) AS card_total,
+      COALESCE(SUM(CASE WHEN payment_method = 'wallet'
+        THEN CASE WHEN direction = 'out' THEN amount ELSE -amount END
+        ELSE 0 END), 0) AS wallet_total,
+      COALESCE(SUM(CASE WHEN payment_method = 'instapay'
+        THEN CASE WHEN direction = 'out' THEN amount ELSE -amount END
+        ELSE 0 END), 0) AS instapay_total,
+      COALESCE(SUM(CASE WHEN payment_method = 'card' THEN 1 ELSE 0 END), 0) AS card_count,
+      COALESCE(SUM(CASE WHEN payment_method = 'wallet' THEN 1 ELSE 0 END), 0) AS wallet_count,
+      COALESCE(SUM(CASE WHEN payment_method = 'instapay' THEN 1 ELSE 0 END), 0) AS instapay_count
+    FROM expense_movements
+    WHERE created_by = ? AND payment_method <> 'cash'
+      AND created_at >= ? AND created_at < ?
+  `).get(targetId, fromBound, toBound);
+  // تصحيحات غير نقدية: الأصل بجامعه في فترته والعكس
+  // بمنفذه في فترة تصحيحه، فختم التقفيل يطابق ملخص
+  // فترته ولو حُذفت الدفعة بعد الإغلاق.
+  const customerCorrections = paymentCorrectionAdjustment(
+    db, 'customer', targetId, fromBound, toBound);
+  const supplierCorrections = paymentCorrectionAdjustment(
+    db, 'supplier', targetId, fromBound, toBound);
+  const result = {};
+  for (const method of ['card', 'wallet', 'instapay']) {
+    const total = sales[method + '_total'] +
+      payments[method + '_total'] - returns[method + '_total'] -
+      supplierOut[method + '_total'] +
+      purchaseReturns[method + '_total'] -
+      expenses[method + '_total'];
+    result[method + '_total_cents'] = Math.round(total * 100) +
+      customerCorrections[method].net_cents -
+      supplierCorrections[method].net_cents;
+    result[method + '_count'] =
+      sales[method + '_count'] + payments[method + '_count'] +
+      returns[method + '_count'] + supplierOut[method + '_count'] +
+      purchaseReturns[method + '_count'] +
+      expenses[method + '_count'] +
+      customerCorrections[method].count +
+      supplierCorrections[method].count;
+  }
+  return result;
+}
+
 ipcMain.handle('reports:shiftSummary', (event, payload) => {
   const actor = requireLogin();
 
@@ -11372,6 +17913,16 @@ ipcMain.handle('reports:shiftSummary', (event, payload) => {
     if (Number.isNaN(toDate.getTime())) {
       throw new Error('تاريخ نهاية الفترة غير صحيح');
     }
+
+    // نهاية مستقبلية تُقص عند الآن (دفعة التقارير
+    // والربح، مرآة التقفيل): كانت تصفّر إجماليات اليوم
+    // لأن يوم النهاية لم يأتِ بعد ودرجها صحيح — صفر
+    // كاذب قد يتهم كاشيرًا.
+    const nowCeil =
+      new Date(Math.ceil(now.getTime() / 1000) * 1000);
+    if (toDate.getTime() > nowCeil.getTime()) {
+      toDate = nowCeil;
+    }
   }
 
   if (fromDate.getTime() > toDate.getTime()) {
@@ -11388,6 +17939,11 @@ ipcMain.handle('reports:shiftSummary', (event, payload) => {
 
   const fromIso = fromDate.toISOString();
   const toIso = toDate.toISOString();
+  // حدود خام بصيغة created_at المخزنة (دفعة الأداء):
+  // نفس النافذة نصف المفتوحة ونفس الأرقام، وفهارس
+  // created_at تعمل بدل لفّ datetime() على كل صف.
+  const fromBound = utcBoundText(fromDate);
+  const toBound = utcBoundText(toDate);
 
   // حدود الفترة نصف مفتوحة
   // عيون» ): كانت النهاية شاملة (<=) فتظهر عملية الثانية
@@ -11409,26 +17965,51 @@ ipcMain.handle('reports:shiftSummary', (event, payload) => {
     SELECT
       COUNT(*) AS sales_count,
       COALESCE(SUM(s.total), 0) AS sales_total,
+      COALESCE(SUM(CASE WHEN s.is_backdated = 1
+        THEN 1 ELSE 0 END), 0) AS backdated_sales_count,
+      COALESCE(SUM(CASE WHEN s.is_backdated = 1
+        THEN s.total ELSE 0 END), 0) AS backdated_sales_total,
+      COALESCE(SUM(CASE WHEN s.is_backdated = 1
+        THEN COALESCE(s.paid_card, 0) +
+          COALESCE(s.paid_wallet, 0) +
+          COALESCE(s.paid_instapay, 0) +
+          CASE WHEN s.backdated_money_location =
+              'previous_closing'
+            THEN COALESCE(s.paid_cash, 0) ELSE 0 END
+        ELSE 0 END), 0)
+        AS backdated_outside_settlement_total,
+      COALESCE(SUM(s.deferred_amount), 0) AS deferred_new_total,
       COALESCE(SUM(s.discount), 0) AS discounts_total,
-      COALESCE(SUM(s.paid_card), 0) AS card_total,
-      COALESCE(SUM(CASE WHEN s.paid_card > 0 THEN 1 ELSE 0 END), 0)
+      COALESCE(SUM(CASE WHEN s.is_backdated = 1
+        THEN 0 ELSE s.paid_card END), 0) AS card_total,
+      COALESCE(SUM(CASE WHEN s.paid_card > 0 AND
+          COALESCE(s.is_backdated, 0) = 0
+        THEN 1 ELSE 0 END), 0)
         AS card_count,
-      COALESCE(SUM(s.paid_wallet), 0) AS wallet_total,
-      COALESCE(SUM(CASE WHEN s.paid_wallet > 0 THEN 1 ELSE 0 END), 0)
+      COALESCE(SUM(CASE WHEN s.is_backdated = 1
+        THEN 0 ELSE s.paid_wallet END), 0) AS wallet_total,
+      COALESCE(SUM(CASE WHEN s.paid_wallet > 0 AND
+          COALESCE(s.is_backdated, 0) = 0
+        THEN 1 ELSE 0 END), 0)
         AS wallet_count,
-      COALESCE(SUM(s.paid_instapay), 0) AS instapay_total,
-      COALESCE(SUM(CASE WHEN s.paid_instapay > 0 THEN 1 ELSE 0 END), 0)
+      COALESCE(SUM(CASE WHEN s.is_backdated = 1
+        THEN 0 ELSE s.paid_instapay END), 0) AS instapay_total,
+      COALESCE(SUM(CASE WHEN s.paid_instapay > 0 AND
+          COALESCE(s.is_backdated, 0) = 0
+        THEN 1 ELSE 0 END), 0)
         AS instapay_count
     FROM sales s
     WHERE s.created_by = ?
-      AND datetime(s.created_at) >= datetime(?)
-      AND datetime(s.created_at) < datetime(?)
-  `).get(targetId, fromIso, toIso);
+      AND s.created_at >= ?
+      AND s.created_at < ?
+  `).get(targetId, fromBound, toBound);
 
   const returns = db.prepare(`
     SELECT
       COUNT(*) AS returns_count,
       COALESCE(SUM(sr.total_refund), 0) AS returns_total,
+      COALESCE(SUM(sr.deferred_credit), 0)
+        AS return_deferred_credit_total,
       COALESCE(SUM(sr.card_refund), 0) AS card_refund_total,
       COALESCE(SUM(sr.wallet_refund), 0) AS wallet_refund_total,
       COALESCE(SUM(sr.instapay_refund), 0) AS instapay_refund_total,
@@ -11440,9 +18021,9 @@ ipcMain.handle('reports:shiftSummary', (event, payload) => {
         AS instapay_refund_count
     FROM sale_returns sr
     WHERE sr.created_by = ?
-      AND datetime(sr.created_at) >= datetime(?)
-      AND datetime(sr.created_at) < datetime(?)
-  `).get(targetId, fromIso, toIso);
+      AND sr.created_at >= ?
+      AND sr.created_at < ?
+  `).get(targetId, fromBound, toBound);
 
   // تحصيلات الآجل مقسمة بالوسيلة: غير
   // النقدي منها ينضم لسطر تسوية وسيلته مع مبيعاتها بالأسفل
@@ -11477,9 +18058,9 @@ ipcMain.handle('reports:shiftSummary', (event, payload) => {
         AS payments_instapay_count
     FROM customer_payments cp
     WHERE cp.created_by = ?
-      AND datetime(cp.created_at) >= datetime(?)
-      AND datetime(cp.created_at) < datetime(?)
-  `).get(targetId, fromIso, toIso);
+      AND cp.created_at >= ?
+      AND cp.created_at < ?
+  `).get(targetId, fromBound, toBound);
 
   // مدفوعات الموردين في فترة المستهدف: المدفوع
   // الآن عند الاستلام ودفعات السداد اللاحقة، مقسمة
@@ -11515,9 +18096,9 @@ ipcMain.handle('reports:shiftSummary', (event, payload) => {
       FROM supplier_payments
     )
     WHERE created_by = ?
-      AND datetime(created_at) >= datetime(?)
-      AND datetime(created_at) < datetime(?)
-  `).get(targetId, fromIso, toIso);
+      AND created_at >= ?
+      AND created_at < ?
+  `).get(targetId, fromBound, toBound);
 
   const supplierPayments = db.prepare(`
     SELECT
@@ -11533,9 +18114,9 @@ ipcMain.handle('reports:shiftSummary', (event, payload) => {
         THEN amount ELSE 0 END), 0) AS instapay_total
     FROM supplier_payments
     WHERE created_by = ?
-      AND datetime(created_at) >= datetime(?)
-      AND datetime(created_at) < datetime(?)
-  `).get(targetId, fromIso, toIso);
+      AND created_at >= ?
+      AND created_at < ?
+  `).get(targetId, fromBound, toBound);
 
   // فائض مرتجعات شراء المستهدف بوسيلته: غير النقدي يرجع
   // لحساب وسيلته فيزيد تسويتها، والكاش داخل الدرج أصلًا.
@@ -11546,17 +18127,17 @@ ipcMain.handle('reports:shiftSummary', (event, payload) => {
       COALESCE(SUM(card_refund), 0) AS card_total,
       COALESCE(SUM(wallet_refund), 0) AS wallet_total,
       COALESCE(SUM(instapay_refund), 0) AS instapay_total,
-      COALESCE(SUM(CASE WHEN card_refund > 0
+      COALESCE(SUM(CASE WHEN card_refund <> 0
         THEN 1 ELSE 0 END), 0) AS card_count,
-      COALESCE(SUM(CASE WHEN wallet_refund > 0
+      COALESCE(SUM(CASE WHEN wallet_refund <> 0
         THEN 1 ELSE 0 END), 0) AS wallet_count,
-      COALESCE(SUM(CASE WHEN instapay_refund > 0
+      COALESCE(SUM(CASE WHEN instapay_refund <> 0
         THEN 1 ELSE 0 END), 0) AS instapay_count
     FROM purchase_returns
     WHERE created_by = ?
-      AND datetime(created_at) >= datetime(?)
-      AND datetime(created_at) < datetime(?)
-  `).get(targetId, fromIso, toIso);
+      AND created_at >= ?
+      AND created_at < ?
+  `).get(targetId, fromBound, toBound);
 
   // مصروفات المستهدف غير النقدية تنقص تسوية وسيلتها،
   // وعكسها يرجع إليها؛ الكاش داخل حركات الدرج أصلًا.
@@ -11566,6 +18147,12 @@ ipcMain.handle('reports:shiftSummary', (event, payload) => {
         THEN CASE WHEN direction = 'out'
           THEN amount ELSE -amount END ELSE 0 END), 0)
         AS card_total,
+      COALESCE(SUM(CASE WHEN payment_method = 'card' AND
+          direction = 'out' THEN amount ELSE 0 END), 0)
+        AS card_out_total,
+      COALESCE(SUM(CASE WHEN payment_method = 'card' AND
+          direction = 'in' THEN amount ELSE 0 END), 0)
+        AS card_in_total,
       COALESCE(SUM(CASE WHEN payment_method = 'wallet'
         THEN CASE WHEN direction = 'out'
           THEN amount ELSE -amount END ELSE 0 END), 0)
@@ -11583,9 +18170,35 @@ ipcMain.handle('reports:shiftSummary', (event, payload) => {
     FROM expense_movements
     WHERE created_by = ?
       AND payment_method <> 'cash'
-      AND datetime(created_at) >= datetime(?)
-      AND datetime(created_at) < datetime(?)
-  `).get(targetId, fromIso, toIso);
+      AND created_at >= ?
+      AND created_at < ?
+  `).get(targetId, fromBound, toBound);
+
+  // تصحيحات دفعات غير نقدية في ملخص الفترة بنفس قاعدة
+  // ختم التقفيل حرفيًا: الأصل بجامعه في فترته فيطابق
+  // الورقة الموقعة ولو حُذف بعد الإغلاق، والعكس بمنفذه
+  // حركة مقابلة في فترة تصحيحه. النقدي لا يدخل: عكسه
+  // حركة درج حقيقية في حركات الدرج بالأسفل أصلًا.
+  const customerCorrections = paymentCorrectionAdjustment(
+    db, 'customer', targetId, fromBound, toBound);
+  const supplierCorrections = paymentCorrectionAdjustment(
+    db, 'supplier', targetId, fromBound, toBound);
+  for (const method of ['card', 'wallet', 'instapay']) {
+    const cust = customerCorrections[method];
+    const supp = supplierCorrections[method];
+    customerPayments['payments_' + method + '_total'] +=
+      cust.net_cents / 100;
+    customerPayments['payments_' + method + '_count'] += cust.count;
+    customerPayments.payments_total += cust.net_cents / 100;
+    customerPayments.payments_count += cust.count;
+    supplierOut[method + '_total'] += supp.net_cents / 100;
+    supplierOut[method + '_count'] += supp.count;
+    supplierOut.payments_total += supp.net_cents / 100;
+    supplierOut.payments_count += supp.count;
+    supplierPayments[method + '_total'] += supp.net_cents / 100;
+    supplierPayments.payments_total += supp.net_cents / 100;
+    supplierPayments.payments_count += supp.count;
+  }
 
   // حركات درج المستهدف مجمعة بالمصدر والاتجاه؛ الاسترداد
   // النقدي للمرتجعات هو صف (out, sale_return) منها نفسه، فلا
@@ -11598,11 +18211,11 @@ ipcMain.handle('reports:shiftSummary', (event, payload) => {
       COALESCE(SUM(ct.amount), 0) AS total
     FROM cashbox_transactions ct
     WHERE ct.created_by = ?
-      AND datetime(ct.created_at) >= datetime(?)
-      AND datetime(ct.created_at) < datetime(?)
+      AND ct.created_at >= ?
+      AND ct.created_at < ?
     GROUP BY ct.source, ct.direction
     ORDER BY ct.direction ASC, ct.source ASC
-  `).all(targetId, fromIso, toIso);
+  `).all(targetId, fromBound, toBound);
 
   let totalIn = 0;
   let totalOut = 0;
@@ -11632,9 +18245,9 @@ ipcMain.handle('reports:shiftSummary', (event, payload) => {
     SELECT COUNT(*) AS audit_count
     FROM audit_log al
     WHERE al.user_id = ?
-      AND datetime(al.created_at) >= datetime(?)
-      AND datetime(al.created_at) < datetime(?)
-  `).get(targetId, fromIso, toIso);
+      AND al.created_at >= ?
+      AND al.created_at < ?
+  `).get(targetId, fromBound, toBound);
 
   // حركات بلا منفّذ : حركات خزينة
   // الفترة التي created_by فيها فارغ (حركات ما قبل ختم المنفذ)
@@ -11644,15 +18257,15 @@ ipcMain.handle('reports:shiftSummary', (event, payload) => {
     SELECT COUNT(*) AS movement_count
     FROM cashbox_transactions ct
     WHERE ct.created_by IS NULL
-      AND datetime(ct.created_at) >= datetime(?)
-      AND datetime(ct.created_at) < datetime(?)
-  `).get(fromIso, toIso);
+      AND ct.created_at >= ?
+      AND ct.created_at < ?
+  `).get(fromBound, toBound);
 
   // كل المخرجات المالية مقربة لخانتين
   // النهائية) حتى لا تتسرب كسور عائمة لأرقام التقفيل.
   cashboxRows.forEach(row => {
     row.total = Math.round(row.total * 100) / 100;
-    row.source_label = cashboxSourceLabel(row.source);
+    row.source_label = cashboxSourceLabel(row.source, row.direction);
   });
 
   // التكامل: رصيد أول الفترة من معدود التقفيل
@@ -11682,7 +18295,12 @@ ipcMain.handle('reports:shiftSummary', (event, payload) => {
   // تقفيل جلسة بفترة أو مستخدم آخر.
   const recordedClosingRow = db.prepare(`
     SELECT id, period_from, period_to, opening_cents,
-      expected_cents, counted_cents, variance_cents, created_at
+      expected_cents, counted_cents, variance_cents, created_at,
+      card_total_cents, card_count, wallet_total_cents,
+      wallet_count, instapay_total_cents, instapay_count,
+      counted_before_correction_cents,
+      counted_correction_reason, counted_corrected_at,
+      counted_corrected_by
     FROM shift_closings
     WHERE user_id = ?
       AND datetime(period_from) >= datetime(?)
@@ -11701,7 +18319,34 @@ ipcMain.handle('reports:shiftSummary', (event, payload) => {
     expected: recordedClosingRow.expected_cents / 100,
     counted: recordedClosingRow.counted_cents / 100,
     variance: recordedClosingRow.variance_cents / 100,
-    created_at: recordedClosingRow.created_at
+    created_at: recordedClosingRow.created_at,
+    card_total: recordedClosingRow.card_total_cents === null
+      ? null : recordedClosingRow.card_total_cents / 100,
+    card_count: recordedClosingRow.card_count,
+    wallet_total: recordedClosingRow.wallet_total_cents === null
+      ? null : recordedClosingRow.wallet_total_cents / 100,
+    wallet_count: recordedClosingRow.wallet_count,
+    instapay_total:
+      recordedClosingRow.instapay_total_cents === null
+        ? null : recordedClosingRow.instapay_total_cents / 100,
+    instapay_count: recordedClosingRow.instapay_count,
+    counted_corrected:
+      recordedClosingRow.counted_corrected_at !== null,
+    counted_before_correction:
+      recordedClosingRow.counted_before_correction_cents === null
+        ? null
+        : recordedClosingRow.counted_before_correction_cents / 100,
+    counted_correction_reason:
+      recordedClosingRow.counted_correction_reason,
+    counted_corrected_at:
+      recordedClosingRow.counted_corrected_at,
+    counted_corrected_by:
+      recordedClosingRow.counted_corrected_by,
+    counted_corrected_by_name:
+      recordedClosingRow.counted_corrected_by
+        ? userDisplayName(
+            recordedClosingRow.counted_corrected_by)
+        : null
   } : null;
 
   return {
@@ -11714,6 +18359,15 @@ ipcMain.handle('reports:shiftSummary', (event, payload) => {
     closing: recordedClosing,
     sales_count: sales.sales_count,
     sales_total: Math.round(sales.sales_total * 100) / 100,
+    // بيع سابق سُجل في الفترة: قيمته داخل إجمالي مبيعات
+    // فترة التسجيل، وغير نقديه (وكاش تقفيله السابق) خارج
+    // تسوية وسائلها ودرجها، فيظهر سطر تفسيري يغلق معادلة
+    // الورقة بدل فرق يتهم الكاشير. عرض فقط، لا حساب درج.
+    backdated_sales_count: sales.backdated_sales_count,
+    backdated_sales_total:
+      Math.round(sales.backdated_sales_total * 100) / 100,
+    backdated_outside_settlement_total: Math.round(
+      sales.backdated_outside_settlement_total * 100) / 100,
     // سطور تسوية الوسائل غير النقدية: مبيعات
     // الوسيلة + تحصيلات آجلها في الفترة، بالمبلغ وعدد
     // العمليات — فإجمالي كل وسيلة هو ما يجب أن يطابق كشف
@@ -11762,6 +18416,25 @@ ipcMain.handle('reports:shiftSummary', (event, payload) => {
         returns.instapay_refund_count + supplierOut.instapay_count +
         purchaseReturnRefunds.instapay_count +
         expenseMovements.instapay_count,
+    // داخل الفيزا (ماكينة) وخارجها (بنك/بطاقة) منفصلين:
+    // صافيتهما رقم لا يطابق أي كشف (تسوية إلكترونية دفعة 2).
+    // عكس مصروف فيزا (حركة in) مال راجع للبنك/البطاقة
+    // فيدخل الداخل، ولا ينقص الخارج فيصير سالبًا في
+    // فترة العكس وحدها. الصافي كما كان بالقرش.
+    // عكس دفعة فيزا مال يتحرك عكس اتجاه أصله: عكس تحصيل
+    // عميل خارج للبنك، وعكس سداد مورد داخل منه، فلا يظهر
+    // داخلٌ سالب في فترة العكس وحدها. الصافي كما كان.
+    card_in_total: Math.round(
+      (sales.card_total + customerPayments.payments_card_total +
+        purchaseReturnRefunds.card_total +
+        expenseMovements.card_in_total) * 100 +
+      customerCorrections.card.correction_cents +
+      supplierCorrections.card.correction_cents) / 100,
+    card_out_total: Math.round(
+      (returns.card_refund_total + supplierOut.card_total +
+        expenseMovements.card_out_total) * 100 +
+      customerCorrections.card.correction_cents +
+      supplierCorrections.card.correction_cents) / 100,
     purchase_return_refund_cash_total: Math.round(
       purchaseReturnRefunds.cash_total * 100
     ) / 100,
@@ -11775,6 +18448,16 @@ ipcMain.handle('reports:shiftSummary', (event, payload) => {
       purchaseReturnRefunds.instapay_total * 100
     ) / 100,
     discounts_total: Math.round(sales.discounts_total * 100) / 100,
+    // آجل جديد نشأ في الفترة وتخفيض دين بالمرتجع: رقمان
+    // مسجلان لازم يظهرا على ورقة الوردية الموقعة شاشة
+    // وطباعة، وإلا وردية باعت آجلًا كلها درجها صفر وورقتها
+    // لا تقول كم دينًا نشأ، ومرتجع آجل يبان استردادًا بلا
+    // تفسير. عرض فقط، لا يمس الدرج ولا أي حساب.
+    deferred_new_total:
+      Math.round(sales.deferred_new_total * 100) / 100,
+    return_deferred_credit_total: Math.round(
+      returns.return_deferred_credit_total * 100
+    ) / 100,
     returns_count: returns.returns_count,
     returns_total: Math.round(returns.returns_total * 100) / 100,
     returns_cash_total: Math.round(returnsCashTotal * 100) / 100,
@@ -11902,6 +18585,9 @@ ipcMain.handle('reports:closeShift', (event, payload) => {
   // بيع أو بتدريب فقط يُرفض هنا في الخادم قبل أي زرع.
   const actor = requirePermission('sales:create');
   assertWritable();
+  assertClockNotRolledBackForFinancial(
+    actor, 'تقفيل وردية', 'shift_closings'
+  );
 
   const options = payload || {};
   // المعدود رقم صريح: غيابه أو null لا يعني صفرًا صامتًا،
@@ -12015,6 +18701,11 @@ ipcMain.handle('reports:closeShift', (event, payload) => {
 
   const fromIso = fromDate.toISOString();
   const toIso = toDate.toISOString();
+  // حدود خام بصيغة created_at المخزنة (دفعة الأداء):
+  // نفس النافذة نصف المفتوحة ونفس الأرقام، وفهارس
+  // created_at تعمل بدل لفّ datetime() على كل صف.
+  const fromBound = utcBoundText(fromDate);
+  const toBound = utcBoundText(toDate);
 
   // رفض التداخل: فترة تتقاطع مع تقفيل
   // موجود لنفس صاحب الفترة تعني سجلين لنفس الفلوس وفرقين
@@ -12047,9 +18738,13 @@ ipcMain.handle('reports:closeShift', (event, payload) => {
         ? ' لحساب ' +
           (overlapping.display_name || overlapping.username)
         : '') +
+      // تواريخ محلية كما يراها الكاشير في خانتيه، لا ISO/UTC
+      // خام مزاحة ساعات (دفعة الدرج 2127).
       ' (تقفيل رقم ' + overlapping.id + ' من ' +
-      overlapping.period_from + ' إلى ' +
-      overlapping.period_to + ') — نفس الفلوس ما تتقفلش ' +
+      formatLocalDateTimeValue(overlapping.period_from) +
+      ' إلى ' +
+      formatLocalDateTimeValue(overlapping.period_to) +
+      ') — نفس الفلوس ما تتقفلش ' +
       'مرتين. لو قصدك تقفل اللي بعدها، خلّي بداية الفترة ' +
       'من نهاية التقفيل اللي فات.'
     );
@@ -12073,15 +18768,20 @@ ipcMain.handle('reports:closeShift', (event, payload) => {
       ? maxRowId('cashbox_transactions')
       : cutoffIdBefore('cashbox_transactions', toIso);
 
+  const methodTotals = shiftMethodTotals(
+    targetId, fromBound, toBound);
   const result = db.prepare(`
     INSERT INTO shift_closings (
       user_id, username, display_name,
       period_from, period_to,
       opening_cents,
       expected_cents, counted_cents, variance_cents,
-      cashbox_cutoff_id
+      cashbox_cutoff_id,
+      card_total_cents, card_count,
+      wallet_total_cents, wallet_count,
+      instapay_total_cents, instapay_count
     )
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     target.id,
     target.username,
@@ -12092,7 +18792,11 @@ ipcMain.handle('reports:closeShift', (event, payload) => {
     expectedCents,
     countedCents,
     varianceCents,
-    cashboxCutoffId
+    cashboxCutoffId,
+    methodTotals.card_total_cents, methodTotals.card_count,
+    methodTotals.wallet_total_cents, methodTotals.wallet_count,
+    methodTotals.instapay_total_cents,
+    methodTotals.instapay_count
   );
 
   const closingId = Number(result.lastInsertRowid);
@@ -12119,7 +18823,14 @@ ipcMain.handle('reports:closeShift', (event, payload) => {
       ': أول الفترة ' + (openingCents / 100) +
       ' جنيه، الدرج ' + (expectedCents / 100) +
       ' جنيه، المعدود ' + (countedCents / 100) +
-      ' جنيه، الفرق ' + (varianceCents / 100) + ' جنيه'
+      ' جنيه، الفرق ' + (varianceCents / 100) + ' جنيه' +
+      ' — فيزا مختومة ' +
+      (methodTotals.card_total_cents / 100) + ' (' +
+      methodTotals.card_count + ' عملية)، محفظة ' +
+      (methodTotals.wallet_total_cents / 100) + ' (' +
+      methodTotals.wallet_count + ')، إنستا باي ' +
+      (methodTotals.instapay_total_cents / 100) + ' (' +
+      methodTotals.instapay_count + ')'
   );
 
   return {
@@ -12139,7 +18850,13 @@ ipcMain.handle('reports:closeShift', (event, payload) => {
     day_cash_total: chain.day_cash_cents / 100,
     day_card_total: chain.day_card_cents / 100,
     day_wallet_total: chain.day_wallet_cents / 100,
-    day_instapay_total: chain.day_instapay_cents / 100
+    day_instapay_total: chain.day_instapay_cents / 100,
+    card_total: methodTotals.card_total_cents / 100,
+    card_count: methodTotals.card_count,
+    wallet_total: methodTotals.wallet_total_cents / 100,
+    wallet_count: methodTotals.wallet_count,
+    instapay_total: methodTotals.instapay_total_cents / 100,
+    instapay_count: methodTotals.instapay_count
   };
   });
 
@@ -12152,39 +18869,253 @@ ipcMain.handle('reports:getShiftClosings', (event, options) => {
   // بوابة الدخول فقط كبوابة ملخص الوردية نفسه (حسابات الوردية
   // بلا reports:view)، والتقييد بالذات لغير المالك بالداخل.
   const actor = requireLogin();
-
-  const limit = options &&
-    Number.isInteger(options.limit) &&
-    options.limit >= 1
-    ? Math.min(options.limit, 500)
+  const opts = options && typeof options === 'object'
+    ? options : {};
+  const limit = Number.isInteger(opts.limit) && opts.limit >= 1
+    ? Math.min(opts.limit, 500)
     : 100;
 
-  // المالك يرى تقفيلات الكل؛ حساب الوردية يرى تقفيلاته هو
-  // فقط (نفس قاعدة إجبار الذات في ملخص الوردية).
-  if (actor.role === 'owner') {
-    return db.prepare(`
-      SELECT
-        id, user_id, username, display_name,
-        period_from, period_to, opening_cents,
-        expected_cents, counted_cents, variance_cents,
-        created_at
-      FROM shift_closings
-      ORDER BY id DESC
-      LIMIT ?
-    `).all(limit);
+  // مجموع فروق تقفيلات الفترة خادميًا (نهاية سنة 3،
+  // بصيغة حازم: في ملخص التقفيلات نفسه لا سطر خصم
+  // بتقرير الربح): ورديتان × 365 = 730 تقفيلة فمجموع
+  // المعروض وحده (500) يغطي نحو 8 أشهر ويخفي عجزًا
+  // متراكمًا. الفترة اختيارية بأيام محلية على نهاية
+  // فترة التقفيل، والمجموع من كل المطابق لا المعروض.
+  const where = [];
+  const params = [];
+  if (actor.role !== 'owner') {
+    where.push('user_id = ?');
+    params.push(actor.id);
   }
+  for (const [key, op] of [['from', '>='], ['to', '<']]) {
+    if (opts[key] === undefined || opts[key] === null ||
+        opts[key] === '') continue;
+    if (typeof opts[key] !== 'string' ||
+        !isRealReportDate(opts[key])) {
+      throw new Error('تاريخ فترة التقفيلات غير صحيح');
+    }
+    const parts = opts[key].split('-').map(Number);
+    const day = new Date(parts[0], parts[1] - 1, parts[2]);
+    if (key === 'to') day.setDate(day.getDate() + 1);
+    where.push('datetime(period_to) ' + op + ' datetime(?)');
+    params.push(day.toISOString());
+  }
+  if (opts.from && opts.to && opts.from > opts.to) {
+    throw new Error('تاريخ بداية فترة التقفيلات بعد نهايتها');
+  }
+  const whereSql = where.length
+    ? 'WHERE ' + where.join(' AND ') : '';
 
-  return db.prepare(`
+  const closings = db.prepare(`
     SELECT
       id, user_id, username, display_name,
-      period_from, period_to,
+      period_from, period_to, opening_cents,
       expected_cents, counted_cents, variance_cents,
+      card_total_cents, card_count,
+      wallet_total_cents, wallet_count,
+      instapay_total_cents, instapay_count,
+      counted_before_correction_cents,
+      counted_correction_reason, counted_corrected_at,
+      counted_corrected_by,
       created_at
     FROM shift_closings
-    WHERE user_id = ?
+    ${whereSql}
     ORDER BY id DESC
     LIMIT ?
-  `).all(actor.id, limit);
+  `).all(...params, limit);
+
+  if (!opts.includeTotals) {
+    return closings;
+  }
+  const totals = db.prepare(`
+    SELECT COUNT(*) AS total_count,
+      COALESCE(SUM(variance_cents), 0) AS total_variance_cents,
+      COALESCE(SUM(CASE WHEN variance_cents < 0
+        THEN variance_cents ELSE 0 END), 0)
+        AS total_deficit_cents,
+      COALESCE(SUM(CASE WHEN variance_cents > 0
+        THEN variance_cents ELSE 0 END), 0)
+        AS total_surplus_cents
+    FROM shift_closings
+    ${whereSql}
+  `).get(...params);
+  const latestClosing = db.prepare(`
+    SELECT id FROM shift_closings
+    ORDER BY datetime(period_to) DESC, id DESC
+    LIMIT 1
+  `).get();
+  return {
+    closings,
+    latest_closing_id: latestClosing ? latestClosing.id : null,
+    total_count: totals.total_count,
+    total_variance_cents: totals.total_variance_cents,
+    total_deficit_cents: totals.total_deficit_cents,
+    total_surplus_cents: totals.total_surplus_cents
+  };
+});
+
+// دفعة 4 (تعديل/حذف المستندات): تصحيح معدود آخر تقفيل
+// وحده — درج 4,900 اتكتب معدوده 490 فبان فرق −4,410
+// وهمي ومرساة الوردية التالية غلط. للمالك وبسبب، قبل
+// أي تقفيل أو تسوية لاحقة استخدمت مرساته؛ بعدها رفض
+// صريح لأن التصحيح كان هيعيد كتابة سلسلة اتبنت عليه.
+// المعدود والفرق وحدهما يتحركان، والقديم والسبب واسم
+// المصحح ووقته يوسمون الورقة والسجل والتدقيق، والمرساة
+// التالية تقرأ المعدود المصحح تلقائيًا من السلسلة.
+ipcMain.handle('reports:correctShiftCounted', (event, data) => {
+  const actor = requireOwner();
+  assertWritable();
+
+  if (!data || !Number.isInteger(data.closingId) ||
+      data.closingId < 1) {
+    throw new Error('رقم التقفيل غير صحيح');
+  }
+  if (typeof data.counted !== 'number' ||
+      !Number.isFinite(data.counted) ||
+      data.counted < 0 || data.counted > 1e9) {
+    throw new Error(
+      'المبلغ المعدود المصحح غير صحيح؛ اكتب ما عُدّ فعلًا ' +
+      '(صفر إن كان الدرج فارغًا)');
+  }
+  assertTwoDecimals(data.counted, 'المبلغ المعدود المصحح');
+  if (data.reason !== undefined && data.reason !== null &&
+      typeof data.reason !== 'string') {
+    throw new Error('سبب تصحيح المعدود يجب أن يكون نصًا');
+  }
+  const reason = typeof data.reason === 'string'
+    ? data.reason.trim() : '';
+  if (!reason) {
+    throw new Error(
+      'اكتب سبب تصحيح المعدود أولًا ليُحفظ مع العملية ' +
+      'في سجل العمليات وعلى ورقة التقفيل');
+  }
+  if (reason.length > 500) {
+    throw new Error(
+      'سبب تصحيح المعدود أطول من اللازم (500 حرف كحد أقصى)');
+  }
+
+  const correctionAttempt = beginAttempt(
+    'shift_counted_correction', actor, data
+  );
+  if (correctionAttempt && correctionAttempt.previousResult) {
+    return correctionAttempt.previousResult;
+  }
+  assertClockNotRolledBackForFinancial(
+    actor, 'تصحيح معدود تقفيل وردية', 'shift_closings'
+  );
+
+  const correctCounted = db.transaction(() => {
+    const closing = db.prepare(`
+      SELECT * FROM shift_closings WHERE id = ?
+    `).get(data.closingId);
+    if (!closing) {
+      throw new Error('التقفيل غير موجود');
+    }
+    const laterClosing = db.prepare(`
+      SELECT id FROM shift_closings
+      WHERE id <> ?
+        AND (datetime(period_to) > datetime(?)
+          OR (datetime(period_to) = datetime(?) AND id > ?))
+      ORDER BY datetime(period_to) ASC, id ASC
+      LIMIT 1
+    `).get(
+      closing.id, closing.period_to, closing.period_to,
+      closing.id);
+    if (laterClosing) {
+      throw new Error(
+        'لا يمكن تصحيح معدود هذا التقفيل لأن تقفيلًا ' +
+        'لاحقًا (رقم ' + laterClosing.id + ') اتبنى على ' +
+        'مرساته؛ التصحيح كان هيعيد كتابة سلسلة الدرج. ' +
+        'صحّح بحركة مسجلة أو بتقفيل جديد بدل تعديل القديم');
+    }
+    // تسوية بعد نهاية الفترة أو بعد إنشاء التقفيل نفسه،
+    // وبترتيب التدقيق عند تساوي الثانية، قطعت السلسلة.
+    const closingAudit = db.prepare(`
+      SELECT MAX(id) AS id FROM audit_log
+      WHERE action = 'shift_close'
+        AND entity = 'shift_closings' AND entity_id = ?
+    `).get(closing.id);
+    const laterSettlement = db.prepare(`
+      SELECT os.id FROM owner_settlements os
+      LEFT JOIN audit_log al
+        ON al.action = 'owner_settlement'
+        AND al.entity = 'owner_settlements'
+        AND al.entity_id = os.id
+      WHERE datetime(os.created_at) > datetime(?)
+        OR datetime(os.created_at) > datetime(?)
+        OR (? IS NOT NULL AND al.id > ?)
+      ORDER BY os.id ASC LIMIT 1
+    `).get(
+      closing.period_to, closing.created_at,
+      closingAudit && closingAudit.id,
+      closingAudit && closingAudit.id);
+    if (laterSettlement) {
+      throw new Error(
+        'لا يمكن تصحيح معدود هذا التقفيل لأن تسوية مالك ' +
+        'لاحقة (رقم ' + laterSettlement.id + ') قطعت ' +
+        'السلسلة بعده واستلمت الدرج على مرساته؛ ' +
+        'التصحيح كان هيعيد كتابة ما استُلم فعلًا');
+    }
+
+    const oldCountedCents = Math.round(closing.counted_cents);
+    const newCountedCents = Math.round(data.counted * 100);
+    if (newCountedCents === oldCountedCents) {
+      throw new Error(
+        'المعدود المصحح هو نفسه المسجل أصلًا (' +
+        (oldCountedCents / 100) + ' جنيه) — لا تصحيح يلزم');
+    }
+    const expectedCents = Math.round(closing.expected_cents);
+    const oldVarianceCents = Math.round(closing.variance_cents);
+    const newVarianceCents = newCountedCents - expectedCents;
+    const beforeCorrectionCents =
+      closing.counted_before_correction_cents === null ||
+      closing.counted_before_correction_cents === undefined
+        ? oldCountedCents
+        : Math.round(closing.counted_before_correction_cents);
+
+    db.prepare(`
+      UPDATE shift_closings
+      SET counted_cents = ?, variance_cents = ?,
+          counted_before_correction_cents = ?,
+          counted_correction_reason = ?,
+          counted_corrected_at = CURRENT_TIMESTAMP,
+          counted_corrected_by = ?
+      WHERE id = ?
+    `).run(
+      newCountedCents, newVarianceCents, beforeCorrectionCents,
+      reason, actor.id, closing.id);
+
+    logAudit(
+      'shift_counted_correction',
+      'shift_closings',
+      closing.id,
+      'تصحيح معدود تقفيل وردية رقم ' + closing.id +
+        ' (فترة ' + closing.period_from + ' إلى ' +
+        closing.period_to + '): الدرج ' +
+        (expectedCents / 100) + ' جنيه، المعدود كان ' +
+        (oldCountedCents / 100) + ' وصار ' +
+        (newCountedCents / 100) + ' جنيه، الفرق كان ' +
+        (oldVarianceCents / 100) + ' وصار ' +
+        (newVarianceCents / 100) +
+        ' جنيه، ومرساة الوردية التالية صارت المعدود ' +
+        'المصحح — السبب: ' + reason
+    );
+
+    return {
+      success: true,
+      id: closing.id,
+      expected: expectedCents / 100,
+      counted_before: oldCountedCents / 100,
+      counted: newCountedCents / 100,
+      variance_before: oldVarianceCents / 100,
+      variance: newVarianceCents / 100,
+      counted_before_correction: beforeCorrectionCents / 100,
+      reason
+    };
+  });
+
+  return executeDurableAttempt(
+    correctionAttempt, () => correctCounted());
 });
 
 // تسوية/تصفية المالك: المالك ييجي
@@ -12231,8 +19162,18 @@ ipcMain.handle('reports:ownerSettlement', (event, payload) => {
     throw new Error('تسوية المالك للمالك فقط');
   }
 
-  return runWithAttemptKey(
-    'owner_settlement', actor, payload || {}, () => {
+  const settlementAttempt = beginAttempt(
+    'owner_settlement', actor, payload || {}
+  );
+  if (settlementAttempt &&
+      settlementAttempt.previousResult) {
+    return settlementAttempt.previousResult;
+  }
+  assertClockNotRolledBackForFinancial(
+    actor, 'تسوية المالك', 'owner_settlements'
+  );
+  return executeDurableAttempt(
+    settlementAttempt, () => {
       const now = new Date();
       const nowCeil = new Date(
         Math.ceil(now.getTime() / 1000) * 1000
@@ -12327,6 +19268,95 @@ ipcMain.handle('reports:ownerSettlement', (event, payload) => {
           );
         }
 
+        // ختم أرقام الوسائل قبل تصفير عدّاداتها: التسوية
+        // عدّاد وردية لا قبض بنكي، وأرقامها تُحفظ في
+        // التدقيق من حدود التسوية السابقة (إلكترونية 2).
+        const prevSettlement = db.prepare(`
+          SELECT * FROM owner_settlements
+          WHERE id < ? ORDER BY id DESC LIMIT 1
+        `).get(settlementId);
+        const cutoffOf = (key) => prevSettlement &&
+            prevSettlement[key] !== null &&
+            prevSettlement[key] !== undefined
+          ? prevSettlement[key] : 0;
+        const methodNet = (saleCol, refundCol, method) => {
+          const one = (sql, ...args) =>
+            db.prepare(sql).get(...args).v || 0;
+          return Math.round((
+            one(`SELECT COALESCE(SUM(${saleCol}),0) AS v
+              FROM sales WHERE id > ? AND id <= ?
+                AND COALESCE(is_backdated, 0) = 0`,
+              cutoffOf('sales_cutoff_id'), cutoffs.sales) +
+            one(`SELECT COALESCE(SUM(amount),0) AS v
+              FROM customer_payments
+              WHERE payment_method = ? AND id > ? AND id <= ?
+                AND reversed_at IS NULL`,
+              method, cutoffOf('customer_payments_cutoff_id'),
+              cutoffs.customerPayments) -
+            one(`SELECT COALESCE(SUM(${refundCol}),0) AS v
+              FROM sale_returns WHERE id > ? AND id <= ?`,
+              cutoffOf('sale_returns_cutoff_id'),
+              cutoffs.saleReturns) -
+            one(`SELECT COALESCE(SUM(COALESCE(paid_now,total)),0)
+                AS v FROM purchases
+              WHERE COALESCE(payment_method,'cash') = ?
+                AND COALESCE(is_opening_stock,0) = 0
+                AND id > ? AND id <= ?`,
+              method, cutoffOf('purchases_cutoff_id'),
+              cutoffs.purchases) -
+            one(`SELECT COALESCE(SUM(amount),0) AS v
+              FROM supplier_payments
+              WHERE payment_method = ? AND id > ? AND id <= ?
+                AND reversed_at IS NULL`,
+              method, cutoffOf('supplier_payments_cutoff_id'),
+              cutoffs.supplierPayments) +
+            one(`SELECT COALESCE(SUM(${refundCol}),0) AS v
+              FROM purchase_returns WHERE id > ? AND id <= ?`,
+              cutoffOf('purchase_returns_cutoff_id'),
+              cutoffs.purchaseReturns) -
+            one(`SELECT COALESCE(SUM(CASE
+                  WHEN direction='out' THEN amount
+                  ELSE -amount END),0) AS v
+              FROM expense_movements
+              WHERE payment_method = ? AND id > ? AND id <= ?`,
+              method, cutoffOf('expense_movements_cutoff_id'),
+              cutoffs.expenseMovements) +
+            // تصحيحات غير نقدية بين التسويتين بنفس قاعدة
+            // الفترة: أصلٌ داخل حدود المعرّفات يبقى محسوبًا
+            // ولو حُذف، وعكسٌ وقع بعد التسوية السابقة حركة
+            // مقابلة في عدّاد هذه التسوية، فلا يختفي عكس
+            // دفعة سُوّيت في العدّاد السابق من كل العدّادات.
+            one(`SELECT COALESCE(SUM(CASE
+                  WHEN party_type = 'customer'
+                    AND payment_id > ? AND payment_id <= ?
+                  THEN amount_cents
+                  WHEN party_type = 'supplier'
+                    AND payment_id > ? AND payment_id <= ?
+                  THEN -amount_cents ELSE 0 END), 0) / 100.0 AS v
+              FROM payment_corrections
+              WHERE kind IN ('delete', 'reverse')
+                AND payment_method = ?`,
+              cutoffOf('customer_payments_cutoff_id'),
+              cutoffs.customerPayments,
+              cutoffOf('supplier_payments_cutoff_id'),
+              cutoffs.supplierPayments,
+              method) +
+            one(`SELECT COALESCE(SUM(CASE
+                  WHEN party_type = 'customer'
+                  THEN -amount_cents
+                  ELSE amount_cents END), 0) / 100.0 AS v
+              FROM payment_corrections
+              WHERE kind IN ('delete', 'reverse')
+                AND payment_method = ?
+                AND created_at > ?
+                AND created_at <= ?`,
+              method,
+              prevSettlement
+                ? utcBoundText(prevSettlement.created_at)
+                : '0000-00-00 00:00:00',
+              utcBoundText(settledAtIso))
+          ) * 100) / 100;
+        };
         logAudit(
           'owner_settlement',
           'owner_settlements',
@@ -12334,7 +19364,15 @@ ipcMain.handle('reports:ownerSettlement', (event, payload) => {
           'تسوية المالك واستلام الدرج: ' +
             (amountCents / 100) +
             ' جنيه (الدرج ' + (expectedCents / 100) +
-            ' جنيه) — الوردية التالية تبدأ من صفر'
+            ' جنيه) — عدّادات الوسائل قبل التصفير: فيزا ' +
+            methodNet('paid_card', 'card_refund', 'card') +
+            '، محفظة ' +
+            methodNet('paid_wallet', 'wallet_refund', 'wallet') +
+            '، إنستا باي ' +
+            methodNet('paid_instapay', 'instapay_refund',
+              'instapay') +
+            ' جنيه (عدّاد وردية لا قبض بنكي) — ' +
+            'الوردية التالية تبدأ من صفر'
         );
 
         return {
@@ -12370,16 +19408,80 @@ ipcMain.handle('reports:getHomeSummary', () => {
   // يشوفهم عادي عشان لو غلطة يقول للمالك علطول» — عكس
   // تقييد 2.13.1. صلاحيات الأقسام نفسها كما هي.
 
+  const todayBounds = salesPeriodBounds('today');
+  // صافي اليوم بنفس تعريف تقرير الربح حرفيًا (دفعة
+  // الشاشة الرئيسية): بنود بيع اليوم − خصم اليوم −
+  // بنود مرتجعات اليوم، فلا تقول الرئيسية 12,000
+  // والتقرير 9,000 فيبان الفرق عجز كاشير. سالب
+  // يُعرض سالبًا بلا أرضية صفر (مرتجع اليوم من بيع
+  // أمس أكبر من بيع اليوم حقيقة لا تُخفى).
   const todaySales = db.prepare(`
-    SELECT COALESCE(SUM(total), 0) AS total
-    FROM sales
-    WHERE date(created_at, 'localtime') = date('now', 'localtime')
+    SELECT
+      (SELECT COALESCE(SUM(si.line_total), 0)
+       FROM sale_items si
+       JOIN sales s ON s.id = si.sale_id
+       WHERE s.created_at >= '${todayBounds[0]}'
+         AND s.created_at < '${todayBounds[1]}')
+      - (SELECT COALESCE(SUM(discount), 0)
+         FROM sales
+         WHERE created_at >= '${todayBounds[0]}'
+           AND created_at < '${todayBounds[1]}')
+      - (SELECT COALESCE(SUM(sri.line_total), 0)
+         FROM sale_return_items sri
+         JOIN sale_returns sr
+           ON sr.id = sri.sale_return_id
+         WHERE sr.created_at >= '${todayBounds[0]}'
+           AND sr.created_at < '${todayBounds[1]}')
+      AS total
   `).get();
 
+  // جزء «مبيعات اليوم» المسجل متأخرًا (بيع سابق سُجل
+  // النهاردة) بنفس تعريف الصافي حرفيًا: بنوده − خصمه −
+  // مرتجعات النهاردة من فواتيره، فيُوسم الرقم ولا يتغير
+  // حسابه ولا الدرج.
+  const todayBackdated = db.prepare(`
+    SELECT
+      (SELECT COUNT(*) FROM sales
+       WHERE is_backdated = 1
+         AND created_at >= '${todayBounds[0]}'
+         AND created_at < '${todayBounds[1]}')
+        AS invoice_count,
+      (SELECT COALESCE(SUM(si.line_total), 0)
+       FROM sale_items si
+       JOIN sales s ON s.id = si.sale_id
+       WHERE s.is_backdated = 1
+         AND s.created_at >= '${todayBounds[0]}'
+         AND s.created_at < '${todayBounds[1]}')
+      - (SELECT COALESCE(SUM(discount), 0)
+         FROM sales
+         WHERE is_backdated = 1
+           AND created_at >= '${todayBounds[0]}'
+           AND created_at < '${todayBounds[1]}')
+      - (SELECT COALESCE(SUM(sri.line_total), 0)
+         FROM sale_return_items sri
+         JOIN sale_returns sr
+           ON sr.id = sri.sale_return_id
+         JOIN sales s ON s.id = sr.sale_id
+         WHERE s.is_backdated = 1
+           AND sr.created_at >= '${todayBounds[0]}'
+           AND sr.created_at < '${todayBounds[1]}')
+      AS total
+  `).get();
+
+  // مشتريات اليوم صافية من مرتجعات شراء اليوم:
+  // شراء 50,000 ومرتجع 8,000 ← 42,000 لا 50,000.
   const todayPurchases = db.prepare(`
-    SELECT COALESCE(SUM(total), 0) AS total
-    FROM purchases
-    WHERE date(created_at, 'localtime') = date('now', 'localtime')
+    SELECT
+      (SELECT COALESCE(SUM(total), 0)
+       FROM purchases
+       WHERE COALESCE(is_opening_stock, 0) = 0
+         AND created_at >= '${todayBounds[0]}'
+         AND created_at < '${todayBounds[1]}')
+      - (SELECT COALESCE(SUM(total_refund), 0)
+         FROM purchase_returns
+         WHERE created_at >= '${todayBounds[0]}'
+           AND created_at < '${todayBounds[1]}')
+      AS total
   `).get();
 
   // رصيد الدرج هو متوقع السلسلة الآن، لا مجموع كل حركات
@@ -12401,9 +19503,18 @@ ipcMain.handle('reports:getHomeSummary', () => {
     FROM (
       SELECT
         COALESCE(d.total_deferred, 0)
+        + COALESCE(ob.total_opening, 0)
         - COALESCE(p.total_paid, 0)
         - COALESCE(cr.return_credits, 0) AS balance
       FROM customers c
+      LEFT JOIN (
+        SELECT party_id,
+          SUM(amount_cents - reversed_amount_cents) / 100.0
+            AS total_opening
+        FROM opening_balances
+        WHERE kind = 'customer'
+        GROUP BY party_id
+      ) ob ON ob.party_id = c.id
       LEFT JOIN (
         SELECT customer_id, SUM(deferred_amount) AS total_deferred
         FROM sales
@@ -12413,6 +19524,7 @@ ipcMain.handle('reports:getHomeSummary', () => {
       LEFT JOIN (
         SELECT customer_id, SUM(amount) AS total_paid
         FROM customer_payments
+        WHERE reversed_at IS NULL
         GROUP BY customer_id
       ) p ON p.customer_id = c.id
       LEFT JOIN (
@@ -12429,6 +19541,9 @@ ipcMain.handle('reports:getHomeSummary', () => {
 
   return {
     today_sales: round2(todaySales.total),
+    today_backdated_sales_total: round2(todayBackdated.total),
+    today_backdated_sales_count:
+      Number(todayBackdated.invoice_count) || 0,
     today_purchases: round2(todayPurchases.total),
     drawer_balance: drawerChain.expected_cents / 100,
     total_receivables: round2(receivables.total_receivables)
@@ -12436,7 +19551,8 @@ ipcMain.handle('reports:getHomeSummary', () => {
 });
 
 ipcMain.handle('sales:getDetails', (event, saleId) => {
-  requireAnyPermission(['sales:view', 'sales:return', 'sales:create']);
+  const detailsActor = requireAnyPermission(
+    ['sales:view', 'sales:return', 'sales:create']);
 
   saleId = Number(saleId);
 
@@ -12444,17 +19560,67 @@ ipcMain.handle('sales:getDetails', (event, saleId) => {
     throw new Error('رقم الفاتورة غير صحيح');
   }
 
-  return db.prepare(`
+  const detailsSale = db.prepare(
+    'SELECT id, created_by, created_at FROM sales WHERE id = ?'
+  ).get(saleId);
+  if (detailsSale) {
+    assertSaleReadableByActor(detailsActor, detailsSale);
+  }
+
+  // تفاصيل الفاتورة تحمل تشغيلات كل بند وصلاحياتها من
+  // تخصيصات البيع المسجلة (علبًا وفرطًا). البحث العكسي
+  // تشغيلة ← فواتيرها في batches:trace (سحب دفعة 2).
+  const items = db.prepare(`
     SELECT
-      medicine_name,
-      quantity,
-      unit_price,
-      line_total,
-      unit
-    FROM sale_items
-    WHERE sale_id = ?
-    ORDER BY id ASC
+      si.id,
+      si.medicine_id,
+      si.medicine_name,
+      si.quantity,
+      si.unit_price,
+      si.line_total,
+      si.unit,
+      m.arabic_name,
+      m.barcode
+    FROM sale_items si
+    LEFT JOIN medicines m ON m.id = si.medicine_id
+    WHERE si.sale_id = ?
+    ORDER BY si.id ASC
   `).all(saleId);
+  const boxAllocations = db.prepare(`
+    SELECT sib.sale_item_id, sib.quantity,
+      b.batch_number, b.expiry_date, b.recalled_at
+    FROM sale_item_batches sib
+    JOIN batches b ON b.id = sib.batch_id
+    JOIN sale_items si ON si.id = sib.sale_item_id
+    WHERE si.sale_id = ?
+    ORDER BY sib.id ASC
+  `).all(saleId);
+  const openedAllocations = db.prepare(`
+    SELECT sio.sale_item_id, sio.quantity,
+      b.batch_number, o.expiry_date, b.recalled_at
+    FROM sale_item_opened sio
+    JOIN opened_stock o ON o.id = sio.opened_id
+    JOIN batches b ON b.id = o.source_batch_id
+    JOIN sale_items si ON si.id = sio.sale_item_id
+    WHERE si.sale_id = ?
+    ORDER BY sio.id ASC
+  `).all(saleId);
+  const byItem = new Map();
+  for (const allocation of [...boxAllocations, ...openedAllocations]) {
+    if (!byItem.has(allocation.sale_item_id)) {
+      byItem.set(allocation.sale_item_id, []);
+    }
+    byItem.get(allocation.sale_item_id).push({
+      batch_number: allocation.batch_number,
+      expiry_date: allocation.expiry_date,
+      recalled: !!allocation.recalled_at,
+      quantity: allocation.quantity
+    });
+  }
+  for (const item of items) {
+    item.batch_allocations = byItem.get(item.id) || [];
+  }
+  return items;
 });
 
 
@@ -12497,6 +19663,38 @@ function parseSupplierPaymentMethod(value) {
   return method;
 }
 
+// أرصدة افتتاحية (ترحيل 05:42 دفعتا 2 و3): دين عميل أو
+// مستحق مورد من الدفتر الورقي قبل التشغيل. قيد مالك فقط
+// بمبلغ وتاريخ دفتر (أو «قبل التشغيل» بلا تاريخ مخترع)
+// وبيان، يدخل الرصيد والكشف والعمر وFIFO وسقف السداد/
+// التحصيل، وخارج المبيعات والمشتريات والربح والدرج.
+// الفعّال = المبلغ − المعكوس؛ العكس بالمتبقي وبسبب.
+function openingBalanceRows(kind, partyId) {
+  const rows = partyId === undefined || partyId === null
+    ? db.prepare(`
+        SELECT * FROM opening_balances
+        WHERE kind = ?
+        ORDER BY party_id ASC, id ASC
+      `).all(kind)
+    : db.prepare(`
+        SELECT * FROM opening_balances
+        WHERE kind = ? AND party_id = ?
+        ORDER BY id ASC
+      `).all(kind, partyId);
+  return rows.map(row => ({
+    ...row,
+    effective_cents: Math.max(
+      0, row.amount_cents - (row.reversed_amount_cents || 0)),
+    effective_date: row.ledger_date ||
+      String(row.created_at || '').slice(0, 10)
+  })).filter(row => row.effective_cents > 0);
+}
+
+function openingBalanceEffectiveCents(kind, partyId) {
+  return openingBalanceRows(kind, partyId)
+    .reduce((sum, row) => sum + row.effective_cents, 0);
+}
+
 // حالة كل فاتورة شراء ماليًا (مدفوع/مستحق) بتخصيص دفعات
 // موردها FIFO. بلا وسيط: كل الفواتير مجمعة بمورديها؛
 // وبمورد محدد: فواتيره وحده. ترجع قائمة مرتبة بالمورد ثم
@@ -12508,6 +19706,7 @@ function supplierInvoiceStates(supplierId) {
         SELECT id, supplier_id, invoice_number, total,
                paid_now, payment_method, created_at
         FROM purchases
+        WHERE COALESCE(is_opening_stock, 0) = 0
         ORDER BY supplier_id ASC, created_at ASC, id ASC
       `).all()
     : db.prepare(`
@@ -12515,6 +19714,7 @@ function supplierInvoiceStates(supplierId) {
                paid_now, payment_method, created_at
         FROM purchases
         WHERE supplier_id = ?
+          AND COALESCE(is_opening_stock, 0) = 0
         ORDER BY created_at ASC, id ASC
       `).all(supplierId);
 
@@ -12543,16 +19743,40 @@ function supplierInvoiceStates(supplierId) {
     SELECT supplier_id,
            COALESCE(SUM(ROUND(amount * 100)), 0) AS paid_cents
     FROM supplier_payments
+    WHERE reversed_at IS NULL
     GROUP BY supplier_id
   `).all();
   const poolBySupplier = new Map(paymentRows.map(row => [
     row.supplier_id, Math.max(0, Math.round(row.paid_cents))
   ]));
 
-  return purchases.map(purchase => {
+  // مستندات المستحق: قيود الافتتاح أقدم مستحق (قبل
+  // التشغيل) ثم الفواتير، وبركة الدفعات FIFO على الكل.
+  const openingDocs = openingBalanceRows(
+    'supplier', supplierId).map(row => ({
+      is_opening: true,
+      opening_id: row.id,
+      purchase_id: null,
+      supplier_id: row.party_id,
+      invoice_number: 'رصيد افتتاحي',
+      created_at: row.ledger_date
+        ? row.ledger_date + ' 00:00:00' : row.created_at,
+      ledger_date: row.ledger_date,
+      note: row.note,
+      total_cents: row.effective_cents,
+      paid_now_cents: 0,
+      payment_method: 'cash',
+      due_offset_cents: 0,
+      cash_refund_cents: 0,
+      card_refund_cents: 0,
+      wallet_refund_cents: 0,
+      instapay_refund_cents: 0,
+      refund_cents: 0,
+      gross_due_cents: row.effective_cents,
+      sort_date: row.ledger_date || '0000-00-00'
+    }));
+  const purchaseDocs = purchases.map(purchase => {
     const totalCents = Math.round(Number(purchase.total) * 100);
-    // غياب paid_now (بيانات قبل الترحيل لم تُستكمل بعد)
-    // يعني مدفوعًا كاملًا كاش كما كان تاريخيًا.
     const paidNowCents = purchase.paid_now === null ||
       purchase.paid_now === undefined
       ? totalCents
@@ -12561,20 +19785,15 @@ function supplierInvoiceStates(supplierId) {
     const offsetCents = Math.max(
       0, Math.round(Number(returns.offset_cents) || 0)
     );
-    const grossDueCents = Math.max(
-      0, totalCents - paidNowCents - offsetCents
-    );
-
-    let pool = poolBySupplier.get(purchase.supplier_id) || 0;
-    const allocatedCents = Math.min(pool, grossDueCents);
-    pool -= allocatedCents;
-    poolBySupplier.set(purchase.supplier_id, pool);
-
     return {
+      is_opening: false,
+      opening_id: null,
       purchase_id: purchase.id,
       supplier_id: purchase.supplier_id,
       invoice_number: purchase.invoice_number,
       created_at: purchase.created_at,
+      ledger_date: null,
+      note: null,
       total_cents: totalCents,
       paid_now_cents: paidNowCents,
       payment_method: purchase.payment_method || 'cash',
@@ -12595,9 +19814,38 @@ function supplierInvoiceStates(supplierId) {
       refund_cents: Math.max(
         0, Math.round(Number(returns.refund_cents) || 0)
       ),
+      gross_due_cents: Math.max(
+        0, totalCents - paidNowCents - offsetCents
+      ),
+      sort_date: String(purchase.created_at || '').slice(0, 10)
+    };
+  });
+  const documents = [...openingDocs, ...purchaseDocs].sort(
+    (a, b) => {
+      if (a.supplier_id !== b.supplier_id) {
+        return (a.supplier_id || 0) - (b.supplier_id || 0);
+      }
+      if (a.sort_date !== b.sort_date) {
+        return a.sort_date < b.sort_date ? -1 : 1;
+      }
+      if (a.is_opening !== b.is_opening) {
+        return a.is_opening ? -1 : 1;
+      }
+      return (a.opening_id || a.purchase_id) -
+        (b.opening_id || b.purchase_id);
+    });
+  return documents.map(doc => {
+    let pool = poolBySupplier.get(doc.supplier_id) || 0;
+    const allocatedCents = Math.min(pool, doc.gross_due_cents);
+    pool -= allocatedCents;
+    poolBySupplier.set(doc.supplier_id, pool);
+    const { sort_date, gross_due_cents, ...state } = doc;
+    void sort_date;
+    return {
+      ...state,
       allocated_payment_cents: allocatedCents,
-      paid_total_cents: paidNowCents + allocatedCents,
-      due_cents: grossDueCents - allocatedCents
+      paid_total_cents: doc.paid_now_cents + allocatedCents,
+      due_cents: gross_due_cents - allocatedCents
     };
   });
 }
@@ -12643,9 +19891,15 @@ function purchaseStateById(purchaseId, supplierId) {
 }
 
 ipcMain.handle('suppliers:getAll', () => {
-  requireAnyPermission([
+  const supplierListActor = requireAnyPermission([
     'suppliers:view', 'suppliers:add', 'purchases:create'
   ]);
+  // صلاحية مسحوبة تُغلق فعلًا (دفعة الأسماء): من معه إنشاء
+  // شراء وحده يختار موردًا بالاسم فقط، بلا هاتف/عنوان/
+  // أرصدة — عكس حجب العميل السليم كان يتسرب هنا.
+  const canSeeSupplierDetails =
+    hasPermission(supplierListActor, 'suppliers:view') ||
+    hasPermission(supplierListActor, 'suppliers:add');
 
   const suppliers = db.prepare(`
     SELECT *
@@ -12664,18 +19918,25 @@ ipcMain.handle('suppliers:getAll', () => {
       balance_cents: 0,
       open_invoices_count: 0,
       oldest_due_at: null,
+      oldest_open_is_opening: false,
+      oldest_open_ledger_date: null,
       total_purchases_cents: 0,
       total_paid_now_cents: 0,
       total_offset_cents: 0
     };
     entry.balance_cents += state.due_cents;
-    entry.total_purchases_cents += state.total_cents;
-    entry.total_paid_now_cents += state.paid_now_cents;
-    entry.total_offset_cents += state.due_offset_cents;
+    if (!state.is_opening) {
+      entry.total_purchases_cents += state.total_cents;
+      entry.total_paid_now_cents += state.paid_now_cents;
+      entry.total_offset_cents += state.due_offset_cents;
+    }
     if (state.due_cents > 0) {
       entry.open_invoices_count += 1;
       if (!entry.oldest_due_at) {
         entry.oldest_due_at = state.created_at;
+        entry.oldest_open_is_opening = !!state.is_opening;
+        entry.oldest_open_ledger_date =
+          state.ledger_date || null;
       }
     }
     bySupplier.set(state.supplier_id, entry);
@@ -12685,6 +19946,7 @@ ipcMain.handle('suppliers:getAll', () => {
     SELECT supplier_id,
            COALESCE(SUM(ROUND(amount * 100)), 0) AS paid_cents
     FROM supplier_payments
+    WHERE reversed_at IS NULL
     GROUP BY supplier_id
   `).all();
   const paymentsBySupplier = new Map(paymentRows.map(row => [
@@ -12696,13 +19958,21 @@ ipcMain.handle('suppliers:getAll', () => {
       balance_cents: 0,
       open_invoices_count: 0,
       oldest_due_at: null,
+      oldest_open_is_opening: false,
+      oldest_open_ledger_date: null,
       total_purchases_cents: 0,
       total_paid_now_cents: 0,
       total_offset_cents: 0
     };
     supplier.balance_due = entry.balance_cents / 100;
+    supplier.total_opening = openingBalanceEffectiveCents(
+      'supplier', supplier.id) / 100;
     supplier.open_invoices_count = entry.open_invoices_count;
     supplier.oldest_due_at = entry.oldest_due_at;
+    supplier.oldest_open_is_opening =
+      entry.oldest_open_is_opening;
+    supplier.oldest_open_ledger_date =
+      entry.oldest_open_ledger_date;
     supplier.total_purchases =
       entry.total_purchases_cents / 100;
     supplier.total_paid_now =
@@ -12711,10 +19981,76 @@ ipcMain.handle('suppliers:getAll', () => {
       (paymentsBySupplier.get(supplier.id) || 0) / 100;
     supplier.total_due_offset =
       entry.total_offset_cents / 100;
+    if (!canSeeSupplierDetails) {
+      supplier.phone = null;
+      supplier.address = null;
+      supplier.notes = null;
+      supplier.balance_due = null;
+      supplier.total_opening = null;
+      supplier.open_invoices_count = null;
+      supplier.oldest_due_at = null;
+      supplier.oldest_open_is_opening = null;
+      supplier.oldest_open_ledger_date = null;
+      supplier.total_purchases = null;
+      supplier.total_paid_now = null;
+      supplier.total_payments = null;
+      supplier.total_due_offset = null;
+      supplier.details_hidden = true;
+    }
   }
 
   return suppliers;
 });
+
+// تحذير المورد مكرر الاسم (جزء المحاسبين 5، 2.19.29): تحذير
+// لا منع — موردان بنفس الاسم قد يكونان حقيقيين، لكن فاتورة
+// 8,983.20 تلتصق بالمورد الغلط قبل التسجيل فالمراجعة بعدين
+// لا تميزها ويدفع المالك مرتين. المقارنة على الاسم مطبعًا
+// (مسافات زائدة وحالة أحرف وتشكيل/تطويل لا تصنع اسمًا جديدًا)
+// والتحذير يسمي الموجود بهاتفه حتى يفرق المستخدم قبل التأكيد.
+// علم التأكيد خارج هوية المحاولة كأعلام التأكيد الأخرى.
+function normalizedSupplierName(name) {
+  // نفس تطبيع العميل حرفيًا (دفعة الأسماء): ة/ه وهمزات
+  // وى/ي وتشكيل وأرقام مشرقية لا تصنع موردًا ثانيًا —
+  // «شركة الأمل» و«شركه الامل» شخص واحد للحارس.
+  return String(name || '')
+    .toLowerCase()
+    .replace(/[ً-ٰٟـ]/g, '')
+    .replace(/[إأآٱ]/g, 'ا')
+    .replace(/ة/g, 'ه')
+    .replace(/ى/g, 'ي')
+    .replace(/ؤ/g, 'و')
+    .replace(/ئ/g, 'ي')
+    .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x660))
+    .replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x6F0))
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function duplicateSupplierWarning(name, excludeId, phone, aspects) {
+  const matchName = !aspects || aspects.name !== false;
+  const matchPhone = !aspects || aspects.phone !== false;
+  const wanted = normalizedSupplierName(name);
+  const wantedPhone = normalizePhoneForCompare(phone);
+  const rows = db.prepare(
+    'SELECT id, name, phone FROM suppliers ORDER BY id'
+  ).all();
+  const dupes = rows.filter((row) =>
+    row.id !== excludeId &&
+    ((matchName && normalizedSupplierName(row.name) === wanted) ||
+     (matchPhone && wantedPhone &&
+      normalizePhoneForCompare(row.phone) === wantedPhone))
+  );
+  if (!dupes.length) return null;
+  return 'DUPLICATE_SUPPLIER_CONFIRM: يوجد مورد مسجل أصلًا ' +
+    'بنفس الاسم أو رقم التليفون «' + name.trim() + '»' +
+    dupes.map((row) => ' («' + row.name + '»' +
+      (row.phone
+        ? '، هاتفه ' + row.phone : '، بلا هاتف مسجل') + ')'
+    ).join('، ') +
+    ' — لو ده نفس المورد فلا تضفه تاني حتى لا ينقسم ' +
+    'مستحقه على سجلين، ولو مورد مختلف فعلًا فأكد.';
+}
 
 ipcMain.handle('suppliers:add', (event, supplier) => {
   const supplierActor = requirePermission('suppliers:add');
@@ -12741,6 +20077,15 @@ ipcMain.handle('suppliers:add', (event, supplier) => {
 
   if (supplier.name.trim().length > 200) {
     throw new Error('اسم المورد أطول من اللازم (200 حرف كحد أقصى)');
+  }
+
+  if (supplier.confirmDuplicateSupplier !== true) {
+    const duplicateWarning = duplicateSupplierWarning(
+      supplier.name, null,
+      typeof supplier.phone === 'string' ? supplier.phone : null);
+    if (duplicateWarning) {
+      throw new Error(duplicateWarning);
+    }
   }
 
   const cleanSupplierField = (value, label, max) => {
@@ -12851,6 +20196,25 @@ ipcMain.handle('suppliers:update', (event, data) => {
 
   const phone = phoneInput === undefined
     ? existing.phone : phoneInput;
+  // إعادة التسمية أو نقل هاتف مورد آخر نفس خطر الإضافة
+  // المكررة (دفعة الأسماء): التحذير بالاسم والهاتف معًا.
+  if (data.confirmDuplicateSupplier !== true &&
+      (normalizedSupplierName(data.name) !==
+        normalizedSupplierName(existing.name) ||
+       normalizePhoneForCompare(phone) !==
+        normalizePhoneForCompare(existing.phone))) {
+    const duplicateWarning = duplicateSupplierWarning(
+      data.name, data.id, phone, {
+        name: normalizedSupplierName(data.name) !==
+          normalizedSupplierName(existing.name),
+        phone: normalizePhoneForCompare(phone) !==
+          normalizePhoneForCompare(existing.phone)
+      });
+    if (duplicateWarning) {
+      throw new Error(duplicateWarning);
+    }
+  }
+
   const address = addressInput === undefined
     ? existing.address : addressInput;
   const notes = notesInput === undefined
@@ -12887,9 +20251,14 @@ ipcMain.handle('suppliers:update', (event, data) => {
 // آخره بتخصيص FIFO نفسه الذي يبني رصيد شاشة الموردين،
 // فمجموع متبقيها يساوي رصيد الكشف بالضبط.
 ipcMain.handle('suppliers:getStatement', (event, data) => {
-  requireAnyPermission([
+  const statementActor = requireAnyPermission([
     'suppliers:view', 'suppliers:add', 'purchases:create'
   ]);
+  // إنشاء الشراء وحده يفتح السداد والمستحق والفواتير
+  // المفتوحة، لا تاريخ المورد ولا بياناته الخاصة.
+  const statementRestricted =
+    !hasPermission(statementActor, 'suppliers:view') &&
+    !hasPermission(statementActor, 'suppliers:add');
 
   const supplierId = data && Number.isInteger(data.supplierId)
     ? data.supplierId
@@ -12911,7 +20280,8 @@ ipcMain.handle('suppliers:getStatement', (event, data) => {
 
   const purchases = db.prepare(`
     SELECT id, invoice_number, total, paid_now,
-           payment_method, notes, created_at, created_by
+           payment_method, notes, created_at, created_by,
+           is_opening_stock
     FROM purchases
     WHERE supplier_id = ?
     ORDER BY created_at ASC, id ASC
@@ -12919,7 +20289,8 @@ ipcMain.handle('suppliers:getStatement', (event, data) => {
 
   const payments = db.prepare(`
     SELECT id, amount, payment_method, notes,
-           created_at, created_by
+           created_at, created_by, reversed_at,
+           reversal_reason, reversed_by
     FROM supplier_payments
     WHERE supplier_id = ?
     ORDER BY created_at ASC, id ASC
@@ -12929,7 +20300,7 @@ ipcMain.handle('suppliers:getStatement', (event, data) => {
     SELECT pr.id, pr.purchase_id, pr.total_refund,
            pr.due_offset, pr.cash_refund, pr.card_refund,
            pr.wallet_refund, pr.instapay_refund,
-           pr.refund_method, pr.reason,
+           pr.refund_method, pr.reason, pr.reversal_of_id,
            pr.created_at, pr.created_by
     FROM purchase_returns pr
     JOIN purchases p ON p.id = pr.purchase_id
@@ -12939,7 +20310,23 @@ ipcMain.handle('suppliers:getStatement', (event, data) => {
 
   const entries = [];
 
-  for (const purchase of purchases) {
+  for (const opening of openingBalanceRows(
+      'supplier', supplierId)) {
+    entries.push({
+      type: 'opening_balance',
+      id: opening.id,
+      created_at: opening.ledger_date
+        ? opening.ledger_date + ' 00:00:00'
+        : opening.created_at,
+      ledger_date: opening.ledger_date,
+      amount: opening.effective_cents / 100,
+      notes: opening.note,
+      created_by: opening.created_by
+    });
+  }
+
+  for (const purchase of purchases.filter(
+      row => !row.is_opening_stock)) {
     const totalCents = Math.round(purchase.total * 100);
     const paidNowCents = purchase.paid_now === null ||
       purchase.paid_now === undefined
@@ -12961,7 +20348,9 @@ ipcMain.handle('suppliers:getStatement', (event, data) => {
 
   for (const purchaseReturn of returns) {
     entries.push({
-      type: 'purchase_return',
+      type: purchaseReturn.reversal_of_id
+        ? 'purchase_return_reversal' : 'purchase_return',
+      reversal_of_id: purchaseReturn.reversal_of_id || null,
       id: purchaseReturn.id,
       purchase_id: purchaseReturn.purchase_id,
       created_at: purchaseReturn.created_at,
@@ -12993,12 +20382,25 @@ ipcMain.handle('suppliers:getStatement', (event, data) => {
       created_at: payment.created_at,
       amount: payment.amount,
       payment_method: payment.payment_method || 'cash',
+      received_cash: payment.received_cash ?? null,
+      printed_before:
+        documentPrintedBefore('customer_payment', payment.id),
       notes: payment.notes,
-      created_by: payment.created_by
+      created_by: payment.created_by,
+      ...paymentReversedState(payment)
     });
   }
 
-  const typeRank = { purchase: 0, purchase_return: 1, payment: 2 };
+  for (const correction of paymentCorrectionEntries(
+      'supplier', supplierId)) {
+    entries.push(correction);
+  }
+
+  const typeRank = {
+    opening_balance: -1, purchase: 0,
+    purchase_return: 1, purchase_return_reversal: 1,
+    payment: 2, correction: 3
+  };
 
   entries.sort((a, b) => {
     if (a.created_at !== b.created_at) {
@@ -13011,17 +20413,35 @@ ipcMain.handle('suppliers:getStatement', (event, data) => {
   });
 
   let balanceCents = 0;
+  const reversedPaymentIds = new Set(
+    payments.filter(payment => payment.reversed_at)
+      .map(payment => payment.id));
 
   for (const entry of entries) {
     const amountCents = Math.round(entry.amount * 100);
-    balanceCents += entry.type === 'purchase'
-      ? amountCents
-      : -amountCents;
+    // دفعة 2: الأصلية الموسومة باقية في الكشف بسالبها،
+    // فسطر عكسها التاريخي يضيف المبلغ راجعًا ويجمع
+    // الكشف على الرصيد؛ تصحيح حذف الوردية المفتوحة
+    // أصلُه غائب فيبقى تفسيرًا بصفر كما كان.
+    entry.historical_reversal = entry.type === 'correction' &&
+      (entry.kind === 'reverse' || entry.kind === 'delete') &&
+      reversedPaymentIds.has(entry.payment_id);
+    balanceCents += entry.type === 'correction'
+      ? (entry.historical_reversal ? amountCents : 0)
+      : entry.type === 'purchase' ||
+          entry.type === 'opening_balance'
+        ? amountCents
+        : -amountCents;
     // الرصيد المعروض لا ينزل تحت الصفر أبدًا؛ الحساب
     // الجاري بلا قصّ حتى لا يأكل القصّ جزءًا من دفعة أو
     // إزاحة في ترتيب زمني متداخل فيختلف رصيد الكشف عن
     // مجموع الحركات (نفس قاعدة كشف العميل).
-    entry.balance_after = Math.max(0, balanceCents) / 100;
+    entry.balance_after = entry.type === 'correction' &&
+        !entry.historical_reversal &&
+        entry.balance_after_snapshot !== null &&
+        entry.balance_after_snapshot !== undefined
+      ? entry.balance_after_snapshot
+      : Math.max(0, balanceCents) / 100;
   }
 
   let entriesLimit = data && Number(data.limit);
@@ -13042,6 +20462,8 @@ ipcMain.handle('suppliers:getStatement', (event, data) => {
     .filter(state => state.due_cents > 0)
     .map(state => ({
       purchase_id: state.purchase_id,
+      opening_id: state.opening_id,
+      is_opening: !!state.is_opening,
       invoice_number: state.invoice_number,
       created_at: state.created_at,
       total: state.total_cents / 100,
@@ -13056,7 +20478,15 @@ ipcMain.handle('suppliers:getStatement', (event, data) => {
     (sum, row) => sum + Math.round(pick(row) * 100), 0
   );
 
-  return {
+  supplier.name_is_duplicate =
+    duplicateSupplierWarning(supplier.name, supplier.id) !== null;
+  if (statementRestricted) {
+    supplier.phone = null;
+    supplier.address = null;
+    supplier.notes = null;
+    supplier.details_hidden = true;
+  }
+  const statementResult = {
     supplier,
     entries: shownEntries,
     entries_total: entriesTotal,
@@ -13064,13 +20494,20 @@ ipcMain.handle('suppliers:getStatement', (event, data) => {
     balance_due: Math.max(0, balanceCents) / 100,
     open_invoices: openInvoices,
     totals: {
-      total_purchases: sumCents(purchases, p => p.total) / 100,
-      total_paid_now: purchases.reduce((sum, p) => sum + (
+      total_opening: openingBalanceEffectiveCents(
+        'supplier', supplierId) / 100,
+      total_purchases: sumCents(
+        purchases.filter(p => !p.is_opening_stock),
+        p => p.total) / 100,
+      total_paid_now: purchases.filter(
+        p => !p.is_opening_stock).reduce((sum, p) => sum + (
         p.paid_now === null || p.paid_now === undefined
           ? Math.round(p.total * 100)
           : Math.round(p.paid_now * 100)
       ), 0) / 100,
-      total_payments: sumCents(payments, p => p.amount) / 100,
+      total_payments: sumCents(
+        payments.filter(p => !p.reversed_at),
+        p => p.amount) / 100,
       total_due_offset:
         sumCents(returns, r => r.due_offset || 0) / 100,
       total_cash_refund:
@@ -13090,6 +20527,15 @@ ipcMain.handle('suppliers:getStatement', (event, data) => {
         sumCents(returns, r => r.total_refund || 0) / 100
     }
   };
+  if (statementRestricted) {
+    statementResult.entries = [];
+    statementResult.entries_total = 0;
+    statementResult.entries_truncated = false;
+    for (const key of Object.keys(statementResult.totals)) {
+      statementResult.totals[key] = null;
+    }
+  }
+  return statementResult;
 });
 
 // سداد مستحق مورد بصلاحية إنشاء
@@ -13112,6 +20558,9 @@ ipcMain.handle('suppliers:pay', (event, data) => {
       supplierPayAttempt.previousResult) {
     return supplierPayAttempt.previousResult;
   }
+  assertClockNotRolledBackForFinancial(
+    supplierPayActor, 'دفعة مورد', 'supplier_payments'
+  );
 
   if (
     !data ||
@@ -13144,6 +20593,8 @@ ipcMain.handle('suppliers:pay', (event, data) => {
 
   const paymentMethod =
     parseSupplierPaymentMethod(data.paymentMethod);
+  const recipientText =
+    electronicRecipientText(data, paymentMethod);
 
   let notes = null;
   if (data.notes !== undefined && data.notes !== null &&
@@ -13157,6 +20608,9 @@ ipcMain.handle('suppliers:pay', (event, data) => {
         'ملاحظات الدفعة أطول من اللازم (500 حرف كحد أقصى)'
       );
     }
+  }
+  if (recipientText) {
+    notes = notes ? notes + ' — ' + recipientText : recipientText;
   }
 
   const amount = amountCents / 100;
@@ -13197,6 +20651,8 @@ ipcMain.handle('suppliers:pay', (event, data) => {
       );
       allocations.push({
         purchase_id: state.purchase_id,
+        opening_id: state.opening_id,
+        is_opening: !!state.is_opening,
         amount: allocated / 100
       });
       remainingCents -= allocated;
@@ -13233,10 +20689,13 @@ ipcMain.handle('suppliers:pay', (event, data) => {
         ' بمبلغ ' + amount +
         ' بوسيلة دفع: ' +
         SUPPLIER_PAYMENT_METHOD_LABELS[paymentMethod] +
-        ' — خُصصت لأقدم المستحقات (فاتورة ' +
+        ' — خُصصت لأقدم المستحقات (' +
         allocations.map(a =>
-          a.purchase_id + ': ' + a.amount.toFixed(2)
-        ).join('، فاتورة ') +
+          (a.is_opening
+            ? 'رصيد افتتاحي #' + a.opening_id
+            : 'فاتورة ' + a.purchase_id) +
+          ': ' + a.amount.toFixed(2)
+        ).join('، ') +
         ') — المتبقي للمورد ' +
         (balanceAfterCents / 100) + ' جنيه' +
         (notes ? ' — ' + notes : '')
@@ -13255,6 +20714,448 @@ ipcMain.handle('suppliers:pay', (event, data) => {
   return executeDurableAttempt(
     supplierPayAttempt, () => recordPayment()
   );
+});
+
+// عكس دفعة مورد خاطئة (دفعة رحلة المورد): للمالك وحده
+// وبسبب إلزامي، على مرآة حذف دفعة العميل — يُحذف صف
+// الدفعة فيعود مستحق المورد كما كان، والكاش يُعكس بحركة
+// خزينة داخلة مختومة بمسدّد الدفعة الأصلي حتى يتسق ملخص
+// ورديته، وغير النقدي يختفي من سطر تسوية وسيلته تلقائيًا
+// لأن السطر يُجمع من صفوف الدفعات نفسها. حارس مرتجع
+// الفائض مضيّق بعلّته (دفعة تعديل/حذف 3): العكس يُرفض
+// فقط إن كان فائض مرتجع لاحق مرتبطًا بتخصيص هذه الدفعة
+// نفسها (شريحتها في تخصيص FIFO الحالي، بما فيه ائتمان
+// انتقل تخصيصه منها لفاتورة لاحقة فاستُهلك فيها) فيصير الرد
+// مزدوجًا، أو إن تجاوز الفائض اللاحق كل ما دُفع فعلًا
+// بعد العكس فيصنع مستحقًا سالبًا. مرتجع فائض على فاتورة
+// أخرى مسددة بغير هذه الدفعة لا يمنع: دفعة 5,000 على
+// مورد غلط ثم فائض على فاتورة أخرى مسددة مدفوعًا الآن
+// تُعكس عاديًا فيعود مستحق فاتورتها كما كان.
+ipcMain.handle('suppliers:reversePayment', (event, data) => {
+  const reversePaymentActor = requireOwner();
+  assertWritable();
+
+  if (
+    !data ||
+    !Number.isInteger(data.paymentId) ||
+    data.paymentId < 1
+  ) {
+    throw new Error('رقم الدفعة غير صحيح');
+  }
+
+  if (
+    data.reason !== undefined &&
+    data.reason !== null &&
+    typeof data.reason !== 'string'
+  ) {
+    throw new Error('سبب عكس الدفعة يجب أن يكون نصًا');
+  }
+  const reverseReason = typeof data.reason === 'string'
+    ? data.reason.trim()
+    : '';
+  if (!reverseReason) {
+    throw new Error(
+      'اكتب سبب عكس الدفعة أولًا ليُحفظ مع العملية في سجل العمليات'
+    );
+  }
+  if (reverseReason.length > 500) {
+    throw new Error(
+      'سبب عكس الدفعة أطول من اللازم (500 حرف كحد أقصى)'
+    );
+  }
+
+  const reverseAttempt = beginAttempt(
+    'supplier_payment_reversal', reversePaymentActor, data
+  );
+  if (reverseAttempt && reverseAttempt.previousResult) {
+    return reverseAttempt.previousResult;
+  }
+  assertClockNotRolledBackForFinancial(
+    reversePaymentActor, 'عكس دفعة مورد', 'supplier_payments'
+  );
+  const reversePayment = db.transaction(() => {
+    const payment = db.prepare(`
+      SELECT
+        p.id, p.supplier_id, p.amount, p.payment_method,
+        p.notes, p.created_by, p.created_at, p.reversed_at,
+        s.name AS supplier_name
+      FROM supplier_payments p
+      JOIN suppliers s ON s.id = p.supplier_id
+      WHERE p.id = ?
+    `).get(data.paymentId);
+
+    if (!payment) {
+      throw new Error('الدفعة غير موجودة');
+    }
+    if (payment.reversed_at) {
+      throw new Error(
+        'الدفعة معكوسة أصلًا وموسومة في كشف المورد — ' +
+        'لا تُعكس مرتين');
+    }
+
+    // حارس الفائض المضيّق: شريحة هذه الدفعة وحدها في
+    // تخصيص FIFO الحالي (الدفعات بترتيبها على الفواتير
+    // بترتيبها، بقروش صحيحة). فائض مرتجع لاحق على فاتورة
+    // داخل شريحتها = رد بُني على تخصيصها، وعكسها يحيي
+    // مستحقًا رُدّ فائضه فعلًا فيُرفض بقدر الارتباط.
+    // فائض على فاتورة خارج الشريحة (مسددة مدفوعًا الآن أو
+    // بدفعات أخرى) لا يمنع، وائتمان انتقل تخصيصه من
+    // الدفعة لفاتورة لاحقة فاستُهلك فيها يظهر في شريحتها
+    // الحالية فيُحرس كذلك.
+    const paymentCents = Math.round(Number(payment.amount) * 100);
+    const supplierPayments = db.prepare(`
+      SELECT id, ROUND(amount * 100) AS amount_cents
+      FROM supplier_payments
+      WHERE supplier_id = ?
+        AND (reversed_at IS NULL OR id = ?)
+      ORDER BY created_at ASC, id ASC
+    `).all(payment.supplier_id, payment.id);
+    let paymentSliceStart = 0;
+    let paymentSliceEnd = 0;
+    let poolBeforeCents = 0;
+    for (const row of supplierPayments) {
+      const rowCents = Math.max(0, Math.round(row.amount_cents));
+      if (row.id === payment.id) {
+        paymentSliceStart = poolBeforeCents;
+        paymentSliceEnd = poolBeforeCents + rowCents;
+      }
+      poolBeforeCents += rowCents;
+    }
+    const states = supplierInvoiceStates(payment.supplier_id);
+    const sliceByPurchase = new Map();
+    let allocatedBeforeCents = 0;
+    for (const state of states) {
+      const allocatedStart = allocatedBeforeCents;
+      const allocatedEnd =
+        allocatedBeforeCents + state.allocated_payment_cents;
+      const sliceCents = Math.max(
+        0,
+        Math.min(allocatedEnd, paymentSliceEnd) -
+          Math.max(allocatedStart, paymentSliceStart)
+      );
+      if (sliceCents > 0) {
+        sliceByPurchase.set(state.purchase_id, sliceCents);
+      }
+      allocatedBeforeCents = allocatedEnd;
+    }
+
+    // الفائض الصافي: عكس مرتجع شراء (دفعة 1) يرد الفائض
+    // للمورد بمستند سالب مرتبط، فحارس الفائض يقرأ صافي
+    // الأصلي ناقص ما عُكس منه لا الأصلي وحده.
+    const surplusReturns = db.prepare(`
+      SELECT
+        pr.id, pr.purchase_id, pr.created_at,
+        COALESCE(ROUND(pr.cash_refund * 100), 0) +
+          COALESCE(ROUND(pr.card_refund * 100), 0) +
+          COALESCE(ROUND(pr.wallet_refund * 100), 0) +
+          COALESCE(ROUND(pr.instapay_refund * 100), 0) +
+          COALESCE((
+            SELECT SUM(
+              COALESCE(ROUND(rv.cash_refund * 100), 0) +
+              COALESCE(ROUND(rv.card_refund * 100), 0) +
+              COALESCE(ROUND(rv.wallet_refund * 100), 0) +
+              COALESCE(ROUND(rv.instapay_refund * 100), 0))
+            FROM purchase_returns rv
+            WHERE rv.reversal_of_id = pr.id
+          ), 0) AS surplus_cents
+      FROM purchase_returns pr
+      JOIN purchases pu ON pu.id = pr.purchase_id
+      WHERE pu.supplier_id = ?
+        AND pr.reversal_of_id IS NULL
+      ORDER BY pr.id ASC
+    `).all(payment.supplier_id)
+      .filter(row => Math.round(row.surplus_cents) > 0);
+    const paymentAudit = db.prepare(`
+      SELECT MAX(id) AS id FROM audit_log
+      WHERE action = 'supplier_payment'
+        AND entity = 'supplier_payments'
+        AND entity_id = ?
+    `).get(payment.id);
+
+    let laterSurplusCents = 0;
+    for (const surplusReturn of surplusReturns) {
+      const returnAudit = db.prepare(`
+        SELECT MAX(id) AS id FROM audit_log
+        WHERE action = 'purchase_return'
+          AND entity = 'purchase_returns'
+          AND entity_id = ?
+      `).get(surplusReturn.id);
+      const later = paymentAudit && paymentAudit.id &&
+          returnAudit && returnAudit.id
+        ? returnAudit.id > paymentAudit.id
+        : surplusReturn.created_at >= payment.created_at;
+      if (!later) continue;
+
+      const surplusCents = Math.max(
+        0, Math.round(surplusReturn.surplus_cents));
+      laterSurplusCents += surplusCents;
+      const linkedCents = Math.min(
+        surplusCents,
+        sliceByPurchase.get(surplusReturn.purchase_id) || 0
+      );
+      if (linkedCents > 0) {
+        throw new Error(
+          'لا يمكن عكس هذه الدفعة لأن مرتجع شراء لاحقًا على ' +
+          'فاتورة ' + surplusReturn.purchase_id +
+          ' رُدّ فيه فائض ' +
+          (surplusCents / 100).toFixed(2) +
+          ' جنيه من المورد، منها ' +
+          (linkedCents / 100).toFixed(2) +
+          ' جنيه مرتبطة بتخصيص هذه الدفعة نفسها؛ عكسها ' +
+          'هيرجّع مستحقًا اتسدد واترد فائضه. صحّح بحركة ' +
+          'جديدة مسجلة بدل عكس الدفعة'
+        );
+      }
+    }
+
+    // شبكة المستحق السالب: لو تجاوز الفائض اللاحق كل ما
+    // يبقى مدفوعًا فعلًا بعد العكس (مدفوع الآن + دفعات
+    // باقية + إزاحات مرتجعات) فالرد صار بلا مقابل مدفوع،
+    // والعكس يصنع مستحقًا سالبًا — يُرفض ولو لم تكن
+    // الشريحة على فاتورة الفائض (بيانات قديمة مثلًا).
+    const paidNowCents = states.reduce(
+      (sum, state) => sum + state.paid_now_cents, 0);
+    const offsetCents = states.reduce(
+      (sum, state) => sum + state.due_offset_cents, 0);
+    const poolAfterCents = Math.max(
+      0, poolBeforeCents - paymentCents);
+    if (laterSurplusCents >
+        paidNowCents + poolAfterCents + offsetCents) {
+      throw new Error(
+        'لا يمكن عكس هذه الدفعة لأن فائض مرتجعات لاحقًا ' +
+        (laterSurplusCents / 100).toFixed(2) +
+        ' جنيه تجاوز ما سيبقى مدفوعًا للمورد فعلًا بعد ' +
+        'العكس؛ عكسها هيصنع مستحقًا سالبًا وردًا مزدوجًا. ' +
+        'صحّح بحركة جديدة مسجلة بدل عكس الدفعة'
+      );
+    }
+
+    // دفعة 2: بعد تقفيل ورديتها أو في يوم سابق يبقى
+    // الصف موسومًا بملاحظاته في فترته وسطر العكس اليوم؛
+    // داخل الوردية المفتوحة يبقى المحو الحالي كما هو.
+    const historical = paymentIsHistorical(payment.created_at);
+    if (historical) {
+      db.prepare(`
+        UPDATE supplier_payments
+        SET reversed_at = CURRENT_TIMESTAMP,
+            reversal_reason = ?, reversed_by = ?
+        WHERE id = ? AND reversed_at IS NULL
+      `).run(reverseReason, reversePaymentActor.id, payment.id);
+    } else {
+      db.prepare(
+        'DELETE FROM supplier_payments WHERE id = ?'
+      ).run(payment.id);
+    }
+
+    const paymentMethod = payment.payment_method || 'cash';
+
+    if (paymentMethod === 'cash') {
+      recordCashbox(
+        'in',
+        'supplier_payment',
+        payment.id,
+        payment.amount,
+        'عكس دفعة مورد خاطئة: ' + payment.supplier_name +
+          ' — ' + reverseReason,
+        payment.created_by
+      );
+    }
+
+    const balanceDue = supplierBalanceCents(payment.supplier_id) / 100;
+    const supplierBeforeCents = Math.max(
+      0, Math.round(balanceDue * 100) -
+        Math.round(Number(payment.amount) * 100));
+    recordPaymentCorrection({
+      partyType: 'supplier', partyId: payment.supplier_id,
+      paymentId: payment.id, kind: 'reverse',
+      amount: payment.amount, paymentMethod,
+      originalCreatedAt: payment.created_at,
+      collectedBy: payment.created_by,
+      notes: payment.notes, reason: reverseReason,
+      balanceBeforeCents: supplierBeforeCents,
+      balanceAfterCents: Math.round(balanceDue * 100)
+    });
+
+    logAudit(
+      'supplier_payment_reversal',
+      'supplier_payments',
+      payment.id,
+      'عكس دفعة مورد ' + payment.supplier_name +
+        ' بمبلغ ' + payment.amount +
+        ' بوسيلة دفع: ' +
+        SUPPLIER_PAYMENT_METHOD_LABELS[paymentMethod] +
+        (paymentMethod === 'cash'
+          ? ' (عُكست حركتها في الخزينة)'
+          : ' (غير نقدية — عُكست من تسوية وسيلتها)') +
+        ' — تاريخ الدفعة الأصلي ' + payment.created_at +
+        ' — دفعها ' +
+        (userDisplayName(payment.created_by) || '—') +
+        (payment.notes
+          ? ' — ملاحظاتها «' + payment.notes + '»' : '') +
+        ' — المستحق للمورد قبل العكس ' +
+        (supplierBeforeCents / 100) +
+        ' وبعده ' + balanceDue +
+        ' جنيه' +
+        (historical
+          ? ' — دفعة تاريخية بقي صفها موسومًا معكوسًا ' +
+            'في فترته وسطر العكس بتاريخ اليوم'
+          : '') +
+        ' — السبب: ' + reverseReason
+    );
+
+    return {
+      success: true,
+      id: payment.id,
+      supplierId: payment.supplier_id,
+      amount: payment.amount,
+      paymentMethod,
+      historical,
+      reversed: historical,
+      balance_due: balanceDue
+    };
+  });
+
+  return executeDurableAttempt(
+    reverseAttempt, () => reversePayment());
+});
+
+// نقل فاتورة شراء لمورد صحيح (دفعة رحلة المورد): للمالك
+// وحده ومدقق بالقديم والجديد. الدفعات اللاحقة ليست مرتبطة
+// بفاتورة بعينها بل بركة FIFO على موردها، فالنقل مسموح
+// فقط إن لم تُخصَّص لهذه الفاتورة دفعة لاحقة (allocated
+// صفر) ولا مرتجع شراء عليها، وإن لم يكن عند المورد الجديد
+// فائض بركة غير مخصَّص يبتلع مستحق الفاتورة المنقولة
+// صامتًا؛ غير ذلك رفض صريح بسببه. المدفوع الآن عند
+// الاستلام ينتقل نسبتُه مع الفاتورة كما هو، والمخزون
+// والتشغيلات لا تُمس.
+ipcMain.handle('purchases:moveSupplier', (event, data) => {
+  const moveSupplierActor = requireOwner();
+  assertWritable();
+  assertClockNotRolledBackForFinancial(
+    moveSupplierActor, 'نقل فاتورة شراء لمورد آخر', 'purchases'
+  );
+
+  if (
+    !data ||
+    !Number.isInteger(data.purchaseId) ||
+    data.purchaseId < 1 ||
+    !Number.isInteger(data.supplierId) ||
+    data.supplierId < 1
+  ) {
+    throw new Error('بيانات نقل الفاتورة غير صحيحة');
+  }
+
+  const movePurchase = db.transaction(() => {
+    const purchase = db.prepare(`
+      SELECT p.id, p.supplier_id, p.invoice_number, p.total,
+             p.is_opening_stock,
+             s.name AS supplier_name
+      FROM purchases p
+      LEFT JOIN suppliers s ON s.id = p.supplier_id
+      WHERE p.id = ?
+    `).get(data.purchaseId);
+
+    if (!purchase) {
+      throw new Error('فاتورة الشراء غير موجودة');
+    }
+    if (purchase.is_opening_stock) {
+      throw new Error(
+        'قيد مخزون افتتاحي لا يُنقل لمورد؛ مستحقه الحقيقي ' +
+        'قيد افتتاحي مستقل يُعكس ويُسجل من جديد عند الخطأ');
+    }
+
+    const newSupplier = db.prepare(
+      'SELECT id, name FROM suppliers WHERE id = ?'
+    ).get(data.supplierId);
+
+    if (!newSupplier) {
+      throw new Error('المورد الجديد غير موجود');
+    }
+
+    if (Number(purchase.supplier_id) === data.supplierId) {
+      throw new Error('الفاتورة على هذا المورد أصلًا');
+    }
+
+    const returnsCount = db.prepare(`
+      SELECT COUNT(*) AS n FROM purchase_returns
+      WHERE purchase_id = ?
+    `).get(purchase.id).n;
+
+    if (returnsCount > 0) {
+      throw new Error(
+        'لا يمكن نقل الفاتورة لأن عليها مرتجع شراء مسجلًا؛ ' +
+        'المرتجع وإزاحته وفائضه مربوطون بموردها الحالي'
+      );
+    }
+
+    const state = purchaseStateById(
+      purchase.id, purchase.supplier_id
+    );
+
+    if (state && state.allocated_payment_cents > 0) {
+      throw new Error(
+        'لا يمكن نقل الفاتورة لأن عليها دفعات سداد لاحقة ' +
+        'مخصصة لها بمبلغ ' +
+        (state.allocated_payment_cents / 100).toFixed(2) +
+        ' جنيه؛ اعكس الدفعة الخاطئة أولًا أو صحّح بحركة مسجلة'
+      );
+    }
+
+    // فائض بركة المورد الجديد: دفعات لاحقة زادت عن مستحقات
+    // فواتيره الحالية (بعد إزاحة مرتجع مثلًا) كانت ستبتلع
+    // مستحق المنقولة فور وصولها فلا يظهر مستحقها كاملًا.
+    const newStates = supplierInvoiceStates(data.supplierId);
+    const newPoolCents = db.prepare(`
+      SELECT COALESCE(SUM(ROUND(amount * 100)), 0) AS paid_cents
+      FROM supplier_payments
+      WHERE supplier_id = ?
+    `).get(data.supplierId).paid_cents;
+    const newAllocatedCents = newStates.reduce(
+      (sum, row) => sum + row.allocated_payment_cents, 0
+    );
+
+    if (Math.round(newPoolCents) > newAllocatedCents) {
+      throw new Error(
+        'لا يمكن نقل الفاتورة إلى ' + newSupplier.name +
+        ' لأن عنده دفعات سداد زائدة عن مستحقات فواتيره ' +
+        'الحالية بمبلغ ' +
+        ((Math.round(newPoolCents) - newAllocatedCents) / 100)
+          .toFixed(2) +
+        ' جنيه كانت هتتخصم من مستحقها صامتًا'
+      );
+    }
+
+    db.prepare(
+      'UPDATE purchases SET supplier_id = ? WHERE id = ?'
+    ).run(data.supplierId, purchase.id);
+
+    logAudit(
+      'purchase_supplier_move',
+      'purchases',
+      purchase.id,
+      'نقل فاتورة شراء #' + purchase.id +
+        (purchase.invoice_number
+          ? ' (رقم فاتورة المورد: ' +
+            purchase.invoice_number + ')'
+          : '') +
+        ' بإجمالي ' + purchase.total +
+        ' جنيه من المورد «' +
+        (purchase.supplier_name || 'غير محدد') +
+        '» (رقم ' + purchase.supplier_id + ') إلى المورد «' +
+        newSupplier.name + '» (رقم ' + newSupplier.id + ')'
+    );
+
+    return {
+      success: true,
+      purchaseId: purchase.id,
+      oldSupplierId: purchase.supplier_id,
+      oldSupplierName: purchase.supplier_name || null,
+      newSupplierId: newSupplier.id,
+      newSupplierName: newSupplier.name
+    };
+  });
+
+  return movePurchase();
 });
 
 // سقف مستقبلي واحد لصلاحية التشغيلات: غلطة سنة (2082 بدل
@@ -13316,13 +21217,203 @@ function parseStrictExpiryDate(value) {
   return value;
 }
 
+// حالة صلاحية تشغيلة/دفعة واحدة من مصدر واحد: منتهية،
+// فاسدة الصيغة (date() يعيد NULL فتختفي من البيع)، أو
+// صالحة. الفاسدة كالمنتهية في الجرد: فائضها بصفر لا
+// بقيمة كاملة لسلعة غير قابلة للبيع (جرد 04:42 دفعة 2).
+function expiryStateOf(value) {
+  const parsed = parseStrictExpiryDate(value);
+  if (!parsed) return 'invalid';
+  const now = new Date();
+  const today = now.getFullYear() + '-' +
+    String(now.getMonth() + 1).padStart(2, '0') + '-' +
+    String(now.getDate()).padStart(2, '0');
+  return parsed < today ? 'expired' : 'valid';
+}
+
+function expiryDaysLeft(value) {
+  const parsed = parseStrictExpiryDate(value);
+  if (!parsed) return null;
+  const parts = parsed.split('-').map(Number);
+  const target = Date.UTC(parts[0], parts[1] - 1, parts[2]);
+  const now = new Date();
+  const today = Date.UTC(
+    now.getFullYear(), now.getMonth(), now.getDate());
+  return Math.round((target - today) / 86400000);
+}
+
+function expiryAlertDaysSetting() {
+  const row = db.prepare(
+    "SELECT value FROM settings WHERE key = 'expiry_alert_days'"
+  ).get();
+  const parsed = Number(row && row.value);
+  return Number.isInteger(parsed) && parsed >= 0 &&
+      parsed <= 3650 ? parsed : 30;
+}
+
+// توفر طلبات العملاء التراكمي بأسبقية الطلب (دفعة طلبات
+// العملاء 2327): المخزون القابل للبيع فعلًا (غير منتهٍ،
+// والصنف غير مؤرشف وسعر بيعه موجب — صفر السعر لا يُباع
+// فلا يُقال عنه «متوفر») يُوزَّع عرضيًا على المعلّقة
+// الأقدم فالأحدث: كل طلب يُغطّى مما تبقّى بعد من قبله،
+// فلا يُوعد الكل بنفس العلبتين. توزيع عرض وتنبيه فقط —
+// لا حجز مخزون ولا منع لبيع الكاونتر؛ من باع لغيرهم
+// نقص المتاح وأعيد الحساب لحظيًا عند الفتح التالي.
+function customerRequestQueue(medicineIds) {
+  const byRequest = new Map();
+  const byMedicine = new Map();
+  const onlyIds = medicineIds
+    ? [...new Set(medicineIds)].filter(
+        (id) => Number.isInteger(id) && id > 0)
+    : null;
+
+  if (onlyIds && onlyIds.length === 0) {
+    return { byRequest, byMedicine };
+  }
+
+  const pendingWhere = onlyIds
+    ? 'AND cr.medicine_id IN (' +
+      onlyIds.map(() => '?').join(', ') + ')'
+    : 'AND cr.medicine_id IS NOT NULL';
+  const pending = db.prepare(`
+    SELECT cr.id, cr.customer_name, cr.phone, cr.medicine_id,
+      cr.medicine_name, cr.quantity, cr.created_at
+    FROM customer_requests cr
+    WHERE cr.status = 'pending' ${pendingWhere}
+    ORDER BY cr.medicine_id ASC, cr.created_at ASC, cr.id ASC
+  `).all(...(onlyIds || []));
+
+  const infoIds = onlyIds || [
+    ...new Set(pending.map((row) => row.medicine_id))
+  ];
+
+  if (infoIds.length > 0) {
+    const placeholders = infoIds.map(() => '?').join(', ');
+    const medicines = db.prepare(`
+      SELECT
+        m.id, m.name, m.selling_price, m.is_archived,
+        m.strips_per_box, m.tablets_per_box,
+        COALESCE((
+          SELECT SUM(b.quantity) FROM batches b
+          WHERE b.medicine_id = m.id AND b.quantity > 0
+            AND b.recalled_at IS NULL
+            AND date(b.expiry_date) >= date('now', 'localtime')
+        ), 0) AS boxes,
+        COALESCE((
+          SELECT SUM(o.strips_remaining) FROM opened_stock o
+          JOIN batches sb ON sb.id = o.source_batch_id
+          WHERE o.medicine_id = m.id
+            AND o.strips_remaining > 0
+            AND o.tablets_per_strip IS NULL
+            AND sb.recalled_at IS NULL
+            AND date(o.expiry_date) >= date('now', 'localtime')
+        ), 0) AS opened_strips,
+        COALESCE((
+          SELECT SUM(o.strips_remaining) FROM opened_stock o
+          JOIN batches sb ON sb.id = o.source_batch_id
+          WHERE o.medicine_id = m.id
+            AND o.strips_remaining > 0
+            AND o.tablets_per_strip IS NOT NULL
+            AND sb.recalled_at IS NULL
+            AND date(o.expiry_date) >= date('now', 'localtime')
+        ), 0) AS opened_tablets
+      FROM medicines m
+      WHERE m.id IN (${placeholders})
+    `).all(...infoIds);
+
+    for (const medicine of medicines) {
+      const unitsPerBox = medicine.tablets_per_box ||
+        medicine.strips_per_box || 1;
+      const stockUnits = medicine.tablets_per_box
+        ? medicine.boxes * medicine.tablets_per_box +
+          medicine.opened_tablets
+        : medicine.strips_per_box
+          ? medicine.boxes * medicine.strips_per_box +
+            medicine.opened_strips
+          : medicine.boxes;
+      const unavailableReason = medicine.is_archived
+        ? 'archived'
+        : !(medicine.selling_price > 0)
+          ? 'zero_price'
+          : null;
+      byMedicine.set(medicine.id, {
+        medicine_id: medicine.id,
+        medicine_name: medicine.name,
+        strips_per_box: medicine.strips_per_box,
+        tablets_per_box: medicine.tablets_per_box,
+        units_per_box: unitsPerBox,
+        stock_units: stockUnits,
+        sellable_units: unavailableReason ? 0 : stockUnits,
+        unavailable_reason: unavailableReason,
+        remaining_units: unavailableReason ? 0 : stockUnits,
+        pending_count: 0,
+        total_requested: 0,
+        total_requested_units: 0,
+        covered_count: 0,
+        partial_count: 0,
+        waiting_count: 0,
+        requesters: []
+      });
+    }
+  }
+
+  for (const row of pending) {
+    const info = byMedicine.get(row.medicine_id);
+    if (!info) {
+      continue;
+    }
+    const requestedUnits = row.quantity * info.units_per_box;
+    const coveredUnits = Math.min(
+      requestedUnits, info.remaining_units);
+    info.remaining_units -= coveredUnits;
+    const coverageState = info.unavailable_reason
+      ? 'unavailable'
+      : coveredUnits >= requestedUnits
+        ? 'full'
+        : coveredUnits > 0
+          ? 'partial'
+          : 'waiting';
+    const entry = {
+      id: row.id,
+      customer_name: row.customer_name,
+      phone: row.phone,
+      medicine_id: row.medicine_id,
+      medicine_name: row.medicine_name,
+      quantity: row.quantity,
+      created_at: row.created_at,
+      requested_units: requestedUnits,
+      covered_units: coveredUnits,
+      coverage_state: coverageState,
+      unavailable_reason: info.unavailable_reason,
+      sellable_units: info.sellable_units,
+      stock_units: info.stock_units,
+      units_per_box: info.units_per_box,
+      strips_per_box: info.strips_per_box,
+      tablets_per_box: info.tablets_per_box
+    };
+    byRequest.set(row.id, entry);
+    info.pending_count += 1;
+    info.total_requested += row.quantity;
+    info.total_requested_units += requestedUnits;
+    if (coverageState === 'full') info.covered_count += 1;
+    else if (coverageState === 'partial') info.partial_count += 1;
+    else info.waiting_count += 1;
+    info.requesters.push(entry);
+  }
+
+  return { byRequest, byMedicine };
+}
+
 // تنبيه وصول صنف مطلوب: بعد إتمام فاتورة شراء،
 // تُجمَّع الطلبات المعلّقة المرتبطة بالأصناف المشتراة للتو
-// (medicine_id مطابق وحالة pending فقط؛ الطلبات المتمّمة أو
-// الملغاة لا تُنبَّه، والطلبات باسم حر بلا medicine_id لا
-// تُنبَّه تلقائيًا — حدّ تصميمي موثّق). هذه قراءة لاحقة لنجاح
-// الشراء فقط؛ لا تغيّر منطق الشراء ولا معاملته في شيء.
-function pendingRequestAlerts(medicineIds) {
+// بأسبقيتها مع الواصل في الفاتورة والمجموع المطلوب ومن
+// غُطّي دوره ومن ينتظر (2327). بلا requests:view عدد
+// وكميات فقط — الأسماء والهواتف لا تخرج في البيانات
+// أصلًا، فلا يكفي إخفاؤها في الواجهة. الطلبات باسم حر
+// بلا medicine_id لا تُنبَّه تلقائيًا حتى تُربط بصنف.
+function pendingRequestAlerts(
+  medicineIds, arrivedByMedicine, canSeeRequesters
+) {
   const ids = [...new Set(medicineIds || [])].filter(
     (id) => Number.isInteger(id) && id > 0
   );
@@ -13331,52 +21422,49 @@ function pendingRequestAlerts(medicineIds) {
     return [];
   }
 
-  const placeholders = ids.map(() => '?').join(', ');
+  const { byMedicine } = customerRequestQueue(ids);
+  const groups = [];
 
-  const rows = db.prepare(`
-    SELECT
-      cr.id,
-      cr.customer_name,
-      cr.phone,
-      cr.medicine_id,
-      cr.medicine_name,
-      cr.quantity,
-      cr.created_at
-    FROM customer_requests cr
-    WHERE cr.status = 'pending'
-      AND cr.medicine_id IN (${placeholders})
-    ORDER BY cr.medicine_id ASC, cr.created_at ASC, cr.id ASC
-  `).all(...ids);
-
-  const groups = new Map();
-
-  for (const row of rows) {
-    if (!groups.has(row.medicine_id)) {
-      groups.set(row.medicine_id, {
-        medicine_id: row.medicine_id,
-        medicine_name: row.medicine_name,
-        count: 0,
-        requesters: []
-      });
+  for (const id of ids) {
+    const info = byMedicine.get(id);
+    if (!info || info.pending_count === 0) {
+      continue;
     }
-
-    const group = groups.get(row.medicine_id);
-
-    group.count += 1;
-    group.requesters.push({
-      id: row.id,
-      customer_name: row.customer_name,
-      phone: row.phone,
-      quantity: row.quantity,
-      created_at: row.created_at
+    groups.push({
+      medicine_id: id,
+      medicine_name: info.medicine_name,
+      count: info.pending_count,
+      arrived_quantity:
+        (arrivedByMedicine && arrivedByMedicine.get(id)) || 0,
+      total_requested: info.total_requested,
+      total_requested_units: info.total_requested_units,
+      covered_count: info.covered_count,
+      partial_count: info.partial_count,
+      waiting_count: info.waiting_count,
+      unavailable_reason: info.unavailable_reason,
+      units_per_box: info.units_per_box,
+      strips_per_box: info.strips_per_box,
+      tablets_per_box: info.tablets_per_box,
+      details_hidden: !canSeeRequesters,
+      requesters: canSeeRequesters ? info.requesters : []
     });
   }
 
-  return [...groups.values()];
+  return groups;
 }
 
 ipcMain.handle('purchases:complete', (event, purchase) => {
-  const purchaseActor = requirePermission('purchases:create');
+  const isOpeningStock = !!(purchase &&
+    (purchase.isOpeningStock === true ||
+      purchase.is_opening_stock === true));
+  // مخزون افتتاحي (ترحيل دفعة 1 + جرد دفعة 1): علم على
+  // فاتورة الشراء نفسها، مالك فقط خادميًا، بلا مدفوع ولا
+  // مستحق ولا درج ولا بونص، خارج مشتريات الفترة وكشف
+  // المورد، داخل المخزون وتكلفة البيع، والمنتهي يُسجل
+  // بصلاحيته الحقيقية محجورًا عن البيع.
+  const purchaseActor = isOpeningStock
+    ? requireOwner()
+    : requirePermission('purchases:create');
   assertWritable();
 
   const purchaseAttempt = beginAttempt(
@@ -13385,16 +21473,26 @@ ipcMain.handle('purchases:complete', (event, purchase) => {
   if (purchaseAttempt && purchaseAttempt.previousResult) {
     return purchaseAttempt.previousResult;
   }
+  assertClockNotRolledBackForFinancial(
+    purchaseActor, 'إتمام شراء', 'purchases'
+  );
 
   if (
     !purchase ||
-    !Number.isInteger(purchase.supplierId) ||
+    (!isOpeningStock && !Number.isInteger(purchase.supplierId)) ||
+    (isOpeningStock && purchase.supplierId !== undefined &&
+      purchase.supplierId !== null &&
+      !Number.isInteger(purchase.supplierId)) ||
     !Array.isArray(purchase.items) ||
     purchase.items.length === 0 ||
     purchase.items.length > 1000
   ) {
     throw new Error('بيانات فاتورة الشراء غير صحيحة');
   }
+  const openingCounterpart = isOpeningStock
+    ? (purchase.openingCounterpart === 'supplier_due'
+        ? 'supplier_due' : 'capital')
+    : null;
 
   if (
     purchase.notes !== undefined &&
@@ -13422,12 +21520,28 @@ ipcMain.handle('purchases:complete', (event, purchase) => {
         continue;
       }
 
+      item.bonusQuantity = item.bonusQuantity !== undefined
+        ? item.bonusQuantity
+        : (item.bonus_quantity !== undefined
+          ? item.bonus_quantity : 0);
+      item.openingLooseQuantity =
+        item.openingLooseQuantity !== undefined
+          ? item.openingLooseQuantity
+          : (item.opening_loose_quantity !== undefined
+              ? item.opening_loose_quantity : 0);
+      // سطر بقايا فرط افتتاحية لا يُدمج أبدًا: كل بقايا
+      // علبة مفتوحة دفعة فرط مستقلة أقل من علبة كاملة،
+      // ودمج سطرين كان يصنع دفعة فوق العلبة أو يخفي واحدة.
       const mergeKey = [
         item.medicineId,
         item.batchNumber,
         item.expiryDate,
         item.purchasePrice,
-        item.sellingPrice
+        item.sellingPrice,
+        item.openingLooseQuantity
+          ? 'loose:' + mergedItems.length + ':' +
+            item.openingLooseQuantity
+          : ''
       ].join('|');
       const existingIndex = mergedIndex.get(mergeKey);
 
@@ -13436,6 +21550,9 @@ ipcMain.handle('purchases:complete', (event, purchase) => {
         mergedItems.push({ ...item });
       } else {
         mergedItems[existingIndex].quantity += item.quantity;
+        mergedItems[existingIndex].bonusQuantity =
+          (mergedItems[existingIndex].bonusQuantity || 0) +
+          item.bonusQuantity;
       }
     }
 
@@ -13467,11 +21584,16 @@ ipcMain.handle('purchases:complete', (event, purchase) => {
   }
 
   const completePurchase = db.transaction(() => {
-    const supplier = db.prepare(
-      'SELECT id FROM suppliers WHERE id = ?'
-    ).get(purchase.supplierId);
+    const supplier = purchase.supplierId
+      ? db.prepare(
+          'SELECT id, name FROM suppliers WHERE id = ?'
+        ).get(purchase.supplierId)
+      : null;
 
-    if (!supplier) {
+    if (!supplier && !isOpeningStock) {
+      throw new Error('المورد غير موجود');
+    }
+    if (purchase.supplierId && !supplier) {
       throw new Error('المورد غير موجود');
     }
 
@@ -13484,7 +21606,7 @@ ipcMain.handle('purchases:complete', (event, purchase) => {
     // تحذير تكرار فاتورة مورد: نفس المورد ونفس الرقم
     // المسجل — تحذير لا منع، والتجاوز يُدوَّن في التدقيق.
     let duplicateInvoice = null;
-    if (invoiceNumber) {
+    if (invoiceNumber && !isOpeningStock) {
       duplicateInvoice = db.prepare(`
         SELECT id, total, created_at FROM purchases
         WHERE supplier_id = ? AND invoice_number = ?
@@ -13500,13 +21622,33 @@ ipcMain.handle('purchases:complete', (event, purchase) => {
 
     let total = 0;
 
+    // سعر بيع واحد لكل دواء في الفاتورة الواحدة، وإعادة
+    // تسعير الرف من الاستلام بصلاحية تعديل الأدوية وحدها:
+    // سطران لنفس الدواء بسعرين كان الأخير يكسب بصمت، وكاشير
+    // بلا medicines:price كان يعيد تسعير مخزون الصنف كله من
+    // فاتورة شراء فتسحب صلاحية التسعير شكلًا فقط. بلا
+    // الصلاحية يكمل الاستلام بسعر البيع القديم كما هو
+    // ويُسمّى في النتيجة والتدقيق، لا رفض للاستلام كله.
+    const canRepriceFromPurchase =
+      hasPermission(purchaseActor, 'medicines:price');
+    const sellingPriceByMedicine = new Map();
+    const sellingPriceKept = [];
+    const sellingPriceRefreshed = [];
+
     for (const item of purchase.items) {
       if (
         !item || typeof item !== 'object' ||
         !Number.isInteger(item.medicineId) ||
         !Number.isInteger(item.quantity) ||
-        item.quantity < 1 ||
+        item.quantity < 0 ||
+        (item.quantity + item.bonusQuantity < 1 &&
+          !(Number.isInteger(item.openingLooseQuantity) &&
+            item.openingLooseQuantity > 0)) ||
         item.quantity > 1000000 ||
+        !Number.isInteger(item.bonusQuantity) ||
+        item.bonusQuantity < 0 ||
+        item.bonusQuantity > 1000000 ||
+        item.quantity + item.bonusQuantity > 1000000 ||
         typeof item.batchNumber !== 'string' ||
         !item.batchNumber.trim() ||
         item.batchNumber.trim().length > 100 ||
@@ -13515,6 +21657,19 @@ ipcMain.handle('purchases:complete', (event, purchase) => {
         !Number.isFinite(item.sellingPrice)
       ) {
         throw new Error('بيانات أحد الأصناف غير صحيحة');
+      }
+
+      if (isOpeningStock &&
+          (item.bonusQuantity !== 0 ||
+            (item.quantity < 1 &&
+              !(Number.isInteger(item.openingLooseQuantity) &&
+                item.openingLooseQuantity > 0)))) {
+        throw new Error(
+          'المخزون الافتتاحي كمية رف فعلية بسعر شرائها ' +
+          'الحقيقي وبلا بونص؛ البونص والكمية الصفرية ' +
+          'لفاتورة شراء حقيقية، والكمية الصفرية افتتاحيًا ' +
+          'للبقايا المفتوحة وحدها'
+        );
       }
 
       if (item.purchasePrice <= 0) {
@@ -13535,16 +21690,31 @@ ipcMain.handle('purchases:complete', (event, purchase) => {
         );
       }
 
-      if (!isValidFutureExpiryDate(item.expiryDate)) {
+      const expiryOk = isOpeningStock
+        ? !!parseStrictExpiryDate(item.expiryDate)
+        : isValidFutureExpiryDate(item.expiryDate);
+      if (!expiryOk) {
+        const namedMedicine = db.prepare(
+          'SELECT name FROM medicines WHERE id = ?'
+        ).get(item.medicineId);
         throw new Error(
-          'تاريخ صلاحية أحد الأصناف غير صحيح أو منتهٍ أو أبعد ' +
-          'من 10 سنوات؛ استخدم صيغة YYYY-MM-DD وتاريخًا لم ' +
-          'ينتهِ بعد ولا يتجاوز 10 سنوات من اليوم'
+          'تاريخ صلاحية «' +
+          (namedMedicine ? namedMedicine.name : item.medicineId) +
+          '» تشغيلة «' + item.batchNumber +
+          '» غير صحيح' +
+          (isOpeningStock
+            ? ' أو أبعد من 10 سنوات؛ المنتهي الافتتاحي ' +
+              'يُسجل بصلاحيته الحقيقية محجورًا عن البيع'
+            : ' أو منتهٍ أو أبعد من 10 سنوات') +
+          '؛ استخدم صيغة YYYY-MM-DD' +
+          (isOpeningStock
+            ? '' : ' وتاريخًا لم ينتهِ بعد') +
+          ' ولا يتجاوز 10 سنوات من اليوم'
         );
       }
 
       const medicine = db.prepare(
-        'SELECT id, name, is_archived FROM medicines WHERE id = ?'
+        'SELECT id, name, is_archived, strips_per_box, tablets_per_box FROM medicines WHERE id = ?'
       ).get(item.medicineId);
 
       if (!medicine) {
@@ -13558,6 +21728,74 @@ ipcMain.handle('purchases:complete', (event, purchase) => {
           'الدواء «' + medicine.name + '» مؤرشف ولا يمكن شراؤه؛ ' +
           'ألغِ أرشفته أولًا إن أردت شراءه'
         );
+      }
+
+      // بقايا فرط افتتاحية (تفكيك دفعة 1): خانة اختيارية
+      // واحدة بأصغر وحدة تورث التشغيلة والصلاحية وسعر
+      // الشراء من نفس السطر. مالك فقط لأن الافتتاحي كله
+      // مالك فقط، وأقل من علبة كاملة لكل دفعة، ولا مرتجع
+      // مورد ولا مرتجع بيع سابق للنظام عليها — تبيع
+      // وترجع من بيعها هي فقط بآلية الفرط القائمة.
+      item.openingLooseQuantity =
+        item.openingLooseQuantity === null ||
+        item.openingLooseQuantity === undefined
+          ? 0 : item.openingLooseQuantity;
+      if (!Number.isInteger(item.openingLooseQuantity) ||
+          item.openingLooseQuantity < 0) {
+        throw new Error(
+          'بقايا العلبة المفتوحة الافتتاحية يجب أن تكون ' +
+          'عددًا صحيحًا صفرًا أو أكثر بأصغر وحدة');
+      }
+      item.looseUnitsPerBox = 0;
+      item.looseTabletsPerStrip = null;
+      if (item.openingLooseQuantity > 0) {
+        if (!isOpeningStock) {
+          throw new Error(
+            'بقايا العلبة المفتوحة للمخزون الافتتاحي فقط؛ ' +
+            'الشراء العادي علب مقفلة بسعر فاتورة المورد');
+        }
+        if (!medicine.strips_per_box) {
+          throw new Error(
+            'الدواء «' + medicine.name + '» غير معرّف له ' +
+            'البيع بالشرائط/البرشامات؛ عرّف عدد الشرائط ' +
+            '(وبرشامات العلبة إن وجدت) من شاشة الأدوية ' +
+            'قبل تسجيل بقاياه المفتوحة افتتاحيًا');
+        }
+        item.looseUnitsPerBox = medicine.tablets_per_box ||
+          medicine.strips_per_box;
+        item.looseTabletsPerStrip = medicine.tablets_per_box
+          ? medicine.tablets_per_box / medicine.strips_per_box
+          : null;
+        if (item.openingLooseQuantity >= item.looseUnitsPerBox) {
+          throw new Error(
+            'بقايا «' + medicine.name + '» المفتوحة (' +
+            item.openingLooseQuantity + ') لازم تكون أقل ' +
+            'من علبة كاملة (' + item.looseUnitsPerBox +
+            ' بأصغر وحدة) لكل علبة مفتوحة؛ العلبة الكاملة ' +
+            'تتسجل في كمية العلب المقفلة، وبقايا علبة ' +
+            'مفتوحة تانية في سطر افتتاحي لوحده');
+        }
+        // قيد الافتتاح قبل أول بيع للصنف أصلًا؛ بعده
+        // سبب وتأكيد صريحان حتى لا تُزرع بقايا وسط
+        // تاريخ بيع قائم بصمت.
+        const priorSale = db.prepare(
+          'SELECT COUNT(*) AS c FROM sale_items ' +
+          'WHERE medicine_id = ?'
+        ).get(item.medicineId);
+        const looseReason = typeof purchase.openingLooseReason ===
+            'string'
+          ? purchase.openingLooseReason.trim() : '';
+        if (priorSale.c > 0 &&
+            !(purchase.confirmOpeningLooseAfterSale === true &&
+              looseReason)) {
+          throw new Error(
+            'OPENING_LOOSE_AFTER_SALE: بقايا «' + medicine.name +
+            '» المفتوحة تتسجل في قيد الافتتاح قبل أول بيع ' +
+            'للصنف، والصنف ده اتباع قبل كده؛ لو دي بقايا ' +
+            'رف حقيقية اكتشفت بعد التركيب اكتب سببها ' +
+            'وأكّد صراحة');
+        }
+        item.openingLooseReason = looseReason || null;
       }
 
       // تقريب أسعار الوحدة لخانتين عند الإدخال (دفعة إصلاحات
@@ -13580,11 +21818,373 @@ ipcMain.handle('purchases:complete', (event, purchase) => {
 
       // سقف أسعار معقول كما في
       // إضافة الأدوية واستيرادها.
-      if (item.purchasePrice > 1e9 || item.sellingPrice > 1e9) {
+      if (item.sellingPrice > 1e9) {
         throw new Error('أسعار أحد الأصناف أكبر من الحد المعقول (مليار)');
       }
 
-      total += item.quantity * item.purchasePrice;
+      const priorSellingPrice =
+        sellingPriceByMedicine.get(item.medicineId);
+      if (priorSellingPrice !== undefined &&
+          Math.round(priorSellingPrice * 100) !==
+            Math.round(item.sellingPrice * 100)) {
+        throw new Error(
+          'الدواء «' + medicine.name + '» مكتوب بسعري بيع ' +
+          'مختلفين في نفس الفاتورة (' +
+          priorSellingPrice.toFixed(2) + ' و' +
+          item.sellingPrice.toFixed(2) +
+          ' جنيه)؛ وحّد سعر بيعه في كل سطوره أو قسّم ' +
+          'الاستلام على فاتورتين'
+        );
+      }
+      sellingPriceByMedicine.set(
+        item.medicineId, item.sellingPrice
+      );
+
+      if (!canRepriceFromPurchase) {
+        const currentPriceRow = db.prepare(
+          'SELECT selling_price FROM medicines WHERE id = ?'
+        ).get(item.medicineId);
+        const keptPrice = roundedSellingPrice(
+          currentPriceRow ? currentPriceRow.selling_price : 0
+        );
+        if (Math.round(keptPrice * 100) !==
+            Math.round(item.sellingPrice * 100)) {
+          if (!sellingPriceKept.some(
+            kept => kept.medicineId === item.medicineId
+          )) {
+            sellingPriceKept.push({
+              medicineId: item.medicineId,
+              name: medicine.name,
+              attemptedPrice: item.sellingPrice,
+              keptPrice
+            });
+          }
+          item.sellingPrice = keptPrice;
+        }
+      }
+
+      // لا دهس صامت من سلة قديمة (دفعة الأسعار): سطر لم
+      // يعدّل سعر بيعه صراحة يأخذ سعر الرف الحالي عند
+      // الحفظ، والمعدّل صراحة إن تغيّر الحالي منذ الإضافة
+      // يقف بتأكيد بالرقمين بدل إعادة القديم بصمت.
+      if (canRepriceFromPurchase &&
+          Number.isFinite(item.expectedSellingPrice)) {
+        const expectedRounded =
+          roundedSellingPrice(item.expectedSellingPrice);
+        const currentRow = db.prepare(
+          'SELECT selling_price FROM medicines WHERE id = ?'
+        ).get(item.medicineId);
+        const currentRounded = roundedSellingPrice(
+          currentRow ? currentRow.selling_price : 0);
+        const edited = item.sellingPriceEdited === true ||
+          Math.round(item.sellingPrice * 100) !==
+            Math.round(expectedRounded * 100);
+        if (currentRounded > 0 &&
+            currentRounded !== expectedRounded && !edited) {
+          item.sellingPrice = currentRounded;
+          if (!sellingPriceRefreshed.some(
+            row => row.medicineId === item.medicineId)) {
+            sellingPriceRefreshed.push({
+              medicineId: item.medicineId,
+              name: medicine.name,
+              cartPrice: expectedRounded,
+              currentPrice: currentRounded
+            });
+          }
+        } else if (currentRounded > 0 &&
+            currentRounded !== expectedRounded && edited &&
+            Math.round(item.sellingPrice * 100) !==
+              Math.round(currentRounded * 100) &&
+            !purchase.confirmStalePrice) {
+          throw new Error(
+            'PRICE_STALE:سعر بيع «' + medicine.name +
+            '» اتغير بعد إضافة سطر الشراء: كان ' +
+            expectedRounded + ' وبقى ' + currentRounded +
+            ' جنيه، والسلة كاتبة ' + item.sellingPrice +
+            '. التأكيد هيكتب سعر السلة فوق الحالي.'
+          );
+        }
+      }
+      if (canRepriceFromPurchase) {
+        const currentRow = db.prepare(
+          'SELECT selling_price FROM medicines WHERE id = ?'
+        ).get(item.medicineId);
+        assertPriceJumpConfirmed({
+          medicineId: item.medicineId,
+          name: medicine.name,
+          oldPrice: currentRow ? currentRow.selling_price : 0,
+          newPrice: item.sellingPrice,
+          confirmed: purchase.confirmPriceJump === true
+        });
+        // سعر جديد عند/تحت تكلفة الوارد الفعلية بعد
+        // البونص يحتاج التأكيد نفسه ولو لا تشغيلة قائمة.
+        const incomingReceived =
+          item.quantity + item.bonusQuantity;
+        if (incomingReceived > 0 && item.quantity > 0 &&
+            purchase.confirmPriceJump !== true) {
+          const incomingCostCents =
+            item.quantity *
+            Math.round(item.purchasePrice * 100) /
+            incomingReceived;
+          const currentRounded = roundedSellingPrice(
+            currentRow ? currentRow.selling_price : 0);
+          if (currentRounded !== item.sellingPrice &&
+              Math.round(item.sellingPrice * 100) <=
+                Math.ceil(incomingCostCents)) {
+            const info =
+              medicinePriceDecisionInfo(item.medicineId);
+            throw new Error(
+              'PRICE_CONFIRM_REQUIRED:تنبيه سعر بيع «' +
+              medicine.name + '» هيتغير من ' + currentRounded +
+              ' إلى ' + item.sellingPrice + ' جنيه ويسري على ' +
+              priceDecisionStockText(info) + '، والسعر الجديد ' +
+              'عند أو تحت تكلفة الوارد الفعلية بعد البونص ' +
+              '(تقريبًا ' +
+              (Math.round(incomingCostCents) / 100) +
+              ' جنيه). راجع السعر قبل التأكيد.'
+            );
+          }
+        }
+      }
+
+      // أساس افتتاحي كلي: رف 110 علبة قيمته في الدفتر
+      // 3,743 بالقرش لا يقسمه سعر وحدة بخانتين؛ القيمة
+      // الكلية هي الأساس المجمع وسعر الوحدة مشتق للعرض.
+      item.openingBasisTotal =
+        item.openingBasisTotal !== undefined
+          ? item.openingBasisTotal
+          : (item.opening_basis_total !== undefined
+            ? item.opening_basis_total : null);
+      if (item.openingBasisTotal !== null) {
+        if (!isOpeningStock) {
+          throw new Error(
+            'القيمة الكلية للرف للمخزون الافتتاحي فقط؛ ' +
+            'الشراء العادي بسعر وحدة فاتورة المورد');
+        }
+        if (!Number.isFinite(item.openingBasisTotal) ||
+            item.openingBasisTotal <= 0) {
+          throw new Error(
+            'قيمة الرف الكلية يجب أن تكون أكبر من صفر');
+        }
+        assertTwoDecimals(
+          item.openingBasisTotal, 'قيمة الرف الكلية');
+        item.openingBasisTotal =
+          Math.round(item.openingBasisTotal * 100) / 100;
+      }
+
+      // تكلفة البقايا مشتقة نسبيًا لا حرة (شروط المحاسب):
+      // تكلفة علبتها من سعر شراء السطر، أو من قيمة الرف
+      // الكلية الموثقة موزعة على المقفل والبقايا معًا حتى
+      // لا تُحسب مرتين — 29 مقفلة + شريطان من علبة 60
+      // قيمتها 1,780، وشريطان من علبة فعلية 34.03
+      // قيمتهما 22.69 بتراكم قروش يغلق. المنتهية محجورة
+      // بأساس صفر فلا تدخل قيمة الرف أصلًا.
+      item.looseBoxCostCents = 0;
+      item.looseCostOutCents = 0;
+      item.looseValueCents = 0;
+      if (item.openingLooseQuantity > 0 &&
+          expiryStateOf(item.expiryDate) === 'valid') {
+        const units = item.looseUnitsPerBox;
+        const missing = units - item.openingLooseQuantity;
+        item.looseBoxCostCents = item.openingBasisTotal !== null
+          ? Math.round(
+              Math.round(item.openingBasisTotal * 100) * units /
+              (item.quantity * units + item.openingLooseQuantity))
+          : Math.round(item.purchasePrice * 100);
+        item.looseCostOutCents = Math.floor(
+          (2 * missing * item.looseBoxCostCents + units) /
+          (2 * units));
+        item.looseValueCents =
+          item.looseBoxCostCents - item.looseCostOutCents;
+      }
+
+      // الإجمالي من المدفوعة وحدها فيطابق ورقة المورد:
+      // 100+10 × 37.43 إجماليها 3,743 لا 4,117.30.
+      // الافتتاحي بأساس كلي: الأساس قيمة الرف كله شاملًا
+      // البقايا؛ وبلا أساس: المقفل بسعره + قيمة البقايا
+      // المشتقة، فلا أصل مخفي ولا قيمة وهمية.
+      total += item.openingBasisTotal !== null
+        ? item.openingBasisTotal
+        : item.quantity * item.purchasePrice +
+          item.looseValueCents / 100;
+    }
+
+    // نفس تشغيلة بصلاحيتين + قرب انتهاء + تكرار افتتاحي:
+    // تأكيدات صريحة تعرض الأرقام، والتجاوز يُدقق أدناه.
+    const expiryConflictLines = [];
+    const nearExpiryLines = [];
+    const openingDuplicateLines = [];
+    const alertDays = expiryAlertDaysSetting();
+    for (const item of purchase.items) {
+      const medicineRow = db.prepare(
+        'SELECT name FROM medicines WHERE id = ?'
+      ).get(item.medicineId);
+      const medicineName = medicineRow
+        ? medicineRow.name : String(item.medicineId);
+      // منفذ الاستلام لا يفتح ما أغلقه حارس التسمية:
+      // شراء برقم محجور (بأي حالة حروف) يرفض صلبًا حتى
+      // لا يتباع المسحوب من صف جديد.
+      if (!isOpeningStock) {
+        const recalledIncoming = db.prepare(`
+          SELECT id, batch_number, expiry_date, quantity
+          FROM batches
+          WHERE medicine_id = ? AND recalled_at IS NOT NULL
+          ORDER BY id
+        `).all(item.medicineId).filter(row =>
+          String(row.batch_number).toUpperCase() ===
+            item.batchNumber.trim().toUpperCase());
+        if (recalledIncoming.length > 0) {
+          throw new Error(
+            'رقم التشغيلة «' + item.batchNumber.trim() +
+            '» للدواء «' + medicineName + '» محجور أصلًا في ' +
+            recalledIncoming.map(row => 'صف #' + row.id +
+              ' بصلاحية ' + row.expiry_date + ' وكمية ' +
+              row.quantity).join('، ') +
+            ' — لا يُستلم برقم مسحوب فيتباع من صف جديد؛ ' +
+            'اعزل الوارد فعليًا وكلّم المالك والمورد، ولو ' +
+            'الرقم مكتوب غلط صحّحه من على العلبة.'
+          );
+        }
+      }
+      const conflicts = db.prepare(`
+        SELECT id, batch_number, expiry_date, quantity FROM batches
+        WHERE medicine_id = ? AND expiry_date != ?
+          AND quantity > 0
+        ORDER BY id
+      `).all(item.medicineId, item.expiryDate).filter(row =>
+        String(row.batch_number).toUpperCase() ===
+          item.batchNumber.trim().toUpperCase());
+      if (conflicts.length > 0) {
+        expiryConflictLines.push(
+          '«' + medicineName + '» تشغيلة «' +
+          item.batchNumber.trim() + '»: الوارد صلاحيته ' +
+          item.expiryDate + ' بكمية ' +
+          (item.quantity + item.bonusQuantity) + '، والقائم ' +
+          conflicts.map(row =>
+            '#' + row.id + ' صلاحيته ' + row.expiry_date +
+            ' بكمية ' + row.quantity).join('، '));
+      }
+      const daysLeft = expiryDaysLeft(item.expiryDate);
+      if (!isOpeningStock && daysLeft !== null &&
+          daysLeft >= 0 && daysLeft <= alertDays) {
+        nearExpiryLines.push(
+          '«' + medicineName + '» تشغيلة «' +
+          item.batchNumber.trim() + '» قرب ينتهي بعد ' +
+          daysLeft + ' يوم (' + item.expiryDate + ') — كمية ' +
+          (item.quantity + item.bonusQuantity) + ' بقيمة ' +
+          (item.quantity * item.purchasePrice).toFixed(2) +
+          ' جنيه');
+      }
+      if (isOpeningStock) {
+        const existingOpening = db.prepare(`
+          SELECT b.id, b.quantity, b.expiry_date
+          FROM batches b
+          JOIN purchase_items pi ON pi.batch_id = b.id
+          JOIN purchases pu ON pu.id = pi.purchase_id
+          WHERE b.medicine_id = ? AND b.batch_number = ?
+            AND COALESCE(pu.is_opening_stock, 0) = 1
+          ORDER BY b.id
+        `).all(item.medicineId, item.batchNumber.trim());
+        if (existingOpening.length > 0) {
+          openingDuplicateLines.push(
+            '«' + medicineName + '» تشغيلة «' +
+            item.batchNumber.trim() + '» مسجلة افتتاحيًا ' +
+            'قبل كده بكمية ' +
+            existingOpening.reduce(
+              (sum, row) => sum + row.quantity, 0) +
+            ' وصلاحية ' + existingOpening[0].expiry_date);
+        }
+      }
+    }
+    if (expiryConflictLines.length > 0 &&
+        !purchase.confirmExpiryConflict) {
+      throw new Error(
+        'BATCH_EXPIRY_CONFLICT: نفس التشغيلة بصلاحيتين — ' +
+        expiryConflictLines.join('؛ ') +
+        ' — التشغيلة الواحدة لها صلاحية واحدة فيزيائيًا؛ ' +
+        'راجع الرقم والتاريخ، ولو المورد أعاد الرقم فعلًا فأكد.'
+      );
+    }
+    if (nearExpiryLines.length > 0 &&
+        !purchase.confirmNearExpiry) {
+      throw new Error(
+        'NEAR_EXPIRY_CONFIRM: ' + nearExpiryLines.join('؛ ') +
+        ' — أكد الاستلام وانت عارف الكمية المعرضة للانتهاء.'
+      );
+    }
+    if (openingDuplicateLines.length > 0 &&
+        !purchase.confirmOpeningDuplicate) {
+      throw new Error(
+        'OPENING_DUPLICATE_CONFIRM: ' +
+        openingDuplicateLines.join('؛ ') +
+        ' — لو ده نفس رف الدفتر فلا تسجله تاني حتى لا ' +
+        'يتضاعف، ولو كمية إضافية حقيقية فأكد.'
+      );
+    }
+
+    // بونص بصلاحية مختلفة سطر مدفوعته صفر وبونصه موجب,
+    // مع سطر مدفوع لنفس الدواء وبسعر فاتورة المورد نفسه
+    // في الفاتورة نفسها: مجمع تكلفة المجموعة يتوزع على
+    // كل المستلم بنسبة الكمية تراكميًا، فتشغيلة 100 بعيدة
+    // وتشغيلة 10 بونص قريبة تكلفتهما الفعلية واحدة
+    // 34.03 تقريبًا ومجموع مجمعيهما 374,300 قرش بالضبط.
+    const bonusGroups = new Map();
+    for (const item of purchase.items) {
+      const groupKey = item.medicineId + '|' +
+        Math.round(item.purchasePrice * 100);
+      if (!bonusGroups.has(groupKey)) {
+        bonusGroups.set(groupKey, []);
+      }
+      bonusGroups.get(groupKey).push(item);
+    }
+    for (const groupItems of bonusGroups.values()) {
+      const groupPaid = groupItems.reduce(
+        (sum, item) => sum + item.quantity, 0);
+      const groupBonus = groupItems.reduce(
+        (sum, item) => sum + item.bonusQuantity, 0);
+      if (!isOpeningStock &&
+          groupItems.some(item => item.quantity === 0) &&
+          groupPaid === 0) {
+        throw new Error(
+          'سطر البونص بلا كمية مدفوعة لازم يقابله سطر ' +
+          'مدفوع لنفس الدواء وبسعر فاتورة المورد نفسه ' +
+          'في الفاتورة نفسها'
+        );
+      }
+      if (groupBonus === 0) {
+        for (const item of groupItems) {
+          item.costPoolCents = item.quantity *
+            Math.round(item.purchasePrice * 100);
+        }
+        continue;
+      }
+      const groupPoolCents = groupItems.reduce(
+        (sum, item) => sum + item.quantity *
+          Math.round(item.purchasePrice * 100), 0);
+      const groupReceived = groupItems.reduce(
+        (sum, item) => sum + item.quantity +
+          item.bonusQuantity, 0);
+      let receivedBefore = 0;
+      let allocatedBefore = 0;
+      for (const item of groupItems) {
+        receivedBefore += item.quantity + item.bonusQuantity;
+        const allocatedThrough = Math.floor(
+          (2 * receivedBefore * groupPoolCents +
+            groupReceived) / (2 * groupReceived));
+        item.costPoolCents = allocatedThrough - allocatedBefore;
+        allocatedBefore = allocatedThrough;
+      }
+    }
+
+    for (const item of purchase.items) {
+      if (item.openingBasisTotal !== null &&
+          item.openingBasisTotal !== undefined) {
+        // مجمع المقفل = قيمة الرف الكلية − قيمة البقايا
+        // المشتقة منها، فيغلق مجموعهما على الأساس بالقرش.
+        item.costPoolCents =
+          Math.round(item.openingBasisTotal * 100) -
+          (item.looseValueCents || 0);
+      }
     }
 
     total = Math.round(total * 100) / 100;
@@ -13607,10 +22207,18 @@ ipcMain.handle('purchases:complete', (event, purchase) => {
         ? purchase.paymentMethod
         : purchase.payment_method
     );
-    let paidNowCents = totalCents;
+    let paidNowCents = isOpeningStock ? 0 : totalCents;
 
-    if (rawPaidNow !== undefined && rawPaidNow !== null &&
-        rawPaidNow !== '') {
+    if (isOpeningStock && rawPaidNow !== undefined &&
+        rawPaidNow !== null && rawPaidNow !== '' &&
+        Number(rawPaidNow) !== 0) {
+      throw new Error(
+        'المخزون الافتتاحي بلا مدفوع الآن: لا درج ولا ' +
+        'مستحق وهمي؛ المستحق الحقيقي يتسجل قيدًا افتتاحيًا لوحده'
+      );
+    }
+    if (!isOpeningStock && rawPaidNow !== undefined &&
+        rawPaidNow !== null && rawPaidNow !== '') {
       if (typeof rawPaidNow !== 'number' ||
           !Number.isFinite(rawPaidNow) || rawPaidNow < 0) {
         throw new Error(
@@ -13632,7 +22240,10 @@ ipcMain.handle('purchases:complete', (event, purchase) => {
     }
 
     const paidNow = paidNowCents / 100;
-    const dueNow = (totalCents - paidNowCents) / 100;
+    const purchaseRecipientText = paidNowCents > 0
+      ? electronicRecipientText(purchase, paymentMethod) : '';
+    const dueNow = isOpeningStock
+      ? 0 : (totalCents - paidNowCents) / 100;
 
     // لقطة آخر سعر شراء معروف لكل صنف قبل إدخال هذه الفاتورة
     // سعر الشراء
@@ -13645,6 +22256,10 @@ ipcMain.handle('purchases:complete', (event, purchase) => {
     // الفاتورة. صنف بلا شراء سابق لا سعر له في اللقطة،
     // فأول شراء له ليس «تغييرًا» ولا يُدوَّن.
     const lastPurchasePriceByMedicine = new Map();
+    // تغيّرات سعر البيع الفعلية في هذه الفاتورة لتنبيه
+    // إعادة طباعة ملصق الرف (دفعة الملصقات): أول قديم
+    // وآخر جديد لكل دواء، وتُصفّى بالمقرّب عند الرجوع.
+    const labelPriceChanges = new Map();
     const lastPurchasePriceQuery = db.prepare(`
       SELECT purchase_price
       FROM purchase_items
@@ -13666,23 +22281,40 @@ ipcMain.handle('purchases:complete', (event, purchase) => {
     const result = db.prepare(`
       INSERT INTO purchases (
         supplier_id, invoice_number, total, notes,
-        paid_now, payment_method
+        paid_now, payment_method, is_opening_stock,
+        opening_counterpart
       )
-      VALUES (?, ?, ?, ?, ?, ?)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
-      purchase.supplierId,
+      purchase.supplierId || null,
       invoiceNumber,
       total,
-      purchase.notes || null,
+      purchaseRecipientText
+        ? ((purchase.notes || '').trim()
+            ? purchase.notes.trim() + ' — ' +
+              purchaseRecipientText
+            : purchaseRecipientText)
+        : purchase.notes || null,
       paidNow,
-      paymentMethod
+      paymentMethod,
+      isOpeningStock ? 1 : 0,
+      openingCounterpart
     );
 
     const purchaseId = Number(result.lastInsertRowid);
 
     stampCreatedBy('purchases', purchaseId);
 
+    const bonusAuditLines = [];
+    const purchaseAuditItemLines = [];
+    let paidQuantityTotal = 0;
+    let bonusQuantityTotal = 0;
     for (const item of purchase.items) {
+      const receivedQuantity =
+        item.quantity + item.bonusQuantity;
+      const costPoolCents = item.costPoolCents;
+      paidQuantityTotal += item.quantity;
+      bonusQuantityTotal += item.bonusQuantity;
       const batchResult = db.prepare(`
         INSERT INTO batches (
           medicine_id,
@@ -13690,16 +22322,27 @@ ipcMain.handle('purchases:complete', (event, purchase) => {
           quantity,
           purchase_price,
           selling_price,
-          expiry_date
+          expiry_date,
+          received_quantity,
+          cost_pool_cents,
+          cost_out_quantity,
+          cost_out_cents
         )
-        VALUES (?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 0)
       `).run(
         item.medicineId,
         item.batchNumber,
-        item.quantity,
-        item.purchasePrice,
+        receivedQuantity,
+        // سعر وحدة التشغيلة المعروض هو التكلفة الفعلية
+        // المخففة؛ المجمع بالقروش هو الحاكم في التوزيع.
+        // سطر بقايا فقط كميته المقفلة صفر فسعره سعر شرائه.
+        receivedQuantity > 0
+          ? costPoolCents / receivedQuantity / 100
+          : item.purchasePrice,
         item.sellingPrice,
-        item.expiryDate
+        item.expiryDate,
+        receivedQuantity,
+        costPoolCents
       );
 
       const batchId = Number(batchResult.lastInsertRowid);
@@ -13710,20 +22353,69 @@ ipcMain.handle('purchases:complete', (event, purchase) => {
           medicine_id,
           batch_id,
           quantity,
+          bonus_quantity,
           purchase_price,
           selling_price,
           expiry_date
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
       `).run(
         purchaseId,
         item.medicineId,
         batchId,
         item.quantity,
+        item.bonusQuantity,
         item.purchasePrice,
         item.sellingPrice,
         item.expiryDate
       );
+      if (item.openingLooseQuantity > 0) {
+        // دفعة بقايا: إجماليها علبة كاملة بأصغر وحدة
+        // ومتبقيها البقايا، وتكلفة الناقص قبل النظام
+        // مضبوطة سلفًا في cost_out فلا يدخل بيعها اليوم
+        // تكلفة لم تحدث عنده، وسقف جردها من
+        // opening_loose_quantity لا من إجمالي العلبة.
+        const looseResult = db.prepare(`
+          INSERT INTO opened_stock (
+            medicine_id, source_batch_id, expiry_date,
+            strips_total, strips_remaining, box_cost_cents,
+            cost_out_cents, tablets_per_strip,
+            opening_loose_quantity
+          )
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `).run(
+          item.medicineId, batchId, item.expiryDate,
+          item.looseUnitsPerBox, item.openingLooseQuantity,
+          item.looseBoxCostCents, item.looseCostOutCents,
+          item.looseTabletsPerStrip, item.openingLooseQuantity
+        );
+        stampCreatedBy(
+          'opened_stock', Number(looseResult.lastInsertRowid));
+        bonusAuditLines.push(
+          'بقايا مفتوحة افتتاحية صنف #' + item.medicineId +
+          ': ' + item.openingLooseQuantity + ' بأصغر وحدة ' +
+          'من علبة ' + item.looseUnitsPerBox + ' تشغيلة ' +
+          item.batchNumber + ' صلاحية ' + item.expiryDate +
+          ' بقيمة ' +
+          (item.looseValueCents / 100).toFixed(2) + ' جنيه' +
+          (item.looseValueCents === 0
+            ? ' (منتهية محجورة بأساس صفر)' : '') +
+          (item.openingLooseReason
+            ? ' — سبب التسجيل بعد أول بيع: ' +
+              item.openingLooseReason
+            : ''));
+      }
+      if (item.bonusQuantity > 0) {
+        bonusAuditLines.push(
+          'صنف #' + item.medicineId + ': مدفوعة ' +
+          item.quantity + ' + بونص ' + item.bonusQuantity +
+          ' = مستلمة ' + receivedQuantity +
+          ' بسعر فاتورة المورد ' +
+          item.purchasePrice.toFixed(2) +
+          ' وتكلفة فعلية تقريبًا ' +
+          (costPoolCents / receivedQuantity / 100).toFixed(2)
+        );
+      }
 
       // تدقيق تغيير سعر البيع
       // كان هذا التحديث أخطر تغيير صامت في
@@ -13742,16 +22434,42 @@ ipcMain.handle('purchases:complete', (event, purchase) => {
         WHERE id = ?
       `).run(item.sellingPrice, item.medicineId);
 
+      if (!isOpeningStock) {
+        purchaseAuditItemLines.push(
+          '«' + (priceBefore ? priceBefore.name : item.medicineId) +
+          '» × ' + item.quantity + ' علبة' +
+          (item.bonusQuantity > 0
+            ? ' + بونص ' + item.bonusQuantity : '') +
+          ' بسعر شراء ' + item.purchasePrice.toFixed(2) +
+          ' جنيه');
+      }
+      if (priceBefore) {
+        const priorChange =
+          labelPriceChanges.get(item.medicineId);
+        if (priorChange) {
+          priorChange.newPrice = item.sellingPrice;
+        } else {
+          labelPriceChanges.set(item.medicineId, {
+            name: priceBefore.name,
+            oldPrice:
+              roundedSellingPrice(priceBefore.selling_price),
+            newPrice: item.sellingPrice
+          });
+        }
+      }
+
       if (
         priceBefore &&
-        Number(priceBefore.selling_price) !== item.sellingPrice
+        roundedSellingPrice(priceBefore.selling_price) !==
+          item.sellingPrice
       ) {
         logAudit(
           'medicine_price_change',
           'medicines',
           item.medicineId,
           'تغيّر سعر بيع «' + priceBefore.name +
-            '» من ' + priceBefore.selling_price +
+            '» من ' +
+            roundedSellingPrice(priceBefore.selling_price) +
             ' إلى ' + item.sellingPrice +
             ' جنيه عبر فاتورة شراء رقم ' + purchaseId
         );
@@ -13797,10 +22515,34 @@ ipcMain.handle('purchases:complete', (event, purchase) => {
     }
 
     logAudit(
-      'purchase_create',
+      isOpeningStock ? 'opening_stock' : 'purchase_create',
       'purchases',
       purchaseId,
-      'فاتورة شراء بإجمالي ' + total +
+      isOpeningStock
+        ? 'مخزون افتتاحي بقيمة ' + total +
+          ' جنيه بلا درج ولا مستحق ولا ربح، المقابل ' +
+          (openingCounterpart === 'supplier_due'
+            ? 'مستحق مورد (يتسجل قيده الافتتاحي لوحده)'
+            : 'رأس مال افتتاحي') +
+          (supplier ? '، المورد ' + supplier.name : '') +
+          ' — ' + purchase.items.map(item =>
+            'صنف #' + item.medicineId + ' تشغيلة ' +
+            item.batchNumber + ' ×' + item.quantity +
+            ' بسعر شراء ' + item.purchasePrice.toFixed(2) +
+            ' صلاحية ' + item.expiryDate).join('؛ ') +
+          (expiryConflictLines.length
+            ? ' — تجاوز تعارض صلاحية: ' +
+              expiryConflictLines.join('؛ ') : '') +
+          (openingDuplicateLines.length
+            ? ' — تجاوز تحذير تكرار افتتاحي: ' +
+              openingDuplicateLines.join('؛ ') : '') +
+          (bonusAuditLines.length
+            ? ' — ' + bonusAuditLines.join('؛ ') : '')
+        : 'فاتورة شراء بإجمالي ' + total +
+        (purchaseAuditItemLines.length
+          ? ' — الأصناف: ' +
+            purchaseAuditItemLines.join('؛ ')
+          : '') +
         ' — المدفوع الآن ' + paidNow +
         ' بوسيلة دفع: ' +
         SUPPLIER_PAYMENT_METHOD_LABELS[paymentMethod] +
@@ -13809,16 +22551,45 @@ ipcMain.handle('purchases:complete', (event, purchase) => {
           ? ' — تجاوز تحذير تكرار رقم فاتورة المورد «' +
             invoiceNumber + '» المسجلة قبلًا برقم داخلي ' +
             duplicateInvoice.id
+          : '') +
+        (bonusAuditLines.length
+          ? ' — بونص: ' + bonusAuditLines.join('؛ ')
+          : '') +
+        (expiryConflictLines.length
+          ? ' — تجاوز تعارض صلاحية: ' +
+            expiryConflictLines.join('؛ ') : '') +
+        (nearExpiryLines.length
+          ? ' — استلام قرب انتهاء مؤكد: ' +
+            nearExpiryLines.join('؛ ') : '') +
+        (sellingPriceKept.length
+          ? ' — سعر بيع لم يتغير لعدم صلاحية تعديل الأدوية: ' +
+            sellingPriceKept.map(kept =>
+              '«' + kept.name + '» مكتوب ' +
+              kept.attemptedPrice.toFixed(2) +
+              ' وبقي ' + kept.keptPrice.toFixed(2)
+            ).join('، ')
           : '')
     );
 
     return {
       success: true,
       purchaseId,
+      isOpeningStock,
+      openingCounterpart,
       total,
       paidNow,
       paymentMethod,
-      due: dueNow
+      due: dueNow,
+      openingLooseQuantity: purchase.items.reduce(
+        (sum, item) => sum + (item.openingLooseQuantity || 0), 0),
+      paidQuantity: paidQuantityTotal,
+      bonusQuantity: bonusQuantityTotal,
+      receivedQuantity:
+        paidQuantityTotal + bonusQuantityTotal,
+      sellingPriceKept,
+      sellingPriceRefreshed,
+      priceChanges: [...labelPriceChanges.values()].filter(
+        change => change.oldPrice !== change.newPrice)
     };
   });
 
@@ -13829,7 +22600,16 @@ ipcMain.handle('purchases:complete', (event, purchase) => {
     return {
       ...result,
       requestAlerts: pendingRequestAlerts(
-        purchase.items.map((item) => item.medicineId)
+        purchase.items.map((item) => item.medicineId),
+        purchase.items.reduce((arrived, item) => {
+          arrived.set(
+            item.medicineId,
+            (arrived.get(item.medicineId) || 0) +
+              item.quantity + (item.bonusQuantity || 0)
+          );
+          return arrived;
+        }, new Map()),
+        hasPermission(purchaseActor, 'requests:view')
       )
     };
   });
@@ -13877,6 +22657,8 @@ ipcMain.handle('purchases:getAll', (event, options) => {
       p.total,
       p.paid_now,
       p.payment_method,
+      p.is_opening_stock,
+      p.opening_counterpart,
       p.created_at,
       COUNT(pi.id) AS items_count
     FROM purchases p
@@ -13887,7 +22669,27 @@ ipcMain.handle('purchases:getAll', (event, options) => {
     ORDER BY p.id DESC
   `).all(...params);
 
-  // المدفوع والمستحق الحاليان لكل فاتورة من
+  if (search) {
+    rows = rows.filter((row) =>
+      normalizeDirectoryName(row.supplier_name).includes(search) ||
+      normalizeDirectoryName(row.invoice_number).includes(search) ||
+      String(row.id) === search
+    );
+  }
+
+  // إجماليات كل المطابق قبل القصّ (دفعة الأداء): الواجهة
+  // تعرض سقفًا صغيرًا وتقول «معروض X من Y» وإجمالي
+  // الكل، والبحث/التاريخ يوصلان لأي فاتورة قديمة.
+  const totalMatching = rows.length;
+  const totalAmountCents = rows.reduce(
+    (sum, row) => sum + (row.is_opening_stock
+      ? 0
+      : Math.round((Number(row.total) || 0) * 100)),
+    0
+  );
+  rows = rows.slice(0, limit === null ? 5000 : limit);
+
+  // المدفوع والمستحق الحاليان لكل فاتورة معروضة من
   // حالات FIFO نفسها، فالسجل يطابق كشف المورد دائمًا.
   const statesByPurchase = new Map(
     supplierInvoiceStates().map(state => [
@@ -13899,16 +22701,10 @@ ipcMain.handle('purchases:getAll', (event, options) => {
       row,
       purchaseStateFields(statesByPurchase.get(row.id))
     );
+    row.total_matching = totalMatching;
+    row.total_amount = totalAmountCents / 100;
   }
-
-  if (search) {
-    rows = rows.filter((row) =>
-      normalizeDirectoryName(row.supplier_name).includes(search) ||
-      normalizeDirectoryName(row.invoice_number).includes(search) ||
-      String(row.id) === search
-    );
-  }
-  return rows.slice(0, limit === null ? 5000 : limit);
+  return rows;
 });
 
 ipcMain.handle('purchases:getDetails', (event, purchaseId) => {
@@ -13937,18 +22733,89 @@ ipcMain.handle('purchases:getDetails', (event, purchaseId) => {
     purchaseStateById(purchaseId, purchase.supplier_id)
   ));
 
+  // هل طُبعت قبلًا؟ الواجهة تسمي المعادة بسطر «إعادة
+  // طباعة» والأولى بلا سطر (دفعة الطباعة).
+  purchase.printed_before =
+    documentPrintedBefore('purchase', purchaseId);
+
   const items = db.prepare(`
     SELECT
       pi.*,
+      pi.quantity + pi.bonus_quantity AS received_quantity,
+      CASE WHEN b.cost_pool_cents IS NOT NULL
+          AND b.received_quantity > 0
+        THEN b.cost_pool_cents * 1.0 /
+          b.received_quantity / 100.0
+        WHEN pi.quantity + pi.bonus_quantity > 0
+        THEN pi.quantity * pi.purchase_price /
+          (pi.quantity + pi.bonus_quantity)
+        ELSE pi.purchase_price END AS effective_cost,
       m.name AS medicine_name,
-      b.batch_number
+      b.batch_number,
+      b.expiry_date AS batch_expiry_date,
+      b.recalled_at
     FROM purchase_items pi
     JOIN medicines m ON m.id = pi.medicine_id
     LEFT JOIN batches b ON b.id = pi.batch_id
     WHERE pi.purchase_id = ?
   `).all(purchaseId);
 
-  return { purchase, items };
+  // مرتجعات الفاتورة وبنودها وما عُكس منها (دفعة 1):
+  // شاشة التفاصيل تعرض الأصلي وعكسه المرتبط، والمالك
+  // يعكس جزئيًا من السطر نفسه بلا محو ولا إعادة كتابة.
+  const returns = db.prepare(`
+    SELECT pr.*, u.display_name AS created_by_name,
+           u.username AS created_by_username
+    FROM purchase_returns pr
+    LEFT JOIN users u ON u.id = pr.created_by
+    WHERE pr.purchase_id = ?
+    ORDER BY pr.created_at ASC, pr.id ASC
+  `).all(purchaseId);
+  const returnItems = db.prepare(`
+    SELECT pri.*, m.name AS medicine_name,
+           b.batch_number, b.expiry_date AS batch_expiry_date,
+           b.quantity AS batch_quantity,
+           COALESCE((
+             SELECT SUM(rvi.quantity)
+             FROM purchase_return_reversal_items rvi
+             WHERE rvi.original_return_item_id = pri.id
+           ), 0) AS reversed_quantity
+    FROM purchase_return_items pri
+    JOIN purchase_items pi ON pi.id = pri.purchase_item_id
+    JOIN medicines m ON m.id = pi.medicine_id
+    LEFT JOIN batches b ON b.id = pri.batch_id
+    JOIN purchase_returns pr ON pr.id = pri.purchase_return_id
+    WHERE pr.purchase_id = ?
+    ORDER BY pri.id ASC
+  `).all(purchaseId);
+  const reversalItems = db.prepare(`
+    SELECT rvi.*, m.name AS medicine_name, b.batch_number
+    FROM purchase_return_reversal_items rvi
+    JOIN purchase_items pi ON pi.id = rvi.purchase_item_id
+    JOIN medicines m ON m.id = pi.medicine_id
+    LEFT JOIN batches b ON b.id = rvi.batch_id
+    JOIN purchase_returns rv ON rv.id = rvi.reversal_id
+    WHERE rv.purchase_id = ?
+    ORDER BY rvi.id ASC
+  `).all(purchaseId);
+  for (const purchaseReturn of returns) {
+    purchaseReturn.is_reversal =
+      Boolean(purchaseReturn.reversal_of_id);
+    purchaseReturn.items = purchaseReturn.is_reversal
+      ? reversalItems.filter(
+          item => item.reversal_id === purchaseReturn.id)
+      : returnItems
+          .filter(
+            item => item.purchase_return_id ===
+              purchaseReturn.id)
+          .map(item => ({
+            ...item,
+            reversible_quantity: Math.max(
+              0, item.quantity - item.reversed_quantity)
+          }));
+  }
+
+  return { purchase, items, returns };
 });
 
 // القابل للإرجاع للمورد — تعريف واحد (2.19.19) يستخدمه
@@ -13980,9 +22847,16 @@ const purchaseNetSoldSql = (batchExpr) => `
               WHERE batch_id = ${batchExpr}), 0)
   )`;
 
+// دفعات فرط مولودة من شرائط مرتجع بيع أو بقايا افتتاح
+// مفتوحة لا تُعد علبًا فُتحت من التشغيلة هنا: الأولى
+// علبتها مباعة أصلًا في صافي المباع، والثانية لم تخرج
+// من المقفل أصلًا، وعدّ أيٍّ منهما يخصم علبة مقفلة
+// سليمة من قابلية مرتجع المورد بلا وجه.
 const purchaseOpenedSql = (batchExpr) => `
   (SELECT COUNT(*) FROM opened_stock
-   WHERE source_batch_id = ${batchExpr})`;
+   WHERE source_batch_id = ${batchExpr}
+     AND COALESCE(from_sale_return, 0) = 0
+     AND opening_loose_quantity IS NULL)`;
 
 // منع تنفيذ مرتجع الشراء نفسه مرتين: نفس نمط
 // مرتجع البيع — الواجهة ترسل مفتاح محاولة واحدًا لكل تأكيد،
@@ -13992,10 +22866,7 @@ const purchaseOpenedSql = (batchExpr) => `
 // الذاكرة قصيرة العمر ومحدودة الحجم.
 const completedPurchaseReturnRequests = new Map();
 
-ipcMain.handle('purchases:return', (event, data) => {
-  const returnActor = requirePermission('purchases:return');
-  assertWritable();
-
+function parsePurchaseReturnInput(data) {
   if (
     !data ||
     !Number.isInteger(data.purchaseId) ||
@@ -14006,41 +22877,544 @@ ipcMain.handle('purchases:return', (event, data) => {
   ) {
     throw new Error('بيانات مرتجع الشراء غير صحيحة');
   }
-
-  const returnReason = typeof data.reason === 'string'
-    ? data.reason.trim()
-    : '';
-
-  if (returnReason.length > 500) {
+  const reason = typeof data.reason === 'string'
+    ? data.reason.trim() : '';
+  if (reason.length > 500) {
     throw new Error('سبب المرتجع أطول من اللازم (500 حرف كحد أقصى)');
   }
-
-  // وسيلة رد الفائض فوق المستحق: اختيارية، وافتراضيها
-  // وسيلة دفع الشراء الأصلية. تُقبل visa مرادفًا لفيزا
-  // (card داخليًا كسائر الوسائل).
   const purchaseMethodRow = db.prepare(
     'SELECT payment_method FROM purchases WHERE id = ?'
   ).get(data.purchaseId);
   const rawRefundMethod =
     data.refund_method !== undefined
-      ? data.refund_method
-      : data.refundMethod;
+      ? data.refund_method : data.refundMethod;
   let refundMethod =
     rawRefundMethod === undefined ||
-    rawRefundMethod === null ||
-    rawRefundMethod === ''
+    rawRefundMethod === null || rawRefundMethod === ''
       ? (purchaseMethodRow &&
           purchaseMethodRow.payment_method) || 'cash'
       : rawRefundMethod;
-  if (refundMethod === 'visa') {
-    refundMethod = 'card';
-  }
+  if (refundMethod === 'visa') refundMethod = 'card';
   if (!isPaymentMethod(refundMethod)) {
     throw new Error(
       'وسيلة رد مرتجع الشراء غير صحيحة؛ اختر كاش أو ' +
       'فيزا/كارت أو محفظة إلكترونية أو إنستا باي'
     );
   }
+  const rawDeduction =
+    data.supplierDeduction !== undefined
+      ? data.supplierDeduction
+      : data.supplier_deduction;
+  return { reason, refundMethod, rawDeduction };
+}
+
+// خطة مرتجع الشراء من مصدر واحد للمعاينة والتنفيذ:
+// قيمة المخزون الخارجة بالتكلفة المخففة منفصلة عن خصم
+// المورد الفعلي في ورقته، وفرق التسوية ظاهر. مثال:
+// رجوع 10 بونص بلا خصم يترك 100 أساسها 3,743؛ ورجوع
+// 10 مدفوعة بخصم 374.30 والمورد تارك البونص يترك 100
+// أساسها 3,368.70؛ ورجوع الكل خصمه 3,743 فقط. ما لم
+// يُمتص في متبقٍّ يبقى ربح/خسارة تسوية صريحًا.
+function preparePurchaseReturn(data, rawDeduction) {
+  const purchase = db.prepare(
+    'SELECT id, supplier_id, total, is_opening_stock FROM purchases WHERE id = ?'
+  ).get(data.purchaseId);
+  if (!purchase) {
+    throw new Error('فاتورة الشراء غير موجودة');
+  }
+  if (purchase.is_opening_stock) {
+    throw new Error(
+      'المخزون الافتتاحي لا يُرجع بمرتجع شراء مباشر: ' +
+      'صحّح الكمية بالجرد، والمستحق الافتتاحي بعكس قيده ' +
+      'المدقق بالمتبقي وبسبب'
+    );
+  }
+  const getPurchaseItem = db.prepare(`
+    SELECT pi.*, m.name AS medicine_name
+    FROM purchase_items pi
+    JOIN medicines m ON m.id = pi.medicine_id
+    WHERE pi.id = ? AND pi.purchase_id = ?
+  `);
+  const getReturnedQuantity = db.prepare(`
+    SELECT COALESCE(SUM(quantity), 0) - COALESCE((
+      SELECT SUM(quantity)
+      FROM purchase_return_reversal_items
+      WHERE purchase_item_id = ?
+    ), 0) AS returned_quantity
+    FROM purchase_return_items WHERE purchase_item_id = ?
+  `);
+  const returnedIds = new Set();
+  const lines = [];
+  let bonusInvolved = false;
+  let explicitDeductionReason = null;
+  let defaultDeductionCents = 0;
+  for (const item of data.items) {
+    if (
+      !item ||
+      !Number.isInteger(item.purchaseItemId) ||
+      item.purchaseItemId < 1 ||
+      !Number.isInteger(item.quantity) ||
+      item.quantity < 1 ||
+      returnedIds.has(item.purchaseItemId)
+    ) {
+      throw new Error('بيانات صنف مرتجع الشراء غير صحيحة أو مكررة');
+    }
+    returnedIds.add(item.purchaseItemId);
+    const purchaseItem = getPurchaseItem.get(
+      item.purchaseItemId, data.purchaseId);
+    if (!purchaseItem) {
+      throw new Error('الصنف غير موجود في فاتورة الشراء');
+    }
+    const returnedQuantity = Number(
+      getReturnedQuantity.get(
+        purchaseItem.id, purchaseItem.id).returned_quantity);
+    const receivedQuantity =
+      purchaseItem.quantity + (purchaseItem.bonus_quantity || 0);
+    const remainingQuantity = receivedQuantity - returnedQuantity;
+    if (item.quantity > remainingQuantity) {
+      throw new Error(
+        `الكمية المرتجعة أكبر من الكمية المتبقية من ${purchaseItem.medicine_name}`
+      );
+    }
+    const batch = db.prepare(
+      'SELECT * FROM batches WHERE id = ?'
+    ).get(purchaseItem.batch_id);
+    if (!batch) {
+      throw new Error('تشغيلة الصنف غير موجودة');
+    }
+    const soldRow = db.prepare(`
+      SELECT
+        ${purchaseNetSoldSql('?')} AS net_sold,
+        ${purchaseOpenedSql('?')} AS opened_quantity
+    `).get(
+      purchaseItem.batch_id,
+      purchaseItem.batch_id,
+      purchaseItem.batch_id
+    );
+    const netSold = Math.max(0, Number(soldRow.net_sold) || 0);
+    const openedBoxes = Math.max(
+      0, Number(soldRow.opened_quantity) || 0);
+    const returnableQuantity = purchaseReturnableQuantity({
+      remainingQuantity,
+      netSoldQuantity: netSold,
+      openedQuantity: openedBoxes,
+      batchQuantity: batch.quantity
+    });
+    if (item.quantity > returnableQuantity) {
+      throw new Error(
+        'لا يمكن إرجاع ' + item.quantity + ' من ' +
+        purchaseItem.medicine_name + ' للمورد: بيع منها ' +
+        netSold + ' علبة' +
+        (openedBoxes > 0
+          ? '، وفُتح منها ' + openedBoxes +
+            ' علبة للبيع بالفرط' : '') +
+        '، والمتبقي القابل للإرجاع ' +
+        returnableQuantity + ' فقط'
+      );
+    }
+    if ((purchaseItem.bonus_quantity || 0) > 0) {
+      bonusInvolved = true;
+    }
+    // منتهي/محجور/صفري: لا ائتمان مورد مفترض (صلاحية
+    // دفعة 1 + سحب + صفرية) — خصم صريح كالبونص تمامًا.
+    const lineExpiryState = expiryStateOf(batch.expiry_date);
+    const lineZeroQuantity = Math.min(
+      item.quantity, batchZeroQuantity(batch));
+    if (lineExpiryState !== 'valid' && !explicitDeductionReason) {
+      explicitDeductionReason =
+        'فيه سطر منتهي الصلاحية (' + batch.expiry_date +
+        ') فخصم المورد قد يكون نصفًا أو صفرًا';
+    }
+    if (batch.recalled_at && !explicitDeductionReason) {
+      explicitDeductionReason =
+        'فيه تشغيلة محجورة فتعويض المورد بخصمه الفعلي';
+    }
+    if (lineZeroQuantity > 0 && !explicitDeductionReason) {
+      explicitDeductionReason =
+        'فيه كمية صفرية القيمة دخلت بلا مقابل فلا ائتمان مفترض لها';
+    }
+    const inventoryValueCents =
+      batchOutCostCents(batch, item.quantity);
+    defaultDeductionCents += item.quantity *
+      Math.round(purchaseItem.purchase_price * 100);
+    lines.push({
+      item,
+      purchaseItem,
+      batch,
+      quantity: item.quantity,
+      expiryDate: batch.expiry_date,
+      expiryState: lineExpiryState,
+      recalled: !!batch.recalled_at,
+      zeroQuantity: lineZeroQuantity,
+      inventoryValueCents,
+      basisBeforeCents: batchRemainingBasisCents(batch),
+      remainingBatchQuantity: batch.quantity - item.quantity
+    });
+  }
+  // مجموعة البونص: نفس الفاتورة والدواء وسعر فاتورة
+  // المورد، ولو بصلاحيات/تشغيلات منفصلة. امتصاص التسوية
+  // يمتد لتشغيلات المجموعة الباقية كلها لا سطر المرتجع
+  // وحده: رجوع 10 بونص قريبة بلا خصم يترك 100 بعيدة
+  // أساسها 3,743 بلا خسارة وهمية، ورجوع 5 منها يترك
+  // وحدة موحدة 35.65 تقريبًا فلا تُحبس العلب الباقية
+  // تحت التكلفة. رجوع السطر المدفوع وحده من مجموعة
+  // فيها بونص يستلزم خصم المورد الصريح كذلك.
+  const absorptionUnits = [];
+  const groupUnits = new Map();
+  const siblingQuery = db.prepare(`
+    SELECT pi.*, b.id AS sibling_batch_id
+    FROM purchase_items pi
+    JOIN batches b ON b.id = pi.batch_id
+    WHERE pi.purchase_id = ? AND pi.medicine_id = ?
+      AND ROUND(pi.purchase_price * 100) = ?
+    ORDER BY pi.id
+  `);
+  for (const line of lines) {
+    const priceCents = Math.round(
+      line.purchaseItem.purchase_price * 100);
+    const groupKey = data.purchaseId + '|' +
+      line.purchaseItem.medicine_id + '|' + priceCents;
+    if (groupUnits.has(groupKey)) {
+      groupUnits.get(groupKey).lines.push(line);
+      continue;
+    }
+    const siblings = siblingQuery.all(
+      data.purchaseId, line.purchaseItem.medicine_id, priceCents);
+    const groupHasBonus = siblings.some(
+      sibling => (sibling.bonus_quantity || 0) > 0);
+    if (!groupHasBonus) {
+      absorptionUnits.push({
+        lines: [line],
+        batches: [{
+          batch: line.batch,
+          remainingQuantity: line.remainingBatchQuantity,
+          zeroQuantityAfter: Math.max(
+            0, batchZeroQuantity(line.batch) - line.zeroQuantity)
+        }],
+        basisBeforeCents: line.basisBeforeCents,
+        remainingQuantity: line.remainingBatchQuantity,
+        inventoryValueCents: line.inventoryValueCents,
+        supplierDeductionCents: 0
+      });
+      continue;
+    }
+    bonusInvolved = true;
+    const returnedByBatch = new Map();
+    for (const groupLine of lines) {
+      if (groupLine.purchaseItem.medicine_id ===
+            line.purchaseItem.medicine_id &&
+          Math.round(groupLine.purchaseItem.purchase_price * 100) ===
+            priceCents) {
+        returnedByBatch.set(
+          groupLine.batch.id,
+          (returnedByBatch.get(groupLine.batch.id) || 0) +
+            groupLine.quantity);
+      }
+    }
+    const batches = [];
+    const seenBatches = new Set();
+    for (const sibling of siblings) {
+      if (seenBatches.has(sibling.sibling_batch_id)) continue;
+      seenBatches.add(sibling.sibling_batch_id);
+      const siblingBatch = db.prepare(
+        'SELECT * FROM batches WHERE id = ?'
+      ).get(sibling.sibling_batch_id);
+        const siblingLine = lines.find(
+          groupLine => groupLine.batch.id === siblingBatch.id);
+      batches.push({
+        batch: siblingBatch,
+        remainingQuantity: siblingBatch.quantity -
+            (returnedByBatch.get(siblingBatch.id) || 0),
+          zeroQuantityAfter: Math.max(
+            0, batchZeroQuantity(siblingBatch) -
+              (siblingLine ? siblingLine.zeroQuantity : 0))
+        });
+    }
+    const unit = {
+      lines: [line],
+      batches,
+      basisBeforeCents: batches.reduce(
+        (sum, entry) =>
+          sum + batchRemainingBasisCents(entry.batch), 0),
+      remainingQuantity: batches.reduce(
+        (sum, entry) => sum + entry.remainingQuantity, 0),
+      inventoryValueCents: 0,
+      supplierDeductionCents: 0
+    };
+    groupUnits.set(groupKey, unit);
+    absorptionUnits.push(unit);
+  }
+  for (const unit of absorptionUnits) {
+    unit.inventoryValueCents = unit.lines.reduce(
+      (sum, line) => sum + line.inventoryValueCents, 0);
+    unit.valuedRemainingQuantity = unit.batches.reduce(
+      (sum, entry) => sum + Math.max(
+        0, entry.remainingQuantity -
+          (entry.zeroQuantityAfter || 0)), 0);
+  }
+  let supplierDeductionCents;
+  if (rawDeduction === undefined || rawDeduction === null ||
+      rawDeduction === '') {
+    if (bonusInvolved || explicitDeductionReason) {
+      throw new Error(
+        'اكتب خصم المورد الفعلي من ورقته لهذا المرتجع ' +
+        '(ولو صفرًا): ' +
+        (explicitDeductionReason ||
+          'الفاتورة فيها بونص، فخصم المورد قد يختلف عن ' +
+          'قيمة المخزون الخارجة')
+      );
+    }
+    supplierDeductionCents = defaultDeductionCents;
+  } else {
+    if (typeof rawDeduction !== 'number' ||
+        !Number.isFinite(rawDeduction) || rawDeduction < 0) {
+      throw new Error(
+        'خصم المورد غير صحيح؛ اكتب صفرًا أو أكثر بالقرش');
+    }
+    assertTwoDecimals(rawDeduction, 'خصم المورد');
+    supplierDeductionCents = Math.round(rawDeduction * 100);
+  }
+  const priorDeductionCents = Math.round((db.prepare(`
+    SELECT COALESCE(SUM(total_refund), 0) AS total
+    FROM purchase_returns WHERE purchase_id = ?
+  `).get(data.purchaseId).total || 0) * 100);
+  const deductionCapCents = Math.max(
+    0,
+    Math.round(purchase.total * 100) - priorDeductionCents
+  );
+  if (supplierDeductionCents > deductionCapCents) {
+    throw new Error(
+      'خصم المورد ' +
+      (supplierDeductionCents / 100).toFixed(2) +
+      ' جنيه أكبر من المتبقي القابل للخصم من الفاتورة ' +
+      (deductionCapCents / 100).toFixed(2) +
+      ' جنيه؛ راجع ورقة المورد'
+    );
+  }
+  const inventoryValueCents = lines.reduce(
+    (sum, line) => sum + line.inventoryValueCents, 0);
+  // توزيع خصم واحد على سطور متعددة يمتص في المتبقي
+  // أولًا: السطر المنتهي ياخد حتى أساسه قبل ما يتولد
+  // ربح/خسارة فوري، ثم المتبقي حتى أساسه، والزائد وحده
+  // غير ممتص. مثال صنف منتهٍ أساسه 3,743 وصنف متبقٍّ
+  // 90 علبة وخصم إجمالي 3,743: المنتهي ياخد الخصم كله
+  // فلا خسارة فورية والمتبقي أساسه كما هو.
+  // توزيع الخصم على الوحدات بقيمة مخزونها الخارجة لا
+  // بأساسها: مرتجع مجمع لبونص دواء ومدفوع دواء آخر
+  // خصمه يساوي قيمة المخزون فيبقى كل دواء بتكلفته
+  // الموحدة، لا نصف الخصم لكل مجموعة فيُحبس مخزون
+  // تحت تكلفة وهمية. المنتهي أولًا حتى أساسه، ثم
+  // الباقي حتى أساسه مع إعادة توزيع فائض أي وحدة
+  // بلغت سقفها على الباقيات، والزائد وحده غير ممتص.
+  let deductionRemaining = supplierDeductionCents;
+  const allocateDeduction = (units, amount, capped) => {
+    let remaining = amount;
+    let active = units.filter(unit =>
+      !capped || unit.basisBeforeCents -
+        unit.supplierDeductionCents > 0);
+    const weightOf = unit => unit.inventoryValueCents > 0
+      ? unit.inventoryValueCents
+      : unit.lines.reduce((sum, line) => sum + line.quantity, 0);
+    while (remaining > 0 && active.length > 0) {
+      const totalWeight = active.reduce(
+        (sum, unit) => sum + weightOf(unit), 0);
+      if (totalWeight <= 0) break;
+      if (capped) {
+        const overCap = active.filter(unit =>
+          remaining * weightOf(unit) / totalWeight >
+            unit.basisBeforeCents - unit.supplierDeductionCents);
+        if (overCap.length > 0) {
+          overCap.sort((a, b) =>
+            (a.basisBeforeCents - a.supplierDeductionCents) /
+              weightOf(a) -
+            (b.basisBeforeCents - b.supplierDeductionCents) /
+              weightOf(b));
+          const cappedUnit = overCap[0];
+          const cap = cappedUnit.basisBeforeCents -
+            cappedUnit.supplierDeductionCents;
+          cappedUnit.supplierDeductionCents += cap;
+          remaining -= cap;
+          active = active.filter(unit => unit !== cappedUnit);
+          continue;
+        }
+      }
+      let allocatedBefore = 0;
+      let weightBefore = 0;
+      for (const unit of active) {
+        weightBefore += weightOf(unit);
+        const allocatedThrough = Math.floor(
+          (2 * weightBefore * remaining + totalWeight) /
+            (2 * totalWeight));
+        unit.supplierDeductionCents +=
+          allocatedThrough - allocatedBefore;
+        allocatedBefore = allocatedThrough;
+      }
+      remaining = 0;
+    }
+    return amount - remaining;
+  };
+  const zeroUnits = absorptionUnits.filter(
+    unit => unit.valuedRemainingQuantity === 0);
+  const remainingUnits = absorptionUnits.filter(
+    unit => unit.valuedRemainingQuantity > 0);
+  deductionRemaining -= allocateDeduction(
+    zeroUnits, deductionRemaining, true);
+  deductionRemaining -= allocateDeduction(
+    remainingUnits, deductionRemaining, true);
+  if (deductionRemaining > 0) {
+    deductionRemaining -= allocateDeduction(
+      absorptionUnits, deductionRemaining, false);
+  }
+  for (const unit of absorptionUnits) {
+    unit.settlementDifferenceCents =
+      unit.supplierDeductionCents - unit.inventoryValueCents;
+    if (unit.valuedRemainingQuantity > 0) {
+      const absorbedBasis =
+        unit.basisBeforeCents - unit.supplierDeductionCents;
+      unit.basisAfterCents = Math.max(0, absorbedBasis);
+      unit.settlementPnlCents = absorbedBasis < 0
+        ? -absorbedBasis : 0;
+    } else {
+      unit.basisAfterCents = 0;
+      unit.settlementPnlCents =
+        unit.supplierDeductionCents - unit.basisBeforeCents;
+    }
+    // أساس المتبقي يتوزع على تشغيلات المجموعة الباقية
+    // بنسبة كميتها تراكميًا: تكلفة موحدة للمجموعة كلها.
+    let quantityBefore = 0;
+    let basisBeforeShare = 0;
+    for (const entry of unit.batches) {
+      quantityBefore += Math.max(
+        0, entry.remainingQuantity -
+          (entry.zeroQuantityAfter || 0));
+      const basisThrough = unit.valuedRemainingQuantity > 0
+        ? Math.floor(
+            (2 * quantityBefore * unit.basisAfterCents +
+              unit.valuedRemainingQuantity) /
+              (2 * unit.valuedRemainingQuantity))
+        : 0;
+      entry.basisAfterCents = basisThrough - basisBeforeShare;
+      basisBeforeShare = basisThrough;
+    }
+    // خصم الوحدة يوزع على سطور مرتجعها بقيمة مخزونها.
+    let lineWeightBefore = 0;
+    let lineAllocatedBefore = 0;
+    const lineWeightTotal = unit.inventoryValueCents > 0
+      ? unit.inventoryValueCents
+      : unit.lines.reduce((sum, line) => sum + line.quantity, 0);
+    for (const line of unit.lines) {
+      lineWeightBefore += unit.inventoryValueCents > 0
+        ? line.inventoryValueCents : line.quantity;
+      const allocatedThrough = lineWeightTotal > 0
+        ? Math.floor(
+            (2 * lineWeightBefore *
+              unit.supplierDeductionCents + lineWeightTotal) /
+              (2 * lineWeightTotal))
+        : 0;
+      line.supplierDeductionCents =
+        allocatedThrough - lineAllocatedBefore;
+      lineAllocatedBefore = allocatedThrough;
+      line.settlementDifferenceCents =
+        line.supplierDeductionCents - line.inventoryValueCents;
+      line.basisAfterCents = unit.basisAfterCents;
+    }
+    // ربح/خسارة تسوية الوحدة يوزع على سطورها تراكميًا
+    // بنفس أوزان الخصم، فيجمع سطور المرتجع على رأس
+    // المستند بالقرش ويصلح أساسًا لعكس جزئي لاحق (دفعة 1)
+    // بدل تكرار رقم الوحدة على كل سطر.
+    let pnlWeightBefore = 0;
+    let pnlAllocatedBefore = 0;
+    for (const line of unit.lines) {
+      pnlWeightBefore += unit.inventoryValueCents > 0
+        ? line.inventoryValueCents : line.quantity;
+      const pnlThrough = lineWeightTotal > 0
+        ? Math.round(
+            unit.settlementPnlCents * pnlWeightBefore /
+              lineWeightTotal)
+        : 0;
+      line.settlementPnlCents =
+        pnlThrough - pnlAllocatedBefore;
+      pnlAllocatedBefore = pnlThrough;
+    }
+  }
+  return {
+    purchase,
+    lines,
+    bonusInvolved,
+    explicitDeductionReason,
+    supplierDeductionCents,
+    inventoryValueCents,
+    settlementDifferenceCents:
+      supplierDeductionCents - inventoryValueCents,
+    settlementPnlCents: absorptionUnits.reduce(
+      (sum, unit) => sum + unit.settlementPnlCents, 0),
+    absorptionUnits
+  };
+}
+
+function purchaseReturnMoneyFields(plan, dueBeforeCents) {
+  const dueOffsetCents = Math.min(
+    plan.supplierDeductionCents, dueBeforeCents);
+  const refundCents =
+    plan.supplierDeductionCents - dueOffsetCents;
+  return {
+    totalRefund: plan.supplierDeductionCents / 100,
+    supplierDeduction: plan.supplierDeductionCents / 100,
+    supplierDeductionCents: plan.supplierDeductionCents,
+    inventoryValue: plan.inventoryValueCents / 100,
+    inventoryValueCents: plan.inventoryValueCents,
+    settlementDifference:
+      plan.settlementDifferenceCents / 100,
+    settlementDifferenceCents:
+      plan.settlementDifferenceCents,
+    settlementPnl: plan.settlementPnlCents / 100,
+    settlementPnlCents: plan.settlementPnlCents,
+    dueBefore: dueBeforeCents / 100,
+    dueOffset: dueOffsetCents / 100,
+    dueOffsetCents,
+    refundAmount: refundCents / 100,
+    refundCents,
+    dueAfter: (dueBeforeCents - dueOffsetCents) / 100,
+    bonusInvolved: plan.bonusInvolved,
+    explicitDeductionReason: plan.explicitDeductionReason,
+    lines: plan.lines.map(line => ({
+      purchaseItemId: line.purchaseItem.id,
+      medicineName: line.purchaseItem.medicine_name,
+      quantity: line.quantity,
+      expiryDate: line.expiryDate,
+      expiryState: line.expiryState,
+      recalled: line.recalled,
+      zeroQuantity: line.zeroQuantity,
+      bonusQuantity: line.purchaseItem.bonus_quantity || 0,
+      inventoryValueCents: line.inventoryValueCents,
+      supplierDeductionCents: line.supplierDeductionCents,
+      settlementDifferenceCents:
+        line.settlementDifferenceCents
+    }))
+  };
+}
+
+ipcMain.handle('purchases:previewReturn', (event, data) => {
+  requirePermission('purchases:return');
+  const parsed = parsePurchaseReturnInput(data);
+  const plan = preparePurchaseReturn(data, parsed.rawDeduction);
+  const stateBefore = purchaseStateById(
+    data.purchaseId, plan.purchase.supplier_id);
+  return {
+    success: true,
+    ...purchaseReturnMoneyFields(
+      plan, stateBefore ? stateBefore.due_cents : 0),
+    refundMethod: parsed.refundMethod,
+    refund_method: parsed.refundMethod
+  };
+});
+
+ipcMain.handle('purchases:return', (event, data) => {
+  const returnActor = requirePermission('purchases:return');
+  assertWritable();
+  const parsed = parsePurchaseReturnInput(data);
+  const returnReason = parsed.reason;
+  const refundMethod = parsed.refundMethod;
 
   const requestKey = attemptKeyOf(data);
   const requestFingerprint = requestKey
@@ -14050,6 +23424,11 @@ ipcMain.handle('purchases:return', (event, data) => {
         items: canonicalAttemptPayload(
           'purchase_return', { items: data.items }
         ).items,
+        supplierDeduction:
+          parsed.rawDeduction === undefined ||
+          parsed.rawDeduction === null ||
+          parsed.rawDeduction === ''
+            ? null : parsed.rawDeduction,
         reason: returnReason,
         refundMethod
       })
@@ -14062,7 +23441,6 @@ ipcMain.handle('purchases:return', (event, data) => {
         completedPurchaseReturnRequests.delete(key);
       }
     }
-
     const previous = completedPurchaseReturnRequests.get(requestKey);
     if (previous) {
       if (!attemptFingerprintsMatch(
@@ -14078,268 +23456,159 @@ ipcMain.handle('purchases:return', (event, data) => {
     const durable = durableAttemptLookup(
       requestKey, requestFingerprint, 'purchase_return'
     );
-    if (durable) {
-      return durable;
-    }
+    if (durable) return durable;
   }
 
+  assertClockNotRolledBackForFinancial(
+    returnActor, 'مرتجع شراء', 'purchase_returns'
+  );
+
   const completePurchaseReturn = db.transaction(() => {
-    const purchase = db.prepare(
-      'SELECT id, supplier_id FROM purchases WHERE id = ?'
-    ).get(data.purchaseId);
-
-    if (!purchase) {
-      throw new Error('فاتورة الشراء غير موجودة');
+    const plan = preparePurchaseReturn(
+      data, parsed.rawDeduction);
+    const stateBefore = purchaseStateById(
+      data.purchaseId, plan.purchase.supplier_id);
+    const dueBeforeCents = stateBefore
+      ? stateBefore.due_cents : 0;
+    const money = purchaseReturnMoneyFields(
+      plan, dueBeforeCents);
+    // سبب إلزامي حين يرد المورد مالًا فعلًا بأي وسيلة؛
+    // ما امتصه خصم المستحق كله لا يحتاج سببًا.
+    if (money.refundCents > 0 && !returnReason) {
+      throw new Error(
+        'سبب مرتجع الشراء مطلوب لأن المورد هيرد مبلغًا ' +
+        'فعلًا؛ اكتب سببًا واضحًا ثم أعد المحاولة'
+      );
     }
-
-    const returnedIds = new Set();
-    let totalRefund = 0;
-
     const returnRecord = db.prepare(`
       INSERT INTO purchase_returns (purchase_id, reason)
       VALUES (?, ?)
-    `).run(
-      data.purchaseId,
-      returnReason || null
-    );
-
+    `).run(data.purchaseId, returnReason || null);
     const returnId = Number(returnRecord.lastInsertRowid);
-
-    const getPurchaseItem = db.prepare(`
-      SELECT
-        pi.*,
-        m.name AS medicine_name
-      FROM purchase_items pi
-      JOIN medicines m ON m.id = pi.medicine_id
-      WHERE pi.id = ? AND pi.purchase_id = ?
-    `);
-
-    const getReturnedQuantity = db.prepare(`
-      SELECT COALESCE(SUM(quantity), 0) AS returned_quantity
-      FROM purchase_return_items
-      WHERE purchase_item_id = ?
-    `);
-
-    const getBatch = db.prepare(
-      'SELECT id, quantity FROM batches WHERE id = ?'
-    );
-
     const insertReturnItem = db.prepare(`
       INSERT INTO purchase_return_items (
-        purchase_return_id,
-        purchase_item_id,
-        batch_id,
-        quantity,
-        unit_cost,
-        line_total
-      )
-      VALUES (?, ?, ?, ?, ?, ?)
+        purchase_return_id, purchase_item_id, batch_id,
+        quantity, unit_cost, line_total,
+        inventory_value_cents, supplier_deduction_cents,
+        zero_quantity, settlement_pnl_cents
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
-
     const updateBatch = db.prepare(`
-      UPDATE batches
-      SET quantity = quantity - ?
+      UPDATE batches SET quantity = quantity - ?
       WHERE id = ? AND quantity >= ?
     `);
-
-    for (const item of data.items) {
-      if (
-        !item ||
-        !Number.isInteger(item.purchaseItemId) ||
-        item.purchaseItemId < 1 ||
-        !Number.isInteger(item.quantity) ||
-        item.quantity < 1 ||
-        returnedIds.has(item.purchaseItemId)
-      ) {
-        throw new Error('بيانات صنف مرتجع الشراء غير صحيحة أو مكررة');
+    for (const line of plan.lines) {
+      // الصفرية تخرج أولًا بصفر في مرتجع الشراء كأي خروج.
+      if (line.zeroQuantity > 0) {
+        db.prepare(`
+          UPDATE batches
+          SET zero_cost_quantity =
+            MAX(0, zero_cost_quantity - ?)
+          WHERE id = ?
+        `).run(line.zeroQuantity, line.batch.id);
+        line.batch.zero_cost_quantity = Math.max(
+          0, (line.batch.zero_cost_quantity || 0) -
+            line.zeroQuantity);
       }
-
-      returnedIds.add(item.purchaseItemId);
-
-      const purchaseItem = getPurchaseItem.get(
-        item.purchaseItemId,
-        data.purchaseId
-      );
-
-      if (!purchaseItem) {
-        throw new Error('الصنف غير موجود في فاتورة الشراء');
-      }
-
-      const returnedQuantity = Number(
-        getReturnedQuantity.get(purchaseItem.id).returned_quantity
-      );
-
-      const remainingQuantity =
-        purchaseItem.quantity - returnedQuantity;
-
-      if (item.quantity > remainingQuantity) {
-        throw new Error(
-          `الكمية المرتجعة أكبر من الكمية المتبقية من ${purchaseItem.medicine_name}`
-        );
-      }
-
-      const batch = getBatch.get(purchaseItem.batch_id);
-
-      if (!batch) {
-        throw new Error('تشغيلة الصنف غير موجودة');
-      }
-
-      const soldRow = db.prepare(`
-        SELECT
-          ${purchaseNetSoldSql('?')} AS net_sold,
-          ${purchaseOpenedSql('?')}
-            AS opened_quantity
-      `).get(
-        purchaseItem.batch_id,
-        purchaseItem.batch_id,
-        purchaseItem.batch_id
-      );
-      const netSold = Math.max(0, Number(soldRow.net_sold) || 0);
-      const openedBoxes = Math.max(
-        0, Number(soldRow.opened_quantity) || 0
-      );
-      const returnableQuantity = purchaseReturnableQuantity({
-        remainingQuantity,
-        netSoldQuantity: netSold,
-        openedQuantity: openedBoxes,
-        batchQuantity: batch.quantity
-      });
-      if (item.quantity > returnableQuantity) {
-        throw new Error(
-          'لا يمكن إرجاع ' + item.quantity + ' من ' +
-          purchaseItem.medicine_name + ' للمورد: بيع منها ' +
-          netSold + ' علبة' +
-          (openedBoxes > 0
-            ? '، وفُتح منها ' + openedBoxes +
-              ' علبة للبيع بالفرط'
-            : '') +
-          '، والمتبقي القابل للإرجاع ' +
-          returnableQuantity + ' فقط'
-        );
-      }
-
-      if (item.quantity > batch.quantity) {
-        throw new Error(
-          `لا يمكن إرجاع ${item.quantity} من ${purchaseItem.medicine_name} للمورد: كمية التشغيلة الحالية ${batch.quantity} فقط، ولا يمكن إرجاع ما تم بيعه أو صرفه`
-        );
-      }
-
       const update = updateBatch.run(
-        item.quantity,
-        purchaseItem.batch_id,
-        item.quantity
-      );
-
+        line.quantity, line.batch.id, line.quantity);
       if (update.changes !== 1) {
         throw new Error('تعذر خصم الكمية من التشغيلة');
       }
-
-      // تقريب كل سطر لخانتين :
-      // أسعار قديمة غير مقربة كانت تترك كسورًا أدق من القرش
-      // في إجمالي المرتجع وحركة الخزينة.
-      const lineTotal = Math.round(
-        item.quantity * purchaseItem.purchase_price * 100
-      ) / 100;
-
       insertReturnItem.run(
         returnId,
-        purchaseItem.id,
-        purchaseItem.batch_id,
-        item.quantity,
-        purchaseItem.purchase_price,
-        lineTotal
+        line.purchaseItem.id,
+        line.batch.id,
+        line.quantity,
+        line.quantity > 0
+          ? line.inventoryValueCents / line.quantity / 100
+          : 0,
+        line.supplierDeductionCents / 100,
+        line.inventoryValueCents,
+        line.supplierDeductionCents,
+        line.zeroQuantity,
+        line.settlementPnlCents
       );
-
-      totalRefund += lineTotal;
     }
-
-    totalRefund = Math.round(totalRefund * 100) / 100;
-
-    // تقسيم المرتجع: يخصم مستحق
-    // فاتورته الحالي أولًا (due_offset) فلا نقد يتحرك عن
-    // دين لم يُدفع أصلًا، والفائض فوق المستحق وحده نقد
-    // داخل الدرج (cash_refund). مرتجع قبل أي سداد لفاتورة
-    // آجلة كلها إزاحة؛ وبعد سدادها كلها نقد داخل؛ وأكبر
-    // من المستحق ينقسم بين الاثنين. المستحق لا ينزل تحت
-    // الصفر أبدًا لأن الإزاحة محدودة به قبل المرتجع.
-    const stateBefore = purchaseStateById(
-      data.purchaseId, purchase.supplier_id
-    );
-    const dueBeforeCents = stateBefore
-      ? stateBefore.due_cents
-      : 0;
-    const totalRefundCents = Math.round(totalRefund * 100);
-    const dueOffsetCents = Math.min(
-      totalRefundCents, dueBeforeCents
-    );
-    const cashRefundCents =
-      totalRefundCents - dueOffsetCents;
-    const dueOffset = dueOffsetCents / 100;
-    // الفائض وحده يتحرك بالوسيلة المختارة: الكاش يدخل
-    // الدرج، وغير النقدي يرجع لحساب وسيلته فينقص
-    // تسويتها ولا يصنع نقدًا وهميًا في الدرج.
+    for (const unit of plan.absorptionUnits) {
+      const needsReset = unit.batches.some(
+        entry => batchHasCostPool(entry.batch)) ||
+        (unit.valuedRemainingQuantity > 0 &&
+          unit.supplierDeductionCents !==
+            unit.inventoryValueCents);
+      if (!needsReset) continue;
+      for (const entry of unit.batches) {
+        resetBatchCostPool(
+          entry.batch.id,
+          entry.remainingQuantity,
+          entry.basisAfterCents,
+          entry.zeroQuantityAfter || 0
+        );
+      }
+    }
     const refundByMethod = {
       cash: 0, card: 0, wallet: 0, instapay: 0
     };
-    refundByMethod[refundMethod] = cashRefundCents;
+    refundByMethod[refundMethod] = money.refundCents;
     const cashRefund = refundByMethod.cash / 100;
-
     db.prepare(`
       UPDATE purchase_returns
-      SET total_refund = ?, due_offset = ?, cash_refund = ?
-      WHERE id = ?
-    `).run(totalRefund, dueOffset, cashRefund, returnId);
-
-    db.prepare(`
-      UPDATE purchase_returns
-      SET card_refund = ?, wallet_refund = ?,
-          instapay_refund = ?, refund_method = ?
+      SET total_refund = ?, due_offset = ?, cash_refund = ?,
+          card_refund = ?, wallet_refund = ?,
+          instapay_refund = ?, refund_method = ?,
+          inventory_value_cents = ?,
+          settlement_difference_cents = ?,
+          settlement_pnl_cents = ?
       WHERE id = ?
     `).run(
+      money.totalRefund, money.dueOffset, cashRefund,
       refundByMethod.card / 100,
       refundByMethod.wallet / 100,
       refundByMethod.instapay / 100,
-      refundMethod, returnId
+      refundMethod,
+      plan.inventoryValueCents,
+      plan.settlementDifferenceCents,
+      plan.settlementPnlCents,
+      returnId
     );
-
     stampCreatedBy('purchase_returns', returnId);
-
     if (refundByMethod.cash > 0) {
       recordCashbox(
-        'in', 'purchase_return', returnId, cashRefund
-      );
+        'in', 'purchase_return', returnId, cashRefund);
     }
-
     logAudit(
       'purchase_return',
       'purchase_returns',
       returnId,
       'مرتجع شراء لفاتورة ' + data.purchaseId +
-        ' بقيمة ' + totalRefund +
-        ' — خُصم من مستحق الفاتورة ' + dueOffset +
-        '، والفائض ' + (cashRefundCents / 100) +
+        ' — قيمة المخزون الخارجة ' +
+        money.inventoryValue.toFixed(2) +
+        '، خصم المورد الفعلي ' +
+        money.supplierDeduction.toFixed(2) +
+        '، فرق التسوية ' +
+        money.settlementDifference.toFixed(2) +
+        (plan.settlementPnlCents !== 0
+          ? '، منه ربح/خسارة تسوية غير ممتص ' +
+            money.settlementPnl.toFixed(2) : '') +
+        ' — خُصم من مستحق الفاتورة ' + money.dueOffset +
+        '، والفائض ' + money.refundAmount +
         ' رُدّ من المورد بوسيلة: ' +
         SUPPLIER_PAYMENT_METHOD_LABELS[refundMethod] +
         (refundMethod === 'cash'
-          ? ' داخل الدرج'
-          : ' خارج الدرج') +
-        '، والمستحق المتبقي للفاتورة ' +
-        ((dueBeforeCents - dueOffsetCents) / 100)
+          ? ' داخل الدرج' : ' خارج الدرج') +
+        '، والمستحق المتبقي للفاتورة ' + money.dueAfter +
+        (returnReason ? ' — السبب: ' + returnReason : '')
     );
-
     return {
       success: true,
       returnId,
-      totalRefund,
-      dueOffset,
+      ...money,
       cashRefund,
       cardRefund: refundByMethod.card / 100,
       walletRefund: refundByMethod.wallet / 100,
       instapayRefund: refundByMethod.instapay / 100,
-      refundAmount: cashRefundCents / 100,
       refund_method: refundMethod,
-      refundMethod,
-      dueAfter: (dueBeforeCents - dueOffsetCents) / 100
+      refundMethod
     };
   });
 
@@ -14366,8 +23635,574 @@ ipcMain.handle('purchases:return', (event, data) => {
       );
     }
   }
-
   return result;
+});
+
+// ===== دفعة 1: عكس مرتجع شراء جزئي =====
+// مرتجع 40 بدل 4 لا يُمحى ولا يُعاد كتابته: مستند عكس
+// جديد بتاريخ التصحيح مرتبط بالأصلي، يعيد الكمية لنفس
+// التشغيلة بانتهائها وأساس بونصها، وينقسم خصمه المعكوس
+// بين إعادة مستحق المورد وعكس فائضه بنفس وسيلته بالقرش
+// تراكميًا فتجمع العكوس الجزئية على الأصلي بالضبط.
+// أساس المخزون يزيد بخصم المعكوس ناقص ربح/خسارة تسويته
+// المنسوبة، فيرجع البونص مخففًا كما كان بلا ربح مخترع
+// ولا سعر بيع يمس. للمالك وحده وبسبب إلزامي.
+function cumulativeShareCents(totalCents, cumulativeQty, totalQty) {
+  if (totalQty <= 0) return 0;
+  return Math.round(totalCents * cumulativeQty / totalQty);
+}
+
+function preparePurchaseReturnReversal(data) {
+  if (!data || !Number.isInteger(data.returnId) ||
+      data.returnId < 1 || !Array.isArray(data.items) ||
+      data.items.length === 0 || data.items.length > 1000) {
+    throw new Error('بيانات عكس مرتجع الشراء غير صحيحة');
+  }
+  const original = db.prepare(`
+    SELECT pr.*, p.supplier_id, p.is_opening_stock,
+           s.name AS supplier_name
+    FROM purchase_returns pr
+    JOIN purchases p ON p.id = pr.purchase_id
+    LEFT JOIN suppliers s ON s.id = p.supplier_id
+    WHERE pr.id = ?
+  `).get(data.returnId);
+  if (!original) {
+    throw new Error('مرتجع الشراء غير موجود');
+  }
+  if (original.reversal_of_id) {
+    throw new Error(
+      'ده مستند عكس مرتجع أصلًا؛ العكس يكون من المرتجع ' +
+      'الأصلي رقم ' + original.reversal_of_id);
+  }
+  if (original.is_opening_stock) {
+    throw new Error('مرتجع مخزون افتتاحي لا يُعكس من هنا');
+  }
+  const originalItems = db.prepare(`
+    SELECT pri.*, pi.medicine_id, pi.purchase_price,
+           pi.quantity AS paid_quantity, pi.bonus_quantity,
+           m.name AS medicine_name
+    FROM purchase_return_items pri
+    JOIN purchase_items pi ON pi.id = pri.purchase_item_id
+    JOIN medicines m ON m.id = pi.medicine_id
+    WHERE pri.purchase_return_id = ?
+    ORDER BY pri.id ASC
+  `).all(original.id);
+  if (!originalItems.length) {
+    throw new Error(
+      'المرتجع بلا بنود مسجلة فلا يمكن توزيع عكسه على ' +
+      'تشغيلاته؛ صحّح بحركة مسجلة بدل العكس');
+  }
+  const deductionCents = Math.round(
+    Number(original.total_refund || 0) * 100);
+  const offsetCents = Math.round(
+    Number(original.due_offset || 0) * 100);
+  const surplusByMethod = {
+    cash: Math.round(Number(original.cash_refund || 0) * 100),
+    card: Math.round(Number(original.card_refund || 0) * 100),
+    wallet: Math.round(Number(original.wallet_refund || 0) * 100),
+    instapay: Math.round(
+      Number(original.instapay_refund || 0) * 100)
+  };
+  const surplusCents = Object.values(surplusByMethod)
+    .reduce((sum, value) => sum + value, 0);
+  if (deductionCents < 0 || offsetCents < 0 ||
+      surplusCents < 0 ||
+      Math.abs(deductionCents - offsetCents - surplusCents) > 1) {
+    throw new Error(
+      'أرجل المرتجع الأصلي لا تجمع على خصمه بالقرش ' +
+      '(خصم ' + (deductionCents / 100) + '، إزاحة مستحق ' +
+      (offsetCents / 100) + '، فائض ' + (surplusCents / 100) +
+      ') فلا يمكن عكسه بلا اختراع أرقام؛ راجع ورقة المورد');
+  }
+  const lineDeductionCents = originalItems.reduce(
+    (sum, item) => sum +
+      Math.round(Number(item.supplier_deduction_cents) || 0), 0);
+  if (Math.abs(lineDeductionCents - deductionCents) > 1) {
+    throw new Error(
+      'خصم بنود المرتجع لا يجمع على خصم مستنده بالقرش ' +
+      'فلا يمكن توزيع عكسه؛ راجع ورقة المورد');
+  }
+  // ربح/خسارة تسوية كل سطر: المخزن إن جمع على رأس
+  // المستند، وإلا (مرتجع قديم) يوزع رأس المستند على
+  // البنود بقيمة مخزونها الخارجة تراكميًا.
+  const headerPnlCents = Math.round(
+    Number(original.settlement_pnl_cents) || 0);
+  const storedPnlCents = originalItems.reduce(
+    (sum, item) => sum +
+      Math.round(Number(item.settlement_pnl_cents) || 0), 0);
+  const linePnlById = new Map();
+  if (Math.abs(storedPnlCents - headerPnlCents) <= 1) {
+    for (const item of originalItems) {
+      linePnlById.set(item.id, Math.round(
+        Number(item.settlement_pnl_cents) || 0));
+    }
+  } else {
+    const weightOf = item =>
+      Math.round(Number(item.inventory_value_cents) || 0) > 0
+        ? Math.round(Number(item.inventory_value_cents))
+        : item.quantity;
+    const totalWeight = originalItems.reduce(
+      (sum, item) => sum + weightOf(item), 0);
+    let weightBefore = 0;
+    let allocatedBefore = 0;
+    for (const item of originalItems) {
+      weightBefore += weightOf(item);
+      const through = totalWeight > 0
+        ? Math.round(headerPnlCents * weightBefore / totalWeight)
+        : 0;
+      linePnlById.set(item.id, through - allocatedBefore);
+      allocatedBefore = through;
+    }
+  }
+  const alreadyByItem = new Map(db.prepare(`
+    SELECT original_return_item_id,
+           COALESCE(SUM(quantity), 0) AS quantity,
+           COALESCE(SUM(supplier_deduction_cents), 0)
+             AS deduction_cents,
+           COALESCE(SUM(inventory_value_cents), 0)
+             AS inventory_cents,
+           COALESCE(SUM(zero_quantity), 0) AS zero_quantity,
+           COALESCE(SUM(settlement_pnl_cents), 0) AS pnl_cents
+    FROM purchase_return_reversal_items
+    WHERE original_return_item_id IN (
+      SELECT id FROM purchase_return_items
+      WHERE purchase_return_id = ?
+    )
+    GROUP BY original_return_item_id
+  `).all(original.id).map(row => [row.original_return_item_id, row]));
+  const alreadyHeaders = db.prepare(`
+    SELECT
+      COALESCE(SUM(ROUND(-total_refund * 100)), 0)
+        AS deduction_cents,
+      COALESCE(SUM(ROUND(-due_offset * 100)), 0)
+        AS restored_due_cents,
+      COALESCE(SUM(ROUND(-cash_refund * 100)), 0) AS cash_cents,
+      COALESCE(SUM(ROUND(-card_refund * 100)), 0) AS card_cents,
+      COALESCE(SUM(ROUND(-wallet_refund * 100)), 0)
+        AS wallet_cents,
+      COALESCE(SUM(ROUND(-instapay_refund * 100)), 0)
+        AS instapay_cents
+    FROM purchase_returns WHERE reversal_of_id = ?
+  `).get(original.id);
+
+  const seen = new Set();
+  const lines = [];
+  for (const requested of data.items) {
+    if (!requested ||
+        !Number.isInteger(requested.returnItemId) ||
+        requested.returnItemId < 1 ||
+        !Number.isInteger(requested.quantity) ||
+        requested.quantity < 1 ||
+        seen.has(requested.returnItemId)) {
+      throw new Error('بيانات بند عكس المرتجع غير صحيحة أو مكررة');
+    }
+    seen.add(requested.returnItemId);
+    const item = originalItems.find(
+      row => row.id === requested.returnItemId);
+    if (!item) {
+      throw new Error('البند غير موجود في هذا المرتجع');
+    }
+    const already = alreadyByItem.get(item.id) || {
+      quantity: 0, deduction_cents: 0, inventory_cents: 0,
+      zero_quantity: 0, pnl_cents: 0
+    };
+    const reversible = item.quantity - already.quantity;
+    if (requested.quantity > reversible) {
+      throw new Error(
+        'لا يمكن عكس ' + requested.quantity + ' من ' +
+        item.medicine_name + ': المرتجع الأصلي ' +
+        item.quantity + ' عُكس منه ' + already.quantity +
+        ' والمتبقي القابل للعكس ' + reversible + ' فقط');
+    }
+    const batch = db.prepare(
+      'SELECT * FROM batches WHERE id = ?').get(item.batch_id);
+    if (!batch) {
+      throw new Error(
+        'تشغيلة ' + item.medicine_name +
+        ' غير موجودة فلا ترجع الكمية لمكانها');
+    }
+    const cumulativeQty = already.quantity + requested.quantity;
+    const deductionRevCents = cumulativeShareCents(
+      Math.round(Number(item.supplier_deduction_cents) || 0),
+      cumulativeQty, item.quantity) - already.deduction_cents;
+    const inventoryRevCents = cumulativeShareCents(
+      Math.round(Number(item.inventory_value_cents) || 0),
+      cumulativeQty, item.quantity) - already.inventory_cents;
+    // صفرية السطر المخزنة، وقديمًا قيمة مخزون صفر تعني
+    // كمية بلا أساس فترجع صفرية كما خرجت.
+    const originalZeroQty = Math.min(
+      item.quantity,
+      Math.max(0, Math.round(Number(item.zero_quantity) || 0)) ||
+        (Math.round(Number(item.inventory_value_cents) || 0) === 0
+          ? item.quantity : 0));
+    const zeroRevQty = Math.max(0, Math.min(
+      requested.quantity,
+      cumulativeShareCents(
+        originalZeroQty, cumulativeQty, item.quantity) -
+        already.zero_quantity));
+    const pnlRevCents = cumulativeShareCents(
+      linePnlById.get(item.id) || 0,
+      cumulativeQty, item.quantity) - already.pnl_cents;
+    lines.push({
+      item, batch, quantity: requested.quantity,
+      alreadyQuantity: already.quantity,
+      reversibleQuantity: reversible,
+      deductionRevCents, inventoryRevCents,
+      zeroRevQty, pnlRevCents,
+      basisIncreaseCents: deductionRevCents - pnlRevCents
+    });
+  }
+
+  const deductionRevTotal = lines.reduce(
+    (sum, line) => sum + line.deductionRevCents, 0);
+  const inventoryRevTotal = lines.reduce(
+    (sum, line) => sum + line.inventoryRevCents, 0);
+  const pnlRevTotal = lines.reduce(
+    (sum, line) => sum + line.pnlRevCents, 0);
+  const cumulativeDeductionRev =
+    Math.round(alreadyHeaders.deduction_cents) +
+    deductionRevTotal;
+  const restoredDueTotal = deductionCents > 0
+    ? cumulativeShareCents(
+        offsetCents, cumulativeDeductionRev, deductionCents) -
+      Math.round(alreadyHeaders.restored_due_cents)
+    : 0;
+  const surplusRevTotal = deductionRevTotal - restoredDueTotal;
+  const cumulativeSurplusRev =
+    (Math.round(alreadyHeaders.cash_cents) +
+     Math.round(alreadyHeaders.card_cents) +
+     Math.round(alreadyHeaders.wallet_cents) +
+     Math.round(alreadyHeaders.instapay_cents)) +
+    surplusRevTotal;
+  const surplusRevByMethod = {
+    cash: 0, card: 0, wallet: 0, instapay: 0
+  };
+  if (surplusCents > 0 && surplusRevTotal !== 0) {
+    let allocated = 0;
+    const methods = ['cash', 'card', 'wallet', 'instapay']
+      .filter(method => surplusByMethod[method] > 0);
+    methods.forEach((method, index) => {
+      const alreadyMethod =
+        Math.round(alreadyHeaders[method + '_cents']);
+      let share = cumulativeShareCents(
+        surplusByMethod[method], cumulativeSurplusRev,
+        surplusCents) - alreadyMethod;
+      if (index === methods.length - 1) {
+        share = surplusRevTotal - allocated;
+      }
+      surplusRevByMethod[method] = share;
+      allocated += share;
+    });
+  }
+  // نصيب كل سطر من المستحق المستعاد بوزن خصمه المعكوس.
+  let deductionWeightBefore = 0;
+  let restoredAllocatedBefore = 0;
+  for (const line of lines) {
+    deductionWeightBefore += line.deductionRevCents;
+    const through = deductionRevTotal > 0
+      ? Math.round(
+          restoredDueTotal * deductionWeightBefore /
+            deductionRevTotal)
+      : 0;
+    line.restoredDueCents = through - restoredAllocatedBefore;
+    restoredAllocatedBefore = through;
+    line.surplusRevCents =
+      line.deductionRevCents - line.restoredDueCents;
+  }
+
+  // مجموعات البونص/الأساس: نفس الفاتورة والدواء وسعر
+  // فاتورة المورد. الأساس الكلي بعد العكس يعاد توزيعه
+  // على كميات المجموعة المقيّمة فترجع التكلفة الموحدة.
+  const groups = new Map();
+  for (const line of lines) {
+    const priceCents = Math.round(line.item.purchase_price * 100);
+    const key = original.purchase_id + '|' +
+      line.item.medicine_id + '|' + priceCents;
+    if (!groups.has(key)) {
+      const siblings = db.prepare(`
+        SELECT pi.id AS purchase_item_id, pi.batch_id
+        FROM purchase_items pi
+        WHERE pi.purchase_id = ? AND pi.medicine_id = ?
+          AND ROUND(pi.purchase_price * 100) = ?
+        ORDER BY pi.id ASC
+      `).all(
+        original.purchase_id, line.item.medicine_id, priceCents);
+      const batchIds = [...new Set(
+        siblings.map(row => row.batch_id))];
+      groups.set(key, {
+        lines: [],
+        batches: batchIds.map(batchId => ({
+          batch: db.prepare(
+            'SELECT * FROM batches WHERE id = ?').get(batchId),
+          addedQuantity: 0, addedZeroQuantity: 0
+        })).filter(entry => entry.batch)
+      });
+    }
+    const group = groups.get(key);
+    group.lines.push(line);
+    const entry = group.batches.find(
+      candidate => candidate.batch.id === line.batch.id);
+    if (entry) {
+      entry.addedQuantity += line.quantity;
+      entry.addedZeroQuantity += line.zeroRevQty;
+    }
+  }
+  let pnlAdjustmentCents = 0;
+  for (const group of groups.values()) {
+    const basisBefore = group.batches.reduce(
+      (sum, entry) =>
+        sum + batchRemainingBasisCents(entry.batch), 0);
+    const basisIncrease = group.lines.reduce(
+      (sum, line) => sum + line.basisIncreaseCents, 0);
+    const basisAfterRaw = basisBefore + basisIncrease;
+    for (const entry of group.batches) {
+      entry.quantityAfter =
+        Number(entry.batch.quantity || 0) + entry.addedQuantity;
+      entry.zeroAfter = Math.min(
+        entry.quantityAfter,
+        batchZeroQuantity(entry.batch) +
+          entry.addedZeroQuantity);
+      entry.valuedAfter = Math.max(
+        0, entry.quantityAfter - entry.zeroAfter);
+    }
+    const valuedAfterTotal = group.batches.reduce(
+      (sum, entry) => sum + entry.valuedAfter, 0);
+    const carriedBasis = valuedAfterTotal > 0
+      ? Math.max(0, basisAfterRaw) : 0;
+    // أساس لا مكان له في مخزون مقيّم (بيع المتبقي بعد
+    // المرتجع مثلًا) يقع ربح/خسارة تسوية اليوم صريحًا
+    // بدل أن يختفي أو يضخم صفرية.
+    pnlAdjustmentCents += -(basisAfterRaw - carriedBasis);
+    group.basisBeforeCents = basisBefore;
+    group.basisAfterCents = carriedBasis;
+    let valuedBefore = 0;
+    let basisAllocatedBefore = 0;
+    for (const entry of group.batches) {
+      valuedBefore += entry.valuedAfter;
+      const through = valuedAfterTotal > 0
+        ? Math.round(
+            carriedBasis * valuedBefore / valuedAfterTotal)
+        : 0;
+      entry.basisAfterCents = through - basisAllocatedBefore;
+      basisAllocatedBefore = through;
+    }
+  }
+  const settlementPnlCents = -pnlRevTotal + pnlAdjustmentCents;
+  const supplierBalanceBeforeCents = original.supplier_id
+    ? Math.max(0, supplierBalanceCents(original.supplier_id))
+    : 0;
+  const states = original.supplier_id
+    ? supplierInvoiceStates(original.supplier_id) : [];
+  const livePaymentsCents = original.supplier_id
+    ? Math.round(db.prepare(`
+        SELECT COALESCE(SUM(ROUND(amount * 100)), 0) AS total
+        FROM supplier_payments
+        WHERE supplier_id = ? AND reversed_at IS NULL
+      `).get(original.supplier_id).total)
+    : 0;
+  const allocatedCents = states.reduce(
+    (sum, state) => sum + state.allocated_payment_cents, 0);
+  const unallocatedPoolCents = Math.max(
+    0, livePaymentsCents - allocatedCents);
+  const supplierBalanceAfterCents = Math.max(
+    0, supplierBalanceBeforeCents + restoredDueTotal -
+      unallocatedPoolCents);
+
+  return {
+    original, lines, groups: [...groups.values()],
+    deductionRevCents: deductionRevTotal,
+    inventoryRevCents: inventoryRevTotal,
+    restoredDueCents: restoredDueTotal,
+    surplusRevCents: surplusRevTotal,
+    surplusRevByMethod,
+    settlementDifferenceCents:
+      deductionRevTotal - inventoryRevTotal,
+    settlementPnlCents,
+    supplierBalanceBeforeCents,
+    supplierBalanceAfterCents
+  };
+}
+
+function purchaseReturnReversalSummary(plan, reversalId) {
+  return {
+    success: true,
+    reversalId: reversalId || null,
+    returnId: plan.original.id,
+    purchaseId: plan.original.purchase_id,
+    supplierId: plan.original.supplier_id,
+    supplierName: plan.original.supplier_name,
+    deductionReversed: plan.deductionRevCents / 100,
+    deductionReversedCents: plan.deductionRevCents,
+    inventoryValue: plan.inventoryRevCents / 100,
+    restoredDue: plan.restoredDueCents / 100,
+    restoredDueCents: plan.restoredDueCents,
+    surplusReversed: plan.surplusRevCents / 100,
+    surplusReversedCents: plan.surplusRevCents,
+    cashSurplusReversed:
+      plan.surplusRevByMethod.cash / 100,
+    cardSurplusReversed:
+      plan.surplusRevByMethod.card / 100,
+    walletSurplusReversed:
+      plan.surplusRevByMethod.wallet / 100,
+    instapaySurplusReversed:
+      plan.surplusRevByMethod.instapay / 100,
+    refundMethod: plan.original.refund_method || 'cash',
+    settlementPnl: plan.settlementPnlCents / 100,
+    supplierBalanceBefore:
+      plan.supplierBalanceBeforeCents / 100,
+    supplierBalanceAfter:
+      plan.supplierBalanceAfterCents / 100,
+    lines: plan.lines.map(line => ({
+      returnItemId: line.item.id,
+      medicineName: line.item.medicine_name,
+      batchId: line.batch.id,
+      batchNumber: line.batch.batch_number,
+      expiryDate: line.batch.expiry_date,
+      quantity: line.quantity,
+      stockBefore: Number(line.batch.quantity || 0),
+      stockAfter:
+        Number(line.batch.quantity || 0) + line.quantity,
+      deductionReversed: line.deductionRevCents / 100,
+      restoredDue: line.restoredDueCents / 100,
+      surplusReversed: line.surplusRevCents / 100
+    }))
+  };
+}
+
+ipcMain.handle('purchases:previewReturnReversal', (event, data) => {
+  requireOwner();
+  const plan = preparePurchaseReturnReversal(data);
+  return purchaseReturnReversalSummary(plan, null);
+});
+
+ipcMain.handle('purchases:reverseReturn', (event, data) => {
+  const actor = requireOwner();
+  assertWritable();
+  const reason = data && typeof data.reason === 'string'
+    ? data.reason.trim() : '';
+  if (data && data.reason !== undefined &&
+      data.reason !== null && typeof data.reason !== 'string') {
+    throw new Error('سبب عكس مرتجع الشراء يجب أن يكون نصًا');
+  }
+  if (!reason) {
+    throw new Error(
+      'اكتب سبب عكس مرتجع الشراء أولًا ليُحفظ مع المستند ' +
+      'وفي سجل العمليات');
+  }
+  if (reason.length > 500) {
+    throw new Error(
+      'سبب عكس مرتجع الشراء أطول من اللازم (500 حرف كحد أقصى)');
+  }
+  const reversalAttempt = beginAttempt(
+    'purchase_return_reversal', actor, data
+  );
+  if (reversalAttempt && reversalAttempt.previousResult) {
+    return reversalAttempt.previousResult;
+  }
+  assertClockNotRolledBackForFinancial(
+    actor, 'عكس مرتجع شراء', 'purchase_returns'
+  );
+
+  const executeReversal = db.transaction(() => {
+    const plan = preparePurchaseReturnReversal(data);
+    const header = db.prepare(`
+      INSERT INTO purchase_returns (
+        purchase_id, total_refund, due_offset, cash_refund,
+        card_refund, wallet_refund, instapay_refund,
+        refund_method, reason, inventory_value_cents,
+        settlement_difference_cents, settlement_pnl_cents,
+        reversal_of_id
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      plan.original.purchase_id,
+      -plan.deductionRevCents / 100,
+      -plan.restoredDueCents / 100,
+      -plan.surplusRevByMethod.cash / 100,
+      -plan.surplusRevByMethod.card / 100,
+      -plan.surplusRevByMethod.wallet / 100,
+      -plan.surplusRevByMethod.instapay / 100,
+      plan.original.refund_method || 'cash',
+      reason,
+      -plan.inventoryRevCents,
+      -plan.settlementDifferenceCents,
+      plan.settlementPnlCents,
+      plan.original.id
+    );
+    const reversalId = Number(header.lastInsertRowid);
+    stampCreatedBy('purchase_returns', reversalId);
+    const insertItem = db.prepare(`
+      INSERT INTO purchase_return_reversal_items (
+        reversal_id, original_return_item_id, purchase_item_id,
+        batch_id, quantity, zero_quantity,
+        inventory_value_cents, supplier_deduction_cents,
+        restored_due_cents, surplus_reversed_cents,
+        basis_restored_cents, settlement_pnl_cents
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+    for (const line of plan.lines) {
+      insertItem.run(
+        reversalId, line.item.id, line.item.purchase_item_id,
+        line.batch.id, line.quantity, line.zeroRevQty,
+        line.inventoryRevCents, line.deductionRevCents,
+        line.restoredDueCents, line.surplusRevCents,
+        line.basisIncreaseCents, -line.pnlRevCents
+      );
+      db.prepare(
+        'UPDATE batches SET quantity = quantity + ? WHERE id = ?'
+      ).run(line.quantity, line.batch.id);
+    }
+    for (const group of plan.groups) {
+      for (const entry of group.batches) {
+        resetBatchCostPool(
+          entry.batch.id, entry.quantityAfter,
+          entry.basisAfterCents, entry.zeroAfter);
+      }
+    }
+    if (plan.surplusRevByMethod.cash > 0) {
+      recordCashbox(
+        'out', 'purchase_return_reversal', reversalId,
+        plan.surplusRevByMethod.cash / 100,
+        'عكس فائض مرتجع شراء رقم ' + plan.original.id +
+          ' — ' + reason,
+        actor.id
+      );
+    }
+    const summary = purchaseReturnReversalSummary(
+      plan, reversalId);
+    logAudit(
+      'purchase_return_reversal',
+      'purchase_returns',
+      reversalId,
+      'عكس مرتجع شراء رقم ' + plan.original.id +
+        ' لفاتورة ' + plan.original.purchase_id +
+        ' بمستند عكس رقم ' + reversalId + ': ' +
+        plan.lines.map(line =>
+          line.item.medicine_name + ' ' + line.quantity +
+          ' علبة رجعت لتشغيلة ' + line.batch.batch_number +
+          ' (انتهاء ' + line.batch.expiry_date + ')، مخزونها ' +
+          line.batch.quantity + ' ← ' +
+          (Number(line.batch.quantity || 0) + line.quantity)
+        ).join('؛ ') +
+        ' — خصم معكوس ' +
+        (plan.deductionRevCents / 100).toFixed(2) +
+        ' جنيه انقسم مستحقًا مستعادًا ' +
+        (plan.restoredDueCents / 100).toFixed(2) +
+        ' وفائضًا معكوسًا بنفس وسيلته ' +
+        (plan.surplusRevCents / 100).toFixed(2) +
+        '، قيمة مخزون راجعة ' +
+        (plan.inventoryRevCents / 100).toFixed(2) +
+        '، ربح/خسارة تسوية العكس ' +
+        (plan.settlementPnlCents / 100).toFixed(2) +
+        '، مستحق المورد ' +
+        summary.supplierBalanceBefore.toFixed(2) + ' ← ' +
+        summary.supplierBalanceAfter.toFixed(2) +
+        ' جنيه — السبب: ' + reason
+    );
+    return summary;
+  });
+
+  return executeDurableAttempt(
+    reversalAttempt, () => executeReversal());
 });
 
 ipcMain.handle('purchases:getReturnDetails', (event, purchaseId) => {
@@ -14401,18 +24236,29 @@ ipcMain.handle('purchases:getReturnDetails', (event, purchaseId) => {
       m.name AS medicine_name,
       pi.batch_id,
       b.batch_number,
-      pi.quantity AS purchased_quantity,
+      pi.quantity AS paid_quantity,
+      pi.bonus_quantity,
+      pi.quantity + pi.bonus_quantity AS purchased_quantity,
+      pi.quantity + pi.bonus_quantity AS received_quantity,
 
       COALESCE((
         SELECT SUM(pri.quantity)
         FROM purchase_return_items pri
         WHERE pri.purchase_item_id = pi.id
+      ), 0) - COALESCE((
+        SELECT SUM(rvi.quantity)
+        FROM purchase_return_reversal_items rvi
+        WHERE rvi.purchase_item_id = pi.id
       ), 0) AS returned_quantity,
 
-      pi.quantity - COALESCE((
+      pi.quantity + pi.bonus_quantity - COALESCE((
         SELECT SUM(pri.quantity)
         FROM purchase_return_items pri
         WHERE pri.purchase_item_id = pi.id
+      ), 0) + COALESCE((
+        SELECT SUM(rvi.quantity)
+        FROM purchase_return_reversal_items rvi
+        WHERE rvi.purchase_item_id = pi.id
       ), 0) AS remaining_quantity,
 
       COALESCE(b.quantity, 0) AS batch_quantity,
@@ -14424,6 +24270,22 @@ ipcMain.handle('purchases:getReturnDetails', (event, purchaseId) => {
         AS opened_quantity,
 
       pi.purchase_price,
+      CASE WHEN b.cost_pool_cents IS NOT NULL
+          AND b.received_quantity > 0
+        THEN b.cost_pool_cents * 1.0 /
+          b.received_quantity / 100.0
+        WHEN pi.quantity + pi.bonus_quantity > 0
+        THEN pi.quantity * pi.purchase_price /
+          (pi.quantity + pi.bonus_quantity)
+        ELSE pi.purchase_price END AS effective_cost,
+      b.purchase_price AS batch_purchase_price,
+      b.received_quantity AS batch_received_quantity,
+      b.cost_pool_cents,
+      b.cost_out_quantity,
+      b.cost_out_cents,
+      b.zero_cost_quantity,
+      b.recalled_at,
+      b.expiry_date AS batch_expiry_date,
       pi.expiry_date
 
     FROM purchase_items pi
@@ -14438,6 +24300,23 @@ ipcMain.handle('purchases:getReturnDetails', (event, purchaseId) => {
   // تعرض ما يقبله الخادم بالضبط — بما فيه خصم كل علبة
   // فُتحت للفرط أيًا كان متبقي دفعتها (2.19.19).
   for (const item of items) {
+    item.expiry_state = expiryStateOf(
+      item.batch_expiry_date || item.expiry_date);
+    item.recalled = !!item.recalled_at;
+    const valuedBatchQuantity = Math.max(
+      0, item.batch_quantity - (item.zero_cost_quantity || 0));
+    item.current_effective_cost =
+      valuedBatchQuantity > 0
+        ? batchRemainingBasisCents({
+            quantity: item.batch_quantity,
+            zero_cost_quantity: item.zero_cost_quantity,
+            purchase_price: item.batch_purchase_price,
+            received_quantity: item.batch_received_quantity,
+            cost_pool_cents: item.cost_pool_cents,
+            cost_out_quantity: item.cost_out_quantity,
+            cost_out_cents: item.cost_out_cents
+          }) / valuedBatchQuantity / 100
+        : item.effective_cost;
     item.returnable_quantity = purchaseReturnableQuantity({
       remainingQuantity: item.remaining_quantity,
       netSoldQuantity: item.net_sold_quantity,
@@ -14459,26 +24338,210 @@ ipcMain.handle('purchases:getReturnDetails', (event, purchaseId) => {
 // خروجها بعجز لاحق بصفر أيضًا فلا خسارة مزدوجة،
 // والعجز يستهلكها أولًا قبل الكمية المحمولة بالتكلفة.
 function zeroValueQuantity(batchId, openedId) {
-  const rows = openedId
+  // الكمية الصفرية صريحة على الصف نفسه (مجموعة أ) لا
+  // مشتقة من إعادة لعب سجل الجرد: خروج بيع/مرتجع يستهلكها
+  // فينقص العمود، والسجل وحده كان يبعثها بعد خروجها.
+  const row = openedId
     ? db.prepare(
-        'SELECT difference, adjustment_value_cents ' +
-        'FROM inventory_counts WHERE opened_id = ? ORDER BY id ASC'
-      ).all(openedId)
+        'SELECT zero_cost_quantity, strips_remaining ' +
+        'FROM opened_stock WHERE id = ?'
+      ).get(openedId)
     : db.prepare(
-        'SELECT difference, adjustment_value_cents ' +
-        'FROM inventory_counts WHERE batch_id = ? ' +
-        'AND opened_id IS NULL ORDER BY id ASC'
-      ).all(batchId);
-  let zero = 0;
-  for (const row of rows) {
-    if (row.difference > 0 &&
-        row.adjustment_value_cents === 0) {
-      zero += row.difference;
-    } else if (row.difference < 0) {
-      zero = Math.max(0, zero + row.difference);
-    }
+        'SELECT zero_cost_quantity, quantity ' +
+        'FROM batches WHERE id = ?'
+      ).get(batchId);
+  if (!row) return 0;
+  const physical = openedId
+    ? row.strips_remaining : row.quantity;
+  return Math.max(0, Math.min(
+    Number(physical) || 0,
+    Number(row.zero_cost_quantity) || 0
+  ));
+}
+
+function assertExpectedSystemQuantity(data, systemQuantity) {
+  if (!data || data.expectedSystemQuantity === undefined ||
+      data.expectedSystemQuantity === null) {
+    // اللقطة إلزامية خادميًا: بلا لقطة لا تسوية صامتة.
+    throw new Error(
+      'بيانات الجرد غير صحيحة: لقطة كمية النظام وقت العدّ ' +
+      'مطلوبة — حدّث قائمة الجرد وعدّ من جديد'
+    );
   }
-  return zero;
+  if (!Number.isInteger(data.expectedSystemQuantity) ||
+      data.expectedSystemQuantity < 0) {
+    throw new Error('بيانات الجرد غير صحيحة');
+  }
+  if (data.expectedSystemQuantity !== systemQuantity) {
+    throw new Error(
+      'الكمية اتغيرت أثناء الجرد: كانت ' +
+      data.expectedSystemQuantity + ' في النظام وقت العدّ ' +
+      'وصارت ' + systemQuantity + ' — راجع العدّ على الرف ' +
+      'وحدّث القائمة قبل التسجيل'
+    );
+  }
+}
+
+// قيمة تسوية الجرد بقروش صحيحة، مصدر واحد للمعاينة قبل
+// التأكيد وللختم وقت التسجيل: فائض منتهٍ أو فاسد الصلاحية
+// صفر، وعجز يستهلك الكمية الصفرية أولًا فلا خسارة مزدوجة،
+// والأساس بعد = قبل + القيمة المختومة دائمًا.
+function batchCountAdjustmentValueCents(batch, difference) {
+  const batchDead = expiryStateOf(batch.expiry_date) !== 'valid';
+  const batchZeroQty = batchZeroQuantity(batch);
+  if (difference > 0 && batchDead) return 0;
+  if (batchHasCostPool(batch)) {
+    const basisBefore = batchRemainingBasisCents(batch);
+    if (difference < 0) {
+      const valuedShortage =
+        Math.max(0, -difference - batchZeroQty);
+      if (valuedShortage === 0) return 0;
+      return -batchValuedOutCostCents(batch, valuedShortage);
+    }
+    if (difference > 0) {
+      const outQuantity = Number(batch.cost_out_quantity || 0);
+      if (difference <= outQuantity) {
+        const basisAfter = Number(batch.cost_pool_cents) -
+          batchPoolCumulativeCents(
+            batch, outQuantity - difference);
+        return basisAfter - basisBefore;
+      }
+      const excess = difference - outQuantity;
+      const basisAfter = Number(batch.cost_pool_cents) +
+        Math.round(Number(batch.cost_pool_cents) * excess /
+          Number(batch.received_quantity));
+      return basisAfter - basisBefore;
+    }
+    return 0;
+  }
+  return difference < 0
+    ? -Math.max(0, -difference - batchZeroQty) *
+        Math.round(batch.purchase_price * 100)
+    : difference * Math.round(batch.purchase_price * 100);
+}
+
+// تحديث مقطع مجمع التشغيلة وصفرتها بعد جرد: العجز يستهلك
+// الصفرية أولًا ثم يزيد الخارج المقيّم، وفائض منتهٍ/فاسد
+// يزيد الصفرية وحدها بلا أساس ولا تخفيف لوحدة المقيّمة،
+// والفائض المقيّم يعكس خروجًا سابقًا على نفس المقطع.
+function applyBatchCountPoolSegment(
+    batch, countedQuantity, difference, adjustmentValueCents) {
+  const batchDead = expiryStateOf(batch.expiry_date) !== 'valid';
+  const zeroBefore = batchZeroQuantity(batch);
+  let zeroAfter = zeroBefore;
+  if (difference < 0) {
+    zeroAfter = Math.max(0, zeroBefore + difference);
+  } else if (difference > 0 && batchDead) {
+    zeroAfter = zeroBefore + difference;
+  }
+  if (!batchHasCostPool(batch)) {
+    db.prepare(
+      'UPDATE batches SET zero_cost_quantity = ? WHERE id = ?'
+    ).run(zeroAfter, batch.id);
+    return;
+  }
+  const basisBefore = batchRemainingBasisCents(batch);
+  const basisAfter = Math.max(
+    0, basisBefore + adjustmentValueCents);
+  const valuedCounted = Math.max(0, countedQuantity - zeroAfter);
+  let received = Number(batch.received_quantity);
+  let pool = Number(batch.cost_pool_cents);
+  let outQuantity = Number(batch.cost_out_quantity || 0);
+  let outCents = Number(batch.cost_out_cents || 0);
+  if (difference < 0) {
+    const zeroConsumed = zeroBefore - zeroAfter;
+    const valuedShortage = -difference - zeroConsumed;
+    outQuantity += valuedShortage;
+    outCents += -adjustmentValueCents;
+  } else if (difference > 0 && batchDead) {
+    // لا مساس بالمقطع المقيّم إطلاقًا.
+  } else if (difference > 0 && difference <= outQuantity) {
+    outQuantity -= difference;
+    outCents = batchPoolCumulativeCents(batch, outQuantity);
+  } else if (difference > 0) {
+    received = valuedCounted;
+    pool = basisAfter;
+    outQuantity = 0;
+    outCents = 0;
+  }
+  db.prepare(`
+    UPDATE batches
+    SET received_quantity = ?, cost_pool_cents = ?,
+        cost_out_quantity = ?, cost_out_cents = ?,
+        zero_cost_quantity = ?,
+        purchase_price = CASE WHEN ? > 0
+          THEN ? * 1.0 / ? / 100.0 ELSE purchase_price END
+    WHERE id = ?
+  `).run(
+    received, pool, outQuantity, outCents, zeroAfter,
+    valuedCounted, basisAfter, valuedCounted, batch.id
+  );
+}
+
+function openedZeroQuantity(lot) {
+  return Math.max(0, Math.min(
+    Number(lot && lot.strips_remaining) || 0,
+    Number(lot && lot.zero_cost_quantity) || 0
+  ));
+}
+
+function openedValuedTotal(lot) {
+  return Math.max(
+    0,
+    Number(lot.strips_total || 0) -
+      Number(lot.zero_cost_quantity || 0)
+  );
+}
+
+function openedBasisCents(lot) {
+  const valuedRemaining =
+    Number(lot.strips_remaining || 0) - openedZeroQuantity(lot);
+  if (valuedRemaining <= 0) return 0;
+  return Math.max(
+    0,
+    Number(lot.box_cost_cents || 0) -
+      Number(lot.cost_out_cents || 0)
+  );
+}
+
+function openedCountAdjustmentValueCents(lot, difference) {
+  const lotDead = expiryStateOf(lot.expiry_date) !== 'valid';
+  if (difference > 0 && lotDead) {
+    return 0;
+  }
+  // الأساس على المقيّمة فقط: إجمالي مقيّم = الإجمالي
+  // الفيزيائي − الصفرية الحالية، ففائض منتهٍ لا يرفع
+  // الأساس صامتًا (كان +33.33 وهمية على علبة 100.01).
+  const valuedTotal = openedValuedTotal(lot);
+  const cumulativeOutCents = (outCount) => {
+    if (valuedTotal <= 0) return 0;
+    return lot.box_cost_cents <= 50000000
+      ? Math.floor(
+          (2 * outCount * lot.box_cost_cents + valuedTotal) /
+            (2 * valuedTotal)
+        )
+      : Math.round(
+          outCount * lot.box_cost_cents / valuedTotal
+        );
+  };
+  const basisCents = (valuedRemaining) =>
+    valuedRemaining <= 0
+      ? 0
+      : lot.box_cost_cents -
+        cumulativeOutCents(valuedTotal - valuedRemaining);
+  const zeroQty = openedZeroQuantity(lot);
+  const valuedSystem = lot.strips_remaining - zeroQty;
+  if (difference < 0) {
+    const valuedShortage = Math.max(0, -difference - zeroQty);
+    if (valuedShortage === 0) return 0;
+    return basisCents(valuedSystem - valuedShortage) -
+      basisCents(valuedSystem);
+  }
+  if (difference > 0) {
+    return basisCents(valuedSystem + difference) -
+      basisCents(valuedSystem);
+  }
+  return 0;
 }
 
 function applyOpenedStockCount(data) {
@@ -14503,18 +24566,55 @@ function applyOpenedStockCount(data) {
     }
 
     const lotUnitName = lot.tablets_per_strip ? 'برشامة' : 'شريط';
+    const systemQuantity = lot.strips_remaining;
+    assertExpectedSystemQuantity(data, systemQuantity);
 
-    if (data.countedQuantity > lot.strips_total) {
+    // سقف فيزيائي للفرط كسقف العلب (دفعة الجرد): إجمالي
+    // الدفعة − المباع منها + مرتجعه، فشرائط مباعة لا تُبعث
+    // فائضًا ثم يُسجل مرتجعها ثانية فيتضاعف الربح. النزول
+    // أو الثبات من رصيد حالي أعلى يبقى مسموحًا كالعلب.
+    const openedPhysical = db.prepare(`
+      SELECT
+        (SELECT COALESCE(SUM(quantity), 0)
+          FROM sale_item_opened WHERE opened_id = ?) AS sold,
+        (SELECT COALESCE(SUM(zero_quantity), 0)
+          FROM sale_item_opened WHERE opened_id = ?)
+          AS zero_sold,
+        (SELECT COALESCE(SUM(quantity), 0)
+          FROM sale_return_item_opened WHERE opened_id = ?)
+          AS sale_returned,
+        (SELECT COALESCE(SUM(zero_quantity), 0)
+          FROM sale_return_item_opened WHERE opened_id = ?)
+          AS zero_returned
+    `).get(lot.id, lot.id, lot.id, lot.id);
+    // الإجمالي الفيزيائي ينقص بخروج الصفرية، فالسقف يخصم
+    // صافي المباع المقيّم فقط وإلا حُسبت الصفرية مرتين.
+    // بقايا افتتاحية: سقفها متبقيها الافتتاحي − صافي
+    // مباعها، لا إجمالي العلبة — الناقص قبل النظام لا
+    // يبعثه الجرد فائضًا ثم يُباع ربحًا وهميًا.
+    const openedCap = lot.opening_loose_quantity !== null &&
+        lot.opening_loose_quantity !== undefined
+      ? lot.opening_loose_quantity -
+        (openedPhysical.sold - openedPhysical.zero_sold) +
+        (openedPhysical.sale_returned -
+          openedPhysical.zero_returned)
+      : lot.strips_total -
+        (openedPhysical.sold - openedPhysical.zero_sold) +
+        (openedPhysical.sale_returned -
+          openedPhysical.zero_returned);
+    if (data.countedQuantity >
+        Math.max(systemQuantity, openedCap)) {
       throw new Error(
-        'العدد الفعلي (' + data.countedQuantity + ') أكبر من عدد ' +
-        (lot.tablets_per_strip ? 'برشامات' : 'شرائط') +
-        ' العلبة التي فُتحت منها هذه الدفعة (' +
-        lot.strips_total + ')؛ الزائد يخص علبًا مفتوحة ' +
-        'أخرى — وزّع العدّ على دفعات الرصيد المفتوح لهذا الدواء'
+        'العدد الفعلي (' + data.countedQuantity +
+        ') أكبر مما يمكن أن يكون في دفعة الفرط دي (' +
+        Math.max(systemQuantity, openedCap) + '): إجمالي ' +
+        'الدفعة ' + lot.strips_total + ' − مباع منها ' +
+        openedPhysical.sold + ' + مرتجع ' +
+        openedPhysical.sale_returned +
+        '. راجع العدّ أو الدفعة المختارة؛ الزائد يخص علبًا ' +
+        'مفتوحة أخرى — وزّع العدّ على دفعات الرصيد المفتوح'
       );
     }
-
-    const systemQuantity = lot.strips_remaining;
     const difference = data.countedQuantity - systemQuantity;
 
     if (difference !== 0 && !reason) {
@@ -14523,25 +24623,8 @@ function applyOpenedStockCount(data) {
       );
     }
 
-    // قيمة التسوية مختومة الآن: فائض منتهٍ صفر،
-    // وغيره فرق × تكلفة الوحدة من تكلفة علبة الدفعة.
-    const lotExpired = db.prepare(
-      "SELECT date(?) < date('now', 'localtime') AS expired"
-    ).get(lot.expiry_date).expired === 1;
-    const lotZeroQty = difference < 0
-      ? zeroValueQuantity(lot.source_batch_id, lot.id)
-      : 0;
     const adjustmentValueCents =
-      difference > 0 && lotExpired
-        ? 0
-        : difference < 0
-          ? -Math.round(
-              Math.max(0, -difference - lotZeroQty) *
-                lot.box_cost_cents / lot.strips_total
-            )
-          : Math.round(
-              difference * lot.box_cost_cents / lot.strips_total
-            );
+      openedCountAdjustmentValueCents(lot, difference);
 
     const countResult = db.prepare(`
       INSERT INTO inventory_counts (
@@ -14553,9 +24636,10 @@ function applyOpenedStockCount(data) {
         reason,
         opened_id,
         unit,
-        adjustment_value_cents
+        adjustment_value_cents,
+        expiry_date_snapshot
       )
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       lot.medicine_id,
       lot.source_batch_id,
@@ -14565,24 +24649,48 @@ function applyOpenedStockCount(data) {
       reason || null,
       lot.id,
       lot.tablets_per_strip ? 2 : 1,
-      adjustmentValueCents
+      adjustmentValueCents,
+      lot.expiry_date
     );
 
-    const outAfter = lot.strips_total - data.countedQuantity;
-    const costOutAfter = lot.box_cost_cents <= 50000000
-      ? Math.floor(
-          (2 * outAfter * lot.box_cost_cents + lot.strips_total) /
-            (2 * lot.strips_total)
-        )
-      : Math.round(
-          outAfter * lot.box_cost_cents / lot.strips_total
-        );
+    // الصفرية والإجمالي الفيزيائي والخارج المقيّم معًا:
+    // فائض منتهٍ/فاسد صفرية بلا أساس، وعجز يستهلكها
+    // أولًا، والأساس بعد = قبل + قيمة التسوية.
+    const lotDead = expiryStateOf(lot.expiry_date) !== 'valid';
+    const zeroBefore = openedZeroQuantity(lot);
+    let zeroAfter = zeroBefore;
+    let totalAfter = lot.strips_total;
+    if (difference < 0) {
+      const zeroConsumed = Math.min(-difference, zeroBefore);
+      zeroAfter = zeroBefore - zeroConsumed;
+      totalAfter -= zeroConsumed;
+    } else if (difference > 0 && lotDead) {
+      zeroAfter = zeroBefore + difference;
+      totalAfter += difference;
+    }
+    const valuedTotalAfter = Math.max(0, totalAfter - zeroAfter);
+    const valuedRemainingAfter = Math.max(
+      0, data.countedQuantity - zeroAfter);
+    const outAfter = valuedTotalAfter - valuedRemainingAfter;
+    const costOutAfter = valuedTotalAfter <= 0
+      ? lot.box_cost_cents
+      : lot.box_cost_cents <= 50000000
+        ? Math.floor(
+            (2 * outAfter * lot.box_cost_cents +
+              valuedTotalAfter) / (2 * valuedTotalAfter)
+          )
+        : Math.round(
+            outAfter * lot.box_cost_cents / valuedTotalAfter
+          );
 
     const update = db.prepare(`
       UPDATE opened_stock
-      SET strips_remaining = ?, cost_out_cents = ?
+      SET strips_remaining = ?, cost_out_cents = ?,
+          zero_cost_quantity = ?, strips_total = ?
       WHERE id = ?
-    `).run(data.countedQuantity, costOutAfter, lot.id);
+    `).run(
+      data.countedQuantity, costOutAfter,
+      zeroAfter, totalAfter, lot.id);
 
     if (update.changes !== 1) {
       throw new Error('تعذر تحديث كمية الرصيد المفتوح');
@@ -14602,6 +24710,9 @@ function applyOpenedStockCount(data) {
         ': نظام ' + systemQuantity +
         ' ' + lotUnitName + ' / فعلي ' + data.countedQuantity +
         ' / فرق ' + difference +
+        ' / قيمة التسوية ' +
+        (adjustmentValueCents / 100).toFixed(2) + ' جنيه' +
+        ' / الصلاحية ' + lot.expiry_date +
         (reason ? ' / السبب: ' + reason : '')
     );
     return {
@@ -14611,6 +24722,7 @@ function applyOpenedStockCount(data) {
       systemQuantity,
       countedQuantity: data.countedQuantity,
       difference,
+      adjustmentValueCents,
       unit: 'strip'
     };
   });
@@ -14619,8 +24731,12 @@ function applyOpenedStockCount(data) {
 }
 
 ipcMain.handle('inventory:adjust', (event, data) => {
-  requirePermission('inventory:adjust');
+  const inventoryAdjustActor =
+    requirePermission('inventory:adjust');
   assertWritable();
+  assertClockNotRolledBackForFinancial(
+    inventoryAdjustActor, 'تسوية جرد', 'inventory_counts'
+  );
 
   // البيع بالشريط: حمولة تحمل openedId تعني
   // جرد دفعة رصيد مفتوح (كمياتها بالشرائط) لا جرد تشغيلة.
@@ -14666,6 +24782,7 @@ ipcMain.handle('inventory:adjust', (event, data) => {
     }
 
     const systemQuantity = batch.quantity;
+    assertExpectedSystemQuantity(data, systemQuantity);
 
     // سقف جرد مع استثناء النزول من رصيد قديم فوقه.
     if (data.countedQuantity > 1000000 &&
@@ -14679,10 +24796,13 @@ ipcMain.handle('inventory:adjust', (event, data) => {
     // حالي أعلى مسموحًا فلا يُحبس تصحيح رصيد قديم.
     const physical = db.prepare(`
       SELECT
-        (SELECT COALESCE(SUM(quantity), 0) FROM purchase_items
-          WHERE batch_id = ?) AS purchased,
+        (SELECT COALESCE(SUM(quantity + bonus_quantity), 0)
+          FROM purchase_items WHERE batch_id = ?) AS purchased,
         (SELECT COALESCE(SUM(quantity), 0)
-          FROM purchase_return_items WHERE batch_id = ?)
+          FROM purchase_return_items WHERE batch_id = ?) -
+        (SELECT COALESCE(SUM(quantity), 0)
+          FROM purchase_return_reversal_items
+          WHERE batch_id = ?)
           AS purchase_returned,
         (SELECT COALESCE(SUM(quantity), 0)
           FROM sale_item_batches WHERE batch_id = ?) AS sold,
@@ -14690,8 +24810,12 @@ ipcMain.handle('inventory:adjust', (event, data) => {
           FROM sale_return_item_batches WHERE batch_id = ?)
           AS sale_returned,
         (SELECT COUNT(*) FROM opened_stock
-          WHERE source_batch_id = ?) AS opened_boxes
-    `).get(batch.id, batch.id, batch.id, batch.id, batch.id);
+          WHERE source_batch_id = ?
+            AND COALESCE(from_sale_return, 0) = 0
+            AND opening_loose_quantity IS NULL)
+          AS opened_boxes
+    `).get(batch.id, batch.id, batch.id, batch.id, batch.id,
+      batch.id);
     const physicalCap = physical.purchased -
       physical.purchase_returned -
       (physical.sold - physical.sale_returned) -
@@ -14708,7 +24832,8 @@ ipcMain.handle('inventory:adjust', (event, data) => {
         (physical.sold - physical.sale_returned) +
         ' − علب مفتوحة للفرط ' + physical.opened_boxes +
         '. راجع العدّ أو التشغيلة المختارة؛ ' +
-        'علب البونص غير المفوترة تُدخل بفاتورة شراء أولًا'
+        'الزيادة عن فاتورة الشراء وبونصها المسجل لا تُبعث ' +
+        'بالجرد؛ راجع فاتورة الاستلام وحقل البونص'
       );
     }
 
@@ -14720,21 +24845,8 @@ ipcMain.handle('inventory:adjust', (event, data) => {
       );
     }
 
-    // قيمة التسوية مختومة الآن: فائض منتهٍ صفر فلا
-    // ربح وهمي، وعجز المنتهي خسارة بسعر الشراء.
-    const batchExpired = db.prepare(
-      "SELECT date(?) < date('now', 'localtime') AS expired"
-    ).get(batch.expiry_date).expired === 1;
-    const batchZeroQty = difference < 0
-      ? zeroValueQuantity(batch.id, null)
-      : 0;
     const adjustmentValueCents =
-      difference > 0 && batchExpired
-        ? 0
-        : difference < 0
-          ? -Math.max(0, -difference - batchZeroQty) *
-              Math.round(batch.purchase_price * 100)
-          : difference * Math.round(batch.purchase_price * 100);
+      batchCountAdjustmentValueCents(batch, difference);
 
     const countResult = db.prepare(`
       INSERT INTO inventory_counts (
@@ -14744,9 +24856,10 @@ ipcMain.handle('inventory:adjust', (event, data) => {
         system_quantity,
         difference,
         reason,
-        adjustment_value_cents
+        adjustment_value_cents,
+        expiry_date_snapshot
       )
-      VALUES (?, ?, ?, ?, ?, ?, ?)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       batch.medicine_id,
       batch.id,
@@ -14754,9 +24867,12 @@ ipcMain.handle('inventory:adjust', (event, data) => {
       systemQuantity,
       difference,
       reason || null,
-      adjustmentValueCents
+      adjustmentValueCents,
+      batch.expiry_date
     );
 
+    const basisBeforeCount =
+      batchRemainingBasisCents(batch);
     const update = db.prepare(`
       UPDATE batches
       SET quantity = ?
@@ -14766,6 +24882,10 @@ ipcMain.handle('inventory:adjust', (event, data) => {
     if (update.changes !== 1) {
       throw new Error('تعذر تحديث كمية التشغيلة');
     }
+    applyBatchCountPoolSegment(
+      batch, data.countedQuantity, difference,
+      adjustmentValueCents
+    );
 
     const countId = Number(countResult.lastInsertRowid);
 
@@ -14780,6 +24900,9 @@ ipcMain.handle('inventory:adjust', (event, data) => {
         ': نظام ' + systemQuantity +
         ' / فعلي ' + data.countedQuantity +
         ' / فرق ' + difference +
+        ' / قيمة التسوية ' +
+        (adjustmentValueCents / 100).toFixed(2) + ' جنيه' +
+        ' / الصلاحية ' + batch.expiry_date +
         (reason ? ' / السبب: ' + reason : '')
     );
     return {
@@ -14788,11 +24911,73 @@ ipcMain.handle('inventory:adjust', (event, data) => {
       medicineName: batch.medicine_name,
       systemQuantity,
       countedQuantity: data.countedQuantity,
-      difference
+      difference,
+      adjustmentValueCents
     };
   });
 
   return applyCount();
+});
+
+// معاينة قيمة فرق الجرد قبل التأكيد بلا كشف سعر شراء
+// في قوائم الجرد: الخادم يحسب القيمة من مصدر الختم نفسه
+// ويرجعها مع كمية النظام الحالية لفحص لقطة العدّ.
+ipcMain.handle('inventory:previewCount', (event, data) => {
+  requirePermission('inventory:adjust');
+  if (!data || !Number.isInteger(data.countedQuantity) ||
+      data.countedQuantity < 0) {
+    throw new Error('بيانات الجرد غير صحيحة');
+  }
+  if (data.openedId !== undefined && data.openedId !== null) {
+    if (!Number.isInteger(data.openedId) || data.openedId < 1) {
+      throw new Error('بيانات الجرد غير صحيحة');
+    }
+    const lot = db.prepare(`
+      SELECT o.*, m.name AS medicine_name,
+        b.batch_number AS batch_number
+      FROM opened_stock o
+      JOIN medicines m ON m.id = o.medicine_id
+      JOIN batches b ON b.id = o.source_batch_id
+      WHERE o.id = ?
+    `).get(data.openedId);
+    if (!lot) {
+      throw new Error('دفعة الرصيد المفتوح غير موجودة');
+    }
+    const difference = data.countedQuantity - lot.strips_remaining;
+    return {
+      medicineName: lot.medicine_name,
+      batchNumber: lot.batch_number,
+      expiryDate: lot.expiry_date,
+      systemQuantity: lot.strips_remaining,
+      countedQuantity: data.countedQuantity,
+      difference,
+      adjustmentValueCents:
+        openedCountAdjustmentValueCents(lot, difference)
+    };
+  }
+  if (!Number.isInteger(data.batchId) || data.batchId < 1) {
+    throw new Error('بيانات الجرد غير صحيحة');
+  }
+  const batch = db.prepare(`
+    SELECT b.*, m.name AS medicine_name
+    FROM batches b
+    JOIN medicines m ON m.id = b.medicine_id
+    WHERE b.id = ?
+  `).get(data.batchId);
+  if (!batch) {
+    throw new Error('التشغيلة غير موجودة');
+  }
+  const difference = data.countedQuantity - batch.quantity;
+  return {
+    medicineName: batch.medicine_name,
+    batchNumber: batch.batch_number,
+    expiryDate: batch.expiry_date,
+    systemQuantity: batch.quantity,
+    countedQuantity: data.countedQuantity,
+    difference,
+    adjustmentValueCents:
+      batchCountAdjustmentValueCents(batch, difference)
+  };
 });
 
 ipcMain.handle('inventory:getCounts', () => {
@@ -14805,7 +24990,8 @@ ipcMain.handle('inventory:getCounts', () => {
       m.name AS medicine_name,
       ic.batch_id,
       b.batch_number,
-      b.expiry_date,
+      COALESCE(ic.expiry_date_snapshot, b.expiry_date)
+        AS expiry_date,
       ic.counted_quantity,
       ic.system_quantity,
       ic.difference,
@@ -14830,7 +25016,9 @@ ipcMain.handle('inventory:getBatches', (event, options) => {
   // تصفية بالدواء خادميًا (2.19.21): قائمة كل الأدوية
   // مقصوصة عند 20000 فتختفي أدوية آخر الأبجدية صامتًا؛
   // اختيار دواء يجلب تشغيلاته كلها بلا قصّ. سعر الشراء
-  // وتاريخ الإنشاء لتمييز صفوف متطابقة الرقم والصلاحية.
+  // لا يخرج في قائمة الجرد (دفعة الجرد)؛ التمييز برقم
+  // التشغيلة ومعرّفها وتاريخ الإنشاء، وقيمة الفرق تُحسب
+  // خادميًا في معاينة التأكيد وحدها.
   const medicineId = options &&
     Number.isInteger(options.medicineId) &&
     options.medicineId >= 1
@@ -14846,7 +25034,9 @@ ipcMain.handle('inventory:getBatches', (event, options) => {
   // مفتوح، بلا قصّ وبلا أدوية دليل بلا مخزون.
   if (options && options.medicineList === true) {
     return db.prepare(`
-      SELECT m.id AS medicine_id, m.name AS medicine_name
+      SELECT m.id AS medicine_id, m.name AS medicine_name,
+             m.arabic_name AS medicine_arabic_name,
+             m.barcode AS medicine_barcode
       FROM medicines m
       WHERE EXISTS (
         SELECT 1 FROM batches b WHERE b.medicine_id = m.id
@@ -14862,11 +25052,26 @@ ipcMain.handle('inventory:getBatches', (event, options) => {
       b.id,
       b.medicine_id,
       m.name AS medicine_name,
+      m.arabic_name AS medicine_arabic_name,
+      m.barcode AS medicine_barcode,
       b.batch_number,
       b.quantity,
+      b.zero_cost_quantity,
       b.expiry_date,
+      b.recalled_at,
+      b.recall_reason,
+      b.created_at,
       b.purchase_price,
-      b.created_at
+      b.received_quantity,
+      b.cost_pool_cents,
+      b.cost_out_quantity,
+      b.cost_out_cents,
+      (SELECT COALESCE(SUM(quantity), 0)
+        FROM sale_item_batches WHERE batch_id = b.id)
+        AS sold_quantity,
+      (SELECT COALESCE(SUM(quantity), 0)
+        FROM sale_return_item_batches WHERE batch_id = b.id)
+        AS sale_returned_quantity
     FROM batches b
     JOIN medicines m ON m.id = b.medicine_id
     ${medicineId ? 'WHERE b.medicine_id = ?' : ''}
@@ -14874,6 +25079,26 @@ ipcMain.handle('inventory:getBatches', (event, options) => {
     ${medicineId ? '' : 'LIMIT ?'}
   `).all(...(medicineId ? [medicineId] : [limit || 20000]));
 
+  for (const row of rows) {
+    row.net_sold_quantity = Math.max(
+      0, row.sold_quantity - row.sale_returned_quantity);
+    // قيمة المحجورة وحدها تخرج (سحب 07:57): مخزون غير
+    // قابل للبيع بقيمته، لا خسارة ولا متاح. باقي التشغيلات
+    // سعر شرائها لا يخرج في قائمة الجرد كما كان.
+    row.recalled_value_cents = row.recalled_at
+      ? batchRemainingBasisCents(row) +
+        db.prepare(`
+          SELECT * FROM opened_stock
+          WHERE source_batch_id = ? AND strips_remaining > 0
+        `).all(row.id).reduce(
+          (sum, lot) => sum + openedBasisCents(lot), 0)
+      : null;
+    delete row.purchase_price;
+    delete row.received_quantity;
+    delete row.cost_pool_cents;
+    delete row.cost_out_quantity;
+    delete row.cost_out_cents;
+  }
   return rows;
 });
 
@@ -14884,8 +25109,8 @@ ipcMain.handle('inventory:getBatches', (event, options) => {
 ipcMain.handle('inventory:getOpened', (event, options) => {
   requirePermission('inventory:adjust');
 
-  // تصفية بالدواء خادميًا كما في getBatches، وتكلفة
-  // العلبة وتاريخ الفتح لتمييز دفعات متطابقة.
+  // تصفية بالدواء خادميًا كما في getBatches، وتاريخ الفتح
+  // لتمييز دفعات متطابقة؛ تكلفة العلبة لا تخرج في القائمة.
   const medicineId = options &&
     Number.isInteger(options.medicineId) &&
     options.medicineId >= 1
@@ -14902,13 +25127,17 @@ ipcMain.handle('inventory:getOpened', (event, options) => {
       o.id,
       o.medicine_id,
       m.name AS medicine_name,
+      m.arabic_name AS medicine_arabic_name,
+      m.barcode AS medicine_barcode,
       o.source_batch_id,
       b.batch_number,
       o.expiry_date,
       o.strips_total,
       o.strips_remaining,
       o.tablets_per_strip,
-      o.box_cost_cents,
+      o.zero_cost_quantity,
+      b.recalled_at AS source_recalled_at,
+      b.recall_reason AS source_recall_reason,
       o.created_at,
       m.strips_per_box,
       m.tablets_per_box
@@ -14927,8 +25156,13 @@ ipcMain.handle('inventory:getOpened', (event, options) => {
 // وبتحقق الصلاحية الصارم نفسه المستخدم في الشراء، وتدقيق
 // بالقديم والجديد.
 ipcMain.handle('batches:update', (event, data) => {
-  requirePermission('inventory:adjust');
+  const batchActor = requirePermission('inventory:adjust');
   assertWritable();
+  // حارس ساعة متراجعة (صلاحية 05:57 دفعة 3): كان وحده
+  // بلا حارس فيُحيي منتهيًا بتأخير ساعة الجهاز.
+  assertClockNotRolledBackForFinancial(
+    batchActor, 'تعديل تشغيلة', 'batches'
+  );
 
   if (
     !data ||
@@ -14938,9 +25172,12 @@ ipcMain.handle('batches:update', (event, data) => {
     throw new Error('بيانات تعديل التشغيلة غير صحيحة');
   }
 
-  const batch = db.prepare(
-    'SELECT * FROM batches WHERE id = ?'
-  ).get(data.batchId);
+  const batch = db.prepare(`
+    SELECT b.*, m.name AS medicine_name
+    FROM batches b
+    JOIN medicines m ON m.id = b.medicine_id
+    WHERE b.id = ?
+  `).get(data.batchId);
 
   if (!batch) {
     throw new Error('التشغيلة غير موجودة');
@@ -14952,22 +25189,22 @@ ipcMain.handle('batches:update', (event, data) => {
   if (data.batchNumber !== undefined) {
     if (
       typeof data.batchNumber !== 'string' ||
-      !data.batchNumber.trim()
+      !data.batchNumber.trim() ||
+      data.batchNumber.trim().length > 100
     ) {
       throw new Error('رقم التشغيلة لا يمكن أن يكون فارغًا');
     }
-
     batchNumber = data.batchNumber.trim();
   }
 
   if (data.expiryDate !== undefined) {
     expiryDate = parseStrictExpiryDate(data.expiryDate);
-
     if (!expiryDate) {
       throw new Error(
-        'تاريخ انتهاء الصلاحية غير صحيح أو أبعد من 10 سنوات؛ ' +
-        'أدخل تاريخًا حقيقيًا بصيغة YYYY-MM-DD لا يتجاوز ' +
-        '10 سنوات من اليوم'
+        'تاريخ انتهاء صلاحية «' + batch.medicine_name +
+        '» تشغيلة «' + batch.batch_number +
+        '» غير صحيح أو أبعد من 10 سنوات؛ أدخل تاريخًا ' +
+        'حقيقيًا بصيغة YYYY-MM-DD لا يتجاوز 10 سنوات من اليوم'
       );
     }
   }
@@ -14979,9 +25216,128 @@ ipcMain.handle('batches:update', (event, data) => {
     return { success: true, unchanged: true };
   }
 
-  // ذريًا مع مزامنة النسخ المنسوخة من الصلاحية: الدفعات المفتوحة
-  // (FEFO يقرأها) وبنود الشراء (تظهر في التفاصيل والمرتجع)،
-  // والتدقيق داخل نفس المعاملة فلا تغيير بلا أثر منسوب.
+  // سبب إلزامي: إحياء منتهي أو حجر صالح حدث مال وسلامة.
+  const reason = typeof data.reason === 'string'
+    ? data.reason.trim() : '';
+  if (!reason) {
+    throw new Error(
+      'اكتب سبب تعديل التشغيلة أولًا ليُحفظ مع العملية ' +
+      'في سجل العمليات'
+    );
+  }
+  if (reason.length > 500) {
+    throw new Error('سبب تعديل التشغيلة أطول من اللازم (500 حرف)');
+  }
+
+  // سلامة هوية التشغيلة (2026-12-24): الحجر بالاتجاهين
+  // وبمطابقة لا تحس حالة الحروف. إعادة تسمية المحجورة
+  // تمحو هويتها، وتسمية أخرى برقم محجور تجعلها تبيع تحت
+  // رقم مسحوب بصمت — رفض صلب لا تأكيد يتجاوزه.
+  if (batch.recalled_at &&
+      batchNumber.toUpperCase() !==
+        String(batch.batch_number).toUpperCase()) {
+    throw new Error(
+      'التشغيلة «' + batch.batch_number + '» للدواء «' +
+      batch.medicine_name + '» محجورة، ورقمها لا يتغير وهي ' +
+      'محجورة حتى لا تضيع هويتها وقت السحب؛ تصحيح تاريخ ' +
+      'صلاحيتها وحده مسموح، وفك الحجر للمالك وبسبب أولًا ' +
+      'لو الرقم نفسه غلط فعلًا.'
+    );
+  }
+  // الفحص عند تغيير الرقم فعليًا فقط: تصحيح صلاحية
+  // محجورة لها توأم محجور بنفس الرقم مسار مسموح، ولا
+  // يُحاكم التوأم القائم سلفًا. والمطابقة في JS حتى لا
+  // تقف عند ASCII وحدها.
+  const numberChanged =
+    batchNumber.toUpperCase() !==
+      String(batch.batch_number).toUpperCase();
+  const recalledTwins = !numberChanged ? [] : db.prepare(`
+    SELECT id, batch_number, expiry_date, quantity
+    FROM batches
+    WHERE medicine_id = ? AND id != ?
+      AND recalled_at IS NOT NULL
+    ORDER BY id
+  `).all(batch.medicine_id, batch.id).filter(row =>
+    String(row.batch_number).toUpperCase() ===
+      batchNumber.toUpperCase());
+  if (recalledTwins.length > 0) {
+    throw new Error(
+      'رقم التشغيلة «' + batchNumber + '» للدواء «' +
+      batch.medicine_name + '» محجور أصلًا في ' +
+      recalledTwins.map(row => 'صف #' + row.id +
+        ' بصلاحية ' + row.expiry_date + ' وكمية ' +
+        row.quantity).join('، ') +
+      ' — لا تُسمى تشغيلة أخرى برقم مسحوب فتبيع تحته بصمت؛ ' +
+      'راجع الرقم على العلبة، ولو هذه نفس المسحوبة فعلًا ' +
+      'احجرها هي من لوحة الحجر بدل إعادة تسميتها.'
+    );
+  }
+
+  // نفس الدواء+التشغيلة بصلاحيتين أو هوية مزدوجة كاملة:
+  // تأكيد يعرض الصلاحيتين والكميتين والمفتوح، لا رفض
+  // مطلق، والتجاوز مدقق. التوأم الصفر المقفل له فرط حي
+  // أو مباع قد يعود بمرتجع لم يعد أعمى.
+  const twinRows = db.prepare(`
+    SELECT b.id, b.batch_number, b.expiry_date, b.quantity,
+      COALESCE((SELECT SUM(o.strips_remaining)
+        FROM opened_stock o WHERE o.source_batch_id = b.id), 0)
+        AS opened_remaining,
+      COALESCE((SELECT SUM(sib.quantity)
+        FROM sale_item_batches sib WHERE sib.batch_id = b.id), 0)
+        AS sold_quantity
+    FROM batches b
+    WHERE b.medicine_id = ? AND b.id != ?
+    ORDER BY b.id
+  `).all(batch.medicine_id, batch.id).filter(row =>
+    String(row.batch_number).toUpperCase() ===
+      batchNumber.toUpperCase());
+  const conflicts = twinRows.filter(row => {
+    const wasFullMatch =
+      String(row.batch_number).toUpperCase() ===
+        String(batch.batch_number).toUpperCase() &&
+      row.expiry_date === batch.expiry_date;
+    if (row.expiry_date === expiryDate) {
+      // هوية مزدوجة جديدة فقط؛ القائمة أصلًا لا تُعاد محاكمتها
+      // عند تعديل لا يصنعها.
+      return !wasFullMatch;
+    }
+    return row.quantity > 0 || row.opened_remaining > 0 ||
+      row.sold_quantity > 0;
+  });
+  if (conflicts.length > 0 && !data.confirmExpiryConflict) {
+    throw new Error(
+      'BATCH_EXPIRY_CONFLICT: تشغيلة «' + batchNumber +
+      '» للدواء «' + batch.medicine_name +
+      '» موجودة أصلًا: هذه بصلاحية ' + expiryDate +
+      ' وكمية ' + batch.quantity + ' مقفلة، و' +
+      conflicts.map(row =>
+        'صف #' + row.id + ' صلاحيته ' + row.expiry_date +
+        ' بكمية ' + row.quantity + ' مقفلة ومفتوح ' +
+        row.opened_remaining + ' وحدة').join('، ') +
+      ' — التشغيلة الواحدة لها صلاحية واحدة فيزيائيًا، ' +
+      'والهوية المزدوجة تشطر التتبع والأساس؛ راجع الرقم ' +
+      'والتاريخ، ولو المورد أعاد الرقم فعلًا فأكد.'
+    );
+  }
+
+  const openedRow = db.prepare(`
+    SELECT COALESCE(SUM(strips_remaining), 0) AS remaining
+    FROM opened_stock WHERE source_batch_id = ?
+  `).get(batch.id);
+  const soldRow = db.prepare(`
+    SELECT
+      (SELECT COALESCE(SUM(quantity), 0)
+        FROM sale_item_batches WHERE batch_id = ?) AS sold,
+      (SELECT COALESCE(SUM(quantity), 0)
+        FROM sale_return_item_batches WHERE batch_id = ?)
+        AS returned
+  `).get(batch.id, batch.id);
+  const netSold = Math.max(0, soldRow.sold - soldRow.returned);
+  const basisCents = batchRemainingBasisCents(batch);
+
+  // ذريًا مع مزامنة دفعات الفرط (FEFO يقرأها). بنود الشراء
+  // لا تُعاد كتابتها: وثيقة الفاتورة القديمة تبقى بصلاحية
+  // الاستلام كما كانت، والصلاحية الحالية على التشغيلة.
   db.transaction(() => {
     db.prepare(`
       UPDATE batches
@@ -14991,20 +25347,746 @@ ipcMain.handle('batches:update', (event, data) => {
     db.prepare(
       'UPDATE opened_stock SET expiry_date = ? WHERE source_batch_id = ?'
     ).run(expiryDate, data.batchId);
-    db.prepare(
-      'UPDATE purchase_items SET expiry_date = ? WHERE batch_id = ?'
-    ).run(expiryDate, data.batchId);
     logAudit(
       'batch_update',
       'batches',
       data.batchId,
-      'تعديل تشغيلة: الرقم «' + batch.batch_number + '» ← «' +
-        batchNumber + '»، الصلاحية ' + batch.expiry_date + ' ← ' +
-        expiryDate
+      'تعديل تشغيلة «' + batch.medicine_name + '»: الرقم «' +
+        batch.batch_number + '» ← «' + batchNumber +
+        '»، الصلاحية ' + batch.expiry_date + ' ← ' +
+        expiryDate + '، مقفل ' + batch.quantity +
+        ' علبة ومفتوح ' + openedRow.remaining +
+        ' وحدة، أساس المتبقي ' +
+        (basisCents / 100).toFixed(2) + ' جنيه، اتباع منها ' +
+        netSold + ' علبة صافيًا' +
+        (conflicts.length
+          ? '، تجاوز تعارض صلاحية مع ' +
+            conflicts.map(row =>
+              '#' + row.id + ' (' + row.expiry_date + '، ' +
+              row.quantity + ' علبة ومفتوح ' +
+              row.opened_remaining + ' وحدة)').join('، ')
+          : '') +
+        ' — السبب: ' + reason
     );
   })();
 
-  return { success: true };
+  return {
+    success: true,
+    medicineName: batch.medicine_name,
+    netSoldQuantity: netSold,
+    basisCents
+  };
+});
+
+// حجر تشغيلة مسحوبة (سحب 07:57 دفعة 1): أي مستخدم مسجل
+// يحجر فورًا بلا صلاحية ثقيلة — الكاشير وحده والزبائن
+// واقفون — والفك للمالك فقط. الصلاحية الحقيقية لا تُمس،
+// والمحجورة تخرج من FEFO مقفلة وفرطًا وتبقى مخزونًا
+// بقيمتها لا خسارة ولا حركة درج.
+// بحث تشغيلة برقمها/اسم دوائها لأي مستخدم مسجل (سحب
+// دفعة 1): الكاشير وحده وقت خبر السحب لازم يوصل للتشغيلة
+// ويحجرها فورًا بلا صلاحية جرد. بلا أسعار شراء.
+ipcMain.handle('batches:find', (event, data) => {
+  requireLogin();
+  const query = data && typeof data.query === 'string'
+    ? data.query.trim() : '';
+  if (!query) throw new Error('اكتب رقم التشغيلة أو اسم الدواء');
+  if (query.length > 200) {
+    throw new Error('بحث التشغيلة أطول من اللازم');
+  }
+  const like = '%' + query.replace(/[%_\\]/g, '\\$&') + '%';
+  return db.prepare(`
+    SELECT b.id, b.medicine_id, m.name AS medicine_name,
+           m.arabic_name AS medicine_arabic_name,
+           b.batch_number, b.expiry_date, b.quantity,
+           b.recalled_at, b.recall_reason,
+           COALESCE((SELECT SUM(o.strips_remaining)
+             FROM opened_stock o
+             WHERE o.source_batch_id = b.id), 0)
+             AS opened_remaining
+    FROM batches b
+    JOIN medicines m ON m.id = b.medicine_id
+    WHERE b.batch_number LIKE ? ESCAPE '\\'
+       OR m.name LIKE ? ESCAPE '\\'
+       OR m.arabic_name LIKE ? ESCAPE '\\'
+       OR m.barcode = ?
+    ORDER BY b.recalled_at IS NOT NULL ASC,
+             m.name ASC, b.id ASC
+    LIMIT 100
+  `).all(like, like, like, query);
+});
+
+ipcMain.handle('batches:recall', (event, data) => {
+  const actor = requireLogin();
+  assertWritable();
+  if (!data || !Number.isInteger(data.batchId) ||
+      data.batchId < 1) {
+    throw new Error('بيانات حجر التشغيلة غير صحيحة');
+  }
+  const reason = typeof data.reason === 'string'
+    ? data.reason.trim() : '';
+  if (!reason) {
+    throw new Error('اكتب سبب الحجر (خبر السحب) أولًا');
+  }
+  if (reason.length > 500) {
+    throw new Error('سبب الحجر أطول من اللازم (500 حرف)');
+  }
+  return db.transaction(() => {
+    const batch = db.prepare(`
+      SELECT b.*, m.name AS medicine_name
+      FROM batches b
+      JOIN medicines m ON m.id = b.medicine_id
+      WHERE b.id = ?
+    `).get(data.batchId);
+    if (!batch) throw new Error('التشغيلة غير موجودة');
+    if (batch.recalled_at) {
+      return {
+        success: true, alreadyRecalled: true,
+        batchId: batch.id
+      };
+    }
+    // رقم مكرر صفان: حجر صف وترك توأمه يبيع المسحوب
+    // بصمت ثغرة سلامة — عرض الكل قبل التأكيد.
+    const twins = db.prepare(`
+      SELECT id, batch_number, expiry_date, quantity FROM batches
+      WHERE medicine_id = ? AND id != ?
+        AND recalled_at IS NULL
+      ORDER BY id
+    `).all(batch.medicine_id, batch.id).filter(row =>
+      String(row.batch_number).toUpperCase() ===
+        String(batch.batch_number).toUpperCase());
+    if (twins.length > 0 && !data.confirmAllMatching) {
+      throw new Error(
+        'RECALL_TWINS_CONFIRM: رقم التشغيلة «' +
+        batch.batch_number + '» للدواء «' +
+        batch.medicine_name + '» موجود في ' +
+        (twins.length + 1) + ' صفوف: هذا #' + batch.id +
+        ' بكمية ' + batch.quantity + ' وصلاحية ' +
+        batch.expiry_date + '، و' +
+        twins.map(row =>
+          '#' + row.id + ' بكمية ' + row.quantity +
+          ' وصلاحية ' + row.expiry_date).join('، ') +
+        ' — الحجر هيشمل كل الصفوف المطابقة حتى لا يتباع ' +
+        'المسحوب من التوأم. أكد حجر الكل.'
+      );
+    }
+    const ids = [batch.id, ...twins.map(row => row.id)];
+    const nowText = new Date().toISOString();
+    let totalQuantity = 0;
+    let totalBasisCents = 0;
+    for (const id of ids) {
+      const row = db.prepare(
+        'SELECT * FROM batches WHERE id = ?').get(id);
+      totalQuantity += row.quantity;
+      totalBasisCents += batchRemainingBasisCents(row);
+      db.prepare(`
+        UPDATE batches
+        SET recalled_at = ?, recall_reason = ?, recalled_by = ?
+        WHERE id = ?
+      `).run(nowText, reason, actor.id, id);
+    }
+    const openedLots = db.prepare(`
+      SELECT * FROM opened_stock
+      WHERE source_batch_id IN (${ids.map(() => '?').join(',')})
+        AND strips_remaining > 0
+    `).all(...ids);
+    const openedRow = {
+      remaining: openedLots.reduce(
+        (sum, lot) => sum + lot.strips_remaining, 0),
+      basis_cents: openedLots.reduce(
+        (sum, lot) => sum + openedBasisCents(lot), 0)
+    };
+    totalBasisCents += Number(openedRow.basis_cents || 0);
+    logAudit(
+      'batch_recall', 'batches', batch.id,
+      'حجر تشغيلة «' + batch.medicine_name + '» رقم «' +
+        batch.batch_number + '» (صفوف ' + ids.join('، ') +
+        '): مقفل ' + totalQuantity + ' علبة ومفتوح ' +
+        openedRow.remaining + ' وحدة، قيمة محجورة ' +
+        (totalBasisCents / 100).toFixed(2) +
+        ' جنيه، الصلاحية الحقيقية ' + batch.expiry_date +
+        ' لم تُمس — السبب: ' + reason
+    );
+    const canSeeRecallValue = actor.role === 'owner' ||
+      hasPermission(actor, 'inventory:adjust') ||
+      hasPermission(actor, 'reports:view');
+    return {
+      success: true,
+      batchIds: ids,
+      quantity: totalQuantity,
+      openedQuantity: openedRow.remaining,
+      valueCents: canSeeRecallValue ? totalBasisCents : null
+    };
+  })();
+});
+
+ipcMain.handle('batches:unrecall', (event, data) => {
+  const actor = requireOwner();
+  assertWritable();
+  if (!data || !Number.isInteger(data.batchId) ||
+      data.batchId < 1) {
+    throw new Error('بيانات فك الحجر غير صحيحة');
+  }
+  const reason = typeof data.reason === 'string'
+    ? data.reason.trim() : '';
+  if (!reason) {
+    throw new Error('اكتب سبب فك الحجر أولًا');
+  }
+  if (reason.length > 500) {
+    throw new Error('سبب فك الحجر أطول من اللازم (500 حرف)');
+  }
+  return db.transaction(() => {
+    const batch = db.prepare(`
+      SELECT b.*, m.name AS medicine_name
+      FROM batches b
+      JOIN medicines m ON m.id = b.medicine_id
+      WHERE b.id = ?
+    `).get(data.batchId);
+    if (!batch) throw new Error('التشغيلة غير موجودة');
+    if (!batch.recalled_at) {
+      return { success: true, notRecalled: true };
+    }
+    db.prepare(`
+      UPDATE batches
+      SET recalled_at = NULL, recall_reason = NULL,
+          recalled_by = NULL
+      WHERE id = ?
+    `).run(batch.id);
+    logAudit(
+      'batch_unrecall', 'batches', batch.id,
+      'فك حجر تشغيلة «' + batch.medicine_name + '» رقم «' +
+        batch.batch_number + '» بكمية ' + batch.quantity +
+        ' علبة وصلاحية ' + batch.expiry_date +
+        ' (حُجرت: ' + (batch.recall_reason || '') +
+        ') — سبب الفك: ' + reason
+    );
+    void actor;
+    return { success: true, batchId: batch.id };
+  })();
+});
+
+// تتبع مصغّر (سحب دفعة 2): اتباع منها كام، مرتجعاتها،
+// صافي الخارج، وفواتير عميل مسجل بهاتفه من تخصيصات
+// البيع الموجودة. الهاتف للمالك/صلاحية الجرد فقط.
+ipcMain.handle('batches:trace', (event, data) => {
+  const actor = requireAnyPermission([
+    'medicines:view', 'inventory:adjust', 'sales:view'
+  ]);
+  if (!data || !Number.isInteger(data.batchId) ||
+      data.batchId < 1) {
+    throw new Error('بيانات تتبع التشغيلة غير صحيحة');
+  }
+  const batch = db.prepare(`
+    SELECT b.*, m.name AS medicine_name
+    FROM batches b
+    JOIN medicines m ON m.id = b.medicine_id
+    WHERE b.id = ?
+  `).get(data.batchId);
+  if (!batch) throw new Error('التشغيلة غير موجودة');
+  const totals = db.prepare(`
+    SELECT
+      (SELECT COALESCE(SUM(quantity), 0)
+        FROM sale_item_batches WHERE batch_id = ?) AS sold,
+      (SELECT COALESCE(SUM(quantity), 0)
+        FROM sale_return_item_batches WHERE batch_id = ?)
+        AS returned,
+      (SELECT COALESCE(SUM(strips_remaining), 0)
+        FROM opened_stock WHERE source_batch_id = ?)
+        AS opened_remaining
+  `).get(batch.id, batch.id, batch.id);
+  const canSeePhone = actor.role === 'owner' ||
+    hasPermission(actor, 'inventory:adjust');
+  const customerInvoices = db.prepare(`
+    SELECT s.id AS sale_id, s.created_at,
+           s.customer_id, c.name AS customer_name,
+           c.phone AS customer_phone,
+           SUM(sib.quantity) AS quantity
+    FROM sale_item_batches sib
+    JOIN sale_items si ON si.id = sib.sale_item_id
+    JOIN sales s ON s.id = si.sale_id
+    JOIN customers c ON c.id = s.customer_id
+    WHERE sib.batch_id = ?
+    GROUP BY s.id
+    ORDER BY s.created_at ASC, s.id ASC
+    LIMIT 500
+  `).all(batch.id).map(row => ({
+    ...row,
+    customer_phone: canSeePhone ? row.customer_phone : null
+  }));
+  return {
+    batchId: batch.id,
+    medicineName: batch.medicine_name,
+    batchNumber: batch.batch_number,
+    expiryDate: batch.expiry_date,
+    quantity: batch.quantity,
+    openedRemaining: totals.opened_remaining,
+    recalledAt: batch.recalled_at,
+    recallReason: batch.recall_reason,
+    soldQuantity: totals.sold,
+    returnedQuantity: totals.returned,
+    netSoldQuantity: Math.max(0, totals.sold - totals.returned),
+    customerInvoices
+  };
+});
+
+// ===== الأرصدة والمخزون الافتتاحي: معالجات المالك =====
+ipcMain.handle('opening:addBalance', (event, data) => {
+  const actor = requireOwner();
+  assertWritable();
+  // مفتاح محاولة دائم (نقر مزدوج دفعة 2): تأكيد منعكس
+  // لسؤال «يوجد مسجل… متأكد؟» ظنًا أن الأولى فشلت كان
+  // يضاعف مستحقًا افتتاحيًا 10,000 إلى 20,000 قد يُدفع
+  // فعلًا. إعادة نفس المفتاح والبيانات — بعلم التأكيد
+  // أو من غيره — ترجع القيد الأول موسومًا إعادة قبل
+  // فحص التكرار والساعة، وبيانات مختلفة تُرفض صراحة.
+  const openingAttempt = beginAttempt(
+    'opening-balance', actor, data
+  );
+  if (openingAttempt && openingAttempt.previousResult) {
+    return openingAttempt.previousResult;
+  }
+  assertClockNotRolledBackForFinancial(
+    actor, 'رصيد افتتاحي', 'opening_balances'
+  );
+  if (!data ||
+      (data.kind !== 'supplier' && data.kind !== 'customer') ||
+      !Number.isInteger(data.partyId) || data.partyId < 1 ||
+      typeof data.amount !== 'number' ||
+      !Number.isFinite(data.amount) || data.amount <= 0) {
+    throw new Error(
+      'بيانات الرصيد الافتتاحي غير صحيحة: النوع والطرف ' +
+      'ومبلغ أكبر من صفر مطلوبة');
+  }
+  assertTwoDecimals(data.amount, 'مبلغ الرصيد الافتتاحي');
+  const amountCents = Math.round(data.amount * 100);
+  if (amountCents <= 0 || amountCents > 1e9 * 100) {
+    throw new Error('مبلغ الرصيد الافتتاحي خارج الحد المعقول');
+  }
+  const note = typeof data.note === 'string'
+    ? data.note.trim() : '';
+  if (!note) {
+    throw new Error('اكتب بيان الرصيد الافتتاحي من الدفتر أولًا');
+  }
+  if (note.length > 500) {
+    throw new Error('بيان الرصيد الافتتاحي أطول من اللازم (500 حرف)');
+  }
+  let ledgerDate = null;
+  if (data.ledgerDate !== undefined && data.ledgerDate !== null &&
+      data.ledgerDate !== '') {
+    ledgerDate = parseStrictExpiryDate(data.ledgerDate);
+    if (!ledgerDate) {
+      throw new Error('تاريخ الدفتر غير صحيح؛ اكتبه YYYY-MM-DD أو اتركه فارغًا «قبل التشغيل»');
+    }
+    const now = new Date();
+    const today = now.getFullYear() + '-' +
+      String(now.getMonth() + 1).padStart(2, '0') + '-' +
+      String(now.getDate()).padStart(2, '0');
+    if (ledgerDate > today) {
+      throw new Error('تاريخ دفتر الرصيد الافتتاحي في المستقبل؛ راجعه');
+    }
+  }
+  const addOpeningBalance = db.transaction(() => {
+    const party = data.kind === 'supplier'
+      ? db.prepare('SELECT id, name FROM suppliers WHERE id = ?')
+          .get(data.partyId)
+      : db.prepare('SELECT id, name FROM customers WHERE id = ?')
+          .get(data.partyId);
+    if (!party) {
+      throw new Error(data.kind === 'supplier'
+        ? 'المورد غير موجود' : 'العميل غير موجود');
+    }
+    const existing = openingBalanceRows(data.kind, data.partyId);
+    if (existing.length > 0 && !data.confirmDuplicateOpening) {
+      throw new Error(
+        'OPENING_DUPLICATE_CONFIRM: يوجد رصيد افتتاحي مسجل ' +
+        'لـ«' + party.name + '» بمبلغ فعّال ' +
+        (existing.reduce(
+          (sum, row) => sum + row.effective_cents, 0) / 100
+        ).toFixed(2) + ' جنيه (' + existing.length +
+        ' قيد) — لو ده نفس رصيد الدفتر فلا تسجله تاني حتى ' +
+        'لا يتضاعف، ولو قيد إضافي حقيقي فأكد.'
+      );
+    }
+    const result = db.prepare(`
+      INSERT INTO opening_balances (
+        kind, party_id, amount_cents, ledger_date, note,
+        created_by
+      ) VALUES (?, ?, ?, ?, ?, ?)
+    `).run(
+      data.kind, data.partyId, amountCents, ledgerDate, note,
+      actor.id);
+    const openingId = Number(result.lastInsertRowid);
+    logAudit(
+      'opening_balance', 'opening_balances', openingId,
+      (data.kind === 'supplier'
+        ? 'مستحق مورد افتتاحي'
+        : 'دين عميل افتتاحي') + ' لـ«' + party.name +
+        '» بمبلغ ' + (amountCents / 100).toFixed(2) +
+        ' جنيه، تاريخ الدفتر ' +
+        (ledgerDate || 'قبل التشغيل (غير معروف)') +
+        ' — البيان: ' + note +
+        (existing.length
+          ? ' — تجاوز تحذير قيد افتتاحي قائم' : '')
+    );
+    return {
+      success: true, id: openingId, kind: data.kind,
+      partyId: data.partyId, amount: amountCents / 100,
+      ledgerDate
+    };
+  });
+  return executeDurableAttempt(
+    openingAttempt, () => addOpeningBalance()
+  );
+});
+
+ipcMain.handle('opening:reverseBalance', (event, data) => {
+  const actor = requireOwner();
+  assertWritable();
+  assertClockNotRolledBackForFinancial(
+    actor, 'عكس رصيد افتتاحي', 'opening_balances'
+  );
+  if (!data || !Number.isInteger(data.openingId) ||
+      data.openingId < 1) {
+    throw new Error('رقم قيد الافتتاح غير صحيح');
+  }
+  const reason = typeof data.reason === 'string'
+    ? data.reason.trim() : '';
+  if (!reason) {
+    throw new Error('اكتب سبب عكس الرصيد الافتتاحي أولًا');
+  }
+  if (reason.length > 500) {
+    throw new Error('سبب العكس أطول من اللازم (500 حرف)');
+  }
+  return db.transaction(() => {
+    const row = db.prepare(
+      'SELECT * FROM opening_balances WHERE id = ?'
+    ).get(data.openingId);
+    if (!row) throw new Error('قيد الافتتاح غير موجود');
+    const effective = Math.max(
+      0, row.amount_cents - (row.reversed_amount_cents || 0));
+    if (effective <= 0) {
+      throw new Error('قيد الافتتاح معكوس بالكامل أصلًا');
+    }
+    // العكس بالمتبقي بعد FIFO: ما سُدد/حُصّل فعلًا لا يُعكس.
+    let remainingCents = effective;
+    if (row.kind === 'supplier') {
+      const state = supplierInvoiceStates(row.party_id)
+        .find(item => item.opening_id === row.id);
+      remainingCents = state ? state.due_cents : 0;
+    } else {
+      const payments = db.prepare(`
+        SELECT COALESCE(SUM(ROUND(amount * 100)), 0) AS cents
+        FROM customer_payments WHERE customer_id = ?
+      `).get(row.party_id);
+      const credits = {};
+      for (const credit of db.prepare(`
+        SELECT sr.sale_id AS sale_id,
+               SUM(ROUND(sr.deferred_credit * 100)) AS cents
+        FROM sale_returns sr
+        JOIN sales s ON s.id = sr.sale_id
+        WHERE s.customer_id = ?
+        GROUP BY sr.sale_id
+      `).all(row.party_id)) {
+        credits[credit.sale_id] = Math.round(credit.cents);
+      }
+      const debts = [
+        ...openingBalanceRows('customer', row.party_id)
+          .map(item => ({
+            sale_id: null, opening_id: item.id, is_opening: true,
+            created_at: item.ledger_date
+              ? item.ledger_date + ' 00:00:00' : item.created_at,
+            deferred_cents: item.effective_cents
+          })),
+        ...db.prepare(`
+          SELECT id AS sale_id, deferred_amount, created_at
+          FROM sales
+          WHERE customer_id = ? AND deferred_amount > 0
+          ORDER BY created_at ASC, id ASC
+        `).all(row.party_id).map(sale => ({
+          sale_id: sale.sale_id,
+          created_at: sale.created_at,
+          deferred_cents: Math.round(sale.deferred_amount * 100)
+        }))
+      ];
+      const allocation = allocateCustomerOpenDebts(
+        debts, Math.round(payments.cents), credits, Date.now());
+      const open = allocation.openDebts.find(
+        debt => debt.opening_id === row.id);
+      remainingCents = open ? open.amount_cents : 0;
+    }
+    if (remainingCents <= 0) {
+      throw new Error(
+        'لا متبقي من قيد الافتتاح لعكسه: سُدد/حُصّل بالكامل، ' +
+        'والمال الذي تحرك فعلًا لا يُمحى بعكس القيد');
+    }
+    db.prepare(`
+      UPDATE opening_balances
+      SET reversed_amount_cents =
+            reversed_amount_cents + ?,
+          reversal_reason = ?,
+          reversed_at = CURRENT_TIMESTAMP
+      WHERE id = ?
+    `).run(remainingCents, reason, row.id);
+    const party = row.kind === 'supplier'
+      ? db.prepare('SELECT name FROM suppliers WHERE id = ?')
+          .get(row.party_id)
+      : db.prepare('SELECT name FROM customers WHERE id = ?')
+          .get(row.party_id);
+    logAudit(
+      'opening_balance_reversal', 'opening_balances', row.id,
+      'عكس متبقي ' + (row.kind === 'supplier'
+        ? 'مستحق مورد افتتاحي' : 'دين عميل افتتاحي') +
+        ' لـ«' + (party ? party.name : row.party_id) +
+        '» بمبلغ ' + (remainingCents / 100).toFixed(2) +
+        ' جنيه من أصل ' + (effective / 100).toFixed(2) +
+        ' — السبب: ' + reason
+    );
+    return {
+      success: true, id: row.id,
+      reversedAmount: remainingCents / 100
+    };
+  })();
+});
+
+ipcMain.handle('opening:listBalances', (event, data) => {
+  requireOwner();
+  const kind = data && (data.kind === 'supplier' ||
+      data.kind === 'customer') ? data.kind : null;
+  const rows = db.prepare(`
+    SELECT ob.*,
+      CASE WHEN ob.kind = 'supplier'
+        THEN (SELECT name FROM suppliers WHERE id = ob.party_id)
+        ELSE (SELECT name FROM customers WHERE id = ob.party_id)
+      END AS party_name
+    FROM opening_balances ob
+    ${kind ? 'WHERE ob.kind = ?' : ''}
+    ORDER BY ob.id DESC
+    LIMIT 500
+  `).all(...(kind ? [kind] : []));
+  return rows.map(row => ({
+    ...row,
+    effective_cents: Math.max(
+      0, row.amount_cents - (row.reversed_amount_cents || 0))
+  }));
+});
+
+// عكس مخزون افتتاحي قبل أول بيع/لمس: تشغيلاته كما دخلت
+// بلا بيع ولا فتح ولا جرد ولا مرتجع. بعد اللمس التصحيح
+// بالجرد لا بمحو التاريخ.
+ipcMain.handle('opening:reverseStock', (event, data) => {
+  const actor = requireOwner();
+  assertWritable();
+  if (!data || !Number.isInteger(data.purchaseId) ||
+      data.purchaseId < 1) {
+    throw new Error('رقم قيد المخزون الافتتاحي غير صحيح');
+  }
+  const reason = typeof data.reason === 'string'
+    ? data.reason.trim() : '';
+  if (!reason) {
+    throw new Error('اكتب سبب عكس المخزون الافتتاحي أولًا');
+  }
+  return db.transaction(() => {
+    const purchase = db.prepare(
+      'SELECT * FROM purchases WHERE id = ?'
+    ).get(data.purchaseId);
+    if (!purchase || !purchase.is_opening_stock) {
+      throw new Error('قيد المخزون الافتتاحي غير موجود');
+    }
+    const items = db.prepare(`
+      SELECT pi.*, b.quantity AS batch_quantity,
+             b.zero_cost_quantity, b.batch_number,
+             m.name AS medicine_name
+      FROM purchase_items pi
+      JOIN batches b ON b.id = pi.batch_id
+      JOIN medicines m ON m.id = pi.medicine_id
+      WHERE pi.purchase_id = ?
+    `).all(purchase.id);
+    for (const item of items) {
+      const received = item.quantity + (item.bonus_quantity || 0);
+      const touched = db.prepare(`
+        SELECT
+          (SELECT COUNT(*) FROM sale_item_batches
+            WHERE batch_id = ?) AS sold,
+          (SELECT COUNT(*) FROM opened_stock
+            WHERE source_batch_id = ?
+              AND opening_loose_quantity IS NULL) AS opened,
+          (SELECT COUNT(*) FROM inventory_counts
+            WHERE batch_id = ?) AS counts,
+          (SELECT COUNT(*) FROM purchase_return_items
+            WHERE batch_id = ?) AS returns
+      `).get(item.batch_id, item.batch_id,
+        item.batch_id, item.batch_id);
+      // بقايا الافتتاح نفسها لا تحبس العكس ما لم تُلمس:
+      // بيع منها أو جرد عليها أو تغير متبقيها يحوّل
+      // التصحيح للجرد كأي لمس.
+      const looseLots = db.prepare(`
+        SELECT * FROM opened_stock
+        WHERE source_batch_id = ?
+          AND opening_loose_quantity IS NOT NULL
+      `).all(item.batch_id);
+      for (const lot of looseLots) {
+        const lotTouched = db.prepare(`
+          SELECT
+            (SELECT COUNT(*) FROM sale_item_opened
+              WHERE opened_id = ?) AS sold,
+            (SELECT COUNT(*) FROM inventory_counts
+              WHERE opened_id = ?) AS counts
+        `).get(lot.id, lot.id);
+        if (lot.strips_remaining !== lot.opening_loose_quantity ||
+            lotTouched.sold > 0 || lotTouched.counts > 0) {
+          throw new Error(
+            'لا يمكن عكس المخزون الافتتاحي: بقايا «' +
+            item.medicine_name + '» المفتوحة اتلمست ' +
+            '(بيع/جرد أو كميتها اتغيرت)؛ صحّح بالجرد ' +
+            'بدل محو القيد');
+        }
+      }
+      item.looseLotIds = looseLots.map(lot => lot.id);
+      if (item.batch_quantity !== received ||
+          item.zero_cost_quantity > 0 ||
+          touched.sold > 0 || touched.opened > 0 ||
+          touched.counts > 0 || touched.returns > 0) {
+        throw new Error(
+          'لا يمكن عكس المخزون الافتتاحي: تشغيلة «' +
+          item.medicine_name + '» ' + item.batch_number +
+          ' اتلمست (بيع/فتح/جرد/مرتجع أو كميتها اتغيرت)؛ ' +
+          'صحّح بالجرد بدل محو القيد');
+      }
+    }
+    for (const item of items) {
+      for (const lotId of item.looseLotIds || []) {
+        db.prepare('DELETE FROM opened_stock WHERE id = ?')
+          .run(lotId);
+      }
+      db.prepare('DELETE FROM purchase_items WHERE id = ?')
+        .run(item.id);
+      db.prepare('DELETE FROM batches WHERE id = ?')
+        .run(item.batch_id);
+    }
+    db.prepare('DELETE FROM purchases WHERE id = ?')
+      .run(purchase.id);
+    logAudit(
+      'opening_stock_reversal', 'purchases', purchase.id,
+      'عكس مخزون افتتاحي #' + purchase.id + ' بقيمة ' +
+        Number(purchase.total).toFixed(2) + ' جنيه (' +
+        items.map(item =>
+          item.medicine_name + ' ' + item.batch_number +
+          ' ×' + item.quantity).join('، ') +
+        ') قبل أي بيع — السبب: ' + reason
+    );
+    void actor;
+    return { success: true, purchaseId: purchase.id };
+  })();
+});
+
+// مطابقة الافتتاح (ترحيل دفعة 4): الأرقام الأربعة من
+// مصادرها نفسها وسطر معادلة يقارنه المالك بدفتره.
+ipcMain.handle('opening:summary', () => {
+  requireOwner();
+  // الدرج بنفس سلسلة الرئيسية (معدود آخر تقفيل/تسوية +
+  // حركات بعدهما) لا مجموع الخزينة التراكمي، فتطابق
+  // المطابقة الشاشة والمسجل.
+  const nowCeil = new Date(
+    Math.ceil(Date.now() / 1000) * 1000).toISOString();
+  const drawer = {
+    cents: shiftChainContext(nowCeil, nowCeil, {
+      forSettlement: true
+    }).expected_cents
+  };
+  // المخزون مفصول: صالح قابل للبيع وحده يدخل الصافي،
+  // والمنتهي/الفاسد والمحجور بقيمتهما سطرين لا يضخّمانه
+  // (نقل ملكية دفعة 2 — عرض فقط، لا رصيد يتحرك).
+  let stockBasisCents = 0;
+  let expiredStockCents = 0;
+  let recalledStockCents = 0;
+  const todayText = db.prepare(
+    "SELECT date('now', 'localtime') AS d").get().d;
+  const stockBucket = (expiryDate, recalledAt) =>
+    recalledAt ? 'recalled'
+      : (!isRealReportDate(expiryDate) ||
+          expiryDate < todayText
+          ? 'expired' : 'valid');
+  for (const batch of db.prepare(
+      'SELECT * FROM batches WHERE quantity > 0').all()) {
+    const basis = batchRemainingBasisCents(batch);
+    const bucket = stockBucket(batch.expiry_date, batch.recalled_at);
+    if (bucket === 'recalled') recalledStockCents += basis;
+    else if (bucket === 'expired') expiredStockCents += basis;
+    else stockBasisCents += basis;
+  }
+  for (const lot of db.prepare(`
+      SELECT o.*, sb.recalled_at AS source_recalled_at
+      FROM opened_stock o
+      JOIN batches sb ON sb.id = o.source_batch_id
+      WHERE o.strips_remaining > 0`).all()) {
+    const basis = openedBasisCents(lot);
+    const bucket = stockBucket(
+      lot.expiry_date, lot.source_recalled_at);
+    if (bucket === 'recalled') recalledStockCents += basis;
+    else if (bucket === 'expired') expiredStockCents += basis;
+    else stockBasisCents += basis;
+  }
+  const lastClosing = db.prepare(`
+    SELECT counted_cents, variance_cents, period_to
+    FROM shift_closings
+    ORDER BY datetime(period_to) DESC, id DESC LIMIT 1
+  `).get() || null;
+  const customerIds = db.prepare(
+    'SELECT id FROM customers').all();
+  let receivablesCents = 0;
+  for (const customer of customerIds) {
+    receivablesCents += Math.max(
+      0, customerBalanceCents(customer.id));
+  }
+  const payablesCents = supplierInvoiceStates()
+    .reduce((sum, state) => sum + state.due_cents, 0);
+  const openingStock = db.prepare(`
+    SELECT COALESCE(SUM(ROUND(total * 100)), 0) AS cents,
+           COUNT(*) AS entries
+    FROM purchases WHERE COALESCE(is_opening_stock, 0) = 1
+  `).get();
+  const drawerCents = Math.round(drawer.cents);
+  const netCents = drawerCents + stockBasisCents +
+    receivablesCents - payablesCents;
+  const money = (cents) => (cents / 100).toFixed(2);
+  return {
+    drawer_cents: drawerCents,
+    last_counted_cents: lastClosing
+      ? lastClosing.counted_cents : null,
+    last_variance_cents: lastClosing
+      ? lastClosing.variance_cents : null,
+    last_closing_at: lastClosing ? lastClosing.period_to : null,
+    stock_basis_cents: stockBasisCents,
+    expired_stock_cents: expiredStockCents,
+    recalled_stock_cents: recalledStockCents,
+    as_of: new Date().toISOString(),
+    receivables_cents: receivablesCents,
+    payables_cents: payablesCents,
+    net_cents: netCents,
+    opening_stock_cents: Math.round(openingStock.cents),
+    opening_stock_entries: openingStock.entries,
+    opening_supplier_cents:
+      openingBalanceRows('supplier')
+        .reduce((sum, row) => sum + row.effective_cents, 0),
+    opening_customer_cents:
+      openingBalanceRows('customer')
+        .reduce((sum, row) => sum + row.effective_cents, 0),
+    equation:
+      'الدرج (مش معدود دلوقتي' +
+      (lastClosing
+        ? '؛ آخر معدود ' + money(lastClosing.counted_cents) +
+          ' وفرقه ' + money(lastClosing.variance_cents)
+        : '؛ لسه ما اتعدّش في تقفيل') +
+      ') ' + money(drawerCents) + ' + مخزون صالح ' +
+      money(stockBasisCents) + ' + ديون عملاء ' +
+      money(receivablesCents) + ' − مستحقات موردين ' +
+      money(payablesCents) + ' = ' + money(netCents) +
+      ' جنيه — بره الصافي: منتهي/فاسد ' +
+      money(expiredStockCents) + ' ومحجور ' +
+      money(recalledStockCents) +
+      '، وتسويات الفيزا/المحفظة/إنستا اللي لسه ما وصلتش ' +
+      'مش داخلة هنا — قارنها بدفترك قبل أول بيعة'
+  };
 });
 
 ipcMain.handle('treasury:getSummary', () => {
@@ -15025,6 +26107,7 @@ ipcMain.handle('treasury:getSummary', () => {
     FROM cashbox_transactions
   `).get();
 
+  const todayBounds = salesPeriodBounds('today');
   const today = db.prepare(`
     SELECT
       COALESCE(SUM(
@@ -15036,8 +26119,8 @@ ipcMain.handle('treasury:getSummary', () => {
       ), 0) AS today_out
 
     FROM cashbox_transactions
-    WHERE date(created_at, 'localtime') =
-          date('now', 'localtime')
+    WHERE created_at >= '${todayBounds[0]}'
+      AND created_at < '${todayBounds[1]}'
   `).get();
 
   // كل المخرجات مقربة لخانتين .
@@ -15064,24 +26147,57 @@ ipcMain.handle('treasury:getSummary', () => {
   };
 });
 
-ipcMain.handle('treasury:getTransactions', (event, limit) => {
+ipcMain.handle('treasury:getTransactions', (event, limitOrOptions) => {
   requirePermission('treasury:view');
 
-  let effectiveLimit = 100;
-
-  if (limit !== undefined && limit !== null) {
-    if (!Number.isInteger(limit) || limit < 1) {
+  // فلتر تاريخ من/إلى و«عرض المزيد» بنفس الترتيب
+  // (مجموعة ج 5): آخر 200 لم تكن سقفًا صامتًا يخفي
+  // حركة شهر فات. الوسيطة الرقمية القديمة (حد فقط)
+  // تبقى مقبولة كما هي، والتواريخ أيام محلية شاملة.
+  const opts = typeof limitOrOptions === 'number'
+    ? { limit: limitOrOptions }
+    : (limitOrOptions && typeof limitOrOptions === 'object'
+        ? limitOrOptions : {});
+  let effectiveLimit = 200;
+  if (opts.limit !== undefined && opts.limit !== null) {
+    if (!Number.isInteger(opts.limit) || opts.limit < 1) {
       throw new Error('حد عدد الحركات غير صحيح');
     }
-
-    effectiveLimit = Math.min(limit, 200);
+    effectiveLimit = Math.min(opts.limit, 500);
+  }
+  let effectiveOffset = 0;
+  if (opts.offset !== undefined && opts.offset !== null) {
+    if (!Number.isInteger(opts.offset) || opts.offset < 0) {
+      throw new Error('إزاحة حركات الخزينة غير صحيحة');
+    }
+    effectiveOffset = opts.offset;
+  }
+  const where = [];
+  const params = [];
+  for (const [key, op, label] of [
+    ['from', '>=', 'تاريخ بداية حركات الخزينة غير صحيح'],
+    ['to', '<', 'تاريخ نهاية حركات الخزينة غير صحيح']
+  ]) {
+    if (opts[key] === undefined || opts[key] === null ||
+        opts[key] === '') continue;
+    if (typeof opts[key] !== 'string' ||
+        !isRealReportDate(opts[key])) {
+      throw new Error(label);
+    }
+    const parts = opts[key].split('-').map(Number);
+    const day = new Date(parts[0], parts[1] - 1, parts[2]);
+    if (key === 'to') day.setDate(day.getDate() + 1);
+    where.push('ct.created_at ' + op + ' ?');
+    params.push(utcBoundText(day));
+  }
+  if (opts.from && opts.to && opts.from > opts.to) {
+    throw new Error('تاريخ بداية حركات الخزينة بعد نهايتها');
   }
 
-  // اسم المنفّذ يرافق كل حركة
-  // كانت حركات الدرج بلا اسم من نفّذها
-  // فلا تُنسب حركة لمسؤولها؛ created_by مختوم أصلًا على كل
-  // صف، والآن يُربط باسم صاحبه للعرض (حركات ما قبل الختم
-  // تبقى بلا اسم كما هي).
+  // اسم المنفّذ يرافق كل حركة، وحركة التصحيح تعرض
+  // الاثنين معًا عند الاختلاف (مجموعة ج 10): صاحب
+  // الوردية الذي تُنسب له الحركة حسابيًا، ومن صحّحها
+  // فعلًا، فلا يُتهم بريء بتصحيح غيره.
   return db.prepare(`
     SELECT
       ct.id,
@@ -15092,14 +26208,19 @@ ipcMain.handle('treasury:getTransactions', (event, limit) => {
       ct.notes,
       ct.created_at,
       ct.created_by,
-      COALESCE(u.display_name, u.username) AS actor_name
+      ct.corrected_by,
+      COALESCE(u.display_name, u.username) AS actor_name,
+      COALESCE(cu.display_name, cu.username)
+        AS corrected_by_name
     FROM cashbox_transactions ct
     LEFT JOIN users u ON u.id = ct.created_by
+    LEFT JOIN users cu ON cu.id = ct.corrected_by
+    ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
     ORDER BY ct.id DESC
-    LIMIT ?
-  `).all(effectiveLimit).map((row) => ({
+    LIMIT ? OFFSET ?
+  `).all(...params, effectiveLimit, effectiveOffset).map((row) => ({
     ...row,
-    source_label: cashboxSourceLabel(row.source)
+    source_label: cashboxSourceLabel(row.source, row.direction)
   }));
 });
 
@@ -15151,8 +26272,17 @@ ipcMain.handle('treasury:addManual', (event, data) => {
     return id;
   });
 
-  return runWithDurableAttemptKey(
-    'treasury-manual', treasuryActor, data,
+  const treasuryAttempt = beginAttempt(
+    'treasury-manual', treasuryActor, data
+  );
+  if (treasuryAttempt && treasuryAttempt.previousResult) {
+    return treasuryAttempt.previousResult;
+  }
+  assertClockNotRolledBackForFinancial(
+    treasuryActor, 'حركة خزينة يدوية', 'cashbox_transactions'
+  );
+  return executeDurableAttempt(
+    treasuryAttempt,
     () => ({ success: true, id: addManual() })
   );
 });
@@ -15211,6 +26341,8 @@ function allocateCustomerOpenDebts(
 
     return {
       sale_id: debt.sale_id,
+      opening_id: debt.opening_id || null,
+      is_opening: !!debt.is_opening,
       created_at: debt.created_at,
       remainder_cents: deferredCents -
         Math.min(creditCents, deferredCents)
@@ -15244,9 +26376,15 @@ function allocateCustomerOpenDebts(
     const ageDaysFloat = Number.isNaN(createdMs)
       ? 0
       : (nowMs - createdMs) / 86400000;
-    const bucket = ageDaysFloat > 60
+    // عمر بالأيام الكاملة (دفعة الدليل والمستندات):
+    // دين 30 يومًا و12 ساعة كان يظهر «30 يوم — أكثر
+    // من 30» لأن الخانة بالكسور والعرض بالكاملة.
+    // الخانة والعرض من الرقم نفسه: 30 كاملة حالي،
+    // و31 أكثر من 30، و61 أكثر من 60.
+    const ageDays = Math.max(0, Math.floor(ageDaysFloat));
+    const bucket = ageDays > 60
       ? 'over60'
-      : ageDaysFloat > 30
+      : ageDays > 30
         ? 'over30'
         : 'current';
 
@@ -15254,9 +26392,11 @@ function allocateCustomerOpenDebts(
     openTotalCents += item.remainder_cents;
     openDebts.push({
       sale_id: item.sale_id,
+      opening_id: item.opening_id,
+      is_opening: item.is_opening,
       created_at: item.created_at,
       amount_cents: item.remainder_cents,
-      age_days: Math.max(0, Math.floor(ageDaysFloat)),
+      age_days: ageDays,
       bucket
     });
   }
@@ -15265,9 +26405,18 @@ function allocateCustomerOpenDebts(
 }
 
 ipcMain.handle('customers:getAll', () => {
-  requireAnyPermission([
+  const customersActor = requireAnyPermission([
     'customers:view', 'customers:manage', 'sales:create'
   ]);
+
+  // سحب صلاحية العملاء يسري فعلًا: من معه بيع فقط يرى
+  // الأسماء لاختيار عميل الآجل عند الكاونتر، والهواتف
+  // والملاحظات والأرصدة وأعمار الديون محجوبة خادميًا —
+  // لا تصل الواجهة أصلًا فلا يكشفها فحص الشاشة. صورة
+  // قابلة للعكس بقرار المالك لو أراد غيرها.
+  const canSeeCustomerDetails =
+    hasPermission(customersActor, 'customers:view') ||
+    hasPermission(customersActor, 'customers:manage');
 
   // الإصدار 2.6.0 : العمود الأخير oldest_debt_at هو
   // تاريخ أقدم فاتورة آجلة للعميل. (التعليق هنا لا داخل نص
@@ -15313,6 +26462,7 @@ ipcMain.handle('customers:getAll', () => {
     LEFT JOIN (
       SELECT customer_id, SUM(amount) AS total_paid
       FROM customer_payments
+      WHERE reversed_at IS NULL
       GROUP BY customer_id
     ) payments ON payments.customer_id = c.id
 
@@ -15344,6 +26494,7 @@ ipcMain.handle('customers:getAll', () => {
   const paymentRows = db.prepare(`
     SELECT customer_id, SUM(amount) AS total_paid
     FROM customer_payments
+    WHERE reversed_at IS NULL
     GROUP BY customer_id
   `).all();
 
@@ -15357,6 +26508,43 @@ ipcMain.handle('customers:getAll', () => {
   `).all();
 
   const debtsByCustomer = new Map();
+  // ديون الافتتاح أقدم دين: تدخل FIFO والأعمار بتاريخ
+  // دفترها، والرصيد المعروض يزيد بفعّالها.
+  const openingByCustomer = new Map();
+  for (const row of openingBalanceRows('customer')) {
+    if (!debtsByCustomer.has(row.party_id)) {
+      debtsByCustomer.set(row.party_id, []);
+    }
+    debtsByCustomer.get(row.party_id).push({
+      sale_id: null,
+      opening_id: row.id,
+      is_opening: true,
+      created_at: row.ledger_date
+        ? row.ledger_date + ' 00:00:00' : row.created_at,
+      deferred_cents: row.effective_cents
+    });
+    openingByCustomer.set(
+      row.party_id,
+      (openingByCustomer.get(row.party_id) || 0) +
+        row.effective_cents);
+  }
+  for (const customer of customers) {
+    const openingCents =
+      openingByCustomer.get(customer.id) || 0;
+    customer.total_opening = openingCents / 100;
+    if (openingCents > 0) {
+      customer.balance = Math.round(
+        (customer.balance * 100 + openingCents)) / 100;
+      const openingOldest = (debtsByCustomer.get(customer.id) || [])
+        .filter(debt => debt.is_opening)
+        .map(debt => debt.created_at).sort()[0];
+      if (openingOldest &&
+          (!customer.oldest_debt_at ||
+            openingOldest < customer.oldest_debt_at)) {
+        customer.oldest_debt_at = openingOldest;
+      }
+    }
+  }
   for (const row of debtRows) {
     if (!debtsByCustomer.has(row.customer_id)) {
       debtsByCustomer.set(row.customer_id, []);
@@ -15384,6 +26572,14 @@ ipcMain.handle('customers:getAll', () => {
       Math.round((row.credit || 0) * 100);
   }
 
+  for (const debts of debtsByCustomer.values()) {
+    debts.sort((a, b) => {
+      if (a.is_opening !== b.is_opening) {
+        return a.is_opening ? -1 : 1;
+      }
+      return String(a.created_at) < String(b.created_at) ? -1 : 1;
+    });
+  }
   const nowMs = Date.now();
 
   for (const customer of customers) {
@@ -15407,8 +26603,97 @@ ipcMain.handle('customers:getAll', () => {
         : null;
   }
 
+  // تمييز متشابهي الاسم عند اختيار عميل الآجل: الحجب
+  // وحده كان يخلي خيارين «أحمد محمد» و«أحمد محمد» حرفيًا
+  // لمن بلا صلاحية عملاء، فيُقيَّد الآجل على غير صاحبه
+  // والدرج سليم فلا يكشفه التقفيل. المميّز الأدنى للمكررين
+  // فقط: آخر 4 أرقام من التليفون، ومعها #id لو الرقم غائب
+  // أو آخر 4 متشابهة بين السميّين — بلا كشف الهاتف الكامل
+  // ولا الرصيد. الاسم المطبّع نفسه (همزة/تاء مربوطة) هو
+  // معيار التشابه كما في حارس التكرار.
+  const customersByName = new Map();
+  for (const customer of customers) {
+    const nameKey = normalizeCustomerNameForCompare(customer.name);
+    if (!customersByName.has(nameKey)) {
+      customersByName.set(nameKey, []);
+    }
+    customersByName.get(nameKey).push(customer);
+  }
+  for (const customer of customers) {
+    const namesakes = customersByName.get(
+      normalizeCustomerNameForCompare(customer.name)
+    ) || [];
+    customer.name_is_duplicate = namesakes.length > 1;
+    customer.phone_suffix = null;
+    customer.needs_id_disambiguator = false;
+    if (!customer.name_is_duplicate) continue;
+    const phoneDigits = normalizePhoneForCompare(customer.phone);
+    customer.phone_suffix = phoneDigits.length >= 4
+      ? phoneDigits.slice(-4)
+      : null;
+    customer.needs_id_disambiguator =
+      !customer.phone_suffix ||
+      namesakes.some(other =>
+        other.id !== customer.id &&
+        normalizePhoneForCompare(other.phone).length >= 4 &&
+        normalizePhoneForCompare(other.phone).slice(-4) ===
+          customer.phone_suffix);
+  }
+
+  if (!canSeeCustomerDetails) {
+    for (const customer of customers) {
+      customer.phone = null;
+      customer.notes = null;
+      customer.total_deferred = null;
+      customer.total_opening = null;
+      customer.total_paid = null;
+      customer.return_credits = null;
+      customer.balance = null;
+      customer.aging_current = null;
+      customer.aging_over30 = null;
+      customer.aging_over60 = null;
+      customer.open_debts_count = null;
+      customer.oldest_debt_at = null;
+      customer.oldest_open_debt_at = null;
+      customer.details_hidden = true;
+      // آخر 4 أرقام للمكررين فقط؛ غير المكرر لا يصله أي
+      // جزء من هاتفه كما كان.
+      if (!customer.name_is_duplicate) {
+        customer.phone_suffix = null;
+      }
+    }
+  }
+
   return customers;
 });
+
+// رصيد عميل مستحق بالقروش من مصدره الوحيد: آجل فواتيره
+// − دفعاته − تخفيضات مرتجعاته. يستخدمه التحصيل وسطر نجاح
+// البيع الآجل فلا يختلف رقمان لعميل واحد.
+function customerBalanceCents(customerId) {
+  const openingCents =
+    openingBalanceEffectiveCents('customer', customerId);
+  const row = db.prepare(`
+    SELECT
+      COALESCE((
+        SELECT SUM(ROUND(deferred_amount * 100))
+        FROM sales WHERE customer_id = ?
+      ), 0)
+      - COALESCE((
+        SELECT SUM(ROUND(amount * 100))
+        FROM customer_payments
+        WHERE customer_id = ? AND reversed_at IS NULL
+      ), 0)
+      - COALESCE((
+        SELECT SUM(ROUND(sr.deferred_credit * 100))
+        FROM sale_returns sr
+        JOIN sales s ON s.id = sr.sale_id
+        WHERE s.customer_id = ?
+      ), 0) AS balance_cents
+  `).get(customerId, customerId, customerId);
+  return Math.round(Number(row.balance_cents) || 0) +
+    openingCents;
+}
 
 // توحيد رقم التليفون للمقارنة بين العملاء: أرقام فقط، والصيغ
 // المختلفة لنفس الرقم المصري (01... / ‎+20... / ‎0020...) ترجع
@@ -15423,6 +26708,14 @@ function normalizePhoneForCompare(rawPhone) {
     .replace(/[۰-۹]/g, d => String(d.charCodeAt(0) - 0x6F0))
     .replace(/\D/g, '');
   if (!digits) return '';
+  // ‎+20 0100… دولة وصفر محلي معًا (لصق واتساب) نفس الرقم:
+  // الصفر الزائد بعد كود الدولة يُسقط فلا يفلت التكرار.
+  if (digits.startsWith('00200') && digits.length === 15) {
+    return '20' + digits.slice(5);
+  }
+  if (digits.startsWith('200') && digits.length === 13) {
+    return '20' + digits.slice(3);
+  }
   if (digits.startsWith('0020')) return digits.slice(2);
   if (digits.startsWith('20') && digits.length === 12) return digits;
   if (digits.startsWith('0')) return '20' + digits.slice(1);
@@ -15431,7 +26724,21 @@ function normalizePhoneForCompare(rawPhone) {
 }
 
 function normalizeCustomerNameForCompare(rawName) {
-  return String(rawName || '').trim().replace(/\s+/g, ' ');
+  // نفس توحيد البحث: الهمزة والتاء المربوطة والألف
+  // المقصورة لا تصنع عميلًا ثانيًا («أحمد»/«احمد» و
+  // «فاطمة»/«فاطمه» و«منى»/«مني» شخص واحد للحارس).
+  return String(rawName || '')
+    .toLowerCase()
+    .replace(/[ً-ٰٟـ]/g, '')
+    .replace(/[إأآٱ]/g, 'ا')
+    .replace(/ة/g, 'ه')
+    .replace(/ى/g, 'ي')
+    .replace(/ؤ/g, 'و')
+    .replace(/ئ/g, 'ي')
+    .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x660))
+    .replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x6F0))
+    .replace(/\s+/g, ' ')
+    .trim();
 }
 
 // منع تسجيل نفس العميل مرتين: نفس رقم
@@ -15463,34 +26770,92 @@ function findDuplicateCustomer(name, phone, excludeId) {
           'WHERE phone_normalized = ? LIMIT 1'
         ).get(wantedPhone);
 
-    return row || null;
+    if (row) return row;
   }
 
-  const phonelessRows = db.prepare(
-    "SELECT id, name, phone FROM customers " +
-    "WHERE phone_normalized IS NULL OR phone_normalized = ''"
-  ).all();
-
-  for (const row of phonelessRows) {
-    if (excludeId && Number(row.id) === Number(excludeId)) continue;
-    if (normalizeCustomerNameForCompare(row.name) === wantedName) {
-      return row;
-    }
+  // نفس الاسم الكامل بعد التطبيع (عميل مكرر دفعة 1):
+  // هاتفان مختلفان، أو هاتف عند واحد وغيابه عند
+  // التاني، لا يمران صامتين — قد يكون نفس الشخص برقم
+  // جديد فينشق آجله على بطاقتين. تحذير تأكيد يعرض
+  // القائم بآخر 4 أرقام ورقمه #id، والتأكيد الصريح
+  // وحده يمرر سميًّا حقيقيًا. نفس الهاتف حسمه الفحص
+  // الأول رفضًا قاطعًا لا يتجاوزه تأكيد، والجانبان
+  // بلا هاتف نفس البيانات حرفيًا فيُرفضان كما كانا.
+  const namesakes = db.prepare(
+    'SELECT id, name, phone, phone_normalized FROM customers'
+  ).all().filter((row) =>
+    (!excludeId || Number(row.id) !== Number(excludeId)) &&
+    normalizeCustomerNameForCompare(row.name) === wantedName);
+  if (namesakes.length === 0) {
+    return null;
+  }
+  const bothPhoneless = !wantedPhone &&
+    namesakes.every((row) =>
+      !normalizePhoneForCompare(row.phone));
+  if (bothPhoneless) {
+    return namesakes[0];
+  }
+  if (!findDuplicateCustomer.allowNamesake) {
+    return {
+      ...namesakes[0],
+      namesakeWarning: true,
+      namesakes
+    };
   }
   return null;
 }
-
 function duplicateCustomerError(duplicate, phone) {
-  return normalizePhoneForCompare(phone)
+  if (duplicate.namesakeWarning) {
+    const namesakes = duplicate.namesakes &&
+        duplicate.namesakes.length
+      ? duplicate.namesakes : [duplicate];
+    return 'DUPLICATE_CUSTOMER_CONFIRM: فيه عميل مسجل بنفس ' +
+      'الاسم الكامل: ' +
+      namesakes.slice(0, 5).map((row) => {
+        const digits = normalizePhoneForCompare(row.phone);
+        return '«' + row.name + '» (#' + row.id + ')' +
+          (digits
+            ? ' آخر 4 أرقام من تليفونه ' + digits.slice(-4)
+            : ' بلا رقم تليفون');
+      }).join('؛ ') +
+      (namesakes.length > 5
+        ? '؛ وغيرهم ' + (namesakes.length - 5) +
+          ' بنفس الاسم'
+        : '') +
+      ' — لو ده نفس العميل فعدّل رقم التليفون على بطاقته ' +
+      'القائمة بدل إنشاء بطاقة تانية ينقسم عليها الآجل، ' +
+      'ولو سميّ مختلف فعلًا أكد.';
+  }
+  const existingPhone = duplicate.phone
+    ? ' (تليفونه المسجل: ' + duplicate.phone + ')'
+    : '';
+  return normalizePhoneForCompare(phone) &&
+      normalizePhoneForCompare(duplicate.phone) ===
+        normalizePhoneForCompare(phone)
     ? 'رقم التليفون ده مسجل بالفعل لعميل موجود: «' + duplicate.name +
       '» — استخدم العميل الموجود بدل تسجيل نسخة تانية بنفس البيانات'
-    : 'العميل «' + duplicate.name +
-      '» مسجل بالفعل بنفس الاسم ومن غير رقم تليفون';
+    : 'فيه عميل مسجل بالفعل بنفس الاسم: «' + duplicate.name + '»' +
+      existingPhone +
+      ' — استخدم العميل الموجود عشان حساب الآجل ما يتقسمش ' +
+      'على سجلين، ولو هو شخص تاني فعلًا اكتب تليفونًا ' +
+      'مختلفًا لكل واحد فيهم';
 }
 
 ipcMain.handle('customers:add', (event, data) => {
-  requirePermission('customers:view');
+  const customerActor = requirePermission('customers:view');
   assertWritable();
+
+  // مفتاح محاولة دائم كنظير إضافة المورد (نقر مزدوج
+  // دفعة 2): نقرة مزدوجة أو تأكيد منعكس لسؤال التكرار
+  // ظنًا أن الأولى فشلت كان يصنع عميلًا توأمًا ينقسم
+  // عليه الآجل. نفس المفتاح والبيانات يرجعان العميل
+  // الأول موسومًا إعادة، وبيانات مختلفة تُرفض صراحة.
+  const customerAttempt = beginAttempt(
+    'customer-add', customerActor, data
+  );
+  if (customerAttempt && customerAttempt.previousResult) {
+    return customerAttempt.previousResult;
+  }
 
   const name = data && typeof data.name === 'string'
     ? data.name.trim()
@@ -15515,12 +26880,15 @@ ipcMain.handle('customers:add', (event, data) => {
     );
   }
 
+  findDuplicateCustomer.allowNamesake =
+    data.confirmDuplicateCustomer === true;
   const duplicateOnAdd = findDuplicateCustomer(name, phone, null);
+  findDuplicateCustomer.allowNamesake = false;
   if (duplicateOnAdd) {
     throw new Error(duplicateCustomerError(duplicateOnAdd, phone));
   }
 
-  const customerId = db.transaction(() => {
+  const addCustomer = db.transaction(() => {
     const result = db.prepare(`
       INSERT INTO customers (name, phone, notes)
       VALUES (?, ?, ?)
@@ -15542,9 +26910,11 @@ ipcMain.handle('customers:add', (event, data) => {
     );
 
     return createdId;
-  })();
+  });
 
-  return { success: true, id: customerId };
+  return executeDurableAttempt(customerAttempt, () => ({
+    success: true, id: addCustomer()
+  }));
 });
 
 ipcMain.handle('customers:update', (event, data) => {
@@ -15582,12 +26952,23 @@ ipcMain.handle('customers:update', (event, data) => {
   const existing = db.prepare(
     'SELECT id FROM customers WHERE id = ?'
   ).get(data.id);
+  const existingDetails = existing ? db.prepare(
+    'SELECT name, phone, notes FROM customers WHERE id = ?'
+  ).get(data.id) : null;
 
   if (!existing) {
     throw new Error('العميل غير موجود');
   }
 
+  const identityUnchanged =
+    normalizeCustomerNameForCompare(existingDetails.name) ===
+      normalizeCustomerNameForCompare(name) &&
+    normalizePhoneForCompare(existingDetails.phone) ===
+      normalizePhoneForCompare(phone);
+  findDuplicateCustomer.allowNamesake =
+    data.confirmDuplicateCustomer === true || identityUnchanged;
   const duplicateOnUpdate = findDuplicateCustomer(name, phone, data.id);
+  findDuplicateCustomer.allowNamesake = false;
   if (duplicateOnUpdate) {
     throw new Error(duplicateCustomerError(duplicateOnUpdate, phone));
   }
@@ -15603,11 +26984,31 @@ ipcMain.handle('customers:update', (event, data) => {
       'UPDATE customers SET phone_normalized = ? WHERE id = ?'
     ).run(normalizePhoneForCompare(phone) || null, data.id);
 
+    // تدقيق قديم ← جديد للاسم والتليفون: هاتف غلط جديد
+    // كان يضيّع الصحيح من كل سطح والسجل لا يفسر.
+    const customerChanges = [];
+    if (existingDetails.name !== name) {
+      customerChanges.push(
+        'الاسم «' + existingDetails.name + '» ← «' + name + '»'
+      );
+    }
+    if ((existingDetails.phone || null) !== phone) {
+      customerChanges.push(
+        'التليفون «' + (existingDetails.phone || '—') +
+        '» ← «' + (phone || '—') + '»'
+      );
+    }
+    if ((existingDetails.notes || null) !== notes) {
+      customerChanges.push('الملاحظات اتغيرت');
+    }
     logAudit(
       'customer_update',
       'customers',
       data.id,
-      'تعديل بيانات عميل: ' + name
+      'تعديل بيانات عميل: ' + name +
+        (customerChanges.length
+          ? ' — ' + customerChanges.join('، ')
+          : ' — بلا تغيير فعلي')
     );
   })();
 
@@ -15738,9 +27139,18 @@ ipcMain.handle('customers:getStatement', (event, data) => {
   if (!customer) {
     throw new Error('العميل غير موجود');
   }
+  // سميّ بلا هاتف في الكشف ونموذج الدفعة يميَّز بـ#id
+  // كما في اختيار البيع (دفعة الأسماء)، فلا تقع دفعة
+  // على غير صاحبها والدرج مطابق.
+  customer.name_is_duplicate = db.prepare(
+    'SELECT name FROM customers WHERE id <> ?'
+  ).all(customerId).some((row) =>
+    normalizeCustomerNameForCompare(row.name) ===
+      normalizeCustomerNameForCompare(customer.name));
 
   const sales = db.prepare(`
     SELECT id, total, discount, paid_cash, paid_card,
+           paid_wallet, paid_instapay,
            deferred_amount, created_at
     FROM sales
     WHERE customer_id = ?
@@ -15749,7 +27159,8 @@ ipcMain.handle('customers:getStatement', (event, data) => {
 
   const payments = db.prepare(`
     SELECT id, amount, notes, created_at, created_by,
-           payment_method
+           payment_method, received_cash, reversed_at,
+           reversal_reason, reversed_by
     FROM customer_payments
     WHERE customer_id = ?
     ORDER BY created_at ASC, id ASC
@@ -15761,6 +27172,10 @@ ipcMain.handle('customers:getStatement', (event, data) => {
       sr.sale_id,
       sr.total_refund,
       sr.deferred_credit,
+      sr.cash_refund,
+      sr.card_refund,
+      sr.wallet_refund,
+      sr.instapay_refund,
       sr.excess_refund_method,
       sr.created_at,
       s.total AS sale_total,
@@ -15785,13 +27200,45 @@ ipcMain.handle('customers:getStatement', (event, data) => {
   // البيع قبل المرتجع قبل الدفعة ثم الأقدم رقمًا.
   const entries = [];
 
+  for (const opening of openingBalanceRows(
+      'customer', customerId)) {
+    entries.push({
+      type: 'opening_balance',
+      id: opening.id,
+      created_at: opening.ledger_date
+        ? opening.ledger_date + ' 00:00:00'
+        : opening.created_at,
+      ledger_date: opening.ledger_date,
+      amount: opening.effective_cents / 100,
+      notes: opening.note
+    });
+  }
+
   for (const sale of sales) {
+    // تقسيم الفاتورة الجزئية كما سُجّل وقت البيع، حتى يبين
+    // سطر الكشف شاشة وطباعة إن 950 كانت كاش 200 + فيزا 250
+    // + آجل 500 لا آجلًا وحده. paid_cash القديم NULL كان
+    // كاشًا بما تبقى بعد الآجل وباقي الوسائل.
+    const paidCard = Number(sale.paid_card) || 0;
+    const paidWallet = Number(sale.paid_wallet) || 0;
+    const paidInstapay = Number(sale.paid_instapay) || 0;
+    const paidCash = sale.paid_cash === null ||
+        sale.paid_cash === undefined
+      ? Math.max(0, Math.round((
+          Number(sale.total) - Number(sale.deferred_amount) -
+          paidCard - paidWallet - paidInstapay
+        ) * 100) / 100)
+      : Number(sale.paid_cash) || 0;
     entries.push({
       type: 'sale',
       id: sale.id,
       created_at: sale.created_at,
       total: sale.total,
       deferred: sale.deferred_amount,
+      paid_cash: paidCash,
+      paid_card: paidCard,
+      paid_wallet: paidWallet,
+      paid_instapay: paidInstapay,
       amount: sale.deferred_amount
     });
   }
@@ -15813,6 +27260,12 @@ ipcMain.handle('customers:getStatement', (event, data) => {
       // على ورقة العميل لا يختفي خلف تخفيض الدين وحده.
       excess_refund: excess.excess_refund,
       excess_refund_method: excess.excess_refund_method,
+      // تقسيم الرد المدفوع فعلًا بوسائله المسجلة، حتى
+      // يطابق الكشف وسيلة مختارة خالفت نسب الدفع الأصلية.
+      cash_refund: saleReturn.cash_refund || 0,
+      card_refund: saleReturn.card_refund || 0,
+      wallet_refund: saleReturn.wallet_refund || 0,
+      instapay_refund: saleReturn.instapay_refund || 0,
       amount: saleReturn.deferred_credit
     });
   }
@@ -15826,11 +27279,23 @@ ipcMain.handle('customers:getStatement', (event, data) => {
       notes: payment.notes,
       created_by: payment.created_by,
       // وسيلة السداد في الكشف؛ القديم كاش.
-      payment_method: payment.payment_method || 'cash'
+      payment_method: payment.payment_method || 'cash',
+      received_cash: payment.received_cash ?? null,
+      printed_before:
+        documentPrintedBefore('customer_payment', payment.id),
+      ...paymentReversedState(payment)
     });
   }
 
-  const typeRank = { sale: 0, return: 1, payment: 2 };
+  for (const correction of paymentCorrectionEntries(
+      'customer', customerId)) {
+    entries.push(correction);
+  }
+
+  const typeRank = {
+    opening_balance: -1, sale: 0, return: 1, payment: 2,
+    correction: 3
+  };
 
   entries.sort((a, b) => {
     if (a.created_at !== b.created_at) {
@@ -15845,11 +27310,23 @@ ipcMain.handle('customers:getStatement', (event, data) => {
   });
 
   let balance = 0;
+  const reversedPaymentIds = new Set(
+    payments.filter(payment => payment.reversed_at)
+      .map(payment => payment.id));
 
   for (const entry of entries) {
-    const delta = entry.type === 'sale'
-      ? entry.amount
-      : -entry.amount;
+    // دفعة 2: الأصلية الموسومة باقية بسالبها وسطر
+    // عكسها التاريخي يرجع بالمبلغ، فيجمع الكشف على
+    // الرصيد؛ حذف الوردية المفتوحة تفسير بصفر كما كان.
+    entry.historical_reversal = entry.type === 'correction' &&
+      (entry.kind === 'delete' || entry.kind === 'reverse') &&
+      reversedPaymentIds.has(entry.payment_id);
+    const delta = entry.type === 'correction'
+      ? (entry.historical_reversal ? entry.amount : 0)
+      : entry.type === 'sale' ||
+          entry.type === 'opening_balance'
+        ? entry.amount
+        : -entry.amount;
 
     // الرصيد المعروض لا ينزل تحت الصفر أبدًا:
     // العميل لا يكون له رصيد عند الصيدلية. القصّ للعرض
@@ -15857,15 +27334,23 @@ ipcMain.handle('customers:getStatement', (event, data) => {
     // من تخفيض دين أو دفعة في ترتيب زمني متداخل فيختلف
     // رصيد الكشف عن مجموع الحركات.
     balance = Math.round((balance + delta) * 100) / 100;
-    entry.balance_after = Math.max(0, balance);
+    // سطر التصحيح يعرض رصيد لحظة التصحيح المختوم
+    // (قبل/بعد) لا رصيد إعادة البناء، فتتفسّر الورقة
+    // القديمة والجديدة من الكشف نفسه.
+    entry.balance_after = entry.type === 'correction' &&
+        !entry.historical_reversal &&
+        entry.balance_after_snapshot !== null &&
+        entry.balance_after_snapshot !== undefined
+      ? entry.balance_after_snapshot
+      : Math.max(0, balance);
   }
 
   const totalDeferred = sales.reduce(
     (sum, sale) => sum + sale.deferred_amount, 0
   );
-  const totalPaid = payments.reduce(
-    (sum, payment) => sum + payment.amount, 0
-  );
+  const totalPaid = payments
+    .filter(payment => !payment.reversed_at)
+    .reduce((sum, payment) => sum + payment.amount, 0);
   const totalReturnCredits = returns.reduce(
     (sum, saleReturn) => sum + saleReturn.deferred_credit, 0
   );
@@ -15903,13 +27388,24 @@ ipcMain.handle('customers:getStatement', (event, data) => {
   }
 
   const allocation = allocateCustomerOpenDebts(
-    sales
-      .filter(sale => sale.deferred_amount > 0)
-      .map(sale => ({
-        sale_id: sale.id,
-        created_at: sale.created_at,
-        deferred_cents: Math.round(sale.deferred_amount * 100)
-      })),
+    [
+      ...openingBalanceRows('customer', customerId)
+        .map(row => ({
+          sale_id: null,
+          opening_id: row.id,
+          is_opening: true,
+          created_at: row.ledger_date
+            ? row.ledger_date + ' 00:00:00' : row.created_at,
+          deferred_cents: row.effective_cents
+        })),
+      ...sales
+        .filter(sale => sale.deferred_amount > 0)
+        .map(sale => ({
+          sale_id: sale.id,
+          created_at: sale.created_at,
+          deferred_cents: Math.round(sale.deferred_amount * 100)
+        }))
+    ],
     Math.round(totalPaid * 100),
     creditsBySaleId,
     Date.now()
@@ -15923,6 +27419,8 @@ ipcMain.handle('customers:getStatement', (event, data) => {
     balance: Math.max(0, balance),
     open_debts: allocation.openDebts.map(debt => ({
       sale_id: debt.sale_id,
+      opening_id: debt.opening_id,
+      is_opening: debt.is_opening,
       created_at: debt.created_at,
       amount: debt.amount_cents / 100,
       age_days: debt.age_days,
@@ -15934,6 +27432,8 @@ ipcMain.handle('customers:getStatement', (event, data) => {
       over60: allocation.bucketsCents.over60 / 100
     },
     totals: {
+      total_opening: openingBalanceEffectiveCents(
+        'customer', customerId) / 100,
       total_deferred: Math.round(totalDeferred * 100) / 100,
       total_paid: Math.round(totalPaid * 100) / 100,
       return_credits: Math.round(totalReturnCredits * 100) / 100
@@ -15962,6 +27462,9 @@ ipcMain.handle('customers:recordPayment', (event, data) => {
   if (paymentAttempt && paymentAttempt.previousResult) {
     return paymentAttempt.previousResult;
   }
+  assertClockNotRolledBackForFinancial(
+    paymentActor, 'تحصيل دفعة عميل', 'customer_payments'
+  );
 
   if (
     !data ||
@@ -16020,6 +27523,33 @@ ipcMain.handle('customers:recordPayment', (event, data) => {
     );
   }
 
+  // المستلم عند التحصيل (دفعة الطباعة): اختياري، يُحفظ
+  // عند كتابته فقط فيظهر المستلم والباقي على الإيصال
+  // وإعادته؛ أقل من مبلغ الدفعة يُرفض، وغير النقدي لا
+  // باقي له فمستلم مختلف عنه يُرفض مسمّى.
+  const receivedCash = data.receivedCash === undefined ||
+      data.receivedCash === null
+    ? null : data.receivedCash;
+  if (receivedCash !== null) {
+    if (typeof receivedCash !== 'number' ||
+        !Number.isFinite(receivedCash) || receivedCash < 0) {
+      throw new Error('بيانات المستلم غير صحيحة');
+    }
+    assertTwoDecimals(receivedCash, 'المستلم من العميل');
+    if (Math.round(receivedCash * 100) <
+        Math.round(amount * 100)) {
+      throw new Error(
+        'المستلم من العميل أقل من مبلغ الدفعة — راجعه');
+    }
+    if (paymentMethod !== 'cash' &&
+        Math.round(receivedCash * 100) !==
+          Math.round(amount * 100)) {
+      throw new Error(
+        'المستلم والباقي للدفع الكاش بس — الدفعة غير ' +
+        'النقدية مبلغها هو المستلم نفسه');
+    }
+  }
+
   const recordPayment = db.transaction(() => {
     const customer = db.prepare(
       'SELECT id, name FROM customers WHERE id = ?'
@@ -16034,25 +27564,8 @@ ipcMain.handle('customers:recordPayment', (event, data) => {
     // دائنًا؛ السداد لا يزيد أبدًا عما على العميل فعلًا.
     // الرصيد = آجل الفواتير − الدفعات − أرصدة مرتجعات
     // الآجل، بالقروش الصحيحة داخل نفس المعاملة.
-    const balanceRow = db.prepare(`
-      SELECT
-        COALESCE((
-          SELECT SUM(ROUND(deferred_amount * 100))
-          FROM sales WHERE customer_id = ?
-        ), 0)
-        - COALESCE((
-          SELECT SUM(ROUND(amount * 100))
-          FROM customer_payments WHERE customer_id = ?
-        ), 0)
-        - COALESCE((
-          SELECT SUM(ROUND(sr.deferred_credit * 100))
-          FROM sale_returns sr
-          JOIN sales s ON s.id = sr.sale_id
-          WHERE s.customer_id = ?
-        ), 0) AS balance_cents
-    `).get(data.customerId, data.customerId, data.customerId);
     const balanceCents = Math.max(
-      0, Math.round(Number(balanceRow.balance_cents) || 0)
+      0, customerBalanceCents(data.customerId)
     );
     const amountCents = Math.round(amount * 100);
 
@@ -16067,9 +27580,11 @@ ipcMain.handle('customers:recordPayment', (event, data) => {
 
     const result = db.prepare(`
       INSERT INTO customer_payments
-        (customer_id, amount, notes, payment_method)
-      VALUES (?, ?, ?, ?)
-    `).run(data.customerId, amount, notes, paymentMethod);
+        (customer_id, amount, notes, payment_method, received_cash)
+      VALUES (?, ?, ?, ?, ?)
+    `).run(data.customerId, amount, notes, paymentMethod,
+      receivedCash === null
+        ? null : Math.round(receivedCash * 100) / 100);
 
     const paymentId = Number(result.lastInsertRowid);
 
@@ -16099,7 +27614,31 @@ ipcMain.handle('customers:recordPayment', (event, data) => {
         )
     );
 
-    return { success: true, id: paymentId, paymentMethod };
+    const paymentRow = db.prepare(
+      'SELECT created_at FROM customer_payments WHERE id = ?'
+    ).get(paymentId);
+
+    // نتيجة التحصيل بهوية العميل والمبلغ والمتبقي من
+    // الخادم نفسه: سطر النجاح وإيصال التحصيل الحراري
+    // يقرآنها فلا يعيدان حسابًا قد يختلف عن المسجل.
+    return {
+      success: true,
+      id: paymentId,
+      paymentMethod,
+      customerId: data.customerId,
+      customerName: customer.name,
+      amount,
+      notes,
+      receivedCash: receivedCash === null
+        ? null : Math.round(receivedCash * 100) / 100,
+      printed_before: false,
+      executorName: currentUser
+        ? (currentUser.display_name || currentUser.username)
+        : null,
+      balanceBefore: balanceCents / 100,
+      balanceAfter: (balanceCents - amountCents) / 100,
+      createdAt: paymentRow ? paymentRow.created_at : null
+    };
   });
 
   return executeDurableAttempt(
@@ -16154,11 +27693,20 @@ ipcMain.handle('customers:deletePayment', (event, data) => {
     throw new Error('سبب حذف الدفعة أطول من اللازم (500 حرف كحد أقصى)');
   }
 
+  const deleteAttempt = beginAttempt(
+    'customer_payment_delete', actor, data
+  );
+  if (deleteAttempt && deleteAttempt.previousResult) {
+    return deleteAttempt.previousResult;
+  }
+  assertClockNotRolledBackForFinancial(
+    actor, 'حذف دفعة عميل', 'customer_payments'
+  );
   const deletePayment = db.transaction(() => {
     const payment = db.prepare(`
       SELECT
         p.id, p.customer_id, p.amount, p.created_by, p.created_at,
-        p.payment_method,
+        p.payment_method, p.notes, p.executor_name, p.reversed_at,
         c.name AS customer_name
       FROM customer_payments p
       JOIN customers c ON c.id = p.customer_id
@@ -16168,6 +27716,13 @@ ipcMain.handle('customers:deletePayment', (event, data) => {
     if (!payment) {
       throw new Error('الدفعة غير موجودة');
     }
+    if (payment.reversed_at) {
+      throw new Error(
+        'الدفعة معكوسة أصلًا وموسومة في كشف العميل — ' +
+        'لا تُحذف ولا تُعكس مرتين');
+    }
+    const balanceBeforeCents = Math.max(
+      0, customerBalanceCents(payment.customer_id));
 
     // قيد زمني/سببي على حذف الدفعات
     // كان الحذف متاحًا لأي دفعة مهما
@@ -16180,10 +27735,21 @@ ipcMain.handle('customers:deletePayment', (event, data) => {
         date(?, 'localtime') AS payment_day
     `).get(payment.created_at);
 
+    // دفعة 2: المسار التاريخي (بعد تقفيل ورديتها أو يوم
+    // سابق أو تسوية لاحقة) للمالك وحده ولو مع غيره
+    // customers:manage، وصفها يوسم ولا يُمحى.
+    const historical = paymentIsHistorical(payment.created_at);
+    if (historical && actor.role !== 'owner') {
+      throw new Error(
+        'الدفعة دي من وردية مقفولة أو يوم سابق؛ عكسها ' +
+        'التاريخي من صلاحيات المالك وحده وبسبب مكتوب');
+    }
+
     // حد الوردية: بلا صلاحية إدارة
     // العملاء، الحذف مسموح لدفعة سجّلها الحاذف نفسه اليوم
     // فقط؛ أي دفعة أخرى تُرفض مهما كان السبب المكتوب.
-    if (!hasPermission(actor, 'customers:manage')) {
+    if (!historical &&
+        !hasPermission(actor, 'customers:manage')) {
       const ownToday =
         Number(payment.created_by) === Number(actor.id) &&
         dayRow &&
@@ -16203,8 +27769,9 @@ ipcMain.handle('customers:deletePayment', (event, data) => {
     // كان يحيي المستحق 500 ويعكس كاشًا وهميًا رغم أن
     // العميل أخذ فائضه فعلًا. أي مرتجع فائض بعد هذه
     // الدفعة (بترتيب سجل العمليات، وبالطابع الزمني عند
-    // غيابه) يمنع الحذف؛ التصحيح يكون بحركة جديدة
-    // مدققة لا بمحو الدفعة التي بُني عليها الرد.
+    // غيابه) يمنع الحذف؛ ولو الدفعة أصلًا مقيدة على عميل
+    // غلط فتصحيحها نقلها لصاحبها بزر «نقل الدفعة لعميل
+    // آخر» (للمالك، customers:transferPayment) لا محوها.
     const customerReturns = db.prepare(`
       SELECT
         sr.id, sr.sale_id, sr.total_refund,
@@ -16245,14 +27812,26 @@ ipcMain.handle('customers:deletePayment', (event, data) => {
           'لا يمكن حذف هذه الدفعة لأن بعدها مرتجعًا رُدّ فيه ' +
           'فائض ' + excess.excess_refund.toFixed(2) +
           ' جنيه للعميل؛ حذفها هيرجّع دينًا اتسدد واترد ' +
-          'فائضه. صحّح بحركة جديدة مسجلة بدل حذف الدفعة'
+          'فائضه. لو الدفعة دي اتقيّدت على العميل الغلط، ' +
+          'المالك ينقلها لصاحبها من زر «نقل الدفعة لعميل ' +
+          'آخر» جنب الدفعة في كشف الحساب — النقل ما يمسش ' +
+          'الدرج ولا تاريخ الدفعة ولا وسيلتها'
         );
       }
     }
 
-    db.prepare(
-      'DELETE FROM customer_payments WHERE id = ?'
-    ).run(payment.id);
+    if (historical) {
+      db.prepare(`
+        UPDATE customer_payments
+        SET reversed_at = CURRENT_TIMESTAMP,
+            reversal_reason = ?, reversed_by = ?
+        WHERE id = ? AND reversed_at IS NULL
+      `).run(deleteReason, actor.id, payment.id);
+    } else {
+      db.prepare(
+        'DELETE FROM customer_payments WHERE id = ?'
+      ).run(payment.id);
+    }
 
     // حركة العكس تُختم بجامع الدفعة الأصلي
     // النهائية) لا بالحاذف: ملخص وردية الجامع كان يبقى موجبًا
@@ -16275,6 +27854,18 @@ ipcMain.handle('customers:deletePayment', (event, data) => {
       );
     }
 
+    const balanceAfterCents = Math.max(
+      0, customerBalanceCents(payment.customer_id));
+    recordPaymentCorrection({
+      partyType: 'customer', partyId: payment.customer_id,
+      paymentId: payment.id, kind: 'delete',
+      amount: payment.amount, paymentMethod,
+      originalCreatedAt: payment.created_at,
+      collectedBy: payment.created_by,
+      collectedByName: payment.executor_name,
+      notes: payment.notes, reason: deleteReason,
+      balanceBeforeCents, balanceAfterCents
+    });
     logAudit(
       'customer_payment_delete',
       'customer_payments',
@@ -16288,13 +27879,213 @@ ipcMain.handle('customers:deletePayment', (event, data) => {
         (paymentMethod === 'cash'
           ? ' (عُكست حركتها في الخزينة)'
           : ' (غير نقدية — لم تمس الخزينة)') +
+        ' — تاريخ الدفعة الأصلي ' + payment.created_at +
+        ' — جمعها ' +
+        (payment.executor_name ||
+          userDisplayName(payment.created_by) || '—') +
+        (payment.notes
+          ? ' — ملاحظاتها «' + payment.notes + '»' : '') +
+        ' — رصيد العميل قبل الحذف ' +
+        (balanceBeforeCents / 100) +
+        ' وبعده ' + (balanceAfterCents / 100) +
+        (historical
+          ? ' — دفعة تاريخية بقي صفها موسومًا معكوسًا ' +
+            'في فترته وسطر العكس بتاريخ اليوم'
+          : '') +
         ' — السبب: ' + deleteReason
     );
 
-    return { success: true, id: payment.id };
+    return {
+      success: true, id: payment.id,
+      historical, reversed: historical
+    };
   });
 
-  return deletePayment();
+  return executeDurableAttempt(
+    deleteAttempt, () => deletePayment());
+});
+
+// نقل دفعة لعميل آخر: للمالك فقط. دفعة محمد 500 اتقيّدت
+// على أحمد، ثم أحمد رجّع بضاعته فخرج له فائض 500 — حذف
+// الدفعة محظور بحارس الفائض، وبلا نقل يفضل محمد مطالبًا
+// بما دفعه وأحمد قابضًا ما لا حق له فيه. النقد تحرك مرة
+// واحدة فعلًا، فالتصحيح إعادة نسبة الصف نفسه لصاحبه:
+// المبلغ والوسيلة والتاريخ والجامع كما هي، فلا يمس الدرج
+// (حركة الخزينة مربوطة برقم الدفعة ومبلغها) ولا تسوية
+// الوسيلة بالوردية (تُجمع بالوسيلة والتاريخ والجامع).
+// سقف المستقبِل دينه الحالي: النقل لا يصنع رصيدًا دائنًا
+// لحد. وبعد النقل في مثال الفائض يرجع على أحمد 500 —
+// ده صح محاسبيًا لا دين وهمي: هو قبض فائض 500 مش من حقه
+// فالمبلغ مستحق عليه للصيدلية، ومحمد يتصفّر، ومجموع
+// الديون والدرج كما كانا قبل النقل بالقرش.
+ipcMain.handle('customers:transferPayment', (event, data) => {
+  const actor = requireOwner();
+  assertWritable();
+
+  if (
+    !data ||
+    !Number.isInteger(data.paymentId) ||
+    data.paymentId < 1 ||
+    !Number.isInteger(data.toCustomerId) ||
+    data.toCustomerId < 1
+  ) {
+    throw new Error('رقم الدفعة والعميل المستقبِل مطلوبان');
+  }
+
+  if (
+    data.reason !== undefined &&
+    data.reason !== null &&
+    typeof data.reason !== 'string'
+  ) {
+    throw new Error('سبب نقل الدفعة يجب أن يكون نصًا');
+  }
+  const transferReason = typeof data.reason === 'string'
+    ? data.reason.trim()
+    : '';
+  if (!transferReason) {
+    throw new Error(
+      'اكتب سبب نقل الدفعة أولًا ليُحفظ مع العملية في سجل العمليات'
+    );
+  }
+  if (transferReason.length > 500) {
+    throw new Error('سبب نقل الدفعة أطول من اللازم (500 حرف كحد أقصى)');
+  }
+
+  assertClockNotRolledBackForFinancial(
+    actor, 'نقل دفعة عميل', 'customer_payments'
+  );
+
+  const transferPayment = db.transaction(() => {
+    const payment = db.prepare(`
+      SELECT
+        p.id, p.customer_id, p.amount, p.created_by, p.created_at,
+        p.payment_method, p.notes, p.executor_name, p.reversed_at,
+        c.name AS customer_name
+      FROM customer_payments p
+      JOIN customers c ON c.id = p.customer_id
+      WHERE p.id = ?
+    `).get(data.paymentId);
+
+    if (!payment) {
+      throw new Error('الدفعة غير موجودة');
+    }
+    if (payment.reversed_at) {
+      throw new Error(
+        'الدفعة معكوسة أصلًا وموسومة في كشف العميل — ' +
+        'لا تُنقل لعميل آخر');
+    }
+
+    const recipient = db.prepare(
+      'SELECT id, name FROM customers WHERE id = ?'
+    ).get(data.toCustomerId);
+
+    if (!recipient) {
+      throw new Error('العميل المستقبِل غير موجود');
+    }
+
+    if (Number(recipient.id) === Number(payment.customer_id)) {
+      throw new Error(
+        'الدفعة مقيدة أصلًا على «' + recipient.name +
+        '»؛ اختر عميلًا آخر للنقل إليه'
+      );
+    }
+
+    const amountCents = Math.round(Number(payment.amount) * 100);
+    const recipientBalanceCents = Math.max(
+      0, customerBalanceCents(recipient.id)
+    );
+
+    if (amountCents > recipientBalanceCents) {
+      throw new Error(
+        'لا يمكن نقل دفعة ' + (amountCents / 100).toFixed(2) +
+        ' جنيه إلى «' + recipient.name + '» لأن دينه الحالي ' +
+        (recipientBalanceCents / 100).toFixed(2) +
+        ' جنيه بس؛ النقل لا يتجاوز دين المستقبِل ولا يصنع ' +
+        'له رصيدًا دائنًا عند الصيدلية'
+      );
+    }
+
+    const fromBeforeCents = Math.max(
+      0, customerBalanceCents(payment.customer_id));
+    const toBeforeCents = Math.max(
+      0, customerBalanceCents(recipient.id));
+    db.prepare(
+      'UPDATE customer_payments SET customer_id = ? WHERE id = ?'
+    ).run(recipient.id, payment.id);
+
+    const paymentMethod = payment.payment_method || 'cash';
+    const fromAfterCents = Math.max(
+      0, customerBalanceCents(payment.customer_id));
+    const toAfterCents = Math.max(
+      0, customerBalanceCents(recipient.id));
+    for (const side of [
+      { partyId: payment.customer_id, otherPartyId: recipient.id,
+        kind: 'transfer_out',
+        balanceBeforeCents: fromBeforeCents,
+        balanceAfterCents: fromAfterCents },
+      { partyId: recipient.id, otherPartyId: payment.customer_id,
+        kind: 'transfer_in',
+        balanceBeforeCents: toBeforeCents,
+        balanceAfterCents: toAfterCents }
+    ]) {
+      recordPaymentCorrection({
+        partyType: 'customer', partyId: side.partyId,
+        otherPartyId: side.otherPartyId,
+        paymentId: payment.id, kind: side.kind,
+        amount: payment.amount, paymentMethod,
+        originalCreatedAt: payment.created_at,
+        collectedBy: payment.created_by,
+        collectedByName: payment.executor_name,
+        notes: payment.notes, reason: transferReason,
+        balanceBeforeCents: side.balanceBeforeCents,
+        balanceAfterCents: side.balanceAfterCents
+      });
+    }
+
+    logAudit(
+      'customer_payment_transfer',
+      'customer_payments',
+      payment.id,
+      'نقل دفعة عميل بمبلغ ' + payment.amount +
+        ' بوسيلة دفع: ' +
+        paymentMethodLabel(
+          CUSTOMER_PAYMENT_METHOD_LABELS, paymentMethod
+        ) +
+        ' من «' + payment.customer_name + '» (#' +
+        payment.customer_id + ') إلى «' + recipient.name +
+        '» (#' + recipient.id + ')' +
+        ' — بلا مساس بالدرج أو تسوية الوسيلة أو تاريخ ' +
+        'الدفعة الأصلي (' + payment.created_at + ')' +
+        ' — جمعها ' +
+        (payment.executor_name ||
+          userDisplayName(payment.created_by) || '—') +
+        ' — رصيد المنقول منه قبل ' + (fromBeforeCents / 100) +
+        ' وبعده ' + (fromAfterCents / 100) +
+        '، ورصيد المستقبِل قبل ' + (toBeforeCents / 100) +
+        ' وبعده ' + (toAfterCents / 100) +
+        ' — السبب: ' + transferReason
+    );
+
+    return {
+      success: true,
+      id: payment.id,
+      amount: payment.amount,
+      paymentMethod,
+      createdAt: payment.created_at,
+      fromCustomerId: payment.customer_id,
+      fromCustomerName: payment.customer_name,
+      toCustomerId: recipient.id,
+      toCustomerName: recipient.name,
+      fromBalanceAfter: Math.max(
+        0, customerBalanceCents(payment.customer_id)
+      ) / 100,
+      toBalanceAfter: Math.max(
+        0, customerBalanceCents(recipient.id)
+      ) / 100
+    };
+  });
+
+  return transferPayment();
 });
 
 // ===== طلبات العملاء (الإصدار 1.6.0): دفتر طلبات الأدوية الناقصة =====
@@ -16302,8 +28093,9 @@ ipcMain.handle('customers:deletePayment', (event, data) => {
 // وعند وصول الصنف في فاتورة شراء يُنبَّه الكاشير بالطالبين (انظر
 // pendingRequestAlerts عند purchases:complete). الصلاحيات على
 // نمط العملاء: العرض والإضافة وتغيير الحالة عمل كاونتر
-// (requests:view للمالك والورديات)، والحذف النهائي للمالك فقط
-// (requests:manage). مؤشر التوفر الحي في القائمة يُشتق بنفس
+// (requests:view للمالك والورديات)، والحذف النهائي بصلاحية
+// requests:manage القابلة للمنح وتفتح القائمة بهواتفها
+// منفردة. مؤشر التوفر الحي في القائمة يُشتق بنفس
 // تعريف مخزون medicines:getAll (مجموع التشغيلات غير المنتهية
 // ذات الكمية الموجبة) حتى لا تختلف الشاشتان في معنى «متوفر».
 ipcMain.handle('requests:list', (event, data) => {
@@ -16313,35 +28105,36 @@ ipcMain.handle('requests:list', (event, data) => {
     ? data.status
     : 'all';
 
-  if (!['all', 'pending', 'fulfilled', 'cancelled'].includes(status)) {
+  if (!['all', 'pending', 'fulfilled', 'cancelled', 'arrived']
+      .includes(status)) {
     throw new Error('حالة الطلبات المطلوبة غير صحيحة');
   }
 
   const search = data && typeof data.search === 'string'
-    ? data.search.trim().slice(0, 200)
+    ? normalizeDirectoryName(data.search.slice(0, 200))
     : '';
 
   const conditions = [];
   const params = [];
 
-  if (status !== 'all') {
+  if (status === 'arrived') {
+    // فلتر «وصل دوره»: معلّق غُطّي كاملًا أو جزئيًا
+    // بأسبقيته — يُحسم بعد حساب التغطية أدناه.
+    conditions.push("cr.status = 'pending'");
+  } else if (status !== 'all') {
     conditions.push('cr.status = ?');
     params.push(status);
-  }
-
-  if (search) {
-    conditions.push(
-      '(cr.customer_name LIKE ? OR cr.medicine_name LIKE ? ' +
-      'OR cr.phone LIKE ?)'
-    );
-    params.push('%' + search + '%', '%' + search + '%', '%' + search + '%');
   }
 
   const where = conditions.length
     ? 'WHERE ' + conditions.join(' AND ')
     : '';
 
-  const rows = db.prepare(`
+  // المعلّق أقدم أولًا (دوره قبل غيره)، والمنتهي أحدث
+  // أولًا لسجل قريب. البحث بالتطبيع العربي/المشرقي في
+  // الذاكرة («احمد» يجد «أحمد»، و٥٠٠ تجد 500) لأن LIKE
+  // لا يعرف صور الحروف؛ دفتر الطلبات صغير الحجم.
+  let rows = db.prepare(`
     SELECT
       cr.id,
       cr.customer_name,
@@ -16349,6 +28142,8 @@ ipcMain.handle('requests:list', (event, data) => {
       cr.medicine_id,
       cr.medicine_name,
       cr.quantity,
+      cr.original_quantity,
+      cr.delivered_quantity,
       cr.notes,
       cr.status,
       cr.created_at,
@@ -16372,20 +28167,32 @@ ipcMain.handle('requests:list', (event, data) => {
     ${where}
     ORDER BY
       CASE cr.status WHEN 'pending' THEN 0 ELSE 1 END,
+      CASE WHEN cr.status = 'pending'
+        THEN cr.created_at END ASC,
+      CASE WHEN cr.status = 'pending'
+        THEN cr.id END ASC,
       cr.created_at DESC,
       cr.id DESC
-    LIMIT 500
   `).all(...params);
-  // سقف 500 طلب في العرض: القائمة
-  // كانت بلا حد فتنمو بلا سقف مع تراكم الطلبات المتممة
-  // والملغاة؛ الأحدث والمعلّقة أولًا بالترتيب نفسه فلا يضيع
-  // عمليًا شيء من شاشة العمل اليومي.
 
-  // البيع بالشريط: لدواء معرّف الشرائط يُقاس
-  // التوفر بالشرائط — علب صالحة × شرائطها + رصيد مفتوح صالح —
-  // ويُرفق strips_per_box بالصف حتى تعرض الواجهة العدد
-  // متقسمًا (علب + شرائط)؛ لغيره يبقى available_quantity عدد
-  // العلب كما كان دائمًا.
+  if (search) {
+    // هاتف الطلبات يوحَّد 010/+20 كما في بحث العميل
+    // (دفعة الأسماء) فلا يضيع طلب برقم بصيغة أخرى.
+    const searchPhone = normalizePhoneForCompare(search);
+    rows = rows.filter((row) =>
+      normalizeDirectoryName(row.customer_name).includes(search) ||
+      normalizeDirectoryName(row.medicine_name).includes(search) ||
+      normalizeDirectoryName(row.phone).includes(search) ||
+      (searchPhone.length >= 3 &&
+        normalizePhoneForCompare(row.phone).includes(searchPhone))
+    );
+  }
+
+  // التوفر التراكمي بأسبقية الطلب من الخادم قبل أي قصّ:
+  // كل معلّق يعرف ما غُطّي من دوره بعد من قبله،
+  // والمؤرشف/صفر السعر توفره القابل للبيع صفر مع سبب
+  // صريح. حسابه قبل السقف شرط فلتر «وصل دوره» فلا
+  // يختفي واصل خلف 500 معلّق قبله.
   const medicineIds = [
     ...new Set(
       rows
@@ -16393,60 +28200,81 @@ ipcMain.handle('requests:list', (event, data) => {
         .filter(id => id !== null && id !== undefined)
     )
   ];
+  const queue = customerRequestQueue(medicineIds);
 
-  if (medicineIds.length > 0) {
-    const placeholders = medicineIds.map(() => '?').join(', ');
-    const stripRows = db.prepare(`
-      SELECT
-        m.id,
-        m.strips_per_box,
-        m.tablets_per_box,
-        COALESCE((
-          SELECT SUM(o.strips_remaining)
-          FROM opened_stock o
-          WHERE o.medicine_id = m.id
-            AND o.strips_remaining > 0
-            AND o.tablets_per_strip IS NULL
-            AND date(o.expiry_date) >= date('now', 'localtime')
-        ), 0) AS opened_quantity,
-        COALESCE((
-          SELECT SUM(o.strips_remaining)
-          FROM opened_stock o
-          WHERE o.medicine_id = m.id
-            AND o.strips_remaining > 0
-            AND o.tablets_per_strip IS NOT NULL
-            AND date(o.expiry_date) >= date('now', 'localtime')
-        ), 0) AS opened_tablets_quantity
-      FROM medicines m
-      WHERE m.id IN (${placeholders})
-    `).all(...medicineIds);
+  if (status === 'arrived') {
+    rows = rows.filter((row) => {
+      const entry = queue.byRequest.get(row.id);
+      return entry && (entry.coverage_state === 'full' ||
+        entry.coverage_state === 'partial');
+    });
+  }
 
-    const stripById = new Map(
-      stripRows.map(row => [row.id, row])
-    );
+  // سقف 500 للعرض مع إعلان الاقتطاع: total_matching في
+  // كل صف، والمعلّق أقدم أولًا فلا يختفي الأقدم خلف
+  // السقف؛ الواجهة تعرض أول 200 وتقول «معروض 200 من كذا مطابقة» وعدد الواصل من المعروض.
+  const totalMatching = rows.length;
+  rows = rows.slice(0, 500);
 
-    for (const row of rows) {
-      const info = row.medicine_id !== null
-        ? stripById.get(row.medicine_id)
-        : undefined;
+  for (const row of rows) {
+    row.total_matching = totalMatching;
+    const info = row.medicine_id !== null
+      ? queue.byMedicine.get(row.medicine_id)
+      : undefined;
+    const entry = queue.byRequest.get(row.id);
 
-      row.strips_per_box = info ? info.strips_per_box : null;
-      row.tablets_per_box = info ? info.tablets_per_box : null;
-
-      if (info && info.tablets_per_box) {
-        // توفر دواء البرشامات يُقاس بالبرشامات
-        row.available_quantity =
-          row.available_quantity * info.tablets_per_box +
-          info.opened_tablets_quantity;
-      } else if (info && info.strips_per_box) {
-        row.available_quantity =
-          row.available_quantity * info.strips_per_box +
-          info.opened_quantity;
-      }
-    }
+    row.strips_per_box = info ? info.strips_per_box : null;
+    row.tablets_per_box = info ? info.tablets_per_box : null;
+    row.units_per_box = info ? info.units_per_box : 1;
+    row.unavailable_reason = info
+      ? info.unavailable_reason : null;
+    row.stock_quantity = info ? info.stock_units : null;
+    row.available_quantity = row.medicine_id === null
+      ? null
+      : info ? info.sellable_units : 0;
+    row.coverage_state = entry ? entry.coverage_state : null;
+    row.covered_units = entry ? entry.covered_units : null;
+    row.requested_units = entry
+      ? entry.requested_units
+      : row.quantity * row.units_per_box;
   }
 
   return rows;
+});
+
+// عدّاد شارة طلبات العملاء خادميًا (2327): الشارة وسطر
+// الوردية كانا يعدّان قائمة مقصوصة عند 500 وكل متاح>0
+// «وصل» ولو لغير دوره. هنا العدد الكلي ومن وصل دوره
+// كاملًا ومن وصل جزئيًا من نفس حساب الأسبقية، بلا أسماء
+// ولا هواتف.
+ipcMain.handle('requests:counts', () => {
+  requireAnyPermission(['requests:view', 'requests:manage']);
+
+  const { byRequest } = customerRequestQueue(null);
+  const counts = {
+    pending: 0, full: 0, partial: 0, waiting: 0,
+    unavailable: 0, free_name: 0
+  };
+
+  counts.pending = db.prepare(
+    "SELECT COUNT(*) AS c FROM customer_requests " +
+    "WHERE status = 'pending'"
+  ).get().c;
+  counts.free_name = db.prepare(
+    "SELECT COUNT(*) AS c FROM customer_requests " +
+    "WHERE status = 'pending' AND medicine_id IS NULL"
+  ).get().c;
+
+  for (const entry of byRequest.values()) {
+    if (entry.coverage_state === 'full') counts.full += 1;
+    else if (entry.coverage_state === 'partial') {
+      counts.partial += 1;
+    } else if (entry.coverage_state === 'unavailable') {
+      counts.unavailable += 1;
+    } else counts.waiting += 1;
+  }
+
+  return counts;
 });
 
 ipcMain.handle('requests:add', (event, data) => {
@@ -16500,6 +28328,7 @@ ipcMain.handle('requests:add', (event, data) => {
   // أو اسم حر لصنف غير موجود بالكتالوج أصلًا — أحدهما إلزامي.
   let medicineId = null;
   let medicineName = '';
+  let medicineArabicName = '';
 
   if (
     data &&
@@ -16512,15 +28341,27 @@ ipcMain.handle('requests:add', (event, data) => {
     }
 
     const medicine = db.prepare(
-      'SELECT id, name FROM medicines WHERE id = ?'
+      'SELECT id, name, arabic_name, is_archived ' +
+      'FROM medicines WHERE id = ?'
     ).get(data.medicineId);
 
     if (!medicine) {
       throw new Error('الدواء غير موجود في الكتالوج');
     }
 
+    // المؤرشف لا يُباع ولا يُنبَّه عنه كمتوفر، فطلب جديد
+    // عليه وعد لا يتحقق — يُرفض خادميًا ولو مرّ من واجهة
+    // قديمة (2327).
+    if (medicine.is_archived) {
+      throw new Error(
+        'الدواء مؤرشف ولا يمكن تسجيل طلب عميل عليه؛ ' +
+        'ألغِ أرشفته أولًا أو اكتب اسمه يدويًا'
+      );
+    }
+
     medicineId = medicine.id;
     medicineName = medicine.name;
+    medicineArabicName = medicine.arabic_name || '';
   } else {
     medicineName = data && typeof data.medicineName === 'string'
       ? data.medicineName.trim()
@@ -16535,16 +28376,60 @@ ipcMain.handle('requests:add', (event, data) => {
     }
   }
 
+  // مكرر مطابق (صدق الدفتر): نفس الهاتف المطبّع ونفس
+  // الصنف معلّقًا — ورديتان تسجلان الطلب نفسه فيتضخم
+  // «المطلوب كله» ويُتصل بالعميل مرتين. المقارنة عبر
+  // الصورتين معًا (رجوع كريم): حر صباحًا قبل دخول
+  // الصنف الكتالوج وكتالوج مساءً لنفس العميل مكرر
+  // واحد، بالاسم أو الاسم العربي مطبّعًا. تحذير
+  // تأكيدي لا منع، وبلا هاتف لا مطابقة مؤكدة.
+  if (data.confirmDuplicateRequest !== true && phone) {
+    const wantedPhone = normalizePhoneForCompare(phone);
+    const wantedNames = [medicineName, medicineArabicName]
+      .filter(Boolean)
+      .map((name) => normalizeDirectoryName(name));
+    const pending = db.prepare(`
+      SELECT cr.id, cr.customer_name, cr.phone,
+        cr.medicine_id, cr.medicine_name,
+        cr.quantity, cr.created_at,
+        m.arabic_name AS medicine_arabic_name
+      FROM customer_requests cr
+      LEFT JOIN medicines m ON m.id = cr.medicine_id
+      WHERE cr.status = 'pending'
+      ORDER BY cr.created_at ASC, cr.id ASC
+    `).all();
+    const found = pending.find((row) =>
+      normalizePhoneForCompare(row.phone) === wantedPhone &&
+      ((medicineId !== null &&
+        row.medicine_id === medicineId) ||
+       [row.medicine_name, row.medicine_arabic_name]
+         .filter(Boolean)
+         .some((name) => wantedNames.includes(
+           normalizeDirectoryName(name)))));
+    if (found) {
+      throw new Error(
+        'DUPLICATE_REQUEST_CONFIRM: فيه طلب معلّق أصلًا ' +
+        'لنفس رقم التليفون ونفس الصنف «' + medicineName +
+        '» باسم «' + found.customer_name + '» بكمية ' +
+        found.quantity + ' من ' + found.created_at +
+        ' — لو ده نفس الطلب اتسجل في وردية تانية فلا ' +
+        'تسجله تاني حتى لا يتضخم المطلوب ويُتصل بالعميل ' +
+        'مرتين، ولو طلب جديد فعلًا فأكد.'
+      );
+    }
+  }
+
   const addRequest = db.transaction(() => {
     const result = db.prepare(`
       INSERT INTO customer_requests (
         customer_name, phone, medicine_id, medicine_name,
-        quantity, notes, status
+        quantity, original_quantity, delivered_quantity,
+        notes, status
       )
-      VALUES (?, ?, ?, ?, ?, ?, 'pending')
+      VALUES (?, ?, ?, ?, ?, ?, 0, ?, 'pending')
     `).run(
       customerName, phone, medicineId, medicineName,
-      quantity, notes
+      quantity, quantity, notes
     );
 
     const createdId = Number(result.lastInsertRowid);
@@ -16567,23 +28452,20 @@ ipcMain.handle('requests:add', (event, data) => {
   }));
 });
 
-ipcMain.handle('requests:setStatus', (event, data) => {
-  const user = requirePermission('requests:view');
+// تعديل هاتف/كمية طلب معلّق (2327): غلطة رقم كانت
+// تعني حذف مالك وإعادة إنشاء بلا أثر. التعديل للمعلّق
+// فقط وبنفس صلاحية الكاونتر، ومدقّق بالقديم والجديد.
+ipcMain.handle('requests:update', (event, data) => {
+  requirePermission('requests:view');
   assertWritable();
 
-  if (
-    !data ||
-    !Number.isInteger(data.id) ||
-    data.id < 1 ||
-    !['fulfilled', 'cancelled'].includes(data.status)
-  ) {
-    throw new Error(
-      'بيانات تغيير حالة الطلب غير صحيحة (الإتمام أو الإلغاء فقط)'
-    );
+  if (!data || !Number.isInteger(data.id) || data.id < 1) {
+    throw new Error('بيانات تعديل الطلب غير صحيحة');
   }
 
   const request = db.prepare(`
-    SELECT id, customer_name, medicine_name, status
+    SELECT id, customer_name, phone, medicine_name,
+      quantity, original_quantity, delivered_quantity, status
     FROM customer_requests WHERE id = ?
   `).get(data.id);
 
@@ -16592,18 +28474,283 @@ ipcMain.handle('requests:setStatus', (event, data) => {
   }
 
   if (request.status !== 'pending') {
-    throw new Error('هذا الطلب منتهٍ بالفعل ولا يمكن تغيير حالته');
+    throw new Error('التعديل للطلبات المعلّقة فقط');
+  }
+
+  const phone = data.phone !== undefined
+    ? (typeof data.phone === 'string'
+        ? data.phone.trim() || null : null)
+    : request.phone;
+
+  if (phone && phone.length > 30) {
+    throw new Error('رقم التليفون أطول من اللازم (30 حرفًا كحد أقصى)');
+  }
+
+  const quantity = data.quantity !== undefined
+    ? data.quantity
+    : request.quantity;
+
+  if (!Number.isInteger(quantity) || quantity < 1 ||
+      quantity > 1000000) {
+    throw new Error('كمية الطلب غير صحيحة (عدد صحيح من 1 إلى 1000000)');
   }
 
   db.transaction(() => {
-    if (data.status === 'fulfilled') {
+    // تعديل الباقي يحرّك الأصل بنفس الفرق ما دام
+    // المسلّم معروفًا، فيبقى الأصل = مسلّم + باقٍ.
+    db.prepare(`
+      UPDATE customer_requests
+      SET phone = ?, quantity = ?,
+          original_quantity = CASE
+            WHEN original_quantity IS NULL THEN NULL
+            ELSE COALESCE(delivered_quantity, 0) + ?
+          END
+      WHERE id = ?
+    `).run(phone, quantity, quantity, data.id);
+
+    logAudit(
+      'customer_request_update',
+      'customer_requests',
+      data.id,
+      'تعديل طلب عميل: ' + request.customer_name +
+        ' — ' + request.medicine_name +
+        ' — الهاتف من «' + (request.phone || 'بلا رقم') +
+        '» إلى «' + (phone || 'بلا رقم') +
+        '» والكمية من ' + request.quantity +
+        ' إلى ' + quantity
+    );
+  })();
+
+  return { success: true };
+});
+
+// ربط طلب باسم حر بصنف كتالوج لاحقًا (2327) وإعادة ربط
+// معلّق مربوط بالغلط (صدق الدفتر): الحر كان ميتًا لا
+// يتنبه أبدًا، والمربوط بتركيز مشابه كان تصحيحه الوحيد
+// إلغاء وإعادة إنشاء يضيّعان الدور والتاريخ. الربط
+// وإعادة الربط بضغطة الكاشير ومدقّقان بالقديم والجديد،
+// وللمعلّق فقط، والمؤرشف مرفوض كالإضافة.
+ipcMain.handle('requests:link', (event, data) => {
+  requirePermission('requests:view');
+  assertWritable();
+
+  if (
+    !data ||
+    !Number.isInteger(data.id) || data.id < 1 ||
+    !Number.isInteger(data.medicineId) || data.medicineId < 1
+  ) {
+    throw new Error('بيانات ربط الطلب بصنف غير صحيحة');
+  }
+
+  const request = db.prepare(`
+    SELECT id, customer_name, medicine_id, medicine_name,
+      status
+    FROM customer_requests WHERE id = ?
+  `).get(data.id);
+
+  if (!request) {
+    throw new Error('الطلب غير موجود');
+  }
+
+  if (request.status !== 'pending') {
+    throw new Error(
+      'الربط وإعادة الربط لطلب معلّق فقط؛ هذا الطلب منتهٍ'
+    );
+  }
+  if (request.medicine_id === data.medicineId) {
+    throw new Error('الطلب مرتبط بهذا الصنف أصلًا');
+  }
+
+  const medicine = db.prepare(
+    'SELECT id, name, is_archived FROM medicines WHERE id = ?'
+  ).get(data.medicineId);
+
+  if (!medicine) {
+    throw new Error('الدواء غير موجود في الكتالوج');
+  }
+
+  if (medicine.is_archived) {
+    throw new Error(
+      'الدواء مؤرشف ولا يمكن ربط طلب عميل به؛ ألغِ أرشفته أولًا'
+    );
+  }
+
+  db.transaction(() => {
+    db.prepare(`
+      UPDATE customer_requests
+      SET medicine_id = ?, medicine_name = ?
+      WHERE id = ?
+    `).run(medicine.id, medicine.name, data.id);
+
+    logAudit(
+      'customer_request_link',
+      'customer_requests',
+      data.id,
+      'ربط طلب عميل: ' + request.customer_name +
+        ' — من ' + (request.medicine_id === null
+          ? 'اسم حر «' + request.medicine_name + '»'
+          : 'صنف «' + request.medicine_name + '» (رقم ' +
+            request.medicine_id + ')') +
+        ' إلى صنف «' + medicine.name + '» (رقم ' +
+        medicine.id + ')'
+    );
+  })();
+
+  return { success: true };
+});
+
+ipcMain.handle('requests:setStatus', (event, data) => {
+  const user = requirePermission('requests:view');
+  assertWritable();
+
+  // مفتاح محاولة دائم بنمط الإضافة (صدق الدفتر):
+  // إعادة إرسال تسليم جزئي 2 من 5 كانت تنقص مرتين
+  // والتدقيق يشهد بتسليم لم يحدث. نفس المفتاح والطلب
+  // يرجعان النتيجة الأولى بلا نقص أو تدقيق ثانٍ.
+  const statusAttempt = beginAttempt(
+    'customer-request-set-status', user, data
+  );
+  if (statusAttempt && statusAttempt.previousResult) {
+    return statusAttempt.previousResult;
+  }
+
+  if (
+    !data ||
+    !Number.isInteger(data.id) ||
+    data.id < 1 ||
+    !['fulfilled', 'cancelled', 'pending'].includes(data.status)
+  ) {
+    throw new Error(
+      'بيانات تغيير حالة الطلب غير صحيحة ' +
+      '(الإتمام أو الإلغاء أو إعادة الفتح فقط)'
+    );
+  }
+
+  const request = db.prepare(`
+    SELECT id, customer_name, medicine_id, medicine_name,
+      quantity, original_quantity, delivered_quantity, status
+    FROM customer_requests WHERE id = ?
+  `).get(data.id);
+
+  if (!request) {
+    throw new Error('الطلب غير موجود');
+  }
+
+  // إعادة فتح ما أُغلق بالغلط (2327): المسلّم والملغي
+  // معًا يرجعان معلّقين بنفس صلاحية الإغلاق ومدقّقين،
+  // فلا يضيع تاريخ الطلب ودوره في الأسبقية.
+  if (data.status === 'pending') {
+    if (request.status === 'pending') {
+      throw new Error('هذا الطلب معلّق بالفعل');
+    }
+  } else if (request.status !== 'pending') {
+    throw new Error('هذا الطلب منتهٍ بالفعل ولا يمكن تغيير حالته');
+  }
+
+  // كمية مسلّمة عند الإغلاق (2327): الجزئي يبقي الباقي
+  // معلّقًا بكمّيته بدل ابتلاعه أو بقائه بالكمية كلها.
+  // الإغلاق نفسه لا يبيع ولا ينقص مخزونًا ولا يحرّك
+  // درجًا — البيع من شاشة البيع أولًا. بلا كمية مرسلة
+  // (واجهة أقدم) يُفترض تسليم المطلوب كله كما كان.
+  let deliveredQuantity = null;
+  let remainingQuantity = 0;
+
+  if (data.status === 'fulfilled') {
+    deliveredQuantity = data.deliveredQuantity !== undefined
+      ? data.deliveredQuantity
+      : request.quantity;
+
+    if (
+      !Number.isInteger(deliveredQuantity) ||
+      deliveredQuantity < 1 ||
+      deliveredQuantity > request.quantity
+    ) {
+      throw new Error(
+        'الكمية المسلّمة غير صحيحة (عدد صحيح من 1 إلى ' +
+        request.quantity + ')'
+      );
+    }
+
+    remainingQuantity = request.quantity - deliveredQuantity;
+
+    // التسليم الجزئي بلا مفتاح محاولة مرفوض خادميًا:
+    // هو وحده الذي ينقص كمية، فإعادة إرساله بلا مفتاح
+    // تنقص مرتين. الإغلاق الكامل والإلغاء وإعادة الفتح
+    // ترفضها حالة الطلب نفسها عند الإعادة.
+    if (remainingQuantity > 0 &&
+        !(data.attempt_key || data.attemptKey ||
+          data.requestKey)) {
+      throw new Error(
+        'التسليم الجزئي يحتاج مفتاح محاولة حتى لا ينقص ' +
+        'مرتين عند إعادة الإرسال؛ حدّث البرنامج وحاول تاني'
+      );
+    }
+  }
+
+  const applyStatus = db.transaction(() => {
+    // يتيم إعادة الفتح (صدق الدفتر): طلب متمّم لا يمنع
+    // حذف دوائه، وإعادة فتحه بعد الحذف كانت تتركه
+    // معلّقًا برقم ميت بلا عدّاد ولا تنبيه ولا ربط.
+    // يتحول لاسم حر باسمه المحفوظ فيظهر زرار الربط.
+    let orphanNote = '';
+    if (data.status === 'pending' &&
+        request.medicine_id !== null &&
+        !db.prepare('SELECT id FROM medicines WHERE id = ?')
+          .get(request.medicine_id)) {
+      orphanNote = ' — الدواء محذوف من الكتالوج فصار ' +
+        'الطلب باسم حر «' + request.medicine_name +
+        '» قابلًا للربط بصنف';
+    }
+
+    if (data.status === 'pending') {
+      // إعادة فتح متمّم أُغلق بالغلط ترجع الكمية
+      // للأصل والمسلّم لصفر ما داما معروفين؛ وإعادة
+      // فتح ملغي بعد تسليم جزئي تبقي الباقي والمسلّم
+      // كما هما لأن الجزء سُلّم فعلًا.
+      const reopenFulfilled = request.status === 'fulfilled' &&
+        request.original_quantity !== null;
+      db.prepare(`
+        UPDATE customer_requests
+        SET status = 'pending',
+            fulfilled_by = NULL,
+            fulfilled_at = NULL,
+            medicine_id = CASE WHEN ? THEN NULL
+              ELSE medicine_id END,
+            quantity = CASE WHEN ? THEN ? ELSE quantity END,
+            delivered_quantity = CASE WHEN ? THEN 0
+              ELSE delivered_quantity END
+        WHERE id = ?
+      `).run(
+        orphanNote ? 1 : 0,
+        reopenFulfilled ? 1 : 0,
+        reopenFulfilled ? request.original_quantity
+          : request.quantity,
+        reopenFulfilled ? 1 : 0,
+        data.id
+      );
+    } else if (data.status === 'fulfilled' &&
+               remainingQuantity > 0) {
+      db.prepare(`
+        UPDATE customer_requests
+        SET quantity = ?,
+            delivered_quantity = CASE
+              WHEN delivered_quantity IS NULL THEN NULL
+              ELSE delivered_quantity + ?
+            END
+        WHERE id = ?
+      `).run(remainingQuantity, deliveredQuantity, data.id);
+    } else if (data.status === 'fulfilled') {
       db.prepare(`
         UPDATE customer_requests
         SET status = 'fulfilled',
             fulfilled_by = ?,
-            fulfilled_at = CURRENT_TIMESTAMP
+            fulfilled_at = CURRENT_TIMESTAMP,
+            delivered_quantity = CASE
+              WHEN delivered_quantity IS NULL THEN NULL
+              ELSE delivered_quantity + ?
+            END
         WHERE id = ?
-      `).run(user.id, data.id);
+      `).run(user.id, deliveredQuantity, data.id);
     } else {
       db.prepare(`
         UPDATE customer_requests
@@ -16612,20 +28759,53 @@ ipcMain.handle('requests:setStatus', (event, data) => {
       `).run(data.id);
     }
 
+    const deliveredTotal =
+      request.delivered_quantity === null ||
+      data.status !== 'fulfilled'
+        ? null
+        : request.delivered_quantity + deliveredQuantity;
+
     logAudit(
       data.status === 'fulfilled'
         ? 'customer_request_fulfill'
-        : 'customer_request_cancel',
+        : data.status === 'pending'
+          ? 'customer_request_reopen'
+          : 'customer_request_cancel',
       'customer_requests',
       data.id,
       (data.status === 'fulfilled'
-        ? 'إتمام طلب عميل: '
-        : 'إلغاء طلب عميل: ') +
-        request.customer_name + ' — ' + request.medicine_name
+        ? 'إغلاق تسليم طلب عميل: '
+        : data.status === 'pending'
+          ? 'إعادة فتح طلب عميل أُغلق بالغلط: '
+          : 'إلغاء طلب عميل: ') +
+        request.customer_name + ' — ' + request.medicine_name +
+        (data.status === 'fulfilled'
+          ? ' — سُلّم ' + deliveredQuantity +
+            (deliveredTotal !== null &&
+             request.original_quantity !== null
+              ? ' (المسلّم كله ' + deliveredTotal +
+                ' من أصل ' + request.original_quantity + ')'
+              : '') +
+            ' وباقي ' + remainingQuantity +
+            (remainingQuantity > 0
+              ? ' معلّقًا' : '') +
+            ' (الإغلاق لا يبيع ولا ينقص مخزونًا)'
+          : '') +
+        orphanNote
     );
-  })();
 
-  return { success: true };
+    return {
+      success: true,
+      id: data.id,
+      deliveredQuantity,
+      deliveredTotal,
+      originalQuantity: request.original_quantity,
+      remainingQuantity,
+      partial: remainingQuantity > 0
+    };
+  });
+
+  return executeDurableAttempt(statusAttempt, applyStatus);
 });
 
 ipcMain.handle('requests:delete', (event, id) => {
@@ -16637,7 +28817,8 @@ ipcMain.handle('requests:delete', (event, id) => {
   }
 
   const request = db.prepare(`
-    SELECT id, customer_name, medicine_name
+    SELECT id, customer_name, phone, medicine_name,
+      quantity, status, notes
     FROM customer_requests WHERE id = ?
   `).get(id);
 
@@ -16650,12 +28831,20 @@ ipcMain.handle('requests:delete', (event, id) => {
       'DELETE FROM customer_requests WHERE id = ?'
     ).run(id);
 
+    // ملاحظات الطلب تُحفظ في تدقيق حذفه (راكبة تعديل/حذف
+    // 5): الحذف يمحو الصف، فبلا هذا السطر تضيع الملاحظة
+    // التي قد تحمل وعدًا للعميل أو تفصيل جرعة.
     logAudit(
       'customer_request_delete',
       'customer_requests',
       id,
       'حذف طلب عميل: ' + request.customer_name +
-        ' — ' + request.medicine_name
+        ' — ' + request.medicine_name +
+        ' — الهاتف «' + (request.phone || 'بلا رقم') +
+        '» والكمية ' + request.quantity +
+        ' والحالة ' + request.status +
+        ' — الملاحظات «' +
+        (request.notes || 'بلا ملاحظات') + '»'
     );
   })();
 
@@ -16667,8 +28856,10 @@ ipcMain.handle('requests:delete', (event, id) => {
 // يكتب ويقرأ، و«تم» تخفي الملاحظة من القائمة المفتوحة
 // وتبقيها محفوظة باسم من أنجزها ووقته (المالك يعرض
 // المنجزة متى شاء)، والحذف متاح في أي وقت. الإنجاز
-// والحذف لصاحب الملاحظة أو المالك كما وافق المالك على
-// الصورة المعروضة، والحذف نفسه يُدوَّن في سجل التدقيق
+// والحذف لصاحب الملاحظة أو المالك، أما الإنجاز فأي
+// مسجل يقفله باسمه (دفعة النواقص: منفّذ «اطلبه» وردية
+// أخرى غالبًا، والقفل مسجل بالاسم فلا طلب مكرر صامت)،
+// والحذف نفسه يُدوَّن في سجل التدقيق
 // (من حذف ملاحظة من ومتى ونصها) فلا تختفي ملاحظة بلا أثر.
 // لا صلاحيات جديدة: تسجيل الدخول يكفي، والقيود بالداخل.
 ipcMain.handle('notes:list', (event, data) => {
@@ -16774,15 +28965,6 @@ ipcMain.handle('notes:setDone', (event, data) => {
     throw new Error('الملاحظة دي منجزة بالفعل');
   }
 
-  if (
-    actor.role !== 'owner' &&
-    Number(note.created_by) !== Number(actor.id)
-  ) {
-    throw new Error(
-      'إنجاز الملاحظة لصاحبها أو المالك بس'
-    );
-  }
-
   db.transaction(() => {
     db.prepare(`
       UPDATE shift_notes
@@ -16800,7 +28982,8 @@ ipcMain.handle('notes:setDone', (event, data) => {
       'shift_notes',
       data.id,
       'إنجاز ملاحظة وردية لصاحبها ' +
-        (note.author_name || 'غير معروف') + ': ' + note.text
+        (note.author_name || 'غير معروف') + ' بواسطة ' +
+        (actor.display_name || actor.username) + ': ' + note.text
     );
   })();
 
@@ -16884,7 +29067,7 @@ function backupTimestamp(date) {
 // يفتحه للقراءة فقط ويعيد نتيجة فحص السلامة والجداول الموجودة
 // والمفقودة من الجداول الأساسية وأعداد صفوفها وإصدار المخطط.
 // يرمي خطأ إن لم يكن الملف قاعدة SQLite قابلة للفتح أصلًا.
-function inspectDatabaseFile(filePath) {
+function inspectDatabaseFile(filePath, options) {
   let other = null;
 
   try {
@@ -16917,6 +29100,255 @@ function inspectDatabaseFile(filePath) {
         "WHERE type IN ('trigger', 'view')"
       )
       .all();
+
+
+    // بصمة المخطط الكاملة: ملف عدائي قد يبقي الجداول
+    // والأعمدة الحرجة ويبدّل نوعًا أو قيدًا أو علاقة أو
+    // فهرسًا فريدًا أو يزرع عمودًا مولّدًا. لا يُقبل إلا
+    // مخطط النظام الحالي أو غياب ما يعيد ترحيل بدء
+    // التشغيل إنشاءه (جدول/عمود/فهرس idx_* اختياري).
+    const schemaIssues = [];
+    const pragmaArg = (name) =>
+      "'" + String(name).replace(/'/g, "''") + "'";
+    const normDefault = (value) => {
+      if (value === null || value === undefined) return null;
+      let text = String(value).trim();
+      while (text.startsWith('(') && text.endsWith(')')) {
+        text = text.slice(1, -1).trim();
+      }
+      if (/^-?\d+\.0+$/.test(text)) {
+        text = String(parseInt(text, 10));
+      }
+      return text;
+    };
+    const normCheck = (text) => {
+      let out = '';
+      let inString = false;
+      for (let i = 0; i < text.length; i++) {
+        const ch = text[i];
+        if (inString) {
+          out += ch;
+          if (ch === "'") {
+            if (text[i + 1] === "'") {
+              out += text[++i];
+            } else {
+              inString = false;
+            }
+          }
+        } else if (ch === "'") {
+          inString = true;
+          out += ch;
+        } else {
+          out += ch.toUpperCase();
+        }
+      }
+      return out.replace(/\s+/g, ' ').trim();
+    };
+    const extractChecks = (sql) => {
+      const found = [];
+      const re = /CHECK\s*\(/gi;
+      let match;
+      while ((match = re.exec(sql || ''))) {
+        let i = match.index + match[0].length;
+        const start = i;
+        let depth = 1;
+        let inString = false;
+        for (; i < sql.length && depth > 0; i++) {
+          const ch = sql[i];
+          if (inString) {
+            if (ch === "'") {
+              if (sql[i + 1] === "'") i++;
+              else inString = false;
+            }
+          } else if (ch === "'") {
+            inString = true;
+          } else if (ch === '(') {
+            depth++;
+          } else if (ch === ')') {
+            depth--;
+          }
+        }
+        found.push(normCheck(sql.slice(start, i - 1)));
+      }
+      return found.sort();
+    };
+    const masterRows = other.prepare(
+      'SELECT type, name, tbl_name, sql FROM sqlite_master'
+    ).all();
+    const tableSql = {};
+    for (const row of masterRows) {
+      if (row.type === 'table') {
+        tableSql[row.name] = row.sql || '';
+        if (row.name !== 'sqlite_sequence' &&
+            !RESTORE_SCHEMA_FINGERPRINT[row.name]) {
+          schemaIssues.push('جدول غير معروف: ' + row.name);
+        }
+        if (/^\s*CREATE\s+VIRTUAL\s+TABLE/i.test(row.sql || '')) {
+          schemaIssues.push('جدول افتراضي: ' + row.name);
+        }
+        if (/\bWITHOUT\s+ROWID\b/i.test(row.sql || '') ||
+            /\bSTRICT\b/i.test(row.sql || '')) {
+          schemaIssues.push('صيغة جدول غير متوقعة: ' + row.name);
+        }
+        if (/\bCOLLATE\b/i.test(row.sql || '')) {
+          schemaIssues.push('ترتيب نصي غير متوقع: ' + row.name);
+        }
+      }
+    }
+    for (const [table, expected] of
+        Object.entries(RESTORE_SCHEMA_FINGERPRINT)) {
+      if (!tables.includes(table)) {
+        continue;
+      }
+      const actualColumns = other.prepare(
+        'PRAGMA table_xinfo(' + pragmaArg(table) + ')'
+      ).all();
+      const actualByName = {};
+      for (const column of actualColumns) {
+        actualByName[column.name] = column;
+        if (column.hidden) {
+          schemaIssues.push(
+            'عمود مولّد/مخفي: ' + table + '.' + column.name);
+        }
+        if (!expected.c[column.name]) {
+          schemaIssues.push(
+            'عمود غير معروف: ' + table + '.' + column.name);
+        }
+      }
+      for (const [columnName, spec] of
+          Object.entries(expected.c)) {
+        const actual = actualByName[columnName];
+        if (!actual) {
+          if (!spec[4]) {
+            schemaIssues.push(
+              'عمود مفقود: ' + table + '.' + columnName);
+          }
+          continue;
+        }
+        if (String(actual.type || '').toUpperCase().trim() !==
+              spec[0] ||
+            Number(actual.notnull) !== spec[1] ||
+            normDefault(actual.dflt_value) !== spec[2] ||
+            Number(actual.pk) !== spec[3]) {
+          schemaIssues.push(
+            'تعريف عمود مختلف: ' + table + '.' + columnName);
+        }
+      }
+      const actualFks = other.prepare(
+        'PRAGMA foreign_key_list(' + pragmaArg(table) + ')'
+      ).all().map((fk) => [
+        fk.from, fk.table, fk.to, fk.on_update,
+        fk.on_delete, fk.match
+      ].join('|')).sort();
+      if (JSON.stringify(actualFks) !==
+          JSON.stringify(expected.f)) {
+        schemaIssues.push('علاقات خارجية مختلفة: ' + table);
+      }
+      const actualChecks = extractChecks(tableSql[table]);
+      if (JSON.stringify(actualChecks) !==
+          JSON.stringify(expected.k)) {
+        schemaIssues.push('قيود CHECK مختلفة: ' + table);
+      }
+      const hasAutoincrement =
+        /\bAUTOINCREMENT\b/i.test(tableSql[table] || '') ? 1 : 0;
+      if (hasAutoincrement !== expected.a) {
+        schemaIssues.push('AUTOINCREMENT مختلف: ' + table);
+      }
+      const actualIndexes = other.prepare(
+        'PRAGMA index_list(' + pragmaArg(table) + ')'
+      ).all();
+      const actualIndexDefs = [];
+      for (const index of actualIndexes) {
+        const columns = other.prepare(
+          'PRAGMA index_xinfo(' + pragmaArg(index.name) + ')'
+        ).all().filter((entry) => entry.key)
+          .sort((a, b) => a.seqno - b.seqno);
+        if (columns.some((entry) =>
+            entry.cid < 0 || !entry.name)) {
+          schemaIssues.push(
+            'فهرس تعبيري/غير متوقع: ' + table + '.' + index.name);
+          continue;
+        }
+        const definition = [
+          columns.map((entry) => entry.name),
+          Number(index.unique), index.origin,
+          Number(index.partial)
+        ];
+        actualIndexDefs.push(
+          { name: index.name, definition });
+        const expectedIndex = expected.i[index.name];
+        if (expectedIndex) {
+          if (JSON.stringify(definition) !==
+              JSON.stringify(expectedIndex)) {
+            schemaIssues.push(
+              'تعريف فهرس مختلف: ' + table + '.' + index.name);
+          }
+        } else if (index.origin === 'c') {
+          schemaIssues.push(
+            'فهرس غير معروف: ' + table + '.' + index.name);
+        } else if (!Object.values(expected.i).some((def) =>
+            JSON.stringify(def) === JSON.stringify(definition))) {
+          schemaIssues.push(
+            'فهرس قيد غير معروف: ' + table + '.' + index.name);
+        }
+      }
+      for (const [indexName, definition] of
+          Object.entries(expected.i)) {
+        if (definition[2] === 'c') {
+          continue;
+        }
+        if (!actualIndexDefs.some((entry) =>
+            JSON.stringify(entry.definition) ===
+              JSON.stringify(definition))) {
+          schemaIssues.push(
+            'فهرس قيد مفقود: ' + table + '.' + indexName);
+        }
+      }
+    }
+    if (tables.includes('sqlite_sequence')) {
+      const sequenceRows = other.prepare(
+        'SELECT name, seq FROM sqlite_sequence'
+      ).all();
+      const sequenceByTable = {};
+      for (const row of sequenceRows) {
+        sequenceByTable[row.name] = Number(row.seq);
+        const expected = RESTORE_SCHEMA_FINGERPRINT[row.name];
+        if (!expected || !expected.a) {
+          schemaIssues.push(
+            'صف تسلسل غير متوقع: ' + row.name);
+        }
+      }
+      for (const [table, expected] of
+          Object.entries(RESTORE_SCHEMA_FINGERPRINT)) {
+        if (!expected.a || !tables.includes(table) ||
+            !expected.c.id) {
+          continue;
+        }
+        const maxId = Number(other.prepare(
+          'SELECT COALESCE(MAX(id), 0) AS max_id FROM ' + table
+        ).get().max_id) || 0;
+        if (maxId > 0 &&
+            !(sequenceByTable[table] >= maxId)) {
+          schemaIssues.push(
+            'تسلسل معرفات منخفض: ' + table);
+        }
+      }
+    } else {
+      for (const [table, expected] of
+          Object.entries(RESTORE_SCHEMA_FINGERPRINT)) {
+        if (!expected.a || !tables.includes(table) ||
+            !expected.c.id) {
+          continue;
+        }
+        const maxId = Number(other.prepare(
+          'SELECT COALESCE(MAX(id), 0) AS max_id FROM ' + table
+        ).get().max_id) || 0;
+        if (maxId > 0) {
+          schemaIssues.push(
+            'تسلسل معرفات مفقود: ' + table);
+        }
+      }
+    }
 
     const counts = {};
 
@@ -16956,6 +29388,9 @@ function inspectDatabaseFile(filePath) {
       other.pragma('foreign_key_check').length;
 
     let hasActiveOwner = false;
+    let ownerCount = 0;
+    let duplicateUsername = null;
+    let userCount = 0;
 
     if (
       tables.includes('users') &&
@@ -16975,6 +29410,24 @@ function inspectDatabaseFile(filePath) {
           FROM users
           WHERE role = 'owner' AND is_active = 1
         `).get().c > 0;
+        // مالك واحد فقط واسم مستخدم فريد بلا حساسية حالة
+        // أحرف: مرشح بمالك ثانٍ مزروع أو OWNER بجانب
+        // owner تصعيد صلاحيات صامت لا يمر من البوابة.
+        ownerCount = other.prepare(`
+          SELECT COUNT(*) AS c FROM users WHERE role = 'owner'
+        `).get().c;
+        userCount = other.prepare(
+          'SELECT COUNT(*) AS c FROM users').get().c;
+        if (userColumns.includes('username')) {
+          const dup = other.prepare(`
+            SELECT LOWER(username) AS key, COUNT(*) AS c
+            FROM users
+            GROUP BY LOWER(username)
+            HAVING COUNT(*) > 1
+            LIMIT 1
+          `).get();
+          duplicateUsername = dup ? dup.key : null;
+        }
       }
     }
 
@@ -16982,6 +29435,22 @@ function inspectDatabaseFile(filePath) {
     // اسم الصيدلية وآخر نشاط مسجل، حتى لا تُستعاد نسخة
     // قديمة أو نسخة صيدلية أخرى بالغلط.
     let pharmacyName = '';
+    // إعدادات مؤثرة راجعة مع النسخة (دفعة الإعدادات): سقف
+    // خصم وواتساب وطابعة وأيام صلاحية وهوية — فروقها عن
+    // الحالية تظهر في تأكيد الاستعادة ومصالحتها بدل رجوع
+    // صامت. الغائب من نسخة قديمة بافتراضيه الفعّال نفسه.
+    // (قائمة حرفية داخل الدالة: فحص السلامة في عملية وليدة
+    // يبني نصه من مصدر الدالة وحدها.)
+    const candidateSettings = {
+      pharmacy_name: '',
+      pharmacy_phone: '',
+      whatsapp_number: '',
+      wallet_number: '',
+      instapay_number: '',
+      receipt_printer: '',
+      expiry_alert_days: '30',
+      shift_discount_cap_percent: '5'
+    };
     if (tables.includes('settings')) {
       const settingColumns = other
         .prepare('PRAGMA table_info(settings)')
@@ -16993,6 +29462,15 @@ function inspectDatabaseFile(filePath) {
           "SELECT value FROM settings WHERE key = 'pharmacy_name'"
         ).get();
         pharmacyName = nameRow ? String(nameRow.value || '') : '';
+        for (const key of Object.keys(candidateSettings)) {
+          const row = other.prepare(
+            'SELECT value FROM settings WHERE key = ?'
+          ).get(key);
+          if (row && row.value !== null &&
+              row.value !== undefined) {
+            candidateSettings[key] = String(row.value);
+          }
+        }
       }
     }
 
@@ -17024,10 +29502,71 @@ function inspectDatabaseFile(filePath) {
       }
     }
 
+    // اللقطة المالية والمستخدمون الراجعون عند طلب هوية
+    // الاستعادة فقط، فلا تثقل فحص كل نسخة تلقائية.
+    let financial = null;
+    if (options && options.financial) {
+      const latestMs = latestActivityAt
+        ? new Date(String(latestActivityAt).replace(' ', 'T') +
+            (/[zZ]|[+-]\d{2}:?\d{2}$/.test(String(latestActivityAt))
+              ? '' : 'Z')).getTime()
+        : 0;
+      const asOf = new Date(Math.max(
+        Math.ceil(Date.now() / 1000) * 1000,
+        (Number.isNaN(latestMs) ? 0 : latestMs) + 1000
+      )).toISOString();
+      financial = financialSnapshot(other, tables, asOf);
+    }
+    let ownerSecurity = null;
+    let auditSummary = null;
+    if (options && options.financial) {
+      ownerSecurity = { isSet: false, question: null, answerHash: null };
+      if (tables.includes('users')) {
+        const userCols = other.prepare('PRAGMA table_info(users)')
+          .all().map((column) => column.name);
+        if (userCols.includes('role')) {
+          const qExpr = userCols.includes('security_question')
+            ? 'security_question' : 'NULL';
+          const aExpr = userCols.includes('security_answer_hash')
+            ? 'security_answer_hash' : 'NULL';
+          const ownerRow = other.prepare(
+            'SELECT ' + qExpr + ' AS q, ' + aExpr + ' AS a ' +
+            "FROM users WHERE role = 'owner' ORDER BY id ASC LIMIT 1"
+          ).get();
+          if (ownerRow && ownerRow.q && ownerRow.a) {
+            ownerSecurity = {
+              isSet: true,
+              question: String(ownerRow.q),
+              answerHash: String(ownerRow.a)
+            };
+          }
+        }
+      }
+      auditSummary = { count: 0, latestAt: null };
+      if (tables.includes('audit_log')) {
+        const auditCols = other.prepare('PRAGMA table_info(audit_log)')
+          .all().map((column) => column.name);
+        const latestExpr = auditCols.includes('created_at')
+          ? 'MAX(created_at)' : 'NULL';
+        const auditRow = other.prepare(
+          'SELECT COUNT(*) AS c, ' + latestExpr +
+          ' AS latest FROM audit_log'
+        ).get();
+        auditSummary = {
+          count: Number(auditRow.c) || 0,
+          latestAt: auditRow.latest || null
+        };
+      }
+    }
+
     return {
       integrity,
       pharmacyName,
+      settings: candidateSettings,
       latestActivityAt,
+      financial,
+      ownerSecurity,
+      auditSummary,
       tables,
       missing: BACKUP_CORE_TABLES.filter(
         (table) => !tables.includes(table)
@@ -17037,8 +29576,12 @@ function inspectDatabaseFile(filePath) {
       ),
       hasUsersTable: tables.includes('users'),
       missingColumns,
+      schemaIssues,
       foreignKeyIssues,
       hasActiveOwner,
+      ownerCount,
+      duplicateUsername,
+      userCount,
       isTrainingDb,
       suspicious: suspiciousObjects,
       counts,
@@ -17049,6 +29592,200 @@ function inspectDatabaseFile(filePath) {
       other.close();
     }
   }
+}
+
+// فحص سلامة النسخة في عملية منفصلة (دفعة الأداء):
+// integrity_check الكامل نفسه بلا تأجيل ولا تخفيف ولا
+// نجاح قبل النتيجة، لكنه لا يجمّد العملية الرئيسية
+// (والبيع معها) مدة تتناسب مع حجم القاعدة بعد سنين.
+// العملية الوليدة تعمل بـ ELECTRON_RUN_AS_NODE على
+// نفس ملف البرنامج التنفيذي، ونصّها يُبنى من مصدر
+// inspectDatabaseFile نفسه وثوابته فلا نسخة ثانية
+// تتباعد، ومسار الملف يصلها عبر stdin لا داخل النص.
+// better-sqlite3 وحدة أصلية: في الحزمة المعبأة تعيش
+// خارج asar (asarUnpack تلقائيًا للملفات .node) فيُفضَّل
+// مسار app.asar.unpacked إن وُجد. إن تعذر تشغيل الوليدة
+// أصلًا (نقل/حزمة) نرجع للفحص المتزامن نفسه ونُسجّل —
+// السلامة لا تُخفَّف أبدًا، وخطأ فحص حقيقي من الوليدة
+// يمر كما هو بلا إعادة محاولة تخفيه.
+function betterSqlite3ChildPath() {
+  let resolved = null;
+  try {
+    resolved = require.resolve('better-sqlite3');
+  } catch (error) {
+    return null;
+  }
+  if (resolved.includes('app.asar')) {
+    const unpacked = resolved.replace(
+      'app.asar', 'app.asar.unpacked'
+    );
+    if (fs.existsSync(unpacked)) {
+      return unpacked;
+    }
+  }
+  return resolved;
+}
+
+function inspectDatabaseFileInChild(filePath) {
+  return new Promise((resolve, reject) => {
+    const bs3Path = betterSqlite3ChildPath();
+    if (!bs3Path) {
+      reject(new Error('better-sqlite3 path unresolved'));
+      return;
+    }
+    const script = [
+      "'use strict';",
+      'let input = "";',
+      "process.stdin.on('data', (chunk) => { input += chunk; });",
+      "process.stdin.on('end', () => {",
+      '  try {',
+      '    const payload = JSON.parse(input);',
+      '    const Database = require(payload.bs3Path);',
+      '    const BACKUP_CORE_TABLES = ' +
+        JSON.stringify(BACKUP_CORE_TABLES) + ';',
+      '    const BACKUP_REQUIRED_COLUMNS = ' +
+        JSON.stringify(BACKUP_REQUIRED_COLUMNS) + ';',
+      '    const RESTORE_REQUIRED_TABLES = ' +
+        JSON.stringify(RESTORE_REQUIRED_TABLES) + ';',
+      '    const RESTORE_SCHEMA_FINGERPRINT = ' +
+        JSON.stringify(RESTORE_SCHEMA_FINGERPRINT) + ';',
+      '    const financialSnapshot = () => {' +
+        ' throw new Error("financial snapshot not in child"); };',
+      '    const inspectDatabaseFile = ' +
+        inspectDatabaseFile.toString() + ';',
+      '    const info = inspectDatabaseFile(payload.filePath);',
+      "    process.stdout.write(JSON.stringify({ ok: true, info }));",
+      '  } catch (error) {',
+      '    process.stdout.write(JSON.stringify({' +
+        ' ok: false, message: String(error && error.message || error) }));',
+      '  }',
+      '});'
+    ].join('\n');
+    let child;
+    try {
+      child = spawn(process.execPath, ['-e', script], {
+        env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
+        stdio: ['pipe', 'pipe', 'pipe'],
+        windowsHide: true
+      });
+    } catch (error) {
+      reject(error);
+      return;
+    }
+    let stdout = '';
+    let stderr = '';
+    child.stdout.on('data', (chunk) => { stdout += chunk; });
+    child.stderr.on('data', (chunk) => { stderr += chunk; });
+    child.on('error', reject);
+    child.on('close', (code) => {
+      let parsed = null;
+      try {
+        parsed = JSON.parse(stdout);
+      } catch (error) { /* نقل فاشل أدناه */ }
+      if (!parsed || typeof parsed.ok !== 'boolean') {
+        reject(new Error(
+          'integrity child failed: code=' + code + ' ' +
+          stderr.slice(0, 300)
+        ));
+        return;
+      }
+      if (!parsed.ok) {
+        const inspectError = new Error(parsed.message);
+        inspectError.fromIntegrityChild = true;
+        reject(inspectError);
+        return;
+      }
+      parsed.info.viaChildProcess = true;
+      resolve(parsed.info);
+    });
+    child.stdin.on('error', () => {});
+    child.stdin.end(JSON.stringify({ filePath, bs3Path }));
+  });
+}
+
+async function inspectBackupFile(filePath) {
+  try {
+    return await inspectDatabaseFileInChild(filePath);
+  } catch (error) {
+    if (error && error.fromIntegrityChild) {
+      throw error;
+    }
+    console.error(
+      'تعذر فحص سلامة النسخة في عملية منفصلة؛ ' +
+      'يُعاد الفحص الكامل نفسه متزامنًا:', error
+    );
+    const info = inspectDatabaseFile(filePath);
+    info.viaChildProcess = false;
+    return info;
+  }
+}
+
+// مساحة القرص قبل النسخ (دفعة الأداء): نسخ كاملة
+// متراكمة على قرص صغير كانت تُكتشف عند فشل النسخة لا
+// قبلها. قبل أي نسخة: إن لم تكفِ المساحة لنسخة واحدة
+// بهامش أمان تُرفض المحاولة برسالة واضحة قبل كتابة
+// أي بايت، وإن قاربت النفاد (أقل من ثلاث نسخ) يبقى
+// تنبيه مالك واحد في حالة النسخ. لا حذف تلقائي لأي
+// نسخة يدوية أبدًا؛ التقليم التلقائي القائم كما هو.
+let lastBackupSpaceWarning = null;
+
+function backupSpaceStatus(destDir) {
+  if (!destDir || !fs.existsSync(destDir) ||
+      typeof fs.statfsSync !== 'function' || !db || !db.name) {
+    return null;
+  }
+  let freeBytes;
+  let dbBytes;
+  try {
+    const stats = fs.statfsSync(destDir);
+    freeBytes = Number(stats.bavail) * Number(stats.bsize);
+    dbBytes = fs.statSync(db.name).size;
+    try {
+      dbBytes += fs.statSync(db.name + '-wal').size;
+    } catch (error) { /* لا WAL حاليًا */ }
+  } catch (error) {
+    return null;
+  }
+  if (!Number.isFinite(freeBytes) || !Number.isFinite(dbBytes) ||
+      dbBytes <= 0) {
+    return null;
+  }
+  const margin = 8 * 1024 * 1024;
+  const level = freeBytes < dbBytes * 1.05 + margin
+    ? 'insufficient'
+    : freeBytes < dbBytes * 3 + 64 * 1024 * 1024
+      ? 'low'
+      : 'ok';
+  return { freeBytes, dbBytes, level };
+}
+
+function backupSpaceMessage(status) {
+  const mb = (bytes) =>
+    Math.max(0, Math.round(bytes / (1024 * 1024)));
+  return 'مساحة القرص لا تكفي لنسخة احتياطية جديدة: ' +
+    'المتاح ' + mb(status.freeBytes) + ' ميجا وحجم ' +
+    'القاعدة ' + mb(status.dbBytes) + ' ميجا؛ حرّر ' +
+    'مساحة على القرص ثم حاول من جديد — لم تُحذف أي ' +
+    'نسخة يدوية تلقائيًا';
+}
+
+function assertBackupSpace(destDir) {
+  const status = backupSpaceStatus(destDir);
+  if (!status) {
+    return null;
+  }
+  if (status.level === 'insufficient') {
+    lastBackupSpaceWarning = backupSpaceMessage(status);
+    throw new Error(lastBackupSpaceWarning);
+  }
+  lastBackupSpaceWarning = status.level === 'low'
+    ? 'مساحة القرص تقترب من النفاد: المتاح ' +
+      Math.round(status.freeBytes / (1024 * 1024)) +
+      ' ميجا وحجم القاعدة ' +
+      Math.round(status.dbBytes / (1024 * 1024)) +
+      ' ميجا؛ حرّر مساحة قريبًا حتى لا تفشل النسخ'
+    : null;
+  return status;
 }
 
 // بوابة قبول واحدة لملف الاستعادة في المسارين العادي والطوارئ:
@@ -17087,6 +29824,14 @@ function validateRestoreCandidate(info) {
       ') ولا يمكن استعادته لأسباب أمنية'
     );
   }
+  if (info.schemaIssues && info.schemaIssues.length > 0) {
+    throw new Error(
+      'الملف المختار مخططه لا يطابق مخطط هذا النظام (' +
+      info.schemaIssues.join('، ') +
+      ') ولا يمكن استعادته لأسباب أمنية؛ اختر نسخة ' +
+      'احتياطية سليمة من هذا النظام'
+    );
+  }
   if (info.missingColumns.length > 0) {
     throw new Error(
       'الملف المختار من إصدار أقدم من النظام؛ ' +
@@ -17097,6 +29842,18 @@ function validateRestoreCandidate(info) {
     throw new Error(
       'الملف المختار يحتوي على ' + info.foreignKeyIssues +
       ' من العلاقات الخارجية المكسورة ولا يمكن استعادته'
+    );
+  }
+  if (info.ownerCount > 1) {
+    throw new Error(
+      'الملف المختار فيه أكثر من حساب مالك واحد، والنظام ' +
+      'له مالك واحد فقط؛ رُفضت الاستعادة لأسباب أمنية'
+    );
+  }
+  if (info.duplicateUsername) {
+    throw new Error(
+      'الملف المختار فيه اسم مستخدم مكرر باختلاف حالة ' +
+      'الأحرف فقط، فلا يمكن استعادته لأسباب أمنية'
     );
   }
   if (!info.hasActiveOwner) {
@@ -17119,7 +29876,7 @@ function validateRestoreCandidate(info) {
 function inspectRestoreCandidate(sourcePath) {
   let info;
   try {
-    info = inspectDatabaseFile(sourcePath);
+    info = inspectDatabaseFile(sourcePath, { financial: true });
   } catch (error) {
     console.error('تعذر فحص ملف الاستعادة:', error);
     if (isDiskFullError(error)) {
@@ -17203,13 +29960,695 @@ function formatLocalDateTimeValue(value) {
   );
 }
 
-function restoreIdentityLines(sourcePath, info, emergency) {
-  const sourceStat = fs.statSync(sourcePath);
+// لقطة مالية واحدة للقاعدة الحية أو لملف نسخة مرشحة
+// (دفعة النسخ 2057): تأكيد الاستعادة كان يعرض أعدادًا فقط،
+// فلا يرى المالك فرق الجنيهات الذي سيختفي أو يرجع. الأرقام
+// بتعريفات النظام نفسها: الدرج من سلسلة التقفيل،
+// ديون العملاء الموجبة كما في الرئيسية، مستحقات الموردين
+// بتخصيص دفعاتهم FIFO، صافي الفيزا والمحفظة وإنستا باي
+// التراكمي بكل مصادره، وآخر رقم فاتورة بيع. نسخة أقدم
+// تنقصها جداول/أعمدة لاحقة
+// تُقرأ بما فيها (المفقود صفر) فلا تنكسر الهوية ولا تُخترع
+// أرقام؛ والفرق بين الحالية والمرشحة هو ما سيتغير فعلًا.
+function snapshotColumns(conn, table, cache) {
+  if (!cache.has(table)) {
+    try {
+      cache.set(table, conn
+        .prepare('PRAGMA table_info(' + table + ')')
+        .all().map((column) => column.name));
+    } catch (error) {
+      cache.set(table, []);
+    }
+  }
+  return cache.get(table);
+}
+
+function financialSnapshot(conn, tables, asOfIso) {
+  const tableSet = new Set(tables || []);
+  const cache = new Map();
+  const has = (table, column) =>
+    tableSet.has(table) &&
+    snapshotColumns(conn, table, cache).includes(column);
+  const sumCents = (sql) => {
+    const row = conn.prepare(sql).get();
+    return Math.round(Number(row && row.total) || 0);
+  };
+
+  // الدرج: نفس سلسلة التقفيل إن اكتملت جداولها وأعمدتها،
+  // وإلا صافي حركات الخزينة (نسخة قبل التقفيلات/التسويات).
+  let drawerCents = 0;
+  const chainNeeds = {
+    shift_closings: ['id', 'period_from', 'period_to',
+      'counted_cents', 'created_at', 'cashbox_cutoff_id'],
+    owner_settlements: ['id', 'amount_cents', 'created_at',
+      'cashbox_cutoff_id', 'sales_cutoff_id',
+      'customer_payments_cutoff_id', 'sale_returns_cutoff_id',
+      'purchases_cutoff_id', 'supplier_payments_cutoff_id',
+      'purchase_returns_cutoff_id',
+      'expense_movements_cutoff_id'],
+    audit_log: ['action', 'entity', 'entity_id'],
+    cashbox_transactions: ['id', 'direction', 'amount',
+      'source', 'created_by', 'created_at'],
+    sales: ['id', 'paid_card', 'paid_wallet', 'paid_instapay',
+      'created_at'],
+    customer_payments: ['id', 'payment_method', 'amount',
+      'created_at'],
+    sale_returns: ['id', 'card_refund', 'wallet_refund',
+      'instapay_refund', 'created_at'],
+    purchases: ['id', 'paid_now', 'total', 'payment_method',
+      'created_at'],
+    supplier_payments: ['id', 'payment_method', 'amount',
+      'created_at'],
+    purchase_returns: ['id', 'card_refund', 'wallet_refund',
+      'instapay_refund', 'created_at'],
+    expense_movements: ['id', 'payment_method', 'direction',
+      'amount', 'created_at']
+  };
+  const chainReady = Object.entries(chainNeeds).every(
+    ([table, columns]) =>
+      columns.every((column) => has(table, column)));
+  if (chainReady) {
+    drawerCents = shiftChainContext(asOfIso, asOfIso, {
+      forSettlement: true, conn
+    }).expected_cents;
+  } else if (has('cashbox_transactions', 'amount') &&
+      has('cashbox_transactions', 'direction')) {
+    drawerCents = sumCents(`
+      SELECT COALESCE(SUM(ROUND(CASE
+        WHEN direction = 'in' THEN amount * 100
+        ELSE -amount * 100 END)), 0) AS total
+      FROM cashbox_transactions
+      ${has('cashbox_transactions', 'source')
+        ? "WHERE source <> 'owner_settlement'" : ''}`);
+  }
+
+  // ديون العملاء: مجموع الأرصدة الموجبة فقط، بتعريف
+  // الرئيسية نفسه (آجل − دفعات − تخفيض مرتجع).
+  let debtsCents = 0;
+  if (tableSet.has('customers') && has('customers', 'id')) {
+    const deferred = has('sales', 'deferred_amount') &&
+        has('sales', 'customer_id')
+      ? `(SELECT customer_id,
+            SUM(ROUND(deferred_amount * 100)) AS cents
+          FROM sales WHERE customer_id IS NOT NULL
+          GROUP BY customer_id)`
+      : '(SELECT NULL AS customer_id, 0 AS cents WHERE 0)';
+    const paid = has('customer_payments', 'amount') &&
+        has('customer_payments', 'customer_id')
+      ? `(SELECT customer_id,
+            SUM(ROUND(amount * 100)) AS cents
+          FROM customer_payments
+          ${has('customer_payments', 'reversed_at')
+            ? 'WHERE reversed_at IS NULL' : ''}
+          GROUP BY customer_id)`
+      : '(SELECT NULL AS customer_id, 0 AS cents WHERE 0)';
+    const credits = has('sale_returns', 'deferred_credit') &&
+        has('sale_returns', 'sale_id') &&
+        has('sales', 'id') && has('sales', 'customer_id')
+      ? `(SELECT s.customer_id AS customer_id,
+            SUM(ROUND(sr.deferred_credit * 100)) AS cents
+          FROM sale_returns sr
+          JOIN sales s ON s.id = sr.sale_id
+          WHERE s.customer_id IS NOT NULL
+          GROUP BY s.customer_id)`
+      : '(SELECT NULL AS customer_id, 0 AS cents WHERE 0)';
+    const opening = tableSet.has('opening_balances') &&
+        has('opening_balances', 'amount_cents')
+      ? `(SELECT party_id AS customer_id,
+            SUM(amount_cents - reversed_amount_cents) AS cents
+          FROM opening_balances WHERE kind = 'customer'
+          GROUP BY party_id)`
+      : '(SELECT NULL AS customer_id, 0 AS cents WHERE 0)';
+    debtsCents = sumCents(`
+      SELECT COALESCE(SUM(CASE WHEN balance > 0
+        THEN balance ELSE 0 END), 0) AS total
+      FROM (
+        SELECT COALESCE(d.cents, 0) + COALESCE(op.cents, 0) -
+          COALESCE(p.cents, 0) -
+          COALESCE(cr.cents, 0) AS balance
+        FROM customers c
+        LEFT JOIN ${deferred} d ON d.customer_id = c.id
+        LEFT JOIN ${opening} op ON op.customer_id = c.id
+        LEFT JOIN ${paid} p ON p.customer_id = c.id
+        LEFT JOIN ${credits} cr ON cr.customer_id = c.id
+      )`);
+  }
+
+  // مستحقات الموردين: نفس تخصيص FIFO في supplierInvoiceStates
+  // (إجمالي − مدفوع الآن − إزاحة مرتجع − دفعات لاحقة، بلا
+  // نزول تحت الصفر لكل فاتورة)، على اتصال النسخة.
+  let payablesCents = 0;
+  if (has('purchases', 'total') &&
+      has('purchases', 'supplier_id') && has('purchases', 'id')) {
+    const paidNowExpr = has('purchases', 'paid_now')
+      ? 'paid_now' : 'NULL';
+    const openingStockFilter =
+      has('purchases', 'is_opening_stock')
+        ? 'WHERE COALESCE(is_opening_stock, 0) = 0' : '';
+    const purchases = conn.prepare(`
+      SELECT id, supplier_id, total, ${paidNowExpr} AS paid_now
+      FROM purchases
+      ${openingStockFilter}
+      ORDER BY supplier_id ASC, id ASC`).all();
+    if (tableSet.has('opening_balances') &&
+        has('opening_balances', 'amount_cents')) {
+      for (const row of conn.prepare(`
+        SELECT party_id AS supplier_id,
+          amount_cents - reversed_amount_cents AS cents
+        FROM opening_balances WHERE kind = 'supplier'
+        ORDER BY party_id ASC, id ASC`).all()) {
+        if (row.cents > 0) {
+          purchases.unshift({
+            id: -row.supplier_id, supplier_id: row.supplier_id,
+            total: row.cents / 100, paid_now: 0
+          });
+        }
+      }
+      purchases.sort((a, b) =>
+        a.supplier_id - b.supplier_id || a.id - b.id);
+    }
+    const offsetByPurchase = new Map();
+    if (has('purchase_returns', 'due_offset') &&
+        has('purchase_returns', 'purchase_id')) {
+      for (const row of conn.prepare(`
+        SELECT purchase_id,
+          COALESCE(SUM(ROUND(due_offset * 100)), 0) AS cents
+        FROM purchase_returns GROUP BY purchase_id`).all()) {
+        offsetByPurchase.set(row.purchase_id,
+          Math.max(0, Math.round(row.cents)));
+      }
+    }
+    const poolBySupplier = new Map();
+    if (has('supplier_payments', 'amount') &&
+        has('supplier_payments', 'supplier_id')) {
+      for (const row of conn.prepare(`
+        SELECT supplier_id,
+          COALESCE(SUM(ROUND(amount * 100)), 0) AS cents
+        FROM supplier_payments
+        ${has('supplier_payments', 'reversed_at')
+          ? 'WHERE reversed_at IS NULL' : ''}
+        GROUP BY supplier_id`).all()) {
+        poolBySupplier.set(row.supplier_id,
+          Math.max(0, Math.round(row.cents)));
+      }
+    }
+    for (const purchase of purchases) {
+      const totalCents =
+        Math.round(Number(purchase.total) * 100);
+      const paidNowCents = purchase.paid_now === null ||
+          purchase.paid_now === undefined
+        ? totalCents
+        : Math.round(Number(purchase.paid_now) * 100);
+      const grossDue = Math.max(0, totalCents - paidNowCents -
+        (offsetByPurchase.get(purchase.id) || 0));
+      const pool = poolBySupplier.get(purchase.supplier_id) || 0;
+      const allocated = Math.min(pool, grossDue);
+      poolBySupplier.set(purchase.supplier_id, pool - allocated);
+      payablesCents += grossDue - allocated;
+    }
+  }
+
+  // صافي كل وسيلة غير نقدية تراكميًا (فيزا ومحفظة وإنستا
+  // باي بمنطق واحد): بيع وتحصيل آجل داخل، مرتجع بيع
+  // ومدفوعات موردين ومصروفات خارج، فائض مرتجع شراء راجع.
+  // فرقه بين الحالية والنسخة هو حركة الوسيلة بعد النسخة
+  // بالضبط، فبيع محفظة أو تحصيل إنستا باي بعد النسخة لا
+  // يختفي صامتًا عند الاستعادة. أسماء الوسيلة والأعمدة
+  // ثوابت داخلية هنا لا مدخل مستخدم.
+  const methodNetCents = (method) => {
+    const paidColumn = 'paid_' + method;
+    const refundColumn = method + '_refund';
+    let cents = 0;
+    if (has('sales', paidColumn)) {
+      cents += sumCents(`
+        SELECT COALESCE(SUM(ROUND(${paidColumn} * 100)), 0)
+          AS total
+        FROM sales`);
+    }
+    if (has('customer_payments', 'amount') &&
+        has('customer_payments', 'payment_method')) {
+      cents += sumCents(`
+        SELECT COALESCE(SUM(ROUND(amount * 100)), 0) AS total
+        FROM customer_payments
+        WHERE payment_method = '${method}'
+        ${has('customer_payments', 'reversed_at')
+          ? 'AND reversed_at IS NULL' : ''}`);
+    }
+    if (has('sale_returns', refundColumn)) {
+      cents -= sumCents(`
+        SELECT COALESCE(SUM(ROUND(${refundColumn} * 100)), 0)
+          AS total
+        FROM sale_returns`);
+    }
+    if (has('purchases', 'payment_method') &&
+        has('purchases', 'total')) {
+      const paidExpr = has('purchases', 'paid_now')
+        ? 'COALESCE(paid_now, total)' : 'total';
+      cents -= sumCents(`
+        SELECT COALESCE(SUM(ROUND(${paidExpr} * 100)), 0)
+          AS total
+        FROM purchases WHERE payment_method = '${method}'`);
+    }
+    if (has('supplier_payments', 'amount') &&
+        has('supplier_payments', 'payment_method')) {
+      cents -= sumCents(`
+        SELECT COALESCE(SUM(ROUND(amount * 100)), 0) AS total
+        FROM supplier_payments
+        WHERE payment_method = '${method}'
+        ${has('supplier_payments', 'reversed_at')
+          ? 'AND reversed_at IS NULL' : ''}`);
+    }
+    if (has('purchase_returns', refundColumn)) {
+      cents += sumCents(`
+        SELECT COALESCE(SUM(ROUND(${refundColumn} * 100)), 0)
+          AS total
+        FROM purchase_returns`);
+    }
+    if (has('expense_movements', 'amount') &&
+        has('expense_movements', 'payment_method') &&
+        has('expense_movements', 'direction')) {
+      cents -= sumCents(`
+        SELECT COALESCE(SUM(ROUND(CASE
+          WHEN direction = 'out' THEN amount * 100
+          ELSE -amount * 100 END)), 0) AS total
+        FROM expense_movements
+        WHERE payment_method = '${method}'`);
+    }
+    return cents;
+  };
+  const cardCents = methodNetCents('card');
+  const walletCents = methodNetCents('wallet');
+  const instapayCents = methodNetCents('instapay');
+
+  const lastSaleId = has('sales', 'id')
+    ? Number(conn.prepare(
+        'SELECT COALESCE(MAX(id), 0) AS max_id FROM sales'
+      ).get().max_id) || 0
+    : 0;
+
+  const users = [];
+  if (has('users', 'username')) {
+    const displayExpr = has('users', 'display_name')
+      ? 'display_name' : 'username';
+    const roleExpr = has('users', 'role') ? 'role' : "'morning'";
+    const activeExpr = has('users', 'is_active')
+      ? 'is_active' : '1';
+    const overrideExpr = has('users', 'permissions_override')
+      ? 'permissions_override' : 'NULL';
+    for (const row of conn.prepare(`
+      SELECT username, ${displayExpr} AS display_name,
+        ${roleExpr} AS role, ${activeExpr} AS is_active,
+        ${overrideExpr} AS permissions_override
+      FROM users ORDER BY id ASC LIMIT 1000`).all()) {
+      users.push({
+        username: row.username,
+        display_name: row.display_name || row.username,
+        role: row.role,
+        is_active: row.is_active === 1,
+        permissions_override: row.permissions_override || null
+      });
+    }
+  }
+
+  return {
+    drawer_cents: drawerCents,
+    debts_cents: debtsCents,
+    payables_cents: payablesCents,
+    card_cents: cardCents,
+    wallet_cents: walletCents,
+    instapay_cents: instapayCents,
+    last_sale_id: lastSaleId,
+    users
+  };
+}
+
+function currentFinancialSnapshot() {
+  const tables = db.prepare(
+    "SELECT name FROM sqlite_master WHERE type = 'table'"
+  ).all().map((row) => row.name);
+  const asOf = new Date(
+    Math.ceil(Date.now() / 1000) * 1000
+  ).toISOString();
+  return financialSnapshot(db, tables, asOf);
+}
+
+function currentRestoreIdentity() {
+  let pharmacyName = '';
+  let settings = null;
+  try {
+    const all = readAllSettings();
+    pharmacyName = String(all.pharmacy_name || '');
+    settings = {
+      pharmacy_name: all.pharmacy_name,
+      pharmacy_phone: all.pharmacy_phone,
+      whatsapp_number: all.whatsapp_number,
+      wallet_number: all.wallet_number,
+      instapay_number: all.instapay_number,
+      receipt_printer: all.receipt_printer,
+      expiry_alert_days: all.expiry_alert_days,
+      shift_discount_cap_percent:
+        all.shift_discount_cap_percent
+    };
+  } catch (error) { /* الاسم تسمية لا حارس */ }
+  let ownerSecurity = { isSet: false, question: null, answerHash: null };
+  let auditSummary = { count: 0, latestAt: null };
+  try {
+    const owner = getOwnerUserRow();
+    if (owner && owner.security_question &&
+        owner.security_answer_hash) {
+      ownerSecurity = {
+        isSet: true,
+        question: String(owner.security_question),
+        answerHash: String(owner.security_answer_hash)
+      };
+    }
+    const auditRow = db.prepare(
+      'SELECT COUNT(*) AS c, MAX(created_at) AS latest FROM audit_log'
+    ).get();
+    auditSummary = {
+      count: Number(auditRow.c) || 0,
+      latestAt: auditRow.latest || null
+    };
+  } catch (error) { /* كشف لا حارس */ }
+  return {
+    pharmacyName,
+    settings,
+    financial: currentFinancialSnapshot(),
+    ownerSecurity,
+    auditSummary
+  };
+}
+
+// حزمة مصالحة ما بعد الاستعادة (دفعة النسخ 2057): تُكتب
+// في مجلد النسخ قبل الاستبدال لأن القاعدة نفسها ستُستبدل،
+// ولا تُعرض بعد إعادة التشغيل إلا إن وُجد صف تدقيق
+// الاستعادة بمعرفها داخل القاعدة المستعادة — استعادة
+// فشلت أو انقطعت قبل الاستبدال لا تعرض مصالحة كاذبة.
+// بلا أي قيود تصحيح تلقائية: أرقام وقائمة إعادة إدخال فقط.
+function writeRestoreReconciliation(dir, payload) {
+  try {
+    writeFileAtomic(
+      path.join(dir, 'restore-reconciliation.json'),
+      JSON.stringify(payload));
+  } catch (error) {
+    console.error('تعذر كتابة حزمة مصالحة الاستعادة:', error);
+  }
+}
+
+function restoreReconciliationPayload(
+  info, current, sourcePath, restoreId, emergency
+) {
+  return {
+    restoreId,
+    at: new Date().toISOString(),
+    emergency: Boolean(emergency),
+    source_file: path.basename(sourcePath || ''),
+    candidate: {
+      pharmacy_name: info.pharmacyName || '',
+      latest_activity_at: info.latestActivityAt || null,
+      settings: info.settings || null,
+      financial: info.financial || null
+    },
+    current: current ? {
+      pharmacy_name: current.pharmacyName || '',
+      settings: current.settings || null,
+      financial: current.financial || null
+    } : null
+  };
+}
+
+function moneyText(cents) {
+  return (Number(cents) / 100).toFixed(2) + ' جنيه';
+}
+
+function signedMoneyText(cents) {
+  const value = Number(cents) || 0;
+  return (value > 0 ? '+' : '') + moneyText(value);
+}
+
+// سطور فرق الجنيهات في تأكيد الاستعادة وشاشة المصالحة
+// بعدها بنفس الأرقام: الحالي، وما في النسخة، والفرق الذي
+// ستحدثه الاستعادة (النسخة − الحالي).
+function restoreMoneyLines(current, candidate) {
+  if (!candidate) {
+    return [];
+  }
+  const rows = [
+    ['الدرج', 'drawer_cents'],
+    ['ديون العملاء المستحقة', 'debts_cents'],
+    ['مستحقات الموردين', 'payables_cents'],
+    ['صافي الفيزا التراكمي', 'card_cents'],
+    ['صافي المحفظة الإلكترونية التراكمي', 'wallet_cents'],
+    ['صافي إنستا باي التراكمي', 'instapay_cents']
+  ];
+  // حزمة مصالحة كُتبت قبل إضافة المحفظة وإنستا باي تنقصها
+  // مفاتيحهما: المفقود صفر لا NaN في سطر الفرق.
+  const valueOf = (snapshot, key) =>
+    Number(snapshot && snapshot[key]) || 0;
+  const lines = rows.map(([label, key]) => current
+    ? label + ': الحالي ' + moneyText(valueOf(current, key)) +
+      ' — في النسخة ' + moneyText(valueOf(candidate, key)) +
+      ' — الفرق بعد الاستعادة ' +
+      signedMoneyText(
+        valueOf(candidate, key) - valueOf(current, key))
+    : label + ' في النسخة: ' +
+      moneyText(valueOf(candidate, key)));
+  lines.push(current
+    ? 'آخر فاتورة بيع: الحالية رقم ' + current.last_sale_id +
+      ' — رقمها في النسخة ' + candidate.last_sale_id +
+      (candidate.last_sale_id < current.last_sale_id
+        ? ' (أرقام الفواتير بعدها ستُعاد استخدامها)'
+        : '')
+    : 'آخر فاتورة بيع في النسخة: رقم ' +
+      candidate.last_sale_id);
+  return lines;
+}
+
+// فروق الإعدادات المؤثرة بين الحالية والنسخة (دفعة
+// الإعدادات) بصيغة حالي ← راجع: سقف خصم الوردية وواتساب
+// والطابعة وأيام الصلاحية والاسم/الهاتف إن اختلفا. بلا
+// فروق لا سطور أصلًا، والمقارنة دلالية (واتساب 010 و+20
+// لنفس الرقم وعدد بأصفار بادئة ليست فروقًا). بلا حالية
+// (طوارئ) تُعرض القيم الراجعة نفسها.
+function restoreSettingsLines(currentSettings, candidateSettings) {
+  if (!candidateSettings) return [];
+  const rows = [
+    ['shift_discount_cap_percent', 'سقف خصم الوردية', '٪'],
+    ['whatsapp_number', 'رقم واتساب', ''],
+    ['wallet_number', 'رقم محفظة الصيدلية', ''],
+    ['instapay_number', 'رقم إنستا باي الصيدلية', ''],
+    ['receipt_printer', 'طابعة الإيصالات', ''],
+    ['expiry_alert_days', 'أيام تنبيه قرب انتهاء الصلاحية', ''],
+    ['pharmacy_name', 'اسم الصيدلية', ''],
+    ['pharmacy_phone', 'رقم التليفون', '']
+  ];
+  const comparable = (key, value) => {
+    const text = String(value ?? '').trim();
+    if (key === 'whatsapp_number') {
+      const canonical = canonicalEgyptianWhatsApp(text);
+      return canonical === null
+        ? normalizeStoredWhatsApp(text) : canonical;
+    }
+    if (key === 'shift_discount_cap_percent' ||
+        key === 'expiry_alert_days') {
+      const digits = normalizeArabicDigits(text).trim();
+      return digits === '' ? '' : digits.replace(/^0+(?=\d)/, '');
+    }
+    return text;
+  };
+  const display = (key, value, suffix) => {
+    const text = comparable(key, value);
+    return text === '' ? '(فارغ)' : text + suffix;
+  };
+  if (!currentSettings) {
+    return rows
+      .filter(([key]) =>
+        comparable(key, candidateSettings[key]) !== '')
+      .map(([key, label, suffix]) =>
+        label + ' الراجع مع النسخة: ' +
+        display(key, candidateSettings[key], suffix));
+  }
+  return rows
+    .filter(([key]) =>
+      comparable(key, currentSettings[key]) !==
+        comparable(key, candidateSettings[key]))
+    .map(([key, label, suffix]) =>
+      label + ': الحالي ' +
+      display(key, currentSettings[key], suffix) +
+      ' ← الراجع مع النسخة ' +
+      display(key, candidateSettings[key], suffix));
+}
+
+
+// كشف صلاحيات/أمان/تدقيق قبل تأكيد الاستعادة: صلاحية
+// راجعة أو حساب يختفي أو سؤال أمان يتبدل أو تاريخ تدقيق
+// يرجع لورا لا يمر صامتًا. نص السؤال وهاش الإجابة لا
+// يُطبعان أبدًا، المقارنة داخلية فقط.
+function restoreDisclosureLines(info, current) {
+  const lines = [];
+  const candidateUsers = info.financial &&
+      Array.isArray(info.financial.users)
+    ? info.financial.users : [];
+  const currentUsers = current && current.financial &&
+      Array.isArray(current.financial.users)
+    ? current.financial.users : null;
+  const labels = (permissions) => permissions.map(
+    (permission) => PERMISSION_LABELS[permission] || permission
+  ).join('، ');
+  const effective = (user) => new Set(permissionsForUser(user));
+  if (currentUsers) {
+    const currentByName = new Map(currentUsers.map((user) => [
+      normalizeUsernameKey(user.username), user
+    ]));
+    const candidateNames = new Set(candidateUsers.map(
+      (user) => normalizeUsernameKey(user.username)));
+    for (const candidate of candidateUsers) {
+      const now = currentByName.get(
+        normalizeUsernameKey(candidate.username));
+      const name = candidate.display_name +
+        ' (' + candidate.username + ')';
+      if (!now) {
+        const roleLabel = candidate.role === 'owner'
+          ? 'مالك (كل الصلاحيات)'
+          : candidate.role;
+        const extra = candidate.role === 'owner'
+          ? ''
+          : (() => {
+              const template = new Set(SHIFT_PERMISSIONS);
+              const added = [...effective(candidate)]
+                .filter((x) => !template.has(x));
+              return added.length
+                ? ' — صلاحيات فوق قالب الوردية: ' +
+                  labels(added)
+                : '';
+            })();
+        lines.push(
+          'حساب هيرجع ومش موجود دلوقتي: ' + name +
+          ' — الدور: ' + roleLabel +
+          (candidate.is_active ? ' — نشط' : ' — معطّل') +
+          extra);
+        continue;
+      }
+      if (now.role !== candidate.role) {
+        lines.push(
+          'دور ' + name + ' هيتغير: ' + now.role +
+          ' ← ' + candidate.role);
+      }
+      const before = effective(now);
+      const after = effective(candidate);
+      const added = [...after].filter((x) => !before.has(x));
+      const removed = [...before].filter((x) => !after.has(x));
+      if (added.length) {
+        lines.push(
+          'صلاحيات هتزيد عند ' + name + ': ' + labels(added));
+      }
+      if (removed.length) {
+        lines.push(
+          'صلاحيات هتتشال من ' + name + ': ' + labels(removed));
+      }
+    }
+    const disappearing = currentUsers.filter((user) =>
+      !candidateNames.has(normalizeUsernameKey(user.username)));
+    if (disappearing.length) {
+      lines.push(
+        '⚠ حسابات موجودة دلوقتي وهتختفي لو استعدت: ' +
+        disappearing.map((user) => user.display_name +
+          ' (' + user.username + ')').join('، '));
+    }
+  } else {
+    const template = new Set(SHIFT_PERMISSIONS);
+    for (const candidate of candidateUsers) {
+      if (candidate.role === 'owner') continue;
+      const after = effective(candidate);
+      const added = [...after].filter((x) => !template.has(x));
+      const removed = [...template].filter((x) => !after.has(x));
+      const name = candidate.display_name +
+        ' (' + candidate.username + ')';
+      if (added.length) {
+        lines.push(
+          'صلاحيات ' + name + ' فوق قالب الوردية: ' +
+          labels(added));
+      }
+      if (removed.length) {
+        lines.push(
+          'صلاحيات ناقصة عند ' + name +
+          ' عن قالب الوردية: ' + labels(removed));
+      }
+    }
+  }
+  const candidateSecurity = info.ownerSecurity || null;
+  const currentSecurity = current
+    ? current.ownerSecurity || null : null;
+  if (candidateSecurity) {
+    if (currentSecurity) {
+      if (candidateSecurity.isSet && !currentSecurity.isSet) {
+        lines.push(
+          'سؤال أمان المالك: مش مضبوط دلوقتي وهيبقى مضبوطًا ' +
+          'من النسخة.');
+      } else if (!candidateSecurity.isSet &&
+          currentSecurity.isSet) {
+        lines.push(
+          '⚠ سؤال أمان المالك: مضبوط دلوقتي ومش هيبقى ' +
+          'مضبوطًا في النسخة؛ الاستعادة بالسؤال هتقف.');
+      } else if (candidateSecurity.isSet &&
+          currentSecurity.isSet) {
+        if (candidateSecurity.question !==
+            currentSecurity.question) {
+          lines.push('سؤال أمان المالك نفسه هيتغير من النسخة.');
+        }
+        if (candidateSecurity.answerHash !==
+            currentSecurity.answerHash) {
+          lines.push('إجابة سؤال أمان المالك هتتغير من النسخة.');
+        }
+      }
+    } else {
+      lines.push(candidateSecurity.isSet
+        ? 'سؤال أمان المالك مضبوط في النسخة.'
+        : 'سؤال أمان المالك مش مضبوط في النسخة.');
+    }
+  }
+  if (info.userCount > candidateUsers.length) {
+    lines.push(
+      '⚠ عدد حسابات النسخة ' + info.userCount +
+      ' أكبر من المعروض هنا (' + candidateUsers.length +
+      ')؛ راجع الحسابات بعد الاستعادة فورًا.');
+  }
+  const candidateAudit = info.auditSummary || null;
+  const currentAudit = current ? current.auditSummary || null : null;
+  if (candidateAudit && currentAudit) {
+    lines.push(
+      'سجل العمليات: الحالي ' + currentAudit.count +
+      ' سطرًا وآخره ' +
+      formatLocalDateTimeValue(currentAudit.latestAt) +
+      ' — في النسخة ' + candidateAudit.count +
+      ' سطرًا وآخره ' +
+      formatLocalDateTimeValue(candidateAudit.latestAt) + '.');
+    if (candidateAudit.count < currentAudit.count ||
+        (candidateAudit.latestAt && currentAudit.latestAt &&
+          String(candidateAudit.latestAt) <
+            String(currentAudit.latestAt))) {
+      lines.push(
+        '⚠ تاريخ سجل العمليات هيرجع لورا لو استعدت؛ ' +
+        'عمليات بعد النسخة مش هتبقى في السجل.');
+    }
+  } else if (candidateAudit) {
+    lines.push(
+      'سجل العمليات في النسخة: ' + candidateAudit.count +
+      ' سطرًا وآخره ' +
+      formatLocalDateTimeValue(candidateAudit.latestAt) + '.');
+  }
+  return lines;
+}
+
+function restoreIdentityLines(sourcePath, info, emergency, current, display) {
+  const sourceStat = display && display.statPath
+    ? fs.statSync(display.statPath)
+    : fs.statSync(sourcePath);
   const countOf = (table) =>
     info.counts && info.counts[table] !== undefined
       ? info.counts[table]
       : '—';
-  return [
+  const lines = [
     'الملف: ' + path.basename(sourcePath),
     'الصيدلية: ' + (info.pharmacyName || 'غير مسجل اسمها'),
     'آخر نشاط مسجل: ' +
@@ -17221,15 +30660,124 @@ function restoreIdentityLines(sourcePath, info, emergency) {
     'تاريخ تعديل الملف: ' +
       formatLocalDateTimeValue(sourceStat.mtime),
     'حجم الملف: ' +
-      (sourceStat.size / (1024 * 1024)).toFixed(2) + ' ميجابايت',
+      (sourceStat.size / (1024 * 1024)).toFixed(2) + ' ميجابايت'
+  ];
+
+  if (emergency) {
+    const latestMs = info.latestActivityAt
+      ? new Date(String(info.latestActivityAt).replace(' ', 'T') +
+          (/[zZ]|[+-]\d{2}:?\d{2}$/.test(
+            String(info.latestActivityAt)) ? '' : 'Z')).getTime()
+      : NaN;
+    if (Number.isFinite(latestMs)) {
+      const ageMs = Date.now() - latestMs;
+      const ageDays = Math.max(0, Math.floor(ageMs / 86400000));
+      const ageText = ageMs < 0
+        ? '⚠⚠ عمر النسخة غير مطمئن: آخر نشاط فيها بتاريخ لاحق لوقت الجهاز، فراجع ساعة الجهاز وتاريخ النسخة'
+        : 'عمر النسخة: آخر نشاط فيها من ' +
+          (ageDays === 0 ? 'أقل من يوم'
+            : ageDays === 1 ? 'يوم واحد'
+            : ageDays === 2
+              ? (ageMs > 2 * 86400000 ? 'أكثر من يومين' : 'يومين')
+              : ageDays + ' أيام');
+      // الصراخ عند تجاوز اليومين فعلًا لا عند اكتمال
+      // ثلاثة أيام: نسخة عمرها يومان و٢٣ ساعة يختفي
+      // معها شغل يقارب ثلاثة أيام.
+      lines.push(
+        (ageMs > 2 * 86400000 ? '⚠⚠ ' : '') + ageText +
+        ' — أي شغل اتعمل بعد آخر نشاط ده هيختفي من البيانات الحية لو استعدتها.');
+    } else {
+      lines.push(
+        '⚠ عمر النسخة غير معروف: لا يوجد آخر نشاط مسجل فيها، ' +
+        'فأي شغل بعدها هيختفي من البيانات الحية لو استعدتها.');
+    }
+  }
+
+  // تحذير صارخ لصيدلية مختلفة (دفعة النسخ 2057): اسم
+  // النسخة لا يطابق اسم الصيدلية الحالية، فغالبًا ملف
+  // صيدلية تانية أو نسخة قبل تغيير الاسم — القرار للمالك
+  // بعد قراءته، لا منع قاطع.
+  const currentName = current && current.pharmacyName
+    ? String(current.pharmacyName).trim() : '';
+  const candidateName = String(info.pharmacyName || '').trim();
+  if (currentName && candidateName &&
+      currentName !== candidateName) {
+    lines.push(
+      '⚠⚠ تنبيه: اسم الصيدلية في النسخة «' + candidateName +
+      '» مختلف عن صيدليتك الحالية «' + currentName +
+      '» — دي ممكن تكون نسخة صيدلية تانية! ما تكملش إلا ' +
+      'لو متأكد إنها نسختك وإن الاسم اتغير بعدها.');
+  }
+
+  // فرق الجنيهات قبل التأكيد، لا أعداد فقط: ما سيختفي من
+  // درج وديون وفيزا ومحفظة وإنستا باي وما سيرجع من
+  // مستحقات يظهر برقمه.
+  const moneyLines = restoreMoneyLines(
+    current ? current.financial : null, info.financial);
+  if (moneyLines.length) {
+    lines.push('', 'فرق الفلوس لو استعدت النسخة دي:');
+    lines.push(...moneyLines);
+  }
+
+  // فروق إعدادات راجعة صامتًا كانت بيئة رقابة تتغير بلا
+  // علم: تظهر هنا قبل التأكيد، وبلا فروق لا ضجيج.
+  const settingsLines = restoreSettingsLines(
+    current ? current.settings : null, info.settings);
+  if (settingsLines.length) {
+    lines.push(
+      '', 'إعدادات هتتغير لو استعدت النسخة دي:');
+    lines.push(...settingsLines);
+  }
+
+  const returningUsers = info.financial &&
+      Array.isArray(info.financial.users)
+    ? info.financial.users : [];
+  if (returningUsers.length) {
+    lines.push(
+      'المستخدمون اللي هيرجعوا بكلمات مرورهم وصلاحياتهم ' +
+      'وقت النسخة: ' + returningUsers.map((user) =>
+        user.display_name + ' (' + user.username + ')' +
+        (user.is_active ? '' : ' — معطّل')).join('، '));
+    // سطر فرق صريح (دفعة المستخدمين): معطّل الآن يعود
+    // نشطًا بكلمته القديمة من نسخة أقدم — لا يُكتشف بعد
+    // الاستعادة. مقارنة بلا حساسية حالة أحرف.
+    const currentUsers = current && current.financial &&
+        Array.isArray(current.financial.users)
+      ? current.financial.users : [];
+    const revived = returningUsers.filter((candidate) =>
+      candidate.is_active && currentUsers.some((now) =>
+        !now.is_active &&
+        normalizeUsernameKey(now.username) ===
+          normalizeUsernameKey(candidate.username)));
+    if (revived.length) {
+      lines.push(
+        '⚠ تنبيه: حسابات معطّلة دلوقتي وهترجع نشطة ' +
+        'بكلماتها القديمة لو استعدت: ' + revived.map(
+          (user) => user.display_name +
+            ' (' + user.username + ')').join('، ') +
+        ' — عطّلها تاني بعد الاستعادة لو لسه مفصولة.');
+    }
+  }
+
+  const disclosureLines = restoreDisclosureLines(info, current);
+  if (disclosureLines.length) {
+    lines.push('', 'صلاحيات وأمان وسجل عمليات هيتغيروا:');
+    lines.push(...disclosureLines);
+  }
+
+  lines.push(
     '',
     emergency
       ? 'الاستعادة هتستبدل البيانات الحالية بالنسخة دي، ' +
         'والقاعدة الحالية هتتحفظ جانبًا قبل الاستبدال، ' +
         'ثم يعاد تشغيل البرنامج.'
       : 'الاستعادة تستبدل البيانات الحالية بالكامل بعد أخذ نسخة أمان منها، ثم يعاد تشغيل البرنامج.',
-    'تنبيه: كلمات المرور والصلاحيات والترخيص وسؤال الأمان سترجع كما كانت وقت هذه النسخة.'
-  ];
+    'تنبيه: كلمات المرور والصلاحيات وسؤال الأمان سترجع كما كانت وقت هذه النسخة، أما الترخيص فيبقى الأبعد انتهاءً بين الحالي والمستعاد فلا يضيع تجديد ولا يرجع منتهٍ.',
+    'بعد الاستعادة وإعادة التشغيل هتظهر شاشة مصالحة بنفس ' +
+      'الأرقام وقائمة إعادة إدخال ما بعد النسخة — البرنامج ' +
+      'مش هيعمل أي قيود تصحيح من نفسه.'
+  );
+  return lines;
 }
 
 function assertRestoreFreeSpace(dirPath, requiredBytes) {
@@ -17352,7 +30900,8 @@ function diskFullUserMessage() {
 function userFacingError(error) {
   if (!error) {
     return new Error(
-      'حدث خطأ غير متوقع؛ أعد المحاولة، وإن تكرر أعد تشغيل البرنامج'
+      'حدث خطأ غير متوقع؛ راجع السجل أولًا قبل أي إعادة ' +
+      'حتى لا تتسجل العملية مرتين، وإن تكرر كلّم المالك'
     );
   }
 
@@ -17382,7 +30931,8 @@ function userFacingError(error) {
     console.error('تفاصيل تلف قاعدة البيانات (للسجل فقط):', message);
     return new Error(
       'قاعدة البيانات تالفة أو الملف ليس قاعدة بيانات صالحة؛ ' +
-      'استعد نسخة احتياطية سليمة قبل إعادة المحاولة'
+      'وقّف الشغل وكلّم المالك فورًا — الاستعادة من نسخة ' +
+      'احتياطية قرار المالك وحده، ما تستعيدش نسخة من نفسك'
     );
   }
 
@@ -17436,8 +30986,9 @@ function userFacingError(error) {
     return new Error(
       'حدث خطأ في قاعدة البيانات (' +
       (code || 'SQLITE') +
-      ')؛ أعد المحاولة، وإن تكرر الخطأ فاستعد نسخة احتياطية ' +
-      'حديثة أو تواصل مع الدعم واذكر هذا الرمز'
+      ')؛ راجع السجل أولًا قبل أي إعادة حتى لا تتسجل ' +
+      'العملية مرتين، وإن تكرر الخطأ كلّم المالك أو الدعم ' +
+      'واذكر هذا الرمز — ما تستعيدش نسخة احتياطية من نفسك'
     );
   }
 
@@ -17459,6 +31010,14 @@ function userFacingError(error) {
       'اختر نسخة احتياطية سليمة من هذا النظام'
     );
   }
+  if (/مخططه لا يطابق مخطط هذا النظام \(/.test(message)) {
+    console.error('تفاصيل رفض ملف الاستعادة (للسجل فقط):', message);
+    return new Error(
+      'الملف المختار مخططه لا يطابق مخطط هذا النظام ' +
+      'ولا يمكن استعادته لأسباب أمنية؛ اختر نسخة ' +
+      'احتياطية سليمة من هذا النظام'
+    );
+  }
   if (/أعمدة أساسية مفقودة:/.test(message)) {
     console.error('تفاصيل رفض ملف الاستعادة (للسجل فقط):', message);
     return new Error(
@@ -17477,7 +31036,8 @@ function userFacingError(error) {
   return new Error(
     'حدث خطأ غير متوقع' +
     (code ? ' (' + code + ')' : '') +
-    '؛ أعد المحاولة، وإن تكرر أعد تشغيل البرنامج أو تواصل مع الدعم'
+    '؛ راجع السجل أولًا قبل أي إعادة حتى لا تتسجل العملية ' +
+    'مرتين، وإن تكرر كلّم المالك أو الدعم'
   );
 }
 
@@ -17755,6 +31315,21 @@ function recoverInterruptedRestore() {
       if (marker.restoreId) {
         const logResult =
           completeRestoreLog(dbFilePath, dir, marker);
+        if (logResult === 'not-installed') {
+          // استعادة انقطعت قبل الاستبدال (2.19.28، دفعة
+          // انقطاع الكهرباء 3): القاعدة الحالية سليمة ولا
+          // صف تدقيق بالمعرف، أي الاستعادة لم تتم أصلًا.
+          // كانت العلامة تُحذف صامتة فيظن المالك أن
+          // الاستعادة تمت ويكمل بيعًا على البيانات القديمة.
+          // الآن ترجع الحالة للمستدعي فيعرض رسالة صريحة،
+          // والعلامة لا تُمسح إلا بعد إقراره بها.
+          return {
+            state: 'restore-not-completed',
+            markerPath,
+            safetyPath: marker.emergency
+              ? marker.safetyPath : null
+          };
+        }
         if (logResult !== 'failed') {
           fs.unlinkSync(markerPath);
           if (marker.emergency && marker.safetyPath) {
@@ -17816,6 +31391,12 @@ function recoverInterruptedRestore() {
       );
       fs.copyFileSync(marker.safetyPath, tmpPath);
       fsyncFile(tmpPath);
+      // دمج حارسَي الحالية (ترخيص أبعد/أرضية أكبر) داخل
+      // نسخة اللقطة قبل تثبيتها، بقراءة متسامحة إن كانت
+      // الحالية تالفة فلا حارس منها ويبقى حارس اللقطة.
+      mergeRestoreGuardsIntoSnapshot(
+        tmpPath, readRestoreGuardsFromFile(dbFilePath)
+      );
       validateRestoreCandidate(inspectDatabaseFile(tmpPath));
 
       if (marker.emergency && fs.existsSync(dbFilePath)) {
@@ -17999,6 +31580,13 @@ function installEmergencySnapshot(
       path.dirname(dbPath),
       fs.statSync(snapshotPath).size + 1024 * 1024
     );
+    // دمج حارسَي الحالية قبل زرع التدقيق والتثبيت: قاعدة
+    // تالفة لا تُقرأ حارساها فيبقى حارسا اللقطة، وقاعدة
+    // سليمة بتفعيل أحدث (نقل لجهاز جديد) لا يدهسهما
+    // ترخيص النسخة القديمة ولا أرضيتها الأصغر.
+    mergeRestoreGuardsIntoSnapshot(
+      snapshotPath, readRestoreGuardsFromFile(dbPath)
+    );
     plantRestoreAuditInSnapshot(snapshotPath, operation);
     fs.copyFileSync(snapshotPath, restoreTmpPath);
     fsyncFile(restoreTmpPath);
@@ -18008,6 +31596,12 @@ function installEmergencySnapshot(
     // التشغيل أن عليه حفظ التالفة جانبًا ثم تثبيت اللقطة الموثقة.
     writeFileAtomic(markerPath, JSON.stringify(marker));
     markerWritten = true;
+    if (operationInfo && operationInfo.reconciliationInfo) {
+      writeRestoreReconciliation(backupDir,
+        restoreReconciliationPayload(
+          operationInfo.reconciliationInfo, null,
+          operation.sourcePath, operation.restoreId, true));
+    }
 
     moveDatabaseAside(dbPath, corruptPath);
     preserved = true;
@@ -18022,6 +31616,7 @@ function installEmergencySnapshot(
     // انقطاع) سطر السجل؛ حذفها هنا كان يضيع إكماله لو قطعت
     // الكهرباء قبل كتابته.
     removeTempDbFile(snapshotPath);
+    pruneCorruptBackups(backupDir);
     return corruptPath;
   } catch (error) {
     removeTempDbFile(restoreTmpPath);
@@ -18078,6 +31673,28 @@ async function runEmergencyRestore(startupError) {
     return false;
   }
 
+  // قاعدة أحدث من البرنامج (دفعة التثبيت والترقية): لا
+  // زر استعادة أصلًا والافتراضي الإغلاق — Enter مذعور
+  // كان يستعيد نسخة أقدم فوق بيانات أحدث. الحل تحديث
+  // البرنامج لا استبدال البيانات.
+  if (startupError && startupError.code === 'DB_NEWER_VERSION') {
+    dialog.showMessageBoxSync({
+      type: 'error',
+      title: 'برشامة Bershama',
+      message: 'بياناتك من إصدار أحدث من البرنامج ده',
+      detail:
+        userFacingError(startupError).message +
+        '\n\nما تستعيدش نسخة احتياطية أقدم فوق بياناتك ' +
+        'الأحدث؛ حدّث البرنامج للإصدار الأحدث وافتحه، ' +
+        'وبياناتك كما هي لم تُمس.',
+      buttons: ['إغلاق'],
+      defaultId: 0,
+      cancelId: 0,
+      noLink: true
+    });
+    return false;
+  }
+
   const choice = dialog.showMessageBoxSync({
     type: 'error',
     title: 'برشامة Bershama',
@@ -18119,29 +31736,39 @@ async function runEmergencyRestore(startupError) {
     const sourcePath = picked[0];
     let snapshotPath = null;
     try {
-      const info = inspectRestoreCandidate(sourcePath);
+      // اللقطة أولًا: الفحص والهوية والتأكيد والتثبيت
+      // كلها على نفس البايتات، فتبديل المصدر أثناء
+      // الحوار لا يبدّل ما سيُستعاد.
+      snapshotPath = await createRestoreSnapshot(sourcePath, backupDir);
+      const info = inspectRestoreCandidate(snapshotPath);
       const confirm = dialog.showMessageBoxSync({
         type: 'warning',
         title: 'تأكيد استعادة نسخة احتياطية',
         message: 'متأكد إن دي النسخة الصح للاستعادة؟',
-        detail: restoreIdentityLines(sourcePath, info, true).join('\n'),
+        detail: restoreIdentityLines(
+          sourcePath, info, true, null,
+          { statPath: snapshotPath }).join('\n'),
         buttons: ['استعادة هذه النسخة', 'اختيار نسخة تانية', 'إلغاء'],
         defaultId: 1,
         cancelId: 2,
         noLink: true
       });
       if (confirm === 1) {
+        removeTempDbFile(snapshotPath);
+        snapshotPath = null;
         continue;
       }
       if (confirm !== 0) {
+        removeTempDbFile(snapshotPath);
+        snapshotPath = null;
         return false;
       }
 
-      snapshotPath = await createRestoreSnapshot(sourcePath, backupDir);
       const operationInfo = {
         sourcePath,
         userId: null,
-        username: 'استعادة طوارئ'
+        username: 'استعادة طوارئ',
+        reconciliationInfo: info
       };
       installEmergencySnapshot(
         snapshotPath,
@@ -18215,12 +31842,13 @@ function withBackupLock(fn) {
   return run;
 }
 
-async function createVerifiedBackup(destPath) {
+async function createVerifiedBackup(destPath, beforeCommit, options) {
   const tmpPath = destPath + '.tmp-' + process.pid + '-' +
     Math.random().toString(36).slice(2, 8);
   try {
+    assertBackupSpace(path.dirname(destPath));
     await db.backup(tmpPath);
-    const info = inspectDatabaseFile(tmpPath);
+    const info = await inspectBackupFile(tmpPath);
     if (info.integrity !== 'ok') {
       throw new Error(
         'فشل فحص سلامة النسخة الاحتياطية؛ لم تُحفظ نسخة ناقصة، ' +
@@ -18235,10 +31863,26 @@ async function createVerifiedBackup(destPath) {
     if (info.foreignKeyIssues > 0) {
       throw new Error('النسخة الاحتياطية فيها علاقات خارجية مكسورة');
     }
+    // نسخة يدوية بمخطط لا تقبله الاستعادة وهم حماية.
+    // نسخة أمان ما قبل الاستعادة وحدها تُستثنى حتى لا
+    // تحبس قاعدة حالية ملعوب فيها استعادةَ نسخة سليمة.
+    if (!(options && options.allowSchemaIssues) &&
+        ((info.schemaIssues && info.schemaIssues.length > 0) ||
+          (info.suspicious && info.suspicious.length > 0) ||
+          !info.hasActiveOwner)) {
+      throw new Error(
+        'النسخة الاحتياطية لا تطابق مخطط النظام أو بلا مالك نشط؛ ' +
+        'لم تُحفظ نسخة لا تقبلها الاستعادة'
+      );
+    }
     // لا مقارنة أعداد مع القاعدة الحية بعد النسخ:
     // بيع أثناء النسخ كان يُفشل نسخة سليمة، والكتابة مباشرة
     // للوجهة كانت تدمر نسخة سابقة عند أي فشل.
     fsyncFile(tmpPath);
+    // حارس لحظة الالتزام (دفعة الجلسة): إعادة فحص
+    // الفاعل قبل إعادة التسمية مباشرة؛ رميه يحذف
+    // المؤقت وتبقى وجهة سابقة كما هي بلا دهس.
+    if (beforeCommit) beforeCommit();
     fs.renameSync(tmpPath, destPath);
     fsyncDirBestEffort(path.dirname(destPath));
     removeTempDbFile(tmpPath);
@@ -18324,6 +31968,27 @@ function autoBackupFiles(dir) {
 // وملفات جانبية بلا قاعدة. تُنظَّف تحت قفل النسخ حتى لا
 // تتراكم حتى يمتلئ القرص؛ نسخ الأمان والتالفة المحفوظة
 // جانبًا لا تُمس هنا.
+// تقليم القواعد التالفة المحفوظة جانبًا (دفعة النسخ 2057):
+// آخر نسختين فقط، فطوارئ متكررة لا تملأ القرص بنسخ كاملة
+// بلا حد. الأحدث بوقت التعديل، وملفاتها الجانبية معها.
+function pruneCorruptBackups(dir) {
+  let files;
+  try {
+    files = fs.readdirSync(dir)
+      .filter((name) =>
+        /^corrupt-\d{8}-\d{6}(-[a-z0-9]+)?\.db$/.test(name))
+      .sort((a, b) =>
+        backupFileMtimeMs(path.join(dir, b)) -
+          backupFileMtimeMs(path.join(dir, a)) ||
+        b.localeCompare(a));
+  } catch (error) {
+    return;
+  }
+  for (const name of files.slice(2)) {
+    removeTempDbFile(path.join(dir, name));
+  }
+}
+
 function cleanupOrphanBackupFiles(dir) {
   let names;
   try {
@@ -18331,6 +31996,7 @@ function cleanupOrphanBackupFiles(dir) {
   } catch (error) {
     return;
   }
+  pruneCorruptBackups(dir);
   let referencedSnapshot = null;
   try {
     const marker = JSON.parse(fs.readFileSync(
@@ -18396,6 +32062,60 @@ function pruneAutoBackups(dir) {
 // أي فشل هنا لا يمنع تشغيل التطبيق أو إغلاقه أبدًا؛ يُسجَّل في
 // وحدة التحكم، وفي سجل العمليات عند وجود جلسة مسجلة فقط.
 let lastAutoBackupError = null;
+
+// بوابة النسخة التلقائية هي بوابة الاستعادة نفسها كاملة،
+// باستثناء صريح واحد: قبل إنشاء المالك أصلًا تُحفظ نسخة
+// ما قبل المالك خارج دورة الـ14 ولا تحجب أول نسخة صالحة.
+function autoBackupGate(info) {
+  try {
+    validateRestoreCandidate(info);
+    return 'valid';
+  } catch (error) {
+    let liveHasOwner = false;
+    try {
+      liveHasOwner = db.prepare(
+        "SELECT COUNT(*) AS c FROM users " +
+        "WHERE role = 'owner' AND is_active = 1"
+      ).get().c > 0;
+    } catch (ownerError) { /* لا مالك مقروء */ }
+    const onlyNoOwner = info &&
+      info.integrity === 'ok' &&
+      !info.isTrainingDb &&
+      info.hasUsersTable &&
+      (!info.missingForRestore ||
+        info.missingForRestore.length === 0) &&
+      (!info.suspicious || info.suspicious.length === 0) &&
+      (!info.schemaIssues || info.schemaIssues.length === 0) &&
+      (!info.missingColumns || info.missingColumns.length === 0) &&
+      !(info.foreignKeyIssues > 0) &&
+      !info.hasActiveOwner &&
+      !(info.userVersion > SUPPORTED_USER_VERSION);
+    if (onlyNoOwner && !liveHasOwner) {
+      return 'pre-owner';
+    }
+    return 'invalid';
+  }
+}
+
+function prunePreOwnerBackups(dir) {
+  let files;
+  try {
+    files = fs.readdirSync(dir)
+      .filter((name) =>
+        /^pharmacy-pre-owner-\d{8}-\d{6}(-[a-z0-9]+)?\.db$/
+          .test(name))
+      .sort((a, b) =>
+        backupFileMtimeMs(path.join(dir, b)) -
+          backupFileMtimeMs(path.join(dir, a)) ||
+        b.localeCompare(a));
+  } catch (error) {
+    return;
+  }
+  for (const name of files.slice(2)) {
+    removeTempDbFile(path.join(dir, name));
+  }
+}
+
 async function runAutoBackupInner(reason) {
   // بعد إغلاق القاعدة (أو قبل إنشائها) لا نسخ إطلاقًا: إطلاق
   // المؤقّت الدوري المتأخر بعد بدء الإغلاق يمر من هنا بصمت
@@ -18428,12 +32148,11 @@ async function runAutoBackupInner(reason) {
 
       for (const file of todaysFiles) {
         try {
-          const info = inspectDatabaseFile(file.fullPath);
-          if (info.integrity === 'ok' && info.hasActiveOwner) {
-            todayValid = true;
-            break;
-          }
-        } catch (inspectError) { /* نسخة يوم ناقصة */ }
+          const info = await inspectBackupFile(file.fullPath);
+          validateRestoreCandidate(info);
+          todayValid = true;
+          break;
+        } catch (inspectError) { /* نسخة يوم غير صالحة للاستعادة */ }
       }
 
       if (todayValid) {
@@ -18469,11 +32188,24 @@ async function runAutoBackupInner(reason) {
     const tmpPath = destPath + '.' + reason + '.tmp';
     autoTmpPath = tmpPath;
 
+    // مساحة قبل الكتابة: رفض واضح مسجل للمالك بدل
+    // ملف ناقص وفشل غامض عند امتلاء القرص.
+    try {
+      assertBackupSpace(dir);
+    } catch (spaceError) {
+      lastAutoBackupError = {
+        at: new Date().toISOString(),
+        message: spaceError.message
+      };
+      console.error(spaceError.message);
+      return false;
+    }
+
     await db.backup(tmpPath);
 
     let info = null;
     try {
-      info = inspectDatabaseFile(tmpPath);
+      info = await inspectBackupFile(tmpPath);
     } catch (inspectError) {
       info = { integrity: String(inspectError.message || inspectError) };
     }
@@ -18496,22 +32228,22 @@ async function runAutoBackupInner(reason) {
       return false;
     }
 
-    // حماية نسخة اليوم: قاعدة فارغة بلا مالك (فُتحت مكان
-    // مفقودة/صفرية) لا تستبدل نسخة اليوم السليمة عند
-    // الإغلاق ولا تحذفها؛ تبقى السليمة هي نسخة اليوم.
-    if (!info.hasActiveOwner && todaysFiles.length > 0) {
-      let todayHasOwner = false;
+    // بوابة الاستعادة كاملة قبل دخول الدورة: مرشح
+    // مكسور العلاقات أو المخطط لا يدهس نسخة اليوم
+    // الصالحة ولا يُقلم غيره. ما قبل إنشاء المالك
+    // يُحفظ خارج الدورة باسم صريح، آخر نسختين فقط.
+    const gate = autoBackupGate(info);
+    if (gate === 'pre-owner') {
+      let todayHasValid = false;
       for (const file of todaysFiles) {
         try {
-          const todayInfo = inspectDatabaseFile(file.fullPath);
-          if (todayInfo.integrity === 'ok' &&
-              todayInfo.hasActiveOwner) {
-            todayHasOwner = true;
-            break;
-          }
-        } catch (inspectError) { /* نسخة يوم ناقصة */ }
+          validateRestoreCandidate(
+            await inspectBackupFile(file.fullPath));
+          todayHasValid = true;
+          break;
+        } catch (error) { /* نسخة يوم غير صالحة */ }
       }
-      if (todayHasOwner) {
+      if (todayHasValid) {
         removeTempDbFile(tmpPath);
         autoTmpPath = null;
         lastAutoBackupError = {
@@ -18523,6 +32255,38 @@ async function runAutoBackupInner(reason) {
         console.error(lastAutoBackupError.message);
         return false;
       }
+      const stamp = backupTimestamp();
+      let preOwnerPath = path.join(
+        dir, 'pharmacy-pre-owner-' + stamp + '.db');
+      while (fs.existsSync(preOwnerPath)) {
+        preOwnerPath = preOwnerPath.replace(/\.db$/,
+          '-' + Math.random().toString(36).slice(2, 6) + '.db');
+      }
+      fsyncFile(tmpPath);
+      fs.renameSync(tmpPath, preOwnerPath);
+      fsyncDirBestEffort(dir);
+      autoTmpPath = null;
+      removeTempDbFile(tmpPath);
+      prunePreOwnerBackups(dir);
+      lastAutoBackupError = null;
+      return true;
+    }
+    if (gate !== 'valid') {
+      removeTempDbFile(tmpPath);
+      autoTmpPath = null;
+      lastAutoBackupError = {
+        at: new Date().toISOString(),
+        message:
+          'النسخة التلقائية الجديدة لا تقبلها بوابة الاستعادة ' +
+          '(مخطط أو علاقات أو مالك نشط)؛ أبقينا النسخ الصالحة ' +
+          'كما هي ولم تُحذف نسخة اليوم'
+      };
+      console.error('رفضت بوابة الاستعادة النسخة التلقائية', {
+        schemaIssues: info.schemaIssues,
+        foreignKeyIssues: info.foreignKeyIssues,
+        hasActiveOwner: info.hasActiveOwner
+      });
+      return false;
     }
 
     fsyncFile(tmpPath);
@@ -18628,12 +32392,21 @@ function prunePreRestoreBackups(dir, protectedPath) {
   }
   const protectedName = protectedPath
     ? path.basename(protectedPath) : null;
-  const keep = new Set(files
-    .filter((name) => name !== protectedName)
-    .slice(0, protectedName && files.includes(protectedName)
-      ? 2 : 3));
+  // تثبيت أقدم نسخة أمان (دفعة النسخ 2057): ذعر تجربة
+  // ملفات غلط متتالية كان يطرد نسخة ما قبل أول استعادة —
+  // وهي نسخة الحقيقة الأصلية — مهما كان عدد المحفوظ.
+  // الأقدم مثبتة دائمًا، والمجموع آخر 3: هي ونسخة العملية
+  // الجارية وأحدث الباقي.
+  const keep = new Set();
+  if (files.length) {
+    keep.add(files[files.length - 1]);
+  }
   if (protectedName && files.includes(protectedName)) {
     keep.add(protectedName);
+  }
+  for (const name of files) {
+    if (keep.size >= 3) break;
+    keep.add(name);
   }
 
   for (const name of files) {
@@ -18687,6 +32460,7 @@ const EXPORT_TABLES = [
   'purchase_items',
   'purchase_returns',
   'purchase_return_items',
+  'purchase_return_reversal_items',
   'sales',
   'sale_items',
   'sale_item_batches',
@@ -18706,7 +32480,9 @@ const EXPORT_TABLES = [
   'shift_closings',
   'supplier_payments',
   'owner_settlements',
+  'opening_balances',
   'expense_movements',
+  'payment_corrections',
   'audit_log',
   'settings'
 ];
@@ -18719,27 +32495,39 @@ const EXPORT_TABLES = [
 // الترخيص وأكواد الاستعادة المستعملة وأقفال الدخول وأي مفتاح
 // داخلي مستقبلي لا تخرج في ملف التصدير الشامل. النسخة
 // الاحتياطية نفسها لا تُمس، فالاستعادة المشروعة كما هي.
+// مفاتيح ميتة باقية في القاعدة للتوافق فقط (حد مرتجع
+// ملغي بقرار المالك وتذكير نسخ لا يعمل): لا تخرج في
+// تصدير المحاسب كأنها رقابة قائمة، ولا تُحذف من القاعدة.
+const DEAD_SETTINGS_KEYS = [
+  'shift_return_limit',
+  'backup_reminder'
+];
 const EXPORT_SETTINGS_KEYS = (() => {
   try {
-    return SETTINGS_KEYS;
+    return SETTINGS_KEYS.filter(
+      (key) => !DEAD_SETTINGS_KEYS.includes(key));
   } catch (error) {
     return [
         'pharmacy_name', 'pharmacy_address', 'pharmacy_phone',
         'pharmacy_logo_text', 'receipt_footer', 'low_stock_default',
-        'expiry_alert_days', 'backup_reminder', 'receipt_printer',
+        'expiry_alert_days', 'receipt_printer',
         'whatsapp_number', 'shift_discount_cap_percent',
-        'shift_return_limit', 'first_run_guide_state'
+        'owner_discount_warn_percent', 'first_run_guide_state'
     ];
   }
 })();
 
 // تصنيف صريح لكل مفتاح إعدادات معروف (2.14.10 — حارس قائمة
-// التصدير): ما يُصدَّر هو SETTINGS_KEYS أعلاه فقط، والمفاتيح
-// التالية لا تُصدَّر أبدًا. أي مفتاح إعدادات جديد يجب تصنيفه
+// التصدير): ما يُصدَّر هو SETTINGS_KEYS أعلاه ناقص المفاتيح
+// الميتة، والمفاتيح التالية لا تُصدَّر أبدًا. أي مفتاح إعدادات جديد يجب تصنيفه
 // هنا أو في SETTINGS_KEYS قبل شحنه — بطارية phase50 تفشل لو
 // وجدت مفتاحًا في الكود غير مصنف، فلا يخرج ملف المحاسب ناقصًا
 // بصمت ولا تتسرب قيمة سرية.
 const NON_EXPORT_SETTINGS_KEYS = [
+  // الميتان أعلاه مصنفان هنا صراحة: باقيان في القاعدة
+  // للتوافق ولا يُصدَّران أبدًا.
+  'shift_return_limit',
+  'backup_reminder',
   'license_key',
   'used_recovery_codes',
   'first_run_training_entered',
@@ -18748,7 +32536,9 @@ const NON_EXPORT_SETTINGS_KEYS = [
   'clock_floor_ms',
   // علامة قاعدة التدريب: خروجها في ملف تصدير قد يوسم قاعدة
   // حقيقية بالتدريب عند أي استيراد لاحق، فلا تُصدَّر أبدًا.
-  'is_training_db'
+  'is_training_db',
+  // علامة تعبئة رجعية داخلية للكمية الصفرية (مجموعة أ).
+  'group_a_zero_backfill'
 ];
 
 // مفاتيح مركبة ببادئة: أقفال الدخول لكل مستخدم، ومنها حد
@@ -18758,14 +32548,16 @@ const NON_EXPORT_SETTINGS_KEY_PREFIXES = [
   'pw_verify:'
 ];
 
-// سعر شراء الأدوية في التصدير: عمود medicines.purchase_price
-// القديم يبقى صفرًا دائمًا (الإضافة والاستلام لا يكتبانه)، فتصديره
-// كما هو كان يصدّر صفرًا يرفضه الاستيراد نفسه («سعر الشراء يجب أن
-// يكون أكبر من صفر») فينكسر نقل الأدوية بالتصدير. القاعدة: عمود
-// موجب يخرج كما هو؛ وصفر (أو غير موجب) يُستبدل بآخر سعر شراء
-// موجب مسجل في purchase_items لنفس الدواء، وإن لم يوجد شراء
-// موجب يخرج فارغًا (null) فيقبله الاستيراد بلا سعر شراء. الاستيراد
-// نفسه لم يُضعف: صفر صريح في ملف ما زال مرفوضًا.
+// سعر شراء الأدوية في التصدير بتعريف الشاشة نفسه حرفيًا
+// (دفعة بيانات الدواء): «آخر سعر شراء للعلبة» = آخر سعر
+// شراء موجب من purchase_items، وإلا عمود
+// medicines.purchase_price المحفوظ إن كان موجبًا، وإلا
+// فارغ (null) لا صفر. تفضيل العمود القديم على آخر شراء
+// فعلي كان يصدّر سعرًا قديمًا (مستورد 50 وآخر شراء 80
+// يخرج 50) فتعبّئ إعادة استيراده شاشة الشراء بسعر ناقص
+// ينقص مستحق المورد أو يصنع عجز درج ظاهريًا يُتهم به
+// الكاشير. الاستيراد نفسه لم يُضعف: صفر صريح في ملف ما
+// زال مرفوضًا.
 function lastPositivePurchasePrices(database) {
   const prices = new Map();
   let rows = [];
@@ -18788,15 +32580,14 @@ function lastPositivePurchasePrices(database) {
 function exportRowValues(name, columns, row, purchasePrices) {
   return columns.map((column) => {
     const value = row[column] === undefined ? null : row[column];
-    if (
-      name === 'medicines' &&
-      column === 'purchase_price' &&
-      !(Number(value) > 0)
-    ) {
+    if (name === 'medicines' && column === 'purchase_price') {
       const last = purchasePrices
         ? purchasePrices.get(row.id)
         : undefined;
-      return last === undefined ? null : last;
+      if (Number(last) > 0) {
+        return last;
+      }
+      return Number(value) > 0 ? value : null;
     }
     return value;
   });
@@ -18907,6 +32698,146 @@ function buildCsvText(table) {
   return '﻿' + lines.join('\r\n') + '\r\n';
 }
 
+// ورقة «اقرأني» لتصدير المحاسب (دفعة نهاية الشهر): تشرح
+// التوقيت والازدواج والمحتوى الحساس قبل أن يقرأ المحاسب
+// رقمًا غلطًا. تُلحق آخر ورقة/ملف لا أوله حتى تبقى ورقة
+// الأدوية الأولى صالحة لإعادة الاستيراد تعريفاتٍ فقط
+// (لا استعادة مخزون)، وأسماء الأعمدة لا تُمس إطلاقًا.
+function buildExportReadmeTable(exportedAtText) {
+  return {
+    name: 'اقرأني',
+    columns: ['الموضوع', 'الشرح'],
+    rows: [
+      ['تاريخ التصدير', exportedAtText || ''],
+      ['محتوى حساس',
+        'الملف فيه سجل العمليات وملاحظات الورديات وأرقام ' +
+        'تليفونات العملاء والموردين وأسعار الشراء، ' +
+        'وتاريخ أدوية كل عميل من فواتيره ومرتجعاته، ' +
+        'وملاحظات العملاء قد تحمل عناوين بيوتهم لو ' +
+        'اتكتبت فيها لطلبات التوصيل؛ لا يُرسل ' +
+        'إلا لمن يحتاجه فعلًا ويُحفظ في مكان آمن.'],
+      ['التوقيت وحدّ السنة',
+        'أعمدة created_at مخزنة بتوقيت UTC؛ التاريخ المحلي ' +
+        'لأي حركة هو تحويلها لتوقيت الجهاز (القاهرة) قبل ' +
+        'قصّ السنة أو الفترة: بيع 1 يناير 00:30 قاهرة ' +
+        'يظهر 31 ديسمبر 22:30 UTC، ففلترته بتاريخ UTC ' +
+        'الخام يدخله السنة الماضية ويكسر مطابقة تقرير ' +
+        'الفترة المحلي. حوّل لقاهرة أولًا دائمًا.'],
+      ['نطاق التصدير — كل السنوات',
+        'هذا التصدير تراكمي من أول يوم تشغيل وكل السنوات ' +
+        'معًا، لا سنة واحدة: لا تجمعه مع تصدير سابق ' +
+        'فيتضاعف حساب سنتين، واحتفظ بأصلك عندك. أي ' +
+        'تصحيح بعد هذا التصدير (حذف/نقل/عكس دفعة) يجعل ' +
+        'الملف قديمًا — صدّر من جديد بعد التصحيح.'],
+      ['تصحيحات الدفعات',
+        'جدول payment_corrections سطور تصحيح حذف/عكس/نقل ' +
+        'دفعات العملاء والموردين برصيد قبل/بعد وسبب ' +
+        'ومصحح؛ تفسير للكشف لا حركة ثانية، فلا يُجمع مع ' +
+        'الدفعات. الدفعة المحذوفة داخل ورديتها المفتوحة ' +
+        'غائبة من جدول دفعاتها وسطر تصحيحها هو أثرها ' +
+        'الباقي؛ أما التاريخية المعكوسة فصفها باقٍ موسومًا ' +
+        'بـreversed_at وسببها، لا يدخل الرصيد الحالي ' +
+        'ويظهر في فترته الأصلية وسطر عكسه بتاريخ التصحيح.'],
+      ['تصنيف المصروفات مختوم',
+        'عمودا category_snapshot وtitle_snapshot في ' +
+        'expense_movements اسم وتصنيف المصروف وقت حركته: ' +
+        'تجميع فترة بالتصنيف منهما لا من صف expenses ' +
+        'الحالي، فتعديل تصنيف في يناير لا يعيد تصنيف ' +
+        'ديسمبر. حركة بلا ختم من قبل هذه الإضافة تُعرض ' +
+        '«تصنيف غير مسجل قبل الختم».'],
+      ['المصروفات — لا ازدواج',
+        'جدول expenses هو الحالة الحالية لكل مصروف، وجدول ' +
+        'expense_movements هو حركاته المؤرخة (إضافة/تعديل/' +
+        'حذف)؛ لا تجمع الجدولين معًا. مصروفات أي فترة ' +
+        'تُحسب من expense_movements بتاريخ الحركة، فتعديل ' +
+        'مصروف قديم يظهر أثره في فترة التعديل لا فترته الأصلية.'],
+      ['أسماء الأعمدة',
+        'أسماء الجداول والأعمدة كما هي في النظام بالإنجليزية ' +
+        'دون ترجمة؛ المبالغ بالجنيه المصري إلا أعمدة ' +
+        '*_cents فبالقروش (131000 فيها = 1,310 جنيه).'],
+      ['سعر البيع في ورقة الأدوية',
+        'عمود selling_price في جدول medicines هو سعر ' +
+        'الرف الحالي وقت التصدير، لا سعر تاريخي: فاتورة ' +
+        'قديمة سعرها في sale_items.unit_price ومرتجعها ' +
+        'بسعر فاتورته، فلا تُسعّر فترة ماضية بسعر الرف ' +
+        'الحالي.'],
+      ['إعادة استيراد ورقة الأدوية',
+        'ورقة medicines تصلح لإعادة الاستيراد تعريفاتٍ فقط ' +
+        '(اسم وباركود وأسعار وحد أدنى وشرائط): لا تستعيد ' +
+        'كميات ولا تشغيلات ولا صلاحيات، والدواء المؤرشف ' +
+        'يرجع نشطًا على جهاز جديد بلا مخزون — الكمية تدخل ' +
+        'بفاتورة شراء. ليست استعادة نسخة احتياطية.'],
+      ['المخزون',
+        'المخزون الحقيقي في جدول batches (quantity لكل ' +
+        'تشغيلة)؛ عمود medicines.quantity قديم لا يُستخدم ' +
+        'ويظهر صفرًا دائمًا، فلا تقرأه مخزونًا. الرصيد ' +
+        'المفتوح في opened_stock (شرائط/برشامات من علبة ' +
+        'مفتوحة) يُضاف لقيمة المخزون بأساسه ولا يُنسى، ' +
+        'والمنتهي والتالف المحمول في batches يُفصل عن ' +
+        'المخزون المتاح للبيع ولا يُقيَّم مع السليم. ' +
+        'هوية السنة: مخزون أول + مشتريات صافية (إجمالي ' +
+        'فواتير − مرتجع شراء بخصم المورد) − مخزون آخر ' +
+        'معدود = خروج كلي يشمل التالف المسوّى بالجرد، ' +
+        'وتكلفة المباع وحدها منه بعد فصل التالف؛ البونص ' +
+        'لا إيراد منفصل له بل تكلفة مخففة كما بالأسفل.'],
+      ['دين العميل',
+        'لا يوجد عمود دين مخزّن: دين كل عميل = مجموع الآجل ' +
+        '(sales.deferred_amount لفواتيره) + دينه الافتتاحي ' +
+        'الفعّال في opening_balances (amount_cents − ' +
+        'reversed_amount_cents بالقروش) − دفعاته ' +
+        '(customer_payments غير المعكوسة reversed_at ' +
+        'فارغ) − تخفيضات مرتجعاته ' +
+        '(sale_returns.deferred_credit لفواتيره). آجل ' +
+        '10,000 ومرتجع مخفّض 4,000 = دين 6,000 لا 10,000.'],
+      ['البونص وأساس المخزون — تحذير',
+        'سعر وحدة الشراء في purchase_items هو سعر الفاتورة ' +
+        'قبل تخفيف البونص: شراء 100 + 10 بونص × 37.43 يعطي ' +
+        '110 علبة، وضرب 110 × 37.43 = 4,117.30 ليس قيمة ' +
+        'المخزون؛ الأساس الحقيقي 3,743 وهو المستحق، ' +
+        'والتكلفة المخففة مجمعة في أعمدة المجمع ' +
+        '(received_quantity وreceived_basis_cents ' +
+        'وcost_out_cents في batches) لا في سعر الوحدة. ' +
+        'كمية zero_cost_quantity أساسها صفر. ' +
+        'التشغيلة المنتهية أو المحجورة (recalled_at) ' +
+        'غير قابلة للبيع ولو بقيت قيمتها المحمولة في ' +
+        'المجمع؛ لا تُحسب مخزونًا متاحًا.'],
+      ['المخزون والأرصدة الافتتاحية',
+        'فاتورة purchases بعلم is_opening_stock = 1 مخزون ' +
+        'افتتاحي: داخل المخزون وتكلفة البيع، خارج ' +
+        'مشتريات الفترة ومستحق المورد والدرج، ومدفوعها ' +
+        'صفر دائمًا. مستحق المورد الافتتاحي ودين العميل ' +
+        'الافتتاحي قيود مستقلة في opening_balances ' +
+        'بالقروش، وتاريخ ledger_date الفارغ يعني «قبل ' +
+        'التشغيل» بلا تاريخ معروف.'],
+      ['صافي فاتورة البيع',
+        'sales.total هو صافي الفاتورة بعد الخصم ' +
+        '(sales.discount)، وبنود sale_items بأسعارها قبل ' +
+        'خصم الفاتورة: مجموع البنود − الخصم = sales.total، ' +
+        'فلا تجمع البنود على أنها المحصّل.'],
+      ['مستحق المورد',
+        'لا يوجد عمود مستحق مخزّن: مستحق كل فاتورة شراء = ' +
+        'إجماليها − المدفوع الآن (paid_now) − دفعات لاحقة ' +
+        'مخصصة لها بأقدم فاتورة أولًا من supplier_payments ' +
+        'غير المعكوسة (reversed_at فارغ) ' +
+        '− إزاحة مرتجعاتها الصافية (due_offset في ' +
+        'purchase_returns؛ مستند عكس مرتجع شراء سالب ' +
+        'مرتبط بـreversal_of_id وبنوده في ' +
+        'purchase_return_reversal_items). ' +
+        'فواتير is_opening_stock خارج المستحق، وقيد ' +
+        'opening_balances للمورد داخل فيه بأقدمية دفتره.'],
+      ['تقسيم الأوراق الكبيرة',
+        'جدول يتجاوز حد صفوف ورقة Excel الواحدة ' +
+        '(1,048,576 صفًا بالترويسة) يُقسَّم على أوراق ' +
+        'متتابعة باسم الجدول ثم «الاسم (2)» وهكذا، ' +
+        'والترويسة مكررة أول كل ورقة لاحقة؛ لا صف ' +
+        'يسقط ولا يتكرر، ومجموع الأوراق عدا الترويسات ' +
+        'هو مجموع الجدول نفسه.'],
+      ['الجداول',
+        EXPORT_TABLES.join('، ')]
+    ]
+  };
+}
+
 // كتابة مجلد CSV: ملف لكل جدول باسم الجدول، بتسليم
 // التحكم لدورة الأحداث بين الجداول حتى لا تجمد الواجهة.
 function writeExportCsvFolder(dirPath, tables, options) {
@@ -18916,6 +32847,13 @@ function writeExportCsvFolder(dirPath, tables, options) {
     buildCsvText(table)
   );
   const finish = () => {
+    // حارس لحظة الالتزام (دفعة الجلسة): الكتابة
+    // المجزأة تتنازل بين الجداول، فإعادة فحص الفاعل
+    // قبل إعادة التسمية مباشرة؛ رميه ينظّف المؤقت
+    // فلا يظهر مجلد نهائي ولا تدقيق بغير صاحبه.
+    if (options && options.beforeCommit) {
+      options.beforeCommit();
+    }
     fs.renameSync(tmpDir, dirPath);
     return tables.length;
   };
@@ -18963,9 +32901,15 @@ function writeExportCsvFolderChunked(dirPath, tables) {
 // buildXlsx) أو صيغة CSV ‏(مجلد فيه ملف لكل جدول). العملية
 // تُدقَّق في سجل العمليات بـ data_export.
 async function handleExportAll(event, format) {
-  requirePermission('backup:manage');
+  const actor = requirePermission('backup:manage');
+  const actorSnapshot = { id: actor.id, username: actor.username };
   assertNotTraining('التصدير الشامل');
   return withBackupLock(async () => {
+
+  // إعادة فحص الفاعل (دفعة الجلسة): الانتظار في طابور
+  // القفل وحده نافذة تبدّل، فلا تُجمع جداول حساسة
+  // لجلسة لم تعد جلسة صاحب الطلب.
+  requireSameActorPermission(actorSnapshot.id, 'backup:manage');
 
   // لقطة واحدة متسقة: معاملة قراءة حول جمع كل الجداول مع
   // تجميد الكتابة، فلا فاتورة بلا بنودها ولا كتابة تنضم
@@ -18986,6 +32930,11 @@ async function handleExportAll(event, format) {
   }
   const totalRows = tables.reduce((sum, t) => sum + t.rows.length, 0);
 
+  // الجمع المجزأ يتنازل لدورة الأحداث: تبدّل أثناءه
+  // يوقف قبل عرض حوار حفظ على مستخدم جديد أو تسليمه
+  // لقطة جاهزة لم يطلبها.
+  requireSameActorPermission(actorSnapshot.id, 'backup:manage');
+
   if (format === 'csv') {
     const result = await dialog.showOpenDialog(mainWindow, {
       title: 'اختيار مجلد لحفظ ملفات CSV المصدَّرة',
@@ -19001,8 +32950,23 @@ async function handleExportAll(event, format) {
       'pharmacy-export-' + backupTimestamp()
     );
 
+    // بعد الحوار وقبل الكتابة، ثم عند لحظة الالتزام
+    // داخل finish لأن الكتابة المجزأة تتنازل أيضًا.
+    requireSameActorPermission(actorSnapshot.id, 'backup:manage');
+
     try {
-      await writeExportCsvFolder(dirPath, tables, { chunked: true });
+      await writeExportCsvFolder(
+        dirPath,
+        [...tables, buildExportReadmeTable(
+          new Date().toISOString()
+        )],
+        {
+          chunked: true,
+          beforeCommit: () => requireSameActorPermission(
+            actorSnapshot.id, 'backup:manage'
+          )
+        }
+      );
     } catch (error) {
       console.error('فشل التصدير الشامل بصيغة CSV:', error);
 
@@ -19019,7 +32983,9 @@ async function handleExportAll(event, format) {
       'data',
       null,
       'تصدير شامل للبيانات بصيغة CSV: ' + tables.length +
-        ' جدولًا، ' + totalRows + ' صفًا، إلى المجلد ' + dirPath
+        ' جدولًا وملف اقرأني، ' + totalRows +
+        ' صفًا، إلى المجلد ' + dirPath,
+      actorSnapshot
     );
 
     return {
@@ -19046,10 +33012,17 @@ async function handleExportAll(event, format) {
     return { canceled: true };
   }
 
+  // بعد الحوار وقبل الكتابة؛ ما بعدها متزامن حتى
+  // التدقيق فلا نافذة تبدّل أخرى.
+  requireSameActorPermission(actorSnapshot.id, 'backup:manage');
+
   try {
     writeFileAtomic(
       result.filePath,
-      buildXlsx(tables.map((table) => ({
+      buildXlsx([
+        ...tables,
+        buildExportReadmeTable(new Date().toISOString())
+      ].map((table) => ({
         name: table.name,
         rows: [table.columns, ...table.rows]
       })))
@@ -19068,7 +33041,9 @@ async function handleExportAll(event, format) {
     'data',
     null,
     'تصدير شامل للبيانات بصيغة Excel: ' + tables.length +
-      ' جدولًا، ' + totalRows + ' صفًا، إلى الملف ' + result.filePath
+      ' جدولًا وورقة اقرأني، ' + totalRows +
+      ' صفًا، إلى الملف ' + result.filePath,
+    actorSnapshot
   );
 
   return {
@@ -19083,10 +33058,40 @@ async function handleExportAll(event, format) {
 ipcMain.handle('data:exportAll', handleExportAll);
 ipcMain.handle('export:chunked', handleExportAll);
 
+// تصنيف وجهة النسخة اليدوية (دفعة النسخ 2057): «خارجية»
+// تعني قرصًا مختلفًا عن قرص قاعدة البيانات وخارج مجلد
+// النسخ معًا — نسخة سطح المكتب على نفس القرص لا تُطفئ
+// تنبيه الخارجية، والكتابة داخل مجلد النسخ ممنوعة أصلًا
+// حتى لا تُدهس نسخة أمان pre-restore أو تلقائية قائمة.
+// جذر القرص يُقرأ بصيغة Windows إن كان المسار منها
+// (حرف قرص أو UNC) وإلا بصيغة نظام التشغيل الحالي.
+function backupDestinationKind(destPath, backupDir, dbPath) {
+  const winLike = /^[a-zA-Z]:[\\/]/.test(String(destPath)) ||
+    String(destPath).startsWith('\\\\') ||
+    /^[a-zA-Z]:[\\/]/.test(String(backupDir));
+  const P = winLike ? path.win32 : path;
+  const fold = (value) => winLike || process.platform === 'win32'
+    ? String(value).toLowerCase() : String(value);
+  const dest = P.resolve(String(destPath));
+  const dir = P.resolve(String(backupDir));
+  const insideBackupDir = fold(dest) === fold(dir) ||
+    fold(dest).startsWith(fold(dir) + P.sep);
+  const rootOf = (value) =>
+    fold(P.parse(P.resolve(String(value))).root);
+  const external = !insideBackupDir &&
+    rootOf(dest) !== rootOf(dbPath);
+  return { insideBackupDir, external };
+}
+
 ipcMain.handle('backup:createManual', async () => {
-  requirePermission('backup:manage');
+  const actor = requirePermission('backup:manage');
+  const actorSnapshot = { id: actor.id, username: actor.username };
   assertNotTraining('النسخ الاحتياطي اليدوي');
   return withBackupLock(async () => {
+
+  // إعادة فحص الفاعل بعد انتظار القفل (دفعة الجلسة)
+  // قبل عرض حوار الحفظ على جلسة غير صاحب الطلب.
+  requireSameActorPermission(actorSnapshot.id, 'backup:manage');
 
   const defaultName =
     'pharmacy-backup-' + backupTimestamp().slice(0, 13) + '.db';
@@ -19104,9 +33109,27 @@ ipcMain.handle('backup:createManual', async () => {
   }
 
   const destPath = result.filePath;
+  const destination = backupDestinationKind(
+    destPath, backupsDir(), db.__dbPath);
+  if (destination.insideBackupDir) {
+    throw new Error(
+      'ما ينفعش تحفظ النسخة اليدوية جوه مجلد النسخ نفسه؛ ' +
+      'ده مكان النسخ التلقائية ونسخ الأمان قبل الاستعادة ' +
+      'والكتابة فوقها بتدمر نقطة الرجوع. اختر مكانًا بره ' +
+      'المجلد — والأفضل فلاشة على قرص مختلف.');
+  }
+
+  // بعد الحوار وقبل النسخ، ثم عند لحظة الالتزام قبل
+  // إعادة التسمية للوجهة لأن النسخ نفسه ينتظر.
+  requireSameActorPermission(actorSnapshot.id, 'backup:manage');
 
   try {
-    await createVerifiedBackup(destPath);
+    await createVerifiedBackup(
+      destPath,
+      () => requireSameActorPermission(
+        actorSnapshot.id, 'backup:manage'
+      )
+    );
   } catch (error) {
     console.error('فشل إنشاء نسخة احتياطية يدوية:', error);
 
@@ -19120,10 +33143,18 @@ ipcMain.handle('backup:createManual', async () => {
     'backup_create',
     'backup',
     null,
-    'نسخة احتياطية يدوية موثقة: ' + destPath
+    'نسخة احتياطية يدوية موثقة: ' + destPath +
+      (destination.external
+        ? ' — وجهة خارجية على قرص مختلف'
+        : ' — وجهة على نفس قرص الجهاز (ليست خارجية)'),
+    actorSnapshot
   );
 
-  return { success: true, filePath: destPath };
+  return {
+    success: true,
+    filePath: destPath,
+    external: destination.external
+  };
   });
 });
 
@@ -19195,16 +33226,17 @@ ipcMain.handle('backup:getStatus', () => {
     const dir = backupsDir();
     const autoFiles = autoBackupFiles(dir);
 
-    // آخر نسخة صالحة: نسخة بلا مالك نشط (أول يوم فارغة)
-    // مرفوضة للاستعادة فلا تُعرض كآخر نسخة تحمي اليوم.
-    const latestValid = autoFiles.find((file) =>
+    // آخر نسخة بمالك نشط: نسخة بلا مالك (أول يوم فارغة)
+    // مرفوضة للاستعادة فلا تُعرض كآخر نسخة تحمي اليوم،
+    // ولا وسم «صالحة» بلا فحص سلامة (دفعة النسخ 2057).
+    const latestWithOwner = autoFiles.find((file) =>
       backupHasActiveOwner(file.fullPath));
 
-    if (latestValid) {
-      const stat = fs.statSync(latestValid.fullPath);
+    if (latestWithOwner) {
+      const stat = fs.statSync(latestWithOwner.fullPath);
 
       lastAuto = {
-        name: latestValid.name,
+        name: latestWithOwner.name,
         at: stat.mtime.toISOString()
       };
     }
@@ -19212,27 +33244,37 @@ ipcMain.handle('backup:getStatus', () => {
     lastAuto = null;
   }
 
-  const manualRow = db.prepare(`
-    SELECT created_at
+  // تنبيه الخارجية يُحسب من آخر نسخة يدوية مصنفة خارجية
+  // وقت إنشائها (قرص مختلف وخارج مجلد النسخ)، لا من أي
+  // نسخة يدوية: نسخة سطح المكتب على نفس القرص لا تطفئه،
+  // والصفوف القديمة بلا تصنيف لا تُحسب خارجية بأثر رجعي.
+  const manualRows = db.prepare(`
+    SELECT created_at, details
     FROM audit_log
     WHERE action = 'backup_create'
     ORDER BY id DESC
-    LIMIT 1
-  `).get();
+    LIMIT 1000
+  `).all();
 
-  const lastManualAt = manualRow ? manualRow.created_at : null;
+  const lastManualAt = manualRows.length
+    ? manualRows[0].created_at : null;
+  const externalRow = manualRows.find((row) =>
+    String(row.details || '')
+      .includes('وجهة خارجية على قرص مختلف'));
+  const lastExternalAt = externalRow
+    ? externalRow.created_at : null;
 
   const MANUAL_BACKUP_STALE_DAYS = 30;
-  let manualStale = true;
+  let externalStale = true;
 
-  if (lastManualAt) {
-    const manualTime = new Date(
-      String(lastManualAt).replace(' ', 'T') + 'Z'
+  if (lastExternalAt) {
+    const externalTime = new Date(
+      String(lastExternalAt).replace(' ', 'T') + 'Z'
     ).getTime();
 
-    if (!Number.isNaN(manualTime)) {
-      manualStale =
-        Date.now() - manualTime >
+    if (!Number.isNaN(externalTime)) {
+      externalStale =
+        Date.now() - externalTime >
         MANUAL_BACKUP_STALE_DAYS * 24 * 60 * 60 * 1000;
     }
   }
@@ -19240,16 +33282,66 @@ ipcMain.handle('backup:getStatus', () => {
   return {
     last_auto: lastAuto,
     last_auto_error: lastAutoBackupError,
+    space_warning: lastBackupSpaceWarning,
     last_manual_backup_at: lastManualAt,
-    manual_stale: manualStale,
+    last_external_backup_at: lastExternalAt,
+    external_stale: externalStale,
+    // الاسم القديم بنفس معنى التنبيه الجديد حتى لا ينكسر
+    // قارئ سابق: القدم المقصود قدم الخارجية لا أي يدوية.
+    manual_stale: externalStale,
     manual_stale_days: MANUAL_BACKUP_STALE_DAYS
   };
 });
 
+// شاشة مصالحة ما بعد الاستعادة للمالك وحده: تُقرأ حزمة
+// الأرقام المحفوظة قبل الاستبدال، ولا تُعرض إلا إن ثبت
+// صف تدقيق الاستعادة بمعرفها في القاعدة الحالية (أي إن
+// الاستبدال تم فعلًا)؛ غير ذلك تُحذف الحزمة صامتة.
+ipcMain.handle('backup:getRestoreReconciliation', () => {
+  requireOwner();
+  assertNotTraining('مصالحة الاستعادة');
+  const filePath = path.join(
+    backupsDir(), 'restore-reconciliation.json');
+  let payload = null;
+  try {
+    payload = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+  } catch (error) {
+    return null;
+  }
+  if (!payload || !payload.restoreId) {
+    return null;
+  }
+  const planted = db.prepare(
+    "SELECT id FROM audit_log WHERE action = 'backup_restore' " +
+    'AND instr(details, ?) > 0 LIMIT 1'
+  ).get(String(payload.restoreId));
+  if (!planted) {
+    try { fs.unlinkSync(filePath); } catch (error) { /* لا شيء */ }
+    return null;
+  }
+  return payload;
+});
+
+ipcMain.handle('backup:dismissRestoreReconciliation', () => {
+  requireOwner();
+  assertNotTraining('مصالحة الاستعادة');
+  try {
+    fs.unlinkSync(path.join(
+      backupsDir(), 'restore-reconciliation.json'));
+  } catch (error) { /* أُغلقت أصلًا */ }
+  return { success: true };
+});
+
 ipcMain.handle('backup:restore', async () => {
-  requirePermission('backup:manage');
+  const actor = requirePermission('backup:manage');
+  const actorSnapshot = { id: actor.id, username: actor.username };
   assertNotTraining('الاستعادة');
   return withBackupLock(async () => {
+
+  // إعادة فحص الفاعل بعد انتظار القفل (دفعة الجلسة):
+  // الاستعادة أخطر عملية طويلة، فلا تُفتح حواراتها
+  // ولا تُكشف هوية نسخة لجلسة غير صاحب الطلب.
+  requireSameActorPermission(actorSnapshot.id, 'backup:manage');
 
   const result = await dialog.showOpenDialog(mainWindow, {
     title: 'اختيار ملف نسخة احتياطية للاستعادة',
@@ -19268,10 +33360,30 @@ ipcMain.handle('backup:restore', async () => {
 
   const sourcePath = result.filePaths[0];
 
-  const info = inspectRestoreCandidate(sourcePath);
+  // بعد اختيار الملف وقبل كشف هويته وفرق جنيهاته في
+  // حوار التأكيد لمستخدم قد يكون تبدّل أثناء الحوار.
+  requireSameActorPermission(actorSnapshot.id, 'backup:manage');
 
-  // تأكيد أخير بهوية الملف قبل أي استبدال.
-  const identityLines = restoreIdentityLines(sourcePath, info, false);
+  // اللقطة قبل الفحص والهوية والتأكيد: ما يُفحص ويُعرض
+  // هو نفسه ما سيُثبَّت، وتبديل المصدر أثناء الحوار
+  // لا يغيّر المستعاد. الإلغاء أو أي خطأ يحذف اللقطة.
+  const dir = backupsDir();
+  let snapshotPath = null;
+  let info;
+  let currentIdentity;
+  try {
+    snapshotPath = await createRestoreSnapshot(sourcePath, dir);
+    info = inspectRestoreCandidate(snapshotPath);
+    currentIdentity = currentRestoreIdentity();
+  } catch (error) {
+    if (snapshotPath) removeTempDbFile(snapshotPath);
+    throw error;
+  }
+
+  // تأكيد أخير بهوية الملف وفرق جنيهاته قبل أي استبدال.
+  const identityLines = restoreIdentityLines(
+    sourcePath, info, false, currentIdentity,
+    { statPath: snapshotPath });
   const identityConfirm = await dialog.showMessageBox(mainWindow, {
     type: 'warning',
     title: 'تأكيد استعادة نسخة احتياطية',
@@ -19284,7 +33396,17 @@ ipcMain.handle('backup:restore', async () => {
   });
 
   if (identityConfirm.response !== 0) {
+    removeTempDbFile(snapshotPath);
     return { canceled: true };
+  }
+
+  // بعد التأكيد وقبل التجميد ونسخة الأمان والتقليم:
+  // تبدّل أثناء حوار التأكيد يوقف قبل أي حذف.
+  try {
+    requireSameActorPermission(actorSnapshot.id, 'backup:manage');
+  } catch (error) {
+    removeTempDbFile(snapshotPath);
+    throw error;
   }
 
   // من التأكيد حتى الاستبدال الكتابة مجمدة: بيع يُسجل
@@ -19293,7 +33415,6 @@ ipcMain.handle('backup:restore', async () => {
 
   // نسخة أمان موثقة من القاعدة الحالية قبل أي استبدال، حتى يمكن
   // الرجوع إليها إن حدث أي خطأ لاحق.
-  const dir = backupsDir();
   let safetyPath = path.join(
     dir,
     'pre-restore-' + backupTimestamp() + '.db'
@@ -19304,12 +33425,19 @@ ipcMain.handle('backup:restore', async () => {
   }
 
   try {
-    await createVerifiedBackup(safetyPath);
+    await createVerifiedBackup(
+      safetyPath,
+      () => requireSameActorPermission(
+        actorSnapshot.id, 'backup:manage'
+      ),
+      { allowSchemaIssues: true }
+    );
     // تقليم فوري مع حماية نسخة هذه العملية: استعادات
     // فاشلة متكررة لا تكدس نسخ أمان فوق آخر 3.
     prunePreRestoreBackups(dir, safetyPath);
   } catch (error) {
     writesFrozenReason = null;
+    removeTempDbFile(snapshotPath);
     console.error('فشل إنشاء نسخة الأمان قبل الاستعادة:', error);
 
     throw new Error(
@@ -19319,15 +33447,15 @@ ipcMain.handle('backup:restore', async () => {
     );
   }
 
-  let snapshotPath;
   let restoringUser;
   let restoreOperation;
   try {
-    snapshotPath = await createRestoreSnapshot(sourcePath, dir);
-
-    // إعادة فحص الصلاحية لحظة الاستبدال الفعلي: الجلسة قد تكون
-    // أُبطلت (تعطيل الحساب مثلًا) منذ بدء العملية الطويلة.
-    restoringUser = requirePermission('backup:manage');
+    // إعادة فحص الفاعل نفسه لحظة الاستبدال الفعلي:
+    // الجلسة قد تكون أُبطلت أو تبدّلت لمالك آخر منذ
+    // بدء العملية الطويلة، فلا يكفي أن الحالي مالك.
+    restoringUser = requireSameActorPermission(
+      actorSnapshot.id, 'backup:manage'
+    );
 
     // صف تدقيق الاستعادة نفسه داخل اللقطة قبل الاستبدال
     // بمعرف فريد: فشل قبل الاستبدال لا يترك تدقيقًا كاذبًا
@@ -19340,7 +33468,18 @@ ipcMain.handle('backup:restore', async () => {
       username: restoringUser.username,
       emergency: false
     });
+    // دمج حارسَي الحالية داخل اللقطة قبل زرع التدقيق:
+    // الترخيص الأبعد انتهاءً وأرضية الساعة الأكبر، فلا
+    // تحيي الاستعادة ترخيصًا منتهيًا بساعة مؤخرة ولا
+    // تلغي تجديدًا أحدث من النسخة المستعادة.
+    mergeRestoreGuardsIntoSnapshot(
+      snapshotPath, currentRestoreGuards()
+    );
     plantRestoreAuditInSnapshot(snapshotPath, restoreOperation);
+    writeRestoreReconciliation(dir,
+      restoreReconciliationPayload(
+        info, currentIdentity, sourcePath,
+        restoreOperation.restoreId, false));
   } catch (error) {
     writesFrozenReason = null;
     if (snapshotPath) {
@@ -19372,6 +33511,9 @@ ipcMain.handle('backup:restore', async () => {
 
     fs.copyFileSync(snapshotPath, restoreTmpPath);
     fsyncFile(restoreTmpPath);
+    // إعادة فحص ملف الاستبدال نفسه بعد النسخ كمسار الطوارئ:
+    // نسخ ناقص على قرص ممتلئ لا يصل لإعادة التسمية.
+    validateRestoreCandidate(inspectDatabaseFile(restoreTmpPath));
 
     // حذف بقايا WAL/SHM قبل الاستبدال (الاتصال مغلق ونقطة
     // الحفظ تمت) حتى لا تُقرأ مع القاعدة المستعادة.
@@ -19396,6 +33538,7 @@ ipcMain.handle('backup:restore', async () => {
     );
 
     removeTempDbFile(restoreTmpPath);
+    removeTempDbFile(snapshotPath);
     try {
       fs.unlinkSync(restoreMarkerPath);
     } catch (markerError) { /* لا شيء */ }
@@ -19515,6 +33658,7 @@ app.on('before-quit', (event) => {
       ).run();
       seedTrainingData();
       syncTrainingPharmacyName();
+      syncTrainingPrinter();
 
       const demoOwner = db.prepare(
         "SELECT id, username, display_name, role FROM users " +
@@ -19529,6 +33673,7 @@ app.on('before-quit', (event) => {
           role: demoOwner.role,
           startedAt: new Date().toISOString()
         };
+        sessionLastActivityAt = Date.now();
       }
     } catch (trainingError) {
       console.error('تعذر تجهيز وضع التدريب:', trainingError);
@@ -19549,7 +33694,7 @@ app.on('before-quit', (event) => {
 
       if (choice === 0) {
         try { fs.unlinkSync(TRAINING_FLAG_PATH); } catch (e) {}
-        try { fs.unlinkSync(TRAINING_NAME_PATH); } catch (e) {}
+        clearTrainingSidecars();
         app.relaunch();
         app.exit(0);
       } else {

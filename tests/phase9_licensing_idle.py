@@ -580,7 +580,7 @@ checks.check(
 )
 checks.check(
     "idle timeout goes through doLogout with the agreed message",
-    "تم تسجيل الخروج تلقائيًا بعد ساعتين دون نشاط" in INDEX_HTML
+    "اتقفلت الشاشة تلقائيًا بعد ساعتين دون نشاط" in INDEX_HTML
     and "await doLogout();" in INDEX_HTML,
 )
 checks.check(

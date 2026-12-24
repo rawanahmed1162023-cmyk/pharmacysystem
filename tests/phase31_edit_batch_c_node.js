@@ -122,7 +122,7 @@ licenseRegion = licenseRegion.replace(
 );
 
 const combined =
-  sliceBetween('function hashPassword', 'let currentUser') +
+  sliceBetween('const SCRYPT_N', 'let currentUser') +
   sliceBetween('let currentUser', 'const insertAudit') +
   sliceBetween('const insertAudit', 'function validateUserFields') +
   sliceBetween('function validateUserFields', '\n}\n') + '}\n' +

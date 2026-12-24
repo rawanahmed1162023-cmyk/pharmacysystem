@@ -88,6 +88,7 @@ function requireAnyPermission() {}
 function requirePermission() {
   return ownerUser;
 }
+function hasPermission() { return true; }
 // v2.6.0: handlers now call assertWritable() (read-only license
 // mode) and userFacingError(); these harness sessions are
 // writable, so both are environment stubs here — the real
@@ -119,8 +120,11 @@ function sliceBetween(startMarker, endMarker) {
 const combined =
   sliceBetween('const insertCashbox', '// ===== المرحلة 3أ') +
   sliceBetween('const insertAudit', 'function validateUserFields') +
+  sliceBetween('function effectiveNowMs',
+    'function loginLockKey') +
   sliceBetween('function validateStripDefinition', 'function importMedicineRows') +
   sliceBetween('function periodFilter', 'function isValidFutureExpiryDate') +
+  sliceBetween('function parseStrictExpiryDate', "ipcMain.handle('purchases:complete'") +
   sliceBetween('// ===== تهيئة النسخ والطوارئ قبل بدء التشغيل =====',
     '// ===== نهاية تهيئة النسخ والطوارئ قبل بدء التشغيل =====') +
   sliceBetween('function backupsDir()', "ipcMain.handle('data:exportAll'") +
@@ -131,6 +135,8 @@ const combined =
   sliceBetween("ipcMain.handle('reports:getProfit'", "ipcMain.handle('reports:shiftSummary'") +
   sliceBetween('function zeroValueQuantity', "ipcMain.handle('batches:update'") +
   sliceBetween("ipcMain.handle('data:exportAll'", "ipcMain.handle('backup:createManual'") +
+  sliceBetween('function customerRequestQueue',
+    "ipcMain.handle('purchases:complete'") +
   sliceBetween("ipcMain.handle('requests:list'", "ipcMain.handle('requests:add'");
 
 const exported = {};
@@ -366,10 +372,12 @@ async function main() {
   const adjust = (data) => call('inventory:adjust', data);
   expectError(
     'count above the box tablet total refused',
-    await adjust({ openedId: lot1.id, countedQuantity: 31, reason: 'خطأ' }),
-    'أكبر من عدد'
+    await adjust({ openedId: lot1.id, countedQuantity: 31,
+      expectedSystemQuantity: 15, reason: 'خطأ' }),
+    'أكبر مما يمكن أن يكون في دفعة الفرط'
   );
-  const countRes = await adjust({ openedId: lot1.id, countedQuantity: 13, reason: 'جرد فعلي' });
+  const countRes = await adjust({ openedId: lot1.id, countedQuantity: 13,
+    expectedSystemQuantity: 15, reason: 'جرد فعلي' });
   check('tablet lot count succeeds', countRes.success === true, JSON.stringify(countRes));
   eq('count difference -2 tablets', countRes.difference, -2);
   eq('lot remaining after count', lot(lot1.id).strips_remaining, 13);
@@ -545,7 +553,8 @@ async function main() {
     'رصيد مفتوح'
   );
   const guardCount = await call('inventory:adjust', {
-    openedId: lotsOf(medGuard.id)[0].id, countedQuantity: 0, reason: 'تصفية بالجرد'
+    openedId: lotsOf(medGuard.id)[0].id, countedQuantity: 0,
+    expectedSystemQuantity: 4, reason: 'تصفية بالجرد'
   });
   check('guard setup: counting the revived lot to zero succeeds', guardCount.success === true, JSON.stringify(guardCount));
   const guardChange = await updMed({

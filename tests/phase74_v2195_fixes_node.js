@@ -87,12 +87,13 @@ function sliceBetween(startMarker, endMarker) {
 
 const combined =
   sliceBetween('const insertCashbox', '// ===== المرحلة 3أ') +
-  sliceBetween('function hashPassword', 'let currentUser') +
+  sliceBetween('const SCRYPT_N', 'let currentUser') +
   sliceBetween('function effectiveNowMs', 'const SHIFT_PERMISSIONS') +
   sliceBetween('const insertAudit', 'function validateUserFields') +
   sliceBetween('function verifyCurrentPasswordWithLimit',
     "ipcMain.handle('auth:setSecurityQuestion'") +
-  sliceBetween('function validateStripDefinition',
+  // هوية الاسم/الاسم العربي وحارس التوأم قبل تعريف الشرائط.
+  sliceBetween('function medicineNameKey',
     'function importMedicineRows') +
   sliceBetween('function normalizeDirectoryName',
     'function loadDrugDirectory') +
@@ -315,7 +316,7 @@ async function main() {
 
   db.prepare(
     "UPDATE settings SET value = ? WHERE key = ?"
-  ).run(JSON.stringify({ failures: 4, lockedUntil: 0 }),
+  ).run(JSON.stringify({ failures: 9, lockedUntil: 0 }),
     'login_lock:bd0a23776dddcb7769e672b10818fe7ab52b9f115cc16e7dc951efc80d7ba66e');
   const wrong = __exports.verifyCurrentPasswordWithLimit(
     ownerUser, 'wrong-password');

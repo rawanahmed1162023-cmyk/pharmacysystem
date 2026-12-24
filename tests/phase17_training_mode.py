@@ -38,6 +38,7 @@ Exit code 0 = every check passed, 1 = at least one failure.
 
 import json
 import os
+import pathlib
 import subprocess
 import sys
 from pathlib import Path
@@ -99,7 +100,8 @@ checks.check(
     "TRAINING_MODE needs a flag no older than 12 hours (expired flag deleted)",
     "let TRAINING_MODE = false;" in INDEX_JS
     and "fs.statSync(TRAINING_FLAG_PATH)" in INDEX_JS
-    and "Date.now() - flagStat.mtimeMs <= 12 * 60 * 60 * 1000" in INDEX_JS
+    and "flagAgeMs <= 12 * 60 * 60 * 1000" in INDEX_JS
+    and "TRAINING_FLAG_STALE" in INDEX_JS
     and "fs.unlinkSync(TRAINING_FLAG_PATH);" in INDEX_JS,
 )
 checks.check(
@@ -183,7 +185,7 @@ print("== L3) Renderer + preload wiring ==")
 checks.check(
     "preload exposes the three training channels",
     "ipcRenderer.invoke('app:getMode')" in PRELOAD_JS
-    and "ipcRenderer.invoke('training:enter')" in PRELOAD_JS
+    and "ipcRenderer.invoke('training:enter', options || {})" in PRELOAD_JS
     and "ipcRenderer.invoke('training:exit')" in PRELOAD_JS,
 )
 checks.check(
@@ -218,7 +220,9 @@ print("== L4) Runtime seed invariants (real seed on a real fresh DB) ==")
 # ---------------------------------------------------------------------------
 
 env = dict(os.environ)
-env["NODE_PATH"] = "/tmp/bs3/node_modules"
+bs3 = pathlib.Path.home() / "workspace" / "tools" / "bs3" / "node_modules"
+if bs3.exists():
+    env["NODE_PATH"] = str(bs3)
 proc = subprocess.run(
     ["node", str(HERE / "phase17_seed_node.js")],
     capture_output=True, text=True, timeout=120,

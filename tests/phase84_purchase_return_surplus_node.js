@@ -39,6 +39,7 @@ fs.writeFileSync(
   path.join(realUserData, 'training-mode.flag'), '1'
 );
 
+function formatMoney(v) { return Number(v || 0).toFixed(2); }
 const handlers = {};
 let whenReadyCallback = null;
 const paths = { appData, userData: realUserData };
@@ -166,6 +167,7 @@ async function main() {
     ],
     notes: '', invoiceNumber: 'P84-1',
     paidNow: 611.70, paymentMethod: 'instapay',
+    recipientNumber: '01008408408',
     attempt_key: 'p84-purchase'
   });
   check('purchase paid full instapay',
@@ -260,7 +262,7 @@ async function main() {
   );
   check('ui helper slice exists',
     labelsStart >= 0 && helperEnd > labelsStart);
-  const ui = {};
+  const ui = { formatMoney };
   vm.runInNewContext(
     html.slice(labelsStart, helperEnd) +
     '\nthis.breakdown = purchaseReturnRefundBreakdown;',

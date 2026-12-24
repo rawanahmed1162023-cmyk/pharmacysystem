@@ -33,8 +33,8 @@ check("return request key server", "completedSaleReturnRequests" in INDEX_JS)
 check("return guard UI", "completeReturnInner" in INDEX_HTML)
 check("purchase cache sync", "syncPurchaseMedicineCache" in INDEX_HTML)
 check("name+barcode skip all imports",
-      "قاعدة التخطي (2.14.13" in INDEX_JS
-      and "existingPairs" in INDEX_JS)
+      "قاعدة التخطي: باركودان مختلفان فعلًا" in INDEX_JS
+      and "existingIdentityIndex" in INDEX_JS)
 check("export whitelist", "EXPORT_SETTINGS_KEYS" in INDEX_JS)
 check("overpayment hard reject",
       "رفض كامل لسداد يتجاوز رصيد العميل" in INDEX_JS)

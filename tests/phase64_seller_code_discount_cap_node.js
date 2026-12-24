@@ -137,13 +137,17 @@ const ownerId = Number(db.prepare(`
 __exports.setUser({ id: ownerId, username: 'owner64',
   display_name: 'المالك', role: 'owner',
   permissions_override: null, startedAt: periodStart });
-// سقف الخصم: الفارغ يُرفض ولا يغير المحفوظ، وصفر المكتوب يقبل
-call('settings:update', { shift_discount_cap_percent: '5' });
+// سقف الخصم: الفارغ يُرفض ولا يغير المحفوظ، وصفر المكتوب يقبل.
+// الحفظ يكتب المتغير فعلًا فقط، فحفظ الافتراضي 5 وحده لا
+// يصنع صف settings؛ نبدأ بقيمة غير افتراضية حتى يوجد صف
+// محفوظ يُتحقق أنه لم يتغير بعد الرفض.
+call('settings:update', { shift_discount_cap_percent: '7' });
 expectThrow('empty cap refused',
   () => call('settings:update', { shift_discount_cap_percent: '' }),
   'سقف خصم الوردية مطلوب');
-check('cap stays 5 after empty refusal',
-  one("SELECT value FROM settings WHERE key='shift_discount_cap_percent'").value === '5');
+check('cap stays 7 after empty refusal',
+  one("SELECT value FROM settings WHERE key='shift_discount_cap_percent'").value === '7' &&
+  __exports.shiftControlSettings().discountCapPercent === 7);
 expectThrow('spaces-only cap refused',
   () => call('settings:update', { shift_discount_cap_percent: '   ' }),
   'سقف خصم الوردية مطلوب');
@@ -188,10 +192,42 @@ for (const [name, variant] of [
 check('password unchanged by refused variants',
   __exports.verifyPassword('owner-pass-64',
     one('SELECT password_hash FROM users WHERE id=?', ownerId).password_hash));
-// الكود القانوني يعمل مرة واحدة
+// خمس محاولات فاشلة تقفل الاستعادة خمس دقائق (حد
+// المحاولات الاصطناعي) حتى للكود القانوني، ولا تستهلكه.
+expectThrow('canonical code locked after five failed variants',
+  () => call('auth:recoverOwnerPassword',
+    { code, newPassword: 'newownerpass64' }),
+  'محاولات استعادة فاشلة كثيرة');
+// محاكاة مرور الخمس دقائق: إرجاع lockedUntil للماضي في
+// صف القفل المخزن نفسه، كما يقرأه syntheticAttemptState.
+for (const row of db.prepare(
+  "SELECT key, value FROM settings WHERE key LIKE 'login_lock:%'"
+).all()) {
+  const state = JSON.parse(row.value);
+  state.lockedUntil = 1;
+  db.prepare('UPDATE settings SET value = ? WHERE key = ?')
+    .run(JSON.stringify(state), row.key);
+}
+// قفلا الدخول والتحقق الحالي للمالك قبل الاستعادة.
+const passwordLockKey64 = (name) => 'login_lock:' + crypto
+  .createHash('sha256').update(name, 'utf8').digest('hex');
+for (const name of ['owner64', 'pw_verify:' + ownerId]) {
+  db.prepare(
+    'INSERT INTO settings (key, value) VALUES (?, ?) ' +
+    'ON CONFLICT(key) DO UPDATE SET value = excluded.value'
+  ).run(passwordLockKey64(name), JSON.stringify({
+    failures: 25, lockedUntil: Date.now() + 3600000
+  }));
+}
+// الكود القانوني يعمل مرة واحدة بعد انتهاء القفل
 const ok = call('auth:recoverOwnerPassword',
   { code, newPassword: 'newownerpass64' });
 check('canonical code works once', ok && ok.success === true);
+check('seller recovery clears login and current-password locks',
+  !one('SELECT value FROM settings WHERE key=?',
+    passwordLockKey64('owner64')) &&
+  !one('SELECT value FROM settings WHERE key=?',
+    passwordLockKey64('pw_verify:' + ownerId)));
 expectThrow('canonical replay refused',
   () => call('auth:recoverOwnerPassword',
     { code, newPassword: 'anotherpass64' }), 'استُخدم');

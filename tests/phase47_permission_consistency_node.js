@@ -57,6 +57,7 @@ let dbClosed = false;
 let internalQuit = false;
 let exitConfirmed = false;
 let rendererCartCount = 0;
+let rendererPurchaseCartCount = 0;
 const TRAINING_MODE = false;
 const REAL_USER_DATA_PATH = tempDir;
 const TRAINING_FLAG_PATH = path.join(tempDir, 'training-mode.flag');
@@ -113,6 +114,9 @@ const medId = call('medicines:add', {
 const disposableId = call('medicines:add', {
   name: 'دواء حذف 47', selling_price: 10, min_stock: 0
 }).id;
+const priceMedId = call('medicines:add', {
+  name: 'دواء سعر 47', selling_price: 20, min_stock: 0
+}).id;
 const purchase = call('purchases:complete', {
   supplierId, invoiceNumber: 'P47-1',
   items: [{
@@ -141,6 +145,10 @@ const ACTIONS = {
   'medicines:view': () => call('medicines:getAll'),
   'medicines:add': () => call('medicines:add', {
     name: 'دواء منح 47', selling_price: 12, min_stock: 0
+  }),
+  'medicines:price': () => call('medicines:update', {
+    id: priceMedId, selling_price: 21,
+    expected_selling_price: 20
   }),
   'medicines:delete': () => call('medicines:delete', disposableId),
   'medicines:archive': () => call('medicines:setArchived', {
@@ -182,7 +190,6 @@ const ACTIONS = {
   }),
   'inventory:adjust': () => call('inventory:getBatches'),
   'audit:view': () => call('audit:getLog', {}),
-  'backup:manage': () => call('backup:listAuto'),
   'settings:manage': () =>
     call('settings:update', { pharmacy_name: 'صيدلية 47' }),
   'customers:view': () => call('customers:getAll'),
@@ -195,8 +202,10 @@ const ACTIONS = {
 };
 
 check('every permission has a representative action',
-  ALL.every(p => p === 'users:manage' || ACTIONS[p]),
-  ALL.filter(p => p !== 'users:manage' && !ACTIONS[p]).join(','));
+  ALL.every(p => p === 'users:manage' ||
+    p === 'backup:manage' || ACTIONS[p]),
+  ALL.filter(p => p !== 'users:manage' &&
+    p !== 'backup:manage' && !ACTIONS[p]).join(','));
 
 // مستخدم بلا أي صلاحية: كل فعل يُرفض خادميًا.
 const nobody = seedUser('nobody47', 'morning',
@@ -242,6 +251,21 @@ for (const permission of Object.keys(ACTIONS)) {
     try { fs.unlinkSync(TRAINING_NAME_PATH); } catch (e) {}
   }
 }
+
+// backup:manage استثناء مقصود (دفعة النسخ 2057): للمالك
+// وحده ولا تُمنح لوردية ولو كُتبت في تجاوزها.
+const wouldBeBackup = seedUser('backup47', 'morning',
+  { add: ['backup:manage'], remove: SHIFT.slice() });
+check('backup:manage never effective for shift',
+  !__exports.permissionsForUser(wouldBeBackup)
+    .includes('backup:manage'));
+asUser(wouldBeBackup);
+let backupRejected = false;
+try { call('backup:listAuto'); } catch (error) {
+  backupRejected = /غير مسموحة/.test(error.message);
+}
+check('backup:listAuto rejected for shift even if granted',
+  backupRejected);
 
 // users:manage استثناء مقصود: للمالك وحده ولا تُمنح لوردية.
 const wouldBeAdmin = seedUser('admin47', 'morning',

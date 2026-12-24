@@ -92,12 +92,25 @@ check('same phone with dashes is a duplicate',
   findDuplicateCustomer('اسم تاني', '0101-234-5678', null) !== null);
 check('different name but same phone is a duplicate (phone rule)',
   findDuplicateCustomer('شخص مختلف', '01012345678', null) !== null);
-check('same name with a different phone is allowed',
+const differentPhoneWarning =
+  findDuplicateCustomer('احمد محمد', '01255554444', null);
+check('same full name with a different phone warns',
+  !!differentPhoneWarning &&
+  differentPhoneWarning.namesakeWarning === true &&
+  differentPhoneWarning.id === Number(ahmed));
+findDuplicateCustomer.allowNamesake = true;
+check('confirmed genuine namesake with different phone passes',
   findDuplicateCustomer('أحمد محمد', '01255554444', null) === null);
+check('confirmation never overrides the same phone',
+  findDuplicateCustomer('أحمد محمد', '01012345678', null) !== null);
+findDuplicateCustomer.allowNamesake = false;
 check('same name with no phone on both sides is a duplicate',
   findDuplicateCustomer('سارة علي', '', null) !== null);
-check('same name, existing has a phone, new one has none: allowed',
-  findDuplicateCustomer('أحمد محمد', '', null) === null);
+const phonelessNewWarning =
+  findDuplicateCustomer('أحمد محمد', '', null);
+check('same name, existing has a phone, new one has none: warns',
+  !!phonelessNewWarning &&
+  phonelessNewWarning.namesakeWarning === true);
 check('same name with extra spaces still matches (no-phone case)',
   findDuplicateCustomer('  سارة   علي ', null, null) !== null);
 check('updating the customer himself is not a duplicate',

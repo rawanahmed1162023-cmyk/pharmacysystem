@@ -45,8 +45,8 @@ check("users.permissions_override column exists (create + guarded alter)",
 check("customers.phone_normalized column + index exist",
       "phone_normalized" in DATABASE_JS
       and "idx_customers_phone_normalized" in DATABASE_JS)
-check("user_version stays 1 (no schema-version bump)",
-      "SUPPORTED_USER_VERSION = 1" in DATABASE_JS)
+check("user_version is 5 (current schema)",
+      "SUPPORTED_USER_VERSION = 5" in DATABASE_JS)
 
 print("== B) Control settings ==")
 check("discount cap setting registered with default 5",
@@ -89,7 +89,8 @@ proc = subprocess.run(
     ["node", str(REPO / "tests" / "phase25_owner_control_node.js")],
     capture_output=True, text=True,
     env={"PATH": "/usr/local/bin:/usr/bin:/bin",
-         "NODE_PATH": "/tmp/bs3/node_modules"},
+         "TZ": "Africa/Cairo",
+         "NODE_PATH": str(Path.home() / "workspace" / "tools" / "bs3" / "node_modules") + ":/tmp/bs3/node_modules"},
 )
 output = proc.stdout + proc.stderr
 match = re.search(r"RESULT checks=(\d+) failures=(\d+)", output)

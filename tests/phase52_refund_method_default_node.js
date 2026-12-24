@@ -163,9 +163,9 @@ function doReturn(saleId, qty) {
 }
 
 
-// افتراضي كل وسيلة أصلية: بيع 100 (50 وسيلة + 50 آجل)،
-// سداد الآجل، مرتجع علبة 50 بلا اختيار وسيلة — الفائض 25
-// يرد افتراضيًا بوسيلة الدفع الأصلية فيجتمع 50 عليها.
+// افتراضي فائض الآجل كاش دائمًا (2.19.27): بيع 100
+// (50 وسيلة + 50 آجل)، سداد الآجل، مرتجع علبة 50 بلا
+// اختيار — الأصلي 25 على وسيلته والفائض 25 كاش.
 const methodField = {
   cash: 'cashRefund', card: 'cardRefund',
   wallet: 'walletRefund', instapay: 'instapayRefund'
@@ -197,8 +197,8 @@ for (const method of Object.keys(methodField)) {
   payments[paidField[method]] = 50;
   const { cust, saleId } = makeSale(payments, 2);
   const details = call('sales:getReturnDetails', saleId);
-  check('default is original method (' + method + ')',
-    details.defaultExcessRefundMethod === method,
+  check('default excess is cash (' + method + ')',
+    details.defaultExcessRefundMethod === 'cash',
     JSON.stringify(details.defaultExcessRefundMethod));
   const cashBefore = cashOut();
   const preview = call('sales:returnPreview', {
@@ -206,11 +206,12 @@ for (const method of Object.keys(methodField)) {
     items: [{ saleItemId: saleItemOf(saleId), quantity: 1 }],
     reason: 'افتراضي الوسيلة الأصلية'
   });
-  check('preview without choice uses original (' + method + ')',
+  check('preview without choice excess cash (' + method + ')',
     preview.excessRefund === 25 &&
-    preview.excessRefundMethod === method &&
-    preview.defaultExcessRefundMethod === method &&
-    preview[methodField[method]] === 50,
+    preview.excessRefundMethod === 'cash' &&
+    preview.defaultExcessRefundMethod === 'cash' &&
+    preview[methodField[method]] === (method === 'cash' ? 50 : 25) &&
+    preview.cashRefund === (method === 'cash' ? 50 : 25),
     JSON.stringify(preview));
   const ret = call('sales:return', {
     saleId,
@@ -218,14 +219,16 @@ for (const method of Object.keys(methodField)) {
     reason: 'افتراضي الوسيلة الأصلية',
     requestKey: 'phase52-default-' + method
   });
-  check('return without choice refunds via original (' + method + ')',
-    ret[methodField[method]] === 50 && balanceOf(cust) === 0,
+  check('return without choice excess cash (' + method + ')',
+    ret[methodField[method]] === (method === 'cash' ? 50 : 25) &&
+    ret.cashRefund === (method === 'cash' ? 50 : 25) &&
+    balanceOf(cust) === 0,
     JSON.stringify(ret));
-  check('drawer only for cash default (' + method + ')',
-    cashOut() - cashBefore === (method === 'cash' ? 50 : 0));
-  check('stored method is original (' + method + ')',
+  check('drawer gets cash excess (' + method + ')',
+    cashOut() - cashBefore === (method === 'cash' ? 50 : 25));
+  check('stored method is cash default (' + method + ')',
     one('SELECT excess_refund_method AS m FROM sale_returns WHERE id = ?',
-      ret.returnId).m === method);
+      ret.returnId).m === 'cash');
 }
 
 // تغيير حر: أصلية فيزا والرد كاش، وأصلية كاش والرد محفظة،
@@ -257,18 +260,20 @@ for (const [original, chosen] of changeCases) {
   const audit = one(
     "SELECT details FROM audit_log WHERE action = 'sale_return' " +
     'ORDER BY id DESC LIMIT 1');
-  check('audit flags different method (' + original + '->' + chosen + ')',
-    audit.details.includes('مختلفة عن وسيلة الدفع الأصلية'),
+  check('audit flags non-default method (' + original + '->' + chosen + ')',
+    chosen === 'cash'
+      ? !audit.details.includes('مختلفة عن الافتراضي')
+      : audit.details.includes('مختلفة عن الافتراضي'),
     audit.details);
 }
 
-// مختلط: الأكبر مبلغًا هو الافتراضي.
+// مختلط: الافتراضي كاش مهما كانت الأكبر.
 {
   const { saleId } = makeSale(
     { paidCard: 60, paidWallet: 20, paidDeferred: 20 }, 2);
   const details = call('sales:getReturnDetails', saleId);
-  check('mixed default is largest paid method (card)',
-    details.defaultExcessRefundMethod === 'card',
+  check('mixed default excess is cash',
+    details.defaultExcessRefundMethod === 'cash',
     details.defaultExcessRefundMethod);
 }
 {
@@ -292,8 +297,8 @@ for (const [original, chosen] of changeCases) {
 check('UI sets selector to original method',
   INDEX_HTML.includes('result.defaultExcessRefundMethod') &&
   INDEX_HTML.includes('updateReturnExcessMethodHint'));
-check('UI warns when method differs',
-  INDEX_HTML.includes('مختلفة عن وسيلة الدفع الأصلية'));
+check('UI warns when method differs from cash default',
+  INDEX_HTML.includes('مختلفة عن الافتراضي'));
 
 console.log('phase52 node: ' + (checks - failures) + '/' + checks);
 process.exit(failures ? 1 : 0);

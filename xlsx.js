@@ -64,12 +64,29 @@ function escapeXmlAttr(value) {
   return escapeXmlText(value).replace(/"/g, '&quot;');
 }
 
+function xmlCodePoint(digits, radix) {
+  const codePoint = parseInt(digits, radix);
+  const valid = Number.isSafeInteger(codePoint) &&
+    codePoint >= 0 && codePoint <= 0x10ffff &&
+    !(codePoint >= 0xd800 && codePoint <= 0xdfff) &&
+    codePoint !== 0xfffe && codePoint !== 0xffff &&
+    (codePoint === 0x9 || codePoint === 0xa ||
+      codePoint === 0xd || codePoint >= 0x20);
+  if (!valid) {
+    throw new Error(
+      'ملف Excel تالف: فيه رمز XML غير صالح؛ ' +
+      'اطلب نسخة سليمة من الملف وحاول من جديد'
+    );
+  }
+  return String.fromCodePoint(codePoint);
+}
+
 function unescapeXml(value) {
   return String(value)
     .replace(/&#x([0-9a-fA-F]+);/g, (m, hex) =>
-      String.fromCodePoint(parseInt(hex, 16)))
+      xmlCodePoint(hex, 16))
     .replace(/&#(\d+);/g, (m, dec) =>
-      String.fromCodePoint(parseInt(dec, 10)))
+      xmlCodePoint(dec, 10))
     .replace(/&lt;/g, '<')
     .replace(/&gt;/g, '>')
     .replace(/&quot;/g, '"')
@@ -225,12 +242,68 @@ function sheetXml(rows) {
   return rowParts.join('');
 }
 
+// حد صفوف ورقة Excel الواحدة (دفعة الأداء): جدول
+// بنود بيع صيدلية نشطة يتجاوزه بعد سنين، فالورقة
+// الكبيرة تُقسَّم على أوراق متتابعة «الاسم» ثم
+// «الاسم (2)»… بالترويسة مكررة أول كل ورقة لاحقة،
+// بلا سقوط صف ولا تكراره — مجموع أي عمود رقمي على
+// الأوراق (عدا الترويسات) يطابق مجموع الجدول. الحد
+// قابل للحقن في الاختبارات فقط عبر options.
+const XLSX_MAX_ROWS_PER_SHEET = 1048576;
+
+function splitSheetsForRowLimit(sheets, maxRows) {
+  const limit = Number.isInteger(maxRows) && maxRows >= 2
+    ? maxRows
+    : XLSX_MAX_ROWS_PER_SHEET;
+  const usedNames = new Set(
+    sheets.map((sheet) => String(sheet.name || ''))
+  );
+  const result = [];
+  for (const sheet of sheets) {
+    const rows = sheet.rows || [];
+    if (rows.length <= limit) {
+      result.push(sheet);
+      continue;
+    }
+    const header = rows[0];
+    const dataRows = rows.slice(1);
+    const perSheet = limit - 1;
+    const baseName = String(sheet.name || 'Sheet');
+    for (let start = 0, part = 1;
+         start < dataRows.length;
+         start += perSheet, part += 1) {
+      let name = baseName;
+      if (part > 1) {
+        const suffix = ' (' + part + ')';
+        // اسم ورقة Excel أقصاه 31 حرفًا.
+        name = baseName.slice(0, 31 - suffix.length) + suffix;
+        let extra = 2;
+        while (usedNames.has(name)) {
+          const altSuffix = ' (' + part + '-' + extra + ')';
+          name = baseName.slice(0, 31 - altSuffix.length) +
+            altSuffix;
+          extra += 1;
+        }
+        usedNames.add(name);
+      }
+      result.push({
+        name,
+        rows: [header, ...dataRows.slice(start, start + perSheet)]
+      });
+    }
+  }
+  return result;
+}
+
 // buildXlsx(sheets): sheets = [{name, rows}] وكل صف مصفوفة قيم
 // (نص/رقم/منطقي/null). يعيد Buffer لملف .xlsx صالح.
-function buildXlsx(sheets) {
+function buildXlsx(sheets, options) {
   if (!Array.isArray(sheets) || sheets.length === 0) {
     throw new Error('لا توجد أوراق لبناء ملف Excel');
   }
+  sheets = splitSheetsForRowLimit(
+    sheets, options && options.maxRowsPerSheet
+  );
 
   const contentTypes = [
     '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>',
@@ -462,49 +535,109 @@ function parseSharedStrings(xml) {
   return strings;
 }
 
-// مسار أول ورقة عمل: من workbook.xml وعلاقاته، وباحتياطي أول ملف
-// أوراق موجود في الأرشيف.
+// مسار أول ورقة عمل ظاهرة: من workbook.xml وعلاقاته، وباحتياطي
+// أول ملف أوراق موجود في الأرشيف. ورقة مخفية (state="hidden" أو
+// "veryHidden") لا تُقرأ أبدًا — أسعارها القديمة كانت تُستورد
+// بصمت بدل الورقة الظاهرة (دفعة Excel)؛ وأسماء الأوراق المخفية
+// المتخطاة تُعاد للإبلاغ عنها. كل الأوراق مخفية = لا ورقة
+// صالحة (Excel نفسه يفرض ورقة ظاهرة واحدة على الأقل).
 function firstSheetPath(files) {
   const workbook = files.get('xl/workbook.xml');
   const relsFile = files.get('xl/_rels/workbook.xml.rels');
 
   if (workbook && relsFile) {
     const workbookText = workbook.toString('utf8');
-    const sheetMatch = workbookText.match(/<sheet\b[^>]*>/);
+    const sheetTags = workbookText.match(/<sheet\b[^>]*>/g) || [];
 
-    if (sheetMatch) {
-      const idMatch = sheetMatch[0].match(/r:id="([^"]+)"/);
+    if (sheetTags.length > 0) {
+      const relsText = relsFile.toString('utf8');
+      const relTargets = new Map();
+      const relRegex = /<Relationship\b[^>]*>/g;
+      let relMatch;
 
-      if (idMatch) {
-        const relsText = relsFile.toString('utf8');
-        const relRegex = /<Relationship\b[^>]*>/g;
-        let relMatch;
+      while ((relMatch = relRegex.exec(relsText)) !== null) {
+        const tag = relMatch[0];
+        const relId = (tag.match(/Id="([^"]+)"/) || [])[1];
+        const target = (tag.match(/Target="([^"]+)"/) || [])[1];
 
-        while ((relMatch = relRegex.exec(relsText)) !== null) {
-          const tag = relMatch[0];
-          const relId = (tag.match(/Id="([^"]+)"/) || [])[1];
-          const target = (tag.match(/Target="([^"]+)"/) || [])[1];
-
-          if (relId === idMatch[1] && target) {
-            const clean = target.replace(/^\//, '');
-
-            return clean.startsWith('xl/') ? clean : 'xl/' + clean;
-          }
+        if (relId && target) {
+          relTargets.set(relId, target);
         }
       }
+
+      const hiddenSheetNames = [];
+
+      for (const tag of sheetTags) {
+        const state = (tag.match(/\bstate="([^"]+)"/) || [])[1];
+        const sheetName =
+          unescapeXml((tag.match(/\bname="([^"]*)"/) || [])[1] || '');
+
+        if (state === 'hidden' || state === 'veryHidden') {
+          if (sheetName) {
+            hiddenSheetNames.push(sheetName);
+          }
+          continue;
+        }
+
+        const idMatch = tag.match(/r:id="([^"]+)"/);
+        const target = idMatch ? relTargets.get(idMatch[1]) : null;
+
+        if (target) {
+          const clean = target.replace(/^\//, '');
+
+          return {
+            path: clean.startsWith('xl/') ? clean : 'xl/' + clean,
+            hiddenSheetNames
+          };
+        }
+      }
+
+      // أوراق معلنة وكلها مخفية أو بلا علاقة صالحة: لا احتياطي
+      // لأول ملف أوراق، فهو قد يكون المخفية نفسها.
+      return { path: null, hiddenSheetNames };
     }
   }
 
   for (const name of files.keys()) {
     if (/^xl\/worksheets\/[^/]+\.xml$/.test(name)) {
-      return name;
+      return { path: name, hiddenSheetNames: [] };
     }
   }
 
-  return null;
+  return { path: null, hiddenSheetNames: [] };
 }
 
 function parseSheetRows(xml, sharedStrings, withMeta) {
+  // الأعمدة المخفية (<col hidden="1">): خلاياها تُفرَّغ فلا
+  // تُستورد أسعار عمود مخفي قديم بصمت، والأعمدة التي فُرّغت
+  // فعلًا (كان فيها محتوى) تُبلَّغ بحروفها (دفعة Excel).
+  const hiddenColIndexes = new Set();
+  const colsMatch = xml.match(/<cols\b[^>]*>([\s\S]*?)<\/cols>/);
+
+  if (colsMatch) {
+    const colRegex = /<col\b[^>]*>/g;
+    let colMatch;
+
+    while ((colMatch = colRegex.exec(colsMatch[1])) !== null) {
+      const attrs = colMatch[0];
+
+      if (!/\bhidden="(?:1|true)"/.test(attrs)) {
+        continue;
+      }
+
+      const min = Number((attrs.match(/\bmin="(\d+)"/) || [])[1]);
+      const max = Number((attrs.match(/\bmax="(\d+)"/) || [])[1]);
+
+      if (Number.isInteger(min) && Number.isInteger(max) &&
+          min >= 1 && max >= min) {
+        for (let c = min; c <= Math.min(max, 256); c += 1) {
+          hiddenColIndexes.add(c - 1);
+        }
+      }
+    }
+  }
+
+  const blankedColIndexes = new Set();
   const rows = [];
   const rowRegex =
     /<row\b([^>]*?)(?:\/>|>([\s\S]*?)<\/row>)/g;
@@ -570,6 +703,13 @@ function parseSheetRows(xml, sharedStrings, withMeta) {
         cells.push('');
       }
 
+      if (hiddenColIndexes.has(col)) {
+        if (String(value).trim() !== '') {
+          blankedColIndexes.add(col);
+        }
+        value = '';
+      }
+
       cells[col] = value;
     }
 
@@ -580,19 +720,29 @@ function parseSheetRows(xml, sharedStrings, withMeta) {
     }
   }
 
+  const hiddenColumns = [...blankedColIndexes]
+    .sort((a, b) => a - b)
+    .map((index) => columnName(index));
+
   if (withMeta) {
     // الصفوف الفارغة تسقط لكن أرقام الباقية الحقيقية تبقى،
     // والمخفية موسومة ليقرر المستورد تخطيها والإبلاغ عنها.
-    return rows.filter((row) =>
+    const kept = rows.filter((row) =>
       row.cells.some((cell) => String(cell).trim() !== ''));
+    kept.hiddenColumns = hiddenColumns;
+    return kept;
   }
 
   // نفس شكل مخرجات محلل CSV في الواجهة: إسقاط الصفوف الفارغة تمامًا.
-  return rows.filter((row) => row.some((cell) => String(cell).trim() !== ''));
+  const kept = rows.filter(
+    (row) => row.some((cell) => String(cell).trim() !== ''));
+  kept.hiddenColumns = hiddenColumns;
+  return kept;
 }
 
-// parseXlsx(buffer): يقرأ أول ورقة عمل ويعيد rows كمصفوفة مصفوفات
-// نصية. ملف فاسد/مقطوع/ليس ZIP يرمي خطأً عربيًا واضحًا.
+// parseXlsx(buffer): يقرأ أول ورقة عمل ظاهرة ويعيد rows كمصفوفة
+// مصفوفات نصية، وعليها hiddenColumns وhiddenSheetNames للإبلاغ.
+// ملف فاسد/مقطوع/ليس ZIP يرمي خطأً عربيًا واضحًا.
 // parseXlsxRows: نفس القراءة مع رقم الصف الحقيقي في الورقة
 // وعلم إخفائه لكل صف، لرسائل أخطاء الاستيراد الصحيحة.
 function parseXlsxRows(buffer) {
@@ -616,17 +766,25 @@ function parseXlsxInternal(buffer, withMeta) {
     ? parseSharedStrings(files.get('xl/sharedStrings.xml').toString('utf8'))
     : [];
 
-  const sheetPath = firstSheetPath(files);
+  const sheet = firstSheetPath(files);
 
-  if (!sheetPath || !files.has(sheetPath)) {
-    throw new Error('الملف ليس ملف Excel صالحًا: لا توجد ورقة عمل قابلة للقراءة');
+  if (!sheet.path || !files.has(sheet.path)) {
+    throw new Error(
+      sheet.hiddenSheetNames.length > 0
+        ? 'كل أوراق ملف Excel مخفية؛ أظهر ورقة الأدوية في ' +
+          'الملف ثم أعد الاستيراد'
+        : 'الملف ليس ملف Excel صالحًا: لا توجد ورقة عمل قابلة للقراءة'
+    );
   }
 
-  return parseSheetRows(
-    files.get(sheetPath).toString('utf8'), sharedStrings, withMeta
+  const rows = parseSheetRows(
+    files.get(sheet.path).toString('utf8'), sharedStrings, withMeta
   );
+  rows.hiddenSheetNames = sheet.hiddenSheetNames;
+  return rows;
 }
 
 module.exports = {
-  buildXlsx, parseXlsx, parseXlsxRows, crc32, buildZip
+  buildXlsx, parseXlsx, parseXlsxRows, crc32, buildZip,
+  splitSheetsForRowLimit, XLSX_MAX_ROWS_PER_SHEET
 };
