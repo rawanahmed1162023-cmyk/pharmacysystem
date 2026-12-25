@@ -684,6 +684,33 @@ db.exec(`
 
   CREATE INDEX IF NOT EXISTS idx_inventory_counts_batch
   ON inventory_counts(batch_id);
+
+  -- خسارة تلف مثبت (قرار أحمد 2026-12-25): الحجر وحده
+  -- لا خسارة، والمالك يثبت التلف غير القابل للاسترداد
+  -- فيُسجل أثره يوم الإثبات، والإعدام بعده تصريف كمية
+  -- صفرية القيمة بلا خسارة ثانية ولا حركة درج.
+  CREATE TABLE IF NOT EXISTS inventory_losses (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    medicine_id INTEGER NOT NULL,
+    batch_id INTEGER NOT NULL,
+    quantity INTEGER NOT NULL CHECK (quantity >= 0),
+    opened_quantity INTEGER NOT NULL CHECK (opened_quantity >= 0),
+    loss_cents INTEGER NOT NULL CHECK (loss_cents >= 0),
+    reason TEXT NOT NULL,
+    created_by INTEGER,
+    created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+    disposed_at TEXT,
+    disposed_by INTEGER,
+    disposal_reason TEXT,
+    FOREIGN KEY (medicine_id) REFERENCES medicines(id),
+    FOREIGN KEY (batch_id) REFERENCES batches(id)
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_inventory_losses_created
+  ON inventory_losses(created_at);
+
+  CREATE INDEX IF NOT EXISTS idx_inventory_losses_batch
+  ON inventory_losses(batch_id);
 `);
 
 // فهارس أداء لاستعلامات المخزون والتقارير والسجلات (لا تغيير في بنية الجداول)
@@ -1616,9 +1643,11 @@ const customerPhoneColumns = db.prepare(
 
 if (!customerPhoneColumns.some(column => column.name === 'phone_normalized')) {
   db.exec('ALTER TABLE customers ADD COLUMN phone_normalized TEXT');
-
-  db.exec('CREATE INDEX IF NOT EXISTS idx_customers_phone_normalized ON customers(phone_normalized)');
 }
+// الفهرس خارج فرع إضافة العمود: قاعدة فيها العمود وفهرسه
+// مفقود (نسخة قديمة/حذف يدوي) تستعيده عند كل إقلاع،
+// وإلا رجع بحث التكرار مسحًا كاملًا بصمت.
+db.exec('CREATE INDEX IF NOT EXISTS idx_customers_phone_normalized ON customers(phone_normalized)');
 
 // دفتر ملاحظات الورديات
 // نوته حرة لتسليم الورديات («الدواء الفلاني
@@ -1657,12 +1686,37 @@ db.exec(`
 // بعد العلاج لا عميل سالب، فالتشغيل التالي لا يمس شيئًا،
 // والاستعادة من نسخة قديمة تُعالج بنفس الطريق عند فتحها.
 {
+  // الصيغة تشمل الدين الافتتاحي الفعّال وتستبعد الدفعات
+  // المعكوسة كرصيد العميل الحي تمامًا: تجاهلهما كان يظن
+  // عميلًا رحّلت الصيدلية دينه رصيدًا دائنًا فيسرق تخفيض
+  // دينه ويزرع خروج كاش وهميًا عند كل إقلاع. الجدول
+  // والعمود يُنشآن لاحقًا في هذا الملف، فعلى قاعدة قديمة
+  // لم تصلهما بعد يُحسب غيابهما صفرًا/بلا استبعاد
+  // (جولة 2026-12-25).
+  const healHasOpening = db.prepare(
+    "SELECT name FROM sqlite_master WHERE type = 'table' " +
+    "AND name = 'opening_balances'"
+  ).get();
+  const healPaymentColumns = db.prepare(
+    'PRAGMA table_info(customer_payments)'
+  ).all().map(column => column.name);
+  const healOpeningSql = healHasOpening
+    ? `+ COALESCE((SELECT SUM(MAX(0, ob.amount_cents -
+          COALESCE(ob.reversed_amount_cents, 0)))
+        FROM opening_balances ob
+        WHERE ob.kind = 'customer' AND ob.party_id = c.id), 0)`
+    : '';
+  const healReversedSql =
+    healPaymentColumns.includes('reversed_at')
+      ? ' AND cp.reversed_at IS NULL' : '';
   const negativeCustomers = db.prepare(`
     SELECT c.id AS customer_id,
       COALESCE((SELECT SUM(ROUND(s.deferred_amount * 100))
         FROM sales s WHERE s.customer_id = c.id), 0)
+      ${healOpeningSql}
       - COALESCE((SELECT SUM(ROUND(cp.amount * 100))
-        FROM customer_payments cp WHERE cp.customer_id = c.id), 0)
+        FROM customer_payments cp
+        WHERE cp.customer_id = c.id${healReversedSql}), 0)
       - COALESCE((SELECT SUM(ROUND(sr.deferred_credit * 100))
         FROM sale_returns sr JOIN sales s ON s.id = sr.sale_id
         WHERE s.customer_id = c.id), 0) AS balance_cents
@@ -1936,7 +1990,18 @@ groupCAddColumn('cashbox_transactions', 'corrected_by', 'INTEGER');
 // مصروف محذوف قبل الختم تبقى بلا تصنيف فتُعرض كذلك.
 groupCAddColumn('expense_movements', 'category_snapshot', 'TEXT');
 groupCAddColumn('expense_movements', 'title_snapshot', 'TEXT');
-db.prepare(`
+// شرط وجود رخيص قبل التعبئة عند كل إقلاع: SELECT 1
+// يقف عند أول صف يحتاجها، وبلا صف لا تُنفذ كتابة
+// UPDATE أصلًا — البيانات الناتجة كما كانت حرفيًا.
+const expenseSnapshotPending = db.prepare(`
+  SELECT 1 AS pending FROM expense_movements
+  WHERE category_snapshot IS NULL
+    AND EXISTS (
+      SELECT 1 FROM expenses e
+      WHERE e.id = expense_movements.expense_id)
+  LIMIT 1
+`).get();
+if (expenseSnapshotPending) db.prepare(`
   UPDATE expense_movements
   SET category_snapshot = (
         SELECT e.category FROM expenses e
@@ -1964,7 +2029,12 @@ for (const column of [
 // الحساب تسمي من نفّذ فعلًا لا اسم اليوم.
 for (const table of ['sales', 'purchases', 'customer_payments']) {
   groupCAddColumn(table, 'executor_name', 'TEXT');
-  db.prepare(
+  const executorPending = db.prepare(
+    'SELECT 1 AS pending FROM ' + table +
+    ' WHERE executor_name IS NULL ' +
+    'AND created_by IS NOT NULL LIMIT 1'
+  ).get();
+  if (executorPending) db.prepare(
     'UPDATE ' + table + ' SET executor_name = (' +
     'SELECT COALESCE(u.display_name, u.username) FROM users u ' +
     'WHERE u.id = ' + table + '.created_by) ' +
@@ -2090,6 +2160,29 @@ groupCAddColumn('sales', 'sale_date', 'TEXT');
 groupCAddColumn('sales', 'backdated_reason', 'TEXT');
 groupCAddColumn('sales', 'backdated_money_location', 'TEXT');
 groupCAddColumn('sales', 'backdated_closing_id', 'INTEGER');
+
+// فهارس batch_id (أداء سقف الجرد): سقف الجرد الفيزيائي
+// يجمع لكل تشغيلة مشتراها ومرتجع شرائها وعكس مرتجعها
+// ومباعها ومرتجع بيعها وعلبها المفتوحة بستة استعلامات
+// WHERE batch_id/source_batch_id = ? — بلا فهرس كل واحد
+// مسح كامل لجدوله يكبر مع عمر الصيدلية، وبها بحث فهرسي.
+// فهارس idx_* يجوز غيابها في نسخة استعادة قديمة لأن
+// الإقلاع يعيدها، وبصمة الاستعادة مجددة بها في الدفعة
+// نفسها فلا تُرفض نسخ هذا الإصدار.
+db.exec(`
+  CREATE INDEX IF NOT EXISTS idx_sale_item_batches_batch
+  ON sale_item_batches(batch_id);
+  CREATE INDEX IF NOT EXISTS idx_sale_return_item_batches_batch
+  ON sale_return_item_batches(batch_id);
+  CREATE INDEX IF NOT EXISTS idx_purchase_items_batch
+  ON purchase_items(batch_id);
+  CREATE INDEX IF NOT EXISTS idx_purchase_return_items_batch
+  ON purchase_return_items(batch_id);
+  CREATE INDEX IF NOT EXISTS idx_purchase_return_reversal_items_batch
+  ON purchase_return_reversal_items(batch_id);
+  CREATE INDEX IF NOT EXISTS idx_opened_stock_source_batch
+  ON opened_stock(source_batch_id);
+`);
 
 // ترقيم إصدار المخطط: كل ما سبق (إنشاء الجداول وفحوص
 // الأعمدة والتعبئات) يعمل كما هو على القواعد القديمة،

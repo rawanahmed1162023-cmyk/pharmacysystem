@@ -93,7 +93,7 @@ function sliceBetween(src, a, b) {
   return src.slice(start, end);
 }
 let combined = (sliceBetween(
-  INDEX_JS, 'const BACKUP_CORE_TABLES', '\n\nconst SUPPORTED_USER_VERSION') + '\nconst SUPPORTED_USER_VERSION = 5;\n' +
+  INDEX_JS, 'const BACKUP_CORE_TABLES', '// قاعدة صفرية/مفقودة') + '\n' +
   sliceBetween(
   INDEX_JS, 'const insertCashbox', '// نسخة تلقائية عند بدء التشغيل'))
   .replace('path.join(__dirname,', 'path.join(REPO,')
@@ -763,7 +763,7 @@ function mutateDb(file, sql) {
     false, __exports.currentRestoreIdentity()).join('\n');
   check('3 returning new user shows role + extra permissions',
     newUserLines.includes('newshift') &&
-    newUserLines.includes('evening') &&
+    newUserLines.includes('وردية مسائية') &&
     newUserLines.includes('صلاحيات فوق قالب الوردية'),
     newUserLines.slice(-900));
   // all optional tables absent together still passes gate

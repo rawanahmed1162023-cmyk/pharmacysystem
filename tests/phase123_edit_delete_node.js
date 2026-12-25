@@ -98,6 +98,13 @@ async function main() {
   const login = await call('auth:login',
     { username: 'demo', password: 'demo1234' });
   check('owner login', login.success !== false, JSON.stringify(login));
+  // حارس الدرج السالب: رصيد افتتاحي مسجل قبل أي سداد كاش.
+  const opening = await call('treasury:addManual', {
+    direction: 'in', amount: 100000,
+    notes: 'رصيد افتتاحي 123', attempt_key: key('opening')
+  });
+  check('opening drawer seeded', opening.success !== false,
+    JSON.stringify(opening));
 
   const med = await call('medicines:add', {
     name: 'دواء 123', barcode: 'P123-001',

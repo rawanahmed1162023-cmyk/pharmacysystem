@@ -317,7 +317,7 @@ async function main() {
     } catch (error) {
       check('rolled clock blocks ' + name,
         String(error.message).includes('ساعة الجهاز متراجعة') &&
-        String(error.message).includes('كلّم البائع') &&
+        String(error.message).includes('من غير كود بائع') &&
         String(error.message).includes('ما تقدّمهاش'),
         error.message);
     }

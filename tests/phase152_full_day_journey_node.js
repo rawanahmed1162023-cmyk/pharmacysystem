@@ -162,7 +162,7 @@ async function main() {
     displayName: 'كاشير 152', password: 'pass1234', role: 'morning' });
   check('cashier created', cashier.success === true, JSON.stringify(cashier));
   const trainee = await call('users:create', { username: 'trainee152',
-    displayName: 'متدرب 152', password: 'pass1234', role: 'evening' });
+    displayName: 'متدرب 152', password: 'trainee152pass', role: 'evening' });
   check('trainee created', trainee.success === true, JSON.stringify(trainee));
   const strip = await call('users:setPermissions', { id: trainee.id,
     add: [], remove: SHIFT });
@@ -170,7 +170,7 @@ async function main() {
 
   await call('auth:logout');
   const tLogin = await call('auth:login',
-    { username: 'trainee152', password: 'pass1234' });
+    { username: 'trainee152', password: 'trainee152pass' });
   check('trainee login', tLogin.success !== false, JSON.stringify(tLogin));
   const tSale = await call('sales:complete', {
     items: [{ id: med.id, quantity: 1, unit: 'box' }], paidCash: 50,

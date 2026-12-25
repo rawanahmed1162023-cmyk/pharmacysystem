@@ -37,11 +37,22 @@ CREATE TABLE medicines (
   min_stock INTEGER DEFAULT 10,
   strips_per_box INTEGER,
   tablets_per_box INTEGER
+);
+CREATE TABLE batches (
+  id INTEGER PRIMARY KEY,
+  medicine_id INTEGER,
+  quantity INTEGER DEFAULT 0,
+  expiry_date TEXT,
+  recalled_at TEXT
 );`);
 
 function readAllSettings() { return {}; }
 function validateStripDefinition() { return null; }
 function validateTabletDefinition() { return null; }
+function assertSingleStripDefinition() {}
+function hasMoreThanTwoDecimals(v) {
+  return Math.abs(v * 100 - Math.round(v * 100)) > 1e-9;
+}
 const auditLog = [];
 function logAudit(action, entity, id, details) {
   auditLog.push({ action, details });

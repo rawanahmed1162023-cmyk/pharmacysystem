@@ -870,9 +870,9 @@ async function main() {
       '// ===== نهاية نواة التصدير الشامل =====') +
     '\nreturn { EXPORT_TABLES, collectExportTables };'
   )();
-  check('export tables include opening_balances (32)',
+  check('export tables include opening_balances (33)',
     exportCore124.EXPORT_TABLES.includes('opening_balances') &&
-    exportCore124.EXPORT_TABLES.length === 32,
+    exportCore124.EXPORT_TABLES.length === 33,
     exportCore124.EXPORT_TABLES.join(','));
   const collected124 = exportCore124.collectExportTables(db);
   const openingSheet = collected124.find(
@@ -949,9 +949,9 @@ async function main() {
       '\n\nconst SUPPORTED_USER_VERSION') +
     '\nconst SUPPORTED_USER_VERSION = 5;\n' +
     slice124('function inspectDatabaseFile(filePath, options) {',
-      '// فحص سلامة النسخة في عملية منفصلة') +
+      'function validateRestoreCandidate(info) {') +
     slice124('function validateRestoreCandidate(info) {',
-      'function inspectRestoreCandidate(sourcePath) {') +
+      'function removeTempDbFile(filePath) {') +
     '\nreturn { RESTORE_REQUIRED_TABLES,' +
     ' inspectDatabaseFile, validateRestoreCandidate };'
   )(Database);

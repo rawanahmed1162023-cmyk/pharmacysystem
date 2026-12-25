@@ -370,8 +370,14 @@ function craftXlsx(sheets) {
         ignoredColumns: summary.ignoredColumns,
         hiddenColumns: summary.hiddenColumns,
         hiddenSheetNames: summary.hiddenSheetNames,
+        sheetName: summary.sheetName,
+        otherVisibleSheetNames: summary.otherVisibleSheetNames,
+        errorCells: summary.errorCells,
         withoutPurchasePrice: summary.withoutPurchasePrice,
+        withoutPurchasePriceRows: summary.withoutPurchasePriceRows,
         sellingNotAbovePurchase: summary.sellingNotAbovePurchase,
+        sellingNotAbovePurchaseRows:
+          summary.sellingNotAbovePurchaseRows,
         cellCountErrorRows: summary.cellCountErrorRows
       }),
     JSON.stringify(result.fileSummary));

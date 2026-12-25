@@ -760,20 +760,19 @@ async function main() {
     await call('notes:add', { text: '   ' }),
     'اكتب نص الملاحظة');
 
-  // وردية تانية لا تنجز ولا تحذف ملاحظة غيرها
+  // وردية تانية تنجز ملاحظة غيرها باسمها (منفّذ «اطلبه»
+  // وردية أخرى غالبًا — دفعة النواقص، وphase157 يثبتها
+  // رحلة كاملة) لكن لا تحذفها
   asUser(shift2);
-  expectError('another shift cannot complete the note',
-    await call('notes:setDone', { id: note1.id }),
-    'لصاحبها أو المالك');
   expectError('another shift cannot delete the note',
     await call('notes:delete', note1.id),
     'لصاحبها أو المالك');
-
-  // صاحبها ينجزها: تختفي من المفتوحة وتبقى محفوظة
-  asUser(shift);
   const doneResult = await call('notes:setDone', { id: note1.id });
-  check('author completes own note', doneResult.success === true,
-    JSON.stringify(doneResult));
+  check('another shift completes the note in its name',
+    doneResult.success === true, JSON.stringify(doneResult));
+
+  // تختفي من المفتوحة وتبقى محفوظة
+  asUser(shift);
   notesList = await call('notes:list', {});
   eq('open count drops after done', notesList.open_count, 1);
   check('done note hidden from open list',
@@ -785,7 +784,7 @@ async function main() {
   const doneNote = ownerNotes.notes.find(note => note.id === note1.id);
   check('completed note retained for owner', Boolean(doneNote));
   check('completed note names who completed it',
-    doneNote && doneNote.done_by_name === 'وردية صباحية' &&
+    doneNote && doneNote.done_by_name === 'وردية مسائية' &&
       Boolean(doneNote.done_at),
     JSON.stringify(doneNote));
 

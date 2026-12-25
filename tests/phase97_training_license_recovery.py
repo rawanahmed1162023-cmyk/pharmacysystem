@@ -43,8 +43,8 @@ check("stale training flag asks with real default",
       and "12 * 60 * 60 * 1000" in JS
       and JS.index("resolveStaleTrainingFlag();")
       < JS.index("const recovery = recoverInterruptedRestore();"))
-check("negative-age training flag is stale and asked, real default",
-      "flagAgeMs < 0" in JS
+check("negative-age training flag beyond one minute is stale and asked, real default",
+      "flagAgeMs < -60 * 1000" in JS
       and "flagAgeMs > TRAINING_RELAUNCH_GRACE_MS" in JS
       and "عند الفتح التالي بعد 12 ساعة من دخول التدريب" in GUIDE
       and "وبعد 12 ساعة من دخول التدريب يرجع" not in GUIDE)

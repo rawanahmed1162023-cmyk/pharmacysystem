@@ -33,14 +33,18 @@ check("generalized guard exists",
 guard = JS.split(
     "function assertClockNotRolledBackForFinancial", 1)[1].split(
     "function loginLockKey", 1)[0]
-check("guard renews floor via effectiveNowMs",
-      "effectiveNowMs()" in guard)
+check("guard evaluates clock state",
+      "evaluateClockState()" in guard)
 check("guard does not read clock floor itself",
       "clock_floor_ms" not in guard)
 check("zero tolerance kept",
       "realNow >= effectiveFloor" in guard)
-check("block message sends user to seller, no advancing",
-      guard.count("كلّم البائع وما تقدّمهاش") == 2)
+check("forward jump blocks temporarily",
+      "clock_forward_jump_financial_blocked" in guard
+      and "موقوف مؤقتًا" in guard)
+check("block message auto-resumes, no seller code",
+      guard.count("من غير كود بائع") == 3
+      and "كلّم البائع" not in guard)
 check("no tolerance or override built",
       "clockRollbackTolerance" not in JS
       and "clock_rollback_override" not in JS)

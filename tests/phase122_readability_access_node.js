@@ -163,6 +163,14 @@ async function main() {
   const login = await call('auth:login',
     { username: 'demo', password: 'demo1234' });
   check('owner login', login.success !== false, JSON.stringify(login));
+  // حارس الدرج السالب: الشراء الكاش يحتاج رصيدًا افتتاحيًا
+  // مسجلًا أولًا كما في صيدلية حقيقية، لا درجًا سالبًا.
+  const opening = await call('treasury:addManual', {
+    direction: 'in', amount: 200000,
+    notes: 'رصيد افتتاحي 122', attempt_key: key('opening')
+  });
+  check('opening drawer seeded', opening.success !== false,
+    JSON.stringify(opening));
 
   const supplier = await call('suppliers:add', {
     name: 'مورد القراءة 122', phone: '0100122',
@@ -227,6 +235,13 @@ async function main() {
     name: 'دواء كبير 122', barcode: 'P122-002',
     selling_price: 6000, min_stock: 0, attempt_key: key('med2')
   });
+  const opening2 = await call('treasury:addManual', {
+    direction: 'in', amount: 200000,
+    notes: 'رصيد افتتاحي قبل الشراء الكبير 122',
+    attempt_key: key('opening2')
+  });
+  check('drawer reseeded for big purchase',
+    opening2.success !== false, JSON.stringify(opening2));
   const big = await call('purchases:complete', {
     supplierId: supplier.id,
     items: [{

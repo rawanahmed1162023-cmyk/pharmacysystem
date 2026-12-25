@@ -69,7 +69,10 @@ allowed = ("net.toFixed(2) : ''", "effective.toFixed(2) : '0'",
            "Number(medicine.purchase_price).toFixed(2) : ''",
            "(Math.max(netCents", "includes(query)",
            "(cents / 100).toFixed(2)",
-           "roundedSellingPrice(medicine.selling_price).toFixed(2)")
+           "roundedSellingPrice(medicine.selling_price).toFixed(2)",
+           "Number(cartLine.sellingPrice).toFixed(2)",
+           "freshSelling.toFixed(2)",
+           "Number(cartLine.purchasePrice).toFixed(2)")
 printable = HTML[HTML.index("function showPrintableInvoice"):
                  HTML.index("async function printLastReturn")]
 labels_print = HTML[HTML.index("function printSelectedLabels"):

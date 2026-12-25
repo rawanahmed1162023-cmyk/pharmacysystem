@@ -460,6 +460,13 @@ const apiStub = new Proxy({}, {
 const start = HTML.indexOf('<script>\nconst api');
 const end = HTML.indexOf('</script>', start);
 let src = HTML.slice(start + '<script>'.length, end);
+// السكربت الثاني آخر الصفحة يربط Enter لنماذج تقع
+// عناصرها بعد الرئيسي (تحصيل/مصروف/خزينة)؛ تشغيل
+// الرئيسي وحده كان يخفي ربطًا ميتًا في التحليل الحقيقي.
+const secondStart = HTML.lastIndexOf('<script>');
+const secondEnd = HTML.indexOf('</script>', secondStart);
+src += '\n' + HTML.slice(
+  secondStart + '<script>'.length, secondEnd);
 src += '\n;globalThis.__x = {' +
   'showSection, kbScope, kbDialogOpen, kbShortcutsFor, doLogin,' +
   'doChangePassword, closeChangePasswordPanel, editExpense,' +

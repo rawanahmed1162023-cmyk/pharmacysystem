@@ -144,6 +144,7 @@ const combined =
   sliceBetween("ipcMain.handle('sales:getReturnDetails'", "ipcMain.handle('expenses:add'") +
   sliceBetween("ipcMain.handle('reports:getProfit'", "ipcMain.handle('reports:shiftSummary'") +
   sliceBetween('function zeroValueQuantity', "ipcMain.handle('batches:update'") +
+  sliceBetween('function undisposedInventoryLoss', "ipcMain.handle('batches:find'") +
   sliceBetween("ipcMain.handle('data:exportAll'", "ipcMain.handle('backup:createManual'") +
   sliceBetween('function customerRequestQueue',
     "ipcMain.handle('purchases:complete'") +
@@ -309,16 +310,16 @@ async function main() {
   eq('strip line: quantity 1 (remainder below a box)', sale3Items[1].quantity, 1);
   eq('strip line: derived strip price', sale3Items[1].unit_price, 11);
   eq('decomposed sale total', sale3.total, 44);
-  eq('strip remainder auto-opened the last NEAR box', batchQty(nearBatch), 0);
-  eq('box line drew sealed from FAR', batchQty(farBatch), 4);
+  eq('whole box drew the last NEAR box (FEFO before remainder)', batchQty(nearBatch), 0);
+  eq('strip remainder auto-opened FAR', batchQty(farBatch), 4);
   stripLots = lotsOf(stripId);
   eq('second lot created by the remainder strip', stripLots.length, 2);
   const lot2 = stripLots[1];
   eq('lot2 remaining', lot2.strips_remaining, 2);
-  eq('lot2 cost out (1 of 3 at 30.00)', lot2.cost_out_cents, 1000);
+  eq('lot2 cost out (1 of 3 at 24.00)', lot2.cost_out_cents, 800);
   const sale3BatchAllocs = db.prepare('SELECT * FROM sale_item_batches WHERE sale_item_id = ?').all(sale3Items[0].id);
-  eq('box line batch allocation from FAR', sale3BatchAllocs.length === 1 && sale3BatchAllocs[0].batch_id, farBatch);
-  eq('box line batch cost', sale3BatchAllocs[0].unit_cost, 24);
+  eq('box line batch allocation from NEAR', sale3BatchAllocs.length === 1 && sale3BatchAllocs[0].batch_id, nearBatch);
+  eq('box line batch cost', sale3BatchAllocs[0].unit_cost, 30);
 
   // ===== D) سلة مختلطة: خصم مبلغ + دفع مقسّم =====
   const sale4 = await sell({
@@ -345,8 +346,8 @@ async function main() {
 
   // ===== E) خصم نسبة (تحويل الواجهة الحقيقي) + دفع مقسّم =====
   const pctSubtotalCents = 2 * 1100 + 1 * 5000; // شريطان + علبة عادية
-  const pctDiscount = percentDiscountCents(pctSubtotalCents, 2500) / 100;
-  eq('renderer converts 25% of 72.00 to 18.00', pctDiscount, 18);
+  const pctDiscount = percentDiscountCents(pctSubtotalCents, 3000) / 100;
+  eq('renderer converts 30% of 72.00 to 22.00 (round up)', pctDiscount, 22);
   // خصم 25٪ يهبط بصافي الشريطين (16.50) تحت تكلفتهما (18.00):
   // بقرار المالك 2026-12-20 البيع تحت التكلفة للمالك فقط وبعد
   // تأكيد صريح منه؛ البائع هنا المالك، فيُرفض أولًا بطلب التأكيد
@@ -356,7 +357,7 @@ async function main() {
       { id: stripId, quantity: 2, unit: 'strip' },
       { id: plainId, quantity: 1, unit: 'box' }
     ],
-    discount: pctDiscount, paidCash: 20, paidCard: 34
+    discount: pctDiscount, paidCash: 20, paidCard: 30
   });
   expectError('percent sale below cost needs owner confirmation first',
     sale5Unconfirmed, 'BELOW_COST_CONFIRM');
@@ -365,13 +366,13 @@ async function main() {
       { id: stripId, quantity: 2, unit: 'strip' },
       { id: plainId, quantity: 1, unit: 'box' }
     ],
-    discount: pctDiscount, paidCash: 20, paidCard: 34,
+    discount: pctDiscount, paidCash: 20, paidCard: 30,
     confirmBelowCost: true
   });
   check('percent-discount sale succeeds', Number.isInteger(sale5.saleId), JSON.stringify(sale5));
-  eq('percent sale net closes to the cent', sale5.total, 54);
+  eq('percent sale net closes to the cent', sale5.total, 50);
   eq('percent sale: lot2 exhausted first', lot(lot2.id).strips_remaining, 0);
-  eq('percent sale: lot2 cost closed exactly', lot(lot2.id).cost_out_cents, 3000);
+  eq('percent sale: lot2 cost closed exactly', lot(lot2.id).cost_out_cents, 2400);
   stripLots = lotsOf(stripId);
   eq('percent sale: third lot auto-opened from FAR', stripLots.length, 3);
   const lot3 = stripLots[2];
@@ -383,7 +384,7 @@ async function main() {
   eq('percent sale strip line exists', sale5Items.length, 1);
   const sale5Opened = db.prepare('SELECT * FROM sale_item_opened WHERE sale_item_id = ? ORDER BY opened_id').all(sale5Items[0].id);
   eq('strip line spans two lots (opened FEFO order)', sale5Opened.length, 2);
-  eq('first allocation closes lot2 at exact cost', sale5Opened[0].total_cost, 10);
+  eq('first allocation closes lot2 at exact cost', sale5Opened[0].total_cost, 8);
   eq('second allocation from lot3', sale5Opened[1].total_cost, 8);
 
   // ===== F) نقص المخزون يُرفض نظيفًا =====
@@ -483,9 +484,9 @@ async function main() {
   });
   check('full strip return succeeds', ret5.success === true, JSON.stringify(ret5));
   eq('refund cash follows the original split', ret5.cashRefund, 6.11);
-  eq('refund card follows the original split', ret5.cardRefund, 10.39);
+  eq('refund card follows the original split', ret5.cardRefund, 9.17);
   eq('lot2 restored by the return', lot(lot2.id).strips_remaining, 1);
-  eq('lot2 cost rolled back', lot(lot2.id).cost_out_cents, 2000);
+  eq('lot2 cost rolled back', lot(lot2.id).cost_out_cents, 1600);
   eq('lot3 restored to full after full consumption path', lot(lot3.id).strips_remaining, 3);
   eq('lot3 cost fully rolled back', lot(lot3.id).cost_out_cents, 0);
   const ret5Opened = db.prepare(
@@ -494,7 +495,7 @@ async function main() {
     'WHERE sri.sale_item_id = ? ORDER BY srio.opened_id'
   ).all(sale5StripItem.id);
   eq('return recorded per-lot restorations', ret5Opened.length, 2);
-  eq('restoration cost lot2', ret5Opened[0].total_cost, 10);
+  eq('restoration cost lot2', ret5Opened[0].total_cost, 8);
   eq('restoration cost lot3', ret5Opened[1].total_cost, 8);
   const ret5Cash = db.prepare(
     "SELECT COALESCE(SUM(amount), 0) AS s FROM cashbox_transactions WHERE source = 'sale_return' AND reference_id = ?"
@@ -723,14 +724,14 @@ async function main() {
   // لاحقًا انضم completed_attempt_requests لقائمة النسخ
   // الاحتياطي وحدها، ثم purchase_return_reversal_items
   // (عكس مرتجع الشراء) للقائمتين فصار العدّ 34 / 32.
-  check('backup core tables count is 34 incl. completed_attempt_requests and purchase_return_reversal_items, no duplicates',
-    __exports.BACKUP_CORE_TABLES.length === 34 &&
+  check('backup core tables count is 35 incl. completed_attempt_requests and purchase_return_reversal_items, no duplicates',
+    __exports.BACKUP_CORE_TABLES.length === 35 &&
     __exports.BACKUP_CORE_TABLES.includes('completed_attempt_requests') &&
     __exports.BACKUP_CORE_TABLES.includes('purchase_return_reversal_items') &&
-    new Set(__exports.BACKUP_CORE_TABLES).size === 34,
+    new Set(__exports.BACKUP_CORE_TABLES).size === 35,
     __exports.BACKUP_CORE_TABLES.join(','));
   check('opened_stock is a backup core table', __exports.BACKUP_CORE_TABLES.includes('opened_stock'));
-  eq('export tables count is 32', __exports.EXPORT_TABLES.length, 32);
+  eq('export tables count is 33', __exports.EXPORT_TABLES.length, 33);
   check('opening_balances is exported', __exports.EXPORT_TABLES.includes('opening_balances'));
   check('opened_stock is exported', __exports.EXPORT_TABLES.includes('opened_stock'));
   check('purchase_return_reversal_items is exported',
@@ -738,14 +739,14 @@ async function main() {
 
   const exportResult = await call('data:exportAll', 'xlsx');
   check('export succeeds', exportResult.success === true, JSON.stringify(exportResult));
-  eq('export reports 32 tables', exportResult.tables, 32);
+  eq('export reports 33 tables', exportResult.tables, 33);
   const xlsxHead = fs.readFileSync(exportPath).slice(0, 2).toString('latin1');
   check('exported file is a real xlsx (zip) container', xlsxHead === 'PK', xlsxHead);
 
   const csvResult = await call('data:exportAll', 'csv');
   check('csv export succeeds', csvResult.success === true, JSON.stringify(csvResult));
   const csvFiles = fs.readdirSync(csvResult.directory);
-  eq('csv export writes one file per table plus readme', csvFiles.length, 33);
+  eq('csv export writes one file per table plus readme', csvFiles.length, 34);
   check('csv export includes purchase_return_reversal_items.csv',
     csvFiles.includes('purchase_return_reversal_items.csv'));
   check('csv export includes opening_balances.csv', csvFiles.includes('opening_balances.csv'));

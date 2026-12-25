@@ -150,6 +150,12 @@ async function main() {
   check('medicines add',
     Number.isInteger(med.id) && Number.isInteger(med475.id),
     JSON.stringify([med, med475]));
+  // عهدة درج قبل شراء كاش (حارس الدرج السالب لاحق لكتابة
+  // الاختبار)؛ تُمسح حركات الخزينة بعد الشراء كما كان.
+  await call('treasury:addManual', {
+    direction: 'in', amount: 20000, notes: 'عهدة 118',
+    attempt_key: 'p118-float'
+  });
   const purchase = await call('purchases:complete', {
     supplierId: supplier.id,
     items: [
@@ -178,7 +184,8 @@ async function main() {
   const saleItemOf = (saleId) => one(
     'SELECT id FROM sale_items WHERE sale_id=?', saleId).id;
   const addCustomer = async (name, phone) => {
-    const created = await call('customers:add', { name, phone });
+    const created = await call('customers:add',
+      { name, phone, confirmDuplicateCustomer: true });
     check('add customer ' + name,
       Number.isInteger(created.id), JSON.stringify(created));
     return created.id;
@@ -219,7 +226,7 @@ async function main() {
   async function makeUser(username, keep, add) {
     const created = await call('users:create', {
       username, displayName: username,
-      password: 'pass1234', role: 'morning'
+      password: 'Pass-' + username + '-118!', role: 'morning'
     });
     check('create ' + username, created.success === true,
       JSON.stringify(created));
@@ -241,7 +248,7 @@ async function main() {
   }
 
   await makeUser('p118counter', ['sales:create', 'medicines:view']);
-  await loginAs('p118counter', 'pass1234');
+  await loginAs('p118counter', 'Pass-p118counter-118!');
   const masked = await call('customers:getAll');
   check('masked getAll returns rows', Array.isArray(masked),
     JSON.stringify(masked));
@@ -477,7 +484,7 @@ async function main() {
   // غير المالك ولو معه إدارة العملاء لا ينقل.
   await makeUser('p118manager', ['customers:view'],
     ['customers:manage']);
-  await loginAs('p118manager', 'pass1234');
+  await loginAs('p118manager', 'Pass-p118manager-118!');
   const nonOwner = await call('customers:transferPayment', {
     paymentId: wrongPayment.id, toCustomerId: mohamed,
     reason: 'محاولة غير مالك'
@@ -682,7 +689,7 @@ async function main() {
         await call('customers:getAll');
       return true;
     },
-    prompt: () => promptAnswers.shift(),
+    appPrompt: async () => promptAnswers.shift(),
     confirm: () => true,
     alert: (message) => uiAlerts.push(String(message)),
     api: {

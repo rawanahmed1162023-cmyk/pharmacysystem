@@ -517,16 +517,21 @@ function unzipEntries(buffer) {
 
 function parseSharedStrings(xml) {
   const strings = [];
-  const siRegex = /<si\b[^>]*>([\s\S]*?)<\/si>/g;
+  // مدخل فارغ ذاتي الإغلاق <si/> صالح في OOXML: بلا بديل
+  // صريح كان يبتلع المدخل التالي كله فيزحّف كل النصوص
+  // بعده موضعًا (جولة 2026-12-25 12:19 بند 6).
+  const siRegex =
+    /<si(?:\s[^>]*)?\/>|<si(?:\s[^>]*)?>([\s\S]*?)<\/si>/g;
   let siMatch;
 
   while ((siMatch = siRegex.exec(xml)) !== null) {
-    const tRegex = /<t\b[^>]*>([\s\S]*?)<\/t>/g;
+    const tRegex =
+      /<t(?:\s[^>]*)?\/>|<t(?:\s[^>]*)?>([\s\S]*?)<\/t>/g;
     let text = '';
     let tMatch;
 
-    while ((tMatch = tRegex.exec(siMatch[1])) !== null) {
-      text += unescapeXml(tMatch[1]);
+    while ((tMatch = tRegex.exec(siMatch[1] || '')) !== null) {
+      text += unescapeXml(tMatch[1] || '');
     }
 
     strings.push(text);
@@ -565,7 +570,13 @@ function firstSheetPath(files) {
         }
       }
 
+      // كل الأوراق تُجمع قبل الاختيار (جولة 12:19 بند 4):
+      // الرجوع عند أول ظاهرة كان يخفي اسم المقروءة وباقي
+      // الظاهرة، والمخفية بعدها لا تُعلن أصلًا — أسعار
+      // ورقة قديمة أولى تُستورد صامتًا وبيانات جديدة في
+      // ورقة ثانية تضيع بلا أثر. إعلان فقط، بلا منتقي.
       const hiddenSheetNames = [];
+      const visibleSheets = [];
 
       for (const tag of sheetTags) {
         const state = (tag.match(/\bstate="([^"]+)"/) || [])[1];
@@ -584,27 +595,45 @@ function firstSheetPath(files) {
 
         if (target) {
           const clean = target.replace(/^\//, '');
-
-          return {
-            path: clean.startsWith('xl/') ? clean : 'xl/' + clean,
-            hiddenSheetNames
-          };
+          visibleSheets.push({
+            name: sheetName,
+            path: clean.startsWith('xl/') ? clean : 'xl/' + clean
+          });
         }
+      }
+
+      if (visibleSheets.length > 0) {
+        return {
+          path: visibleSheets[0].path,
+          sheetName: visibleSheets[0].name,
+          otherVisibleSheetNames: visibleSheets.slice(1)
+            .map((sheet) => sheet.name).filter(Boolean),
+          hiddenSheetNames
+        };
       }
 
       // أوراق معلنة وكلها مخفية أو بلا علاقة صالحة: لا احتياطي
       // لأول ملف أوراق، فهو قد يكون المخفية نفسها.
-      return { path: null, hiddenSheetNames };
+      return {
+        path: null, sheetName: '',
+        otherVisibleSheetNames: [], hiddenSheetNames
+      };
     }
   }
 
   for (const name of files.keys()) {
     if (/^xl\/worksheets\/[^/]+\.xml$/.test(name)) {
-      return { path: name, hiddenSheetNames: [] };
+      return {
+        path: name, sheetName: '',
+        otherVisibleSheetNames: [], hiddenSheetNames: []
+      };
     }
   }
 
-  return { path: null, hiddenSheetNames: [] };
+  return {
+    path: null, sheetName: '',
+    otherVisibleSheetNames: [], hiddenSheetNames: []
+  };
 }
 
 function parseSheetRows(xml, sharedStrings, withMeta) {
@@ -638,6 +667,7 @@ function parseSheetRows(xml, sharedStrings, withMeta) {
   }
 
   const blankedColIndexes = new Set();
+  const errorCells = [];
   const rows = [];
   const rowRegex =
     /<row\b([^>]*?)(?:\/>|>([\s\S]*?)<\/row>)/g;
@@ -673,11 +703,12 @@ function parseSheetRows(xml, sharedStrings, withMeta) {
       let value = '';
 
       if (type === 'inlineStr') {
-        const tRegex = /<t\b[^>]*>([\s\S]*?)<\/t>/g;
+        const tRegex =
+          /<t(?:\s[^>]*)?\/>|<t(?:\s[^>]*)?>([\s\S]*?)<\/t>/g;
         let tMatch;
 
         while ((tMatch = tRegex.exec(inner)) !== null) {
-          value += unescapeXml(tMatch[1]);
+          value += unescapeXml(tMatch[1] || '');
         }
       } else {
         const vMatch = inner.match(/<v\b[^>]*>([\s\S]*?)<\/v>/);
@@ -693,6 +724,23 @@ function parseSheetRows(xml, sharedStrings, withMeta) {
               : '';
           } else if (type === 'b') {
             value = raw === '1' ? 'TRUE' : 'FALSE';
+          } else if (type === 'e') {
+            // خلية خطأ Excel (#N/A/#REF!...): كانت تدخل
+            // باركودًا/اسمًا حرفيًا فيبتلع أول #N/A الباقين
+            // «باركود مسجل لدواء آخر» (جولة 12:19 بند 3).
+            // تُفرَّغ وتُسجَّل بصفها وعمودها للإعلان قبل
+            // الحفظ؛ التحقق القائم يمسك الاسم/السعر الفارغ.
+            // t="str" نتيجة صيغة نصية مشروعة تبقى كما هي.
+            value = '';
+            if (!hiddenColIndexes.has(col) && !hidden &&
+                errorCells.length < 100000) {
+              errorCells.push({
+                row: rowNumber,
+                column: columnName(col),
+                columnIndex: col,
+                error: raw.slice(0, 20)
+              });
+            }
           } else {
             value = raw;
           }
@@ -730,6 +778,7 @@ function parseSheetRows(xml, sharedStrings, withMeta) {
     const kept = rows.filter((row) =>
       row.cells.some((cell) => String(cell).trim() !== ''));
     kept.hiddenColumns = hiddenColumns;
+    kept.errorCells = errorCells;
     return kept;
   }
 
@@ -737,6 +786,7 @@ function parseSheetRows(xml, sharedStrings, withMeta) {
   const kept = rows.filter(
     (row) => row.some((cell) => String(cell).trim() !== ''));
   kept.hiddenColumns = hiddenColumns;
+  kept.errorCells = errorCells;
   return kept;
 }
 
@@ -781,6 +831,9 @@ function parseXlsxInternal(buffer, withMeta) {
     files.get(sheet.path).toString('utf8'), sharedStrings, withMeta
   );
   rows.hiddenSheetNames = sheet.hiddenSheetNames;
+  rows.sheetName = sheet.sheetName || '';
+  rows.otherVisibleSheetNames =
+    sheet.otherVisibleSheetNames || [];
   return rows;
 }
 

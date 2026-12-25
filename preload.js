@@ -43,8 +43,10 @@ contextBridge.exposeInMainWorld('pharmacyAPI', {
   getExpensesSummary: () =>
     ipcRenderer.invoke('expenses:getSummary'),
 
-  deleteExpense: (id, reason) =>
-    ipcRenderer.invoke('expenses:delete', { id, reason }),
+  deleteExpense: (id, reason, cashActuallyMoved) =>
+    ipcRenderer.invoke('expenses:delete', {
+      id, reason, cashActuallyMoved
+    }),
 
   updateExpense: (expense) => 
     ipcRenderer.invoke('expenses:update', expense),
@@ -52,8 +54,11 @@ contextBridge.exposeInMainWorld('pharmacyAPI', {
   deleteMedicine: (id) =>
     ipcRenderer.invoke('medicines:delete', id),
 
-  setMedicineArchived: (id, archived) =>
-    ipcRenderer.invoke('medicines:setArchived', { id, archived }),
+  setMedicineArchived: (id, archived, confirmDuplicate) =>
+    ipcRenderer.invoke('medicines:setArchived', {
+      id, archived,
+      confirmDuplicateMedicineCard: confirmDuplicate === true
+    }),
 
   getMedicineArchiveInfo: (id) =>
     ipcRenderer.invoke('medicines:archiveInfo', id),
@@ -202,6 +207,12 @@ contextBridge.exposeInMainWorld('pharmacyAPI', {
  unrecallBatch: (data) =>
   ipcRenderer.invoke('batches:unrecall', data),
 
+ writeDownBatchLoss: (data) =>
+  ipcRenderer.invoke('batches:writeDownLoss', data),
+
+ disposeBatchLoss: (data) =>
+  ipcRenderer.invoke('batches:disposeLoss', data),
+
  traceBatch: (data) =>
   ipcRenderer.invoke('batches:trace', data),
 
@@ -248,9 +259,10 @@ contextBridge.exposeInMainWorld('pharmacyAPI', {
   ipcRenderer.invoke('customers:recordPayment', data),
 
 
-  deleteCustomerPayment: (paymentId, reason, attemptKey) =>
+  deleteCustomerPayment: (
+    paymentId, reason, attemptKey, cashActuallyMoved) =>
   ipcRenderer.invoke('customers:deletePayment', {
-    paymentId, reason, attemptKey
+    paymentId, reason, attemptKey, cashActuallyMoved
   }),
 
   transferCustomerPayment: (data) =>

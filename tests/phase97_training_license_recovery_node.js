@@ -466,6 +466,19 @@ const getSetting = (key) => {
   eval(flagAgeBlock);
   check('fresh training flag enters without asking',
     TRAINING_MODE === true && TRAINING_FLAG_STALE === false);
+  for (const [offsetMs, stale, label] of [
+    [30 * 1000, false, 'minus 30s'],
+    [59 * 1000, false, 'minus 59s'],
+    [61 * 1000, true, 'minus 61s']
+  ]) {
+    const t = new Date(Date.now() + offsetMs);
+    fs.utimesSync(TRAINING_FLAG_PATH, t, t);
+    TRAINING_MODE = false;
+    TRAINING_FLAG_STALE = false;
+    eval(flagAgeBlock);
+    check('training flag age ' + label + (stale ? ' is stale' : ' is fresh'),
+      TRAINING_MODE === true && TRAINING_FLAG_STALE === stale);
+  }
   const futureTime = new Date(Date.now() + 2 * 60 * 60 * 1000);
   fs.utimesSync(TRAINING_FLAG_PATH, futureTime, futureTime);
   fs.writeFileSync(TRAINING_NAME_PATH, 'name');

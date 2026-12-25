@@ -87,7 +87,7 @@ async function main() {
   check('create ahmed', created.success === true, JSON.stringify(created));
   const twin = await call('users:create', {
     username: 'Ahmed', displayName: 'أحمد ثانٍ',
-    password: 'CashierPass117!', role: 'evening'
+    password: 'TwinPass117!', role: 'evening'
   });
   check('case twin refused', twin.success === false &&
     twin.message.includes('حالة الأحرف'), JSON.stringify(twin));

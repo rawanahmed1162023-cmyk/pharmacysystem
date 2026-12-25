@@ -37,6 +37,10 @@ check("executor_name columns", "executor_name" in DBJS)
 check("audit search ui+server", "auditSearch" in HTML and "opts.search" in JS)
 check("audit filtered print owner", "audit:logPrint" in JS and "logAuditPrint" in PRELOAD
       and "printAuditLog" in HTML)
+check("audit print kind not profit",
+      "reportKind: 'audit'" in HTML
+      and "context.reportKind === 'audit'" in HTML
+      and "context.reportKind === 'profit'" in HTML)
 check("treasury date+more ui", "treasuryFrom" in HTML and "treasuryMoreBtn" in HTML)
 check("movement timeline ui", "movementTimeline" in HTML and "timeline" in JS)
 

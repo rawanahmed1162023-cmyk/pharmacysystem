@@ -2,7 +2,7 @@
 """المرحلة 123: دفعتا تعديل/حذف المستندات غير المشروطتين
 فقط (3 تضييق حارس عكس دفعة المورد + 5 راكبة) — فحوص
 نصية للدليل والواجهة ونطاق ما لا يُبنى، ثم بطارية node."""
-import json, os, pathlib, subprocess
+import json, os, pathlib, re, subprocess
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 HTML = (ROOT / "index.html").read_text(encoding="utf-8")
 JS = (ROOT / "index.js").read_text(encoding="utf-8")
@@ -66,16 +66,19 @@ check("5c server: snapshot mandatory, no silent pass",
       "اللقطة إلزامية خادميًا" in JS
       and "لقطة كمية النظام وقت العدّ" in JS)
 
-# نطاق: دفعات 1 و2 و4 المشروطة لا تُبنى، والنسخة ثابتة
-check("scope: no purchase-return reversal channel",
-      "purchases:reverseReturn" not in JS
-      and "reversePurchaseReturn" not in PRELOAD)
-check("scope: no shift counted correction channel",
-      "shift:correctCounted" not in JS
-      and "correctShiftCounted" not in PRELOAD)
+# نطاق لاحق: دفعات 1 و2 و4 بُنيت باعتماد لاحق،
+# فقناتاها موجودتان الآن بأسمائهما الفعلية.
+check("scope: purchase-return reversal channel present",
+      "purchases:reverseReturn" in JS
+      and "reversePurchaseReturn" in PRELOAD)
+check("scope: shift counted correction channel present",
+      "reports:correctShiftCounted" in JS
+      and "correctShiftCounted" in PRELOAD)
 version = json.loads(
     (ROOT / "package.json").read_text(encoding="utf-8"))["version"]
-check("scope: version stays 2.19.30", version == "2.19.30", version)
+check("scope: version read from package.json (valid semver)",
+      re.fullmatch(r"\d+\.\d+\.\d+", version) is not None,
+      version)
 
 env = dict(os.environ)
 env["TZ"] = "Africa/Cairo"

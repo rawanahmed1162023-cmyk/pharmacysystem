@@ -244,7 +244,8 @@ async function main() {
     eq(name + ' settlement difference', result.settlementDifference,
       expected.difference);
     eq(name + ' settlement pnl 0', result.settlementPnl, 0);
-    eq(name + ' due after', result.dueAfter, 3743 - deduction);
+    eq(name + ' invoice due after', result.invoiceDueAfter, 3743 - deduction);
+    check(name + ' supplier due after cumulative', result.dueAfter >= result.invoiceDueAfter, String(result.dueAfter));
     const b = batchOf(bought.result.purchaseId);
     eq(name + ' remaining qty', b.quantity, expected.qty);
     eq(name + ' remaining basis cents', basis(b), expected.basisCents);
@@ -484,17 +485,22 @@ async function main() {
   // بونص بصلاحية مختلفة: 100 بعيدة مدفوعة + 10 قريبة
   // بونص فقط، مجمعان 340,273 و34,027 وتكلفة موحدة.
   const splitMed = await makeMed('دواء بونص صلاحيتين', 50);
-  rejected('bonus-only alone rejected',
-    await call('purchases:complete', {
-      supplierId: supplier.id,
-      items: [{
-        medicineId: splitMed.id, quantity: 0, bonusQuantity: 10,
-        batchNumber: 'B120-SPLIT-NEAR', expiryDate: '2027-06-01',
-        purchasePrice: 37.43, sellingPrice: 50
-      }],
-      paidNow: 0, paymentMethod: 'cash',
-      attempt_key: key('bonus-only-alone')
-    }), 'لازم يقابله سطر مدفوع');
+  // بونص واصل منفصلًا يُستلم وحده بمجمع صفر (2026-12-25).
+  const bonusAlone = await call('purchases:complete', {
+    supplierId: supplier.id,
+    items: [{
+      medicineId: splitMed.id, quantity: 0, bonusQuantity: 10,
+      batchNumber: 'B120-BONUS-ALONE', expiryDate: '2030-06-01',
+      purchasePrice: 37.43, sellingPrice: 50
+    }],
+    paidNow: 0, paymentMethod: 'cash',
+    attempt_key: key('bonus-only-alone')
+  });
+  check('bonus-only alone accepted total/due zero',
+    bonusAlone.success === true && bonusAlone.total === 0 &&
+    bonusAlone.due === 0, JSON.stringify(bonusAlone));
+  eq('bonus-only alone pool zero',
+    batchOf(bonusAlone.purchaseId).cost_pool_cents, 0);
   const split = await buy(splitMed, 0, 0, 37.43, 50, 0, 'split', [
     { medicineId: splitMed.id, quantity: 100, bonusQuantity: 0,
       batchNumber: 'B120-SPLIT-FAR', expiryDate: '2029-06-01',

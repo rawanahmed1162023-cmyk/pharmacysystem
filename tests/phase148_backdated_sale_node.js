@@ -317,7 +317,7 @@ expectThrow('تقفيل سابق بلا تقفيل مغطي مرفوض', () =>
   backdatedSale(1, { paidCash: 100 }, {
     saleDate: daysAgo(2), reason: 'لا تقفيل يغطي اليوم',
     moneyLocation: 'previous_closing'
-  }), 'لا يوجد تقفيل مختوم يغطي يوم البيع السابق');
+  }), 'لا يوجد تقفيل مختوم انتهى بعد يوم البيع السابق');
 check('رفض بلا تقفيل: لا فاتورة ولا درج ولا مخزون تغير',
   one('SELECT COUNT(*) AS c FROM sales').c ===
     salesCountBeforeNoClosing &&
