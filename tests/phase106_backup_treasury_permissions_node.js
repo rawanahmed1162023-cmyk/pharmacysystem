@@ -172,7 +172,8 @@ const renderer = eval(
   check('cashier with legacy grant cannot list backups', rejected);
   __exports.setUser({ ...owner });
   call('users:setPermissions', {
-    id: cashierId, add: ['backup:manage', 'audit:view'], remove: []
+    id: cashierId, add: ['backup:manage', 'audit:view'], remove: [],
+    salaryVisibilityAcknowledged: true
   });
   const override = JSON.parse(
     one('SELECT permissions_override AS o FROM users WHERE id = ?',
@@ -194,16 +195,30 @@ const renderer = eval(
   const kind = __exports.backupDestinationKind;
   const winDb = 'C:\\Users\\x\\AppData\\pharmacy.db';
   const winDir = 'C:\\Users\\x\\AppData\\backups';
-  check('flash drive is external',
-    kind('E:\\pharmacy-backup.db', winDir, winDb).external === true);
+  // حرف مختلف وحده لا يوثق خارجية (جولة 16:29): بلا
+  // فحص قرص فهي غير موثقة، والموثقة بفحص وسيط قابل
+  // للإزالة أو UNC لجهاز آخر فقط.
+  check('different letter unprobed not external',
+    kind('E:\\pharmacy-backup.db', winDir, winDb).external === false &&
+    kind('E:\\pharmacy-backup.db', winDir, winDb).kind ===
+      'sameOrUnknown');
+  check('removable flash verified external',
+    kind('E:\\pharmacy-backup.db', winDir, winDb, {
+      dest: { diskNumber: 1, busType: 'USB', driveType: 2 },
+      db: { diskNumber: 0, busType: 'NVMe', driveType: 3 }
+    }).external === true);
   check('desktop same drive not external',
     kind('C:\\Users\\x\\Desktop\\b.db', winDir, winDb)
       .external === false);
   check('inside backups dir flagged',
     kind(winDir + '\\pre-restore-20261223-010101.db', winDir, winDb)
       .insideBackupDir === true);
-  check('UNC share is external',
-    kind('\\\\nas\\share\\b.db', winDir, winDb).external === true);
+  check('UNC other host verified external',
+    kind('\\\\nas\\share\\b.db', winDir, winDb, null,
+      'PHARMACY-PC').external === true);
+  check('UNC localhost not external',
+    kind('\\\\localhost\\share\\b.db', winDir, winDb, null,
+      'PHARMACY-PC').external === false);
 
   // يدوية داخل مجلد النسخ مرفوضة ولا تدهس قائمًا
   const backupsDir = path.join(tempDir, 'backups');
@@ -233,10 +248,20 @@ const renderer = eval(
     status.last_external_backup_at === null &&
     !!status.last_manual_backup_at,
     JSON.stringify(status));
-  // محاكاة نسخة فلاشة مصنفة خارجية وقت إنشائها
+  // صف قديم بعبارة «قرص مختلف» لا يطفي التنبيه (قد يكون
+  // قسم D على نفس القرص)، والموثقة الجديدة وحدها تطفئه.
   db.prepare(
     "UPDATE audit_log SET details = details || " +
     "' — وجهة خارجية على قرص مختلف' " +
+    "WHERE action = 'backup_create'").run();
+  status = call('backup:getStatus');
+  check('old different-disk phrase does not clear stale',
+    status.external_stale === true &&
+    status.last_external_backup_at === null,
+    JSON.stringify(status));
+  db.prepare(
+    "UPDATE audit_log SET details = details || " +
+    "' — وجهة خارجية موثقة على وسيط قابل للإزالة' " +
     "WHERE action = 'backup_create'").run();
   status = call('backup:getStatus');
   check('external manual clears stale',
@@ -554,7 +579,7 @@ const renderer = eval(
   // ===== درج: تداخل محلي وسجل الكاشير وتسمية التسوية =====
   __exports.setUser({ ...owner });
   const close1 = call('reports:closeShift', {
-    counted: 7450,
+    counted: 7450, countedAtPeriodEnd: true,
     from: '2026-12-23T06:00:00.000Z',
     to: '2026-12-23T14:00:00.000Z'
   });
@@ -575,15 +600,19 @@ const renderer = eval(
 
   __exports.setUser({ ...cashier });
   const close2 = call('reports:closeShift', {
-    counted: 7450,
+    counted: 7450, countedAtPeriodEnd: true,
     from: '2026-12-23T14:00:00.000Z',
     to: '2026-12-23T22:00:00.000Z'
   });
   check('cashier closing saved', close2.id > 0);
   const cashierClosings = call('reports:getShiftClosings', {});
-  check('cashier sees only own closings',
-    cashierClosings.length === 1 &&
-    cashierClosings[0].user_id === cashierId,
+  // قرار أحمد 2026-12-25: الورديتان تكملان على فلوس
+  // بعض والتقفيل في الآخر، فسجل التقفيلات ظاهر لكل
+  // حساب (ختم فلوس الورديتين) لا تقفيلاته وحده.
+  check('cashier sees shared closing chain',
+    cashierClosings.length === 2 &&
+    cashierClosings.some((row) => row.user_id === cashierId) &&
+    cashierClosings.some((row) => row.user_id === ownerId),
     JSON.stringify(cashierClosings));
   __exports.setUser({ ...owner });
   const ownerClosings = call('reports:getShiftClosings', {});

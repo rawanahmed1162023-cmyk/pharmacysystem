@@ -2,10 +2,12 @@
 
 // =============================================================
 // المرحلة 43 (الإصدار 2.14.4): تقفيل ورديات تكاملي — فكرة
-// المالك: الورديات تكمل بعضها طول اليوم في كل وسائل الدفع.
-// فحص القبول بمثاله حرفيًا: وردية أولى 50 كاش/50 فيزا/50
-// إنستا باي/50 محفظة وقفّلت، التانية 50 من كل واحدة، فتقفي
-// آخر اليوم 100 من كل وسيلة والمتوقع 100 كاش بلا فرق. وفوقه:
+// المالك: الورديات تكمل بعضها في كل وسائل الدفع. بقاعدة
+// 2026-12-25 فترة المال من آخر تقفيل لتقفيل الليل: وردية
+// أولى 50 من كل وسيلة وقفّلت، التانية 50 من كل واحدة،
+// فدرجها 100 (معدود الأول + صافيها) وإجماليات فترتها 50
+// بلا إعادة عدّ ما قُفّل؛ وبلا تقفيل وسيط يجمع تقفيل
+// الليل الواحد 100 من كل وسيلة (phase175). وفوقه:
 // فكة باقية لا تصنع فرقًا وهميًا، سحب مالك مسجل مصروفًا بيد
 // غير الكاشير ينقص المتوقع، سداد/مرتجع كل وسيلة صافيًا في
 // إجمالي يومها، وتقفيل متأخر لا يعيد كتابة تقفيلات بعده.
@@ -98,6 +100,8 @@ const combined =
   sliceBetween('const insertAudit', 'function validateUserFields') +
   sliceBetween('function hasMoreThanTwoDecimals',
     '// مبلغ الخصم نفسه') +
+  sliceBetween('function utcBoundText',
+    '// تاريخ حقيقي بصيغة') +
   sliceBetween('function shiftChainContext',
     "ipcMain.handle('reports:shiftSummary'") +
   sliceHandler('reports:shiftSummary') +
@@ -188,12 +192,14 @@ async function main() {
     secondSummary.expected_drawer_net, 50);
   eq('second summary expected drawer 100',
     secondSummary.expected_drawer_total, 100);
-  eq('second summary day cash 100', secondSummary.day_cash_total, 100);
-  eq('second summary day card 100', secondSummary.day_card_total, 100);
-  eq('second summary day wallet 100',
-    secondSummary.day_wallet_total, 100);
-  eq('second summary day instapay 100',
-    secondSummary.day_instapay_total, 100);
+  eq('second summary period cash 50 no recount',
+    secondSummary.day_cash_total, 50);
+  eq('second summary period card 50 no recount',
+    secondSummary.day_card_total, 50);
+  eq('second summary period wallet 50 no recount',
+    secondSummary.day_wallet_total, 50);
+  eq('second summary period instapay 50 no recount',
+    secondSummary.day_instapay_total, 50);
 
   const second = await call('reports:closeShift', {
     counted: 100,
@@ -372,7 +378,7 @@ async function main() {
     zeroSummary.day_instapay_total, 0);
 
   // أول فاتورة بعد التسوية تبدأ العد من الصفر.
-  sale50(shift1, new Date(Date.now() + 2000));
+  sale50(shift1, new Date());
   const freshSummary = await call('reports:shiftSummary', {
     from: dayAt(0, 0).toISOString(),
     to: dayAt(1, 0).toISOString()

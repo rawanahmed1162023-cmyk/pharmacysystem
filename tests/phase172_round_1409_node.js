@@ -358,8 +358,8 @@ async function main() {
 
   // ===== مصروف: فيزا←كاش بعد امتصاص، وحذف فيزا برد كاش =====
   const expVisa = await call('expenses:add', {
-    title: 'راتب فيزا 172', amount: 6000,
-    category: 'رواتب172', payment_method: 'card',
+    title: 'مصروف فيزا 172', amount: 6000,
+    category: 'تشغيل172', payment_method: 'card',
     attempt_key: key('expvisa')
   });
   check('visa expense added', expVisa.success === true,
@@ -371,8 +371,8 @@ async function main() {
     'SELECT COALESCE(MAX(id),0) AS m FROM cashbox_transactions').m;
   seedClosing(maxTx);
   const updVisa = await call('expenses:update', {
-    id: expVisa.id, title: 'راتب فيزا 172', amount: 6000,
-    category: 'رواتب172', notes: '', payment_method: 'cash',
+    id: expVisa.id, title: 'مصروف فيزا 172', amount: 6000,
+    category: 'تشغيل172', notes: '', payment_method: 'cash',
     reason: 'اتدفع كاش واتسجل فيزا 172',
     cashActuallyMoved: false
   });

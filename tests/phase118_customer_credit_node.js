@@ -244,6 +244,16 @@ async function main() {
     const result = await call('auth:login', { username, password });
     check('login ' + username, result.success !== false,
       JSON.stringify(result));
+    // كلمة المالك المؤقتة تُغيَّر بعد أول دخول قبل أي
+    // عملية باسم الحساب (سلوك مقصود).
+    if (result.must_change_password) {
+      const changed = await call('auth:changePassword', {
+        currentPassword: password,
+        newPassword: password + '-own'
+      });
+      check('temp password changed ' + username,
+        changed.success === true, JSON.stringify(changed));
+    }
     return result;
   }
 

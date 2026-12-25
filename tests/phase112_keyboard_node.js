@@ -481,7 +481,9 @@ src += '\n;globalThis.__x = {' +
   'setStatement: id => { selectedCustomerId = id;' +
   ' displayedStatementCustomerId = id; statementLoading = false; },' +
   'setSupplier: (id, name) => { selectedSupplierId = id;' +
-  ' selectedSupplierName = name; },' +
+  ' selectedSupplierName = name;' +
+  ' displayedStatementSupplierId = id;' +
+  ' supplierStatementLoading = false; },' +
   'setSaleItems: v => { saleItems = v; }' +
   '};';
 const sandbox = {

@@ -172,6 +172,13 @@ async function main() {
   const tLogin = await call('auth:login',
     { username: 'trainee152', password: 'trainee152pass' });
   check('trainee login', tLogin.success !== false, JSON.stringify(tLogin));
+  // الكلمة المؤقتة تُغيَّر بعد أول دخول قبل أي عملية.
+  const tChange = await call('auth:changePassword', {
+    currentPassword: 'trainee152pass',
+    newPassword: 'trainee152pass-own'
+  });
+  check('trainee temp password changed',
+    tChange.success === true, JSON.stringify(tChange));
   const tSale = await call('sales:complete', {
     items: [{ id: med.id, quantity: 1, unit: 'box' }], paidCash: 50,
     attempt_key: key('trainee-sale') });
@@ -199,6 +206,12 @@ async function main() {
   const cLogin = await call('auth:login',
     { username: 'cashier152', password: 'pass1234' });
   check('cashier login', cLogin.success !== false, JSON.stringify(cLogin));
+  const cChange = await call('auth:changePassword', {
+    currentPassword: 'pass1234',
+    newPassword: 'pass1234-own152'
+  });
+  check('cashier temp password changed',
+    cChange.success === true, JSON.stringify(cChange));
   const mixed = await call('sales:complete', {
     items: [{ id: med.id, quantity: 4, unit: 'box' }],
     paidCash: 100, paidDeferred: 100, customerId: customer.id,

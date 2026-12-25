@@ -136,6 +136,18 @@ const r3 = imp({ ids: [other.id] });
 check('owner barcodeless same name, directory barcode: skipped twin',
   r3.inserted === 0 && r3.skipped === 1 &&
   r3.skippedSummary.name_no_barcode === 1, JSON.stringify(r3));
+// جولة 16:29: باركود التوأم يُلصق بالقائم بلا باركود فلا
+// يضيع من مسح الكاونتر، بلا تغيير سعر القائم (55).
+check('twin barcode attached to barcodeless owner medicine',
+  r3.barcodeAttachedCount === 1 &&
+  r3.skippedDetails[0].barcodeAttachedTo &&
+  r3.skippedDetails[0].barcodeAttachedTo.barcode ===
+    other.barcode &&
+  db.prepare('SELECT barcode, selling_price FROM medicines ' +
+    'WHERE name = ?').get(other.name).barcode === other.barcode &&
+  db.prepare('SELECT selling_price FROM medicines WHERE name = ?')
+    .get(other.name).selling_price === 55,
+  JSON.stringify(r3.barcodesAttached));
 const r3b = imp({ ids: [other.id] });
 check('re-import same name barcodeless owner still skipped',
   r3b.inserted === 0 && r3b.skipped === 1, JSON.stringify(r3b));
@@ -181,12 +193,14 @@ const rAll = imp({ all: true });
 // medication) وهي بباركود. فمن قاعدة فارغة: أُدخل
 // 27470 وتُخطي 1؛ وهنا فوق الأربعة المسجلة قبل
 // استيراد الكل يُتخطى 5.
-check('import all inserts rest, only 1 genuine identity skip',
-  rAll.inserted === all.total - 4 - 1 &&
-  rAll.skipped === 4 + 1 && rAll.errors.length === 0 &&
-  rAll.skippedSummary.name_no_barcode === 1 &&
-  rAll.skippedSummary.duplicate_in_file === 1 &&
-  rAll.skippedSummary.already_registered === 3,
+// توائم الدليل الداخلية 36 (صفوف مكررة الهوية داخل
+// الدليل نفسه) تُتخطى كما هي، وفوقها القائم قبل الكل.
+check('import all inserts rest, directory twins skipped',
+  rAll.inserted === all.total - 40 &&
+  rAll.skipped === 40 && rAll.errors.length === 0 &&
+  rAll.skippedSummary.duplicate_in_file === 36 &&
+  rAll.skippedSummary.already_registered === 4 &&
+  rAll.barcodeAttachedCount >= 1,
   JSON.stringify({ i: rAll.inserted, s: rAll.skipped,
     e: rAll.errors.length, sum: rAll.skippedSummary }));
 check('count matches', medCount() === beforeAll + rAll.inserted);

@@ -161,6 +161,11 @@ check('backup core includes attempt table, restore does not require it',
   __exports.BACKUP_CORE_TABLES.includes('completed_attempt_requests') &&
   !__exports.RESTORE_REQUIRED_TABLES.includes('completed_attempt_requests'));
 
+// عهدة افتتاحية 1,000 قبل مصروفات كاش (حارس الدرج).
+call('treasury:addManual', {
+  direction: 'in', amount: 1000, notes: 'عهدة افتتاحية 67'
+});
+
 // expense: same key + same payload returns first id, one row/cash/audit
 const expensePayload = {
   title: 'كهرباء 67', amount: 125.50, category: 'مرافق',

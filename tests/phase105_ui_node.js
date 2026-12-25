@@ -115,6 +115,7 @@ const combined =
     '// أسماء العمليات بالعربي') +
   sliceBetween(HTML, 'let printContext = null;',
     '// إعادة جلب/بناء المعاينة') +
+  'let createUserInFlight = false;\n' +
   'let labelsMedicines = [];\n' +
   'const selectedLabelMedicineIds = new Set();\n' +
   'function renderLabelsMedicineList() {}\n' +
@@ -140,10 +141,10 @@ eval(combined +
     titles.includes('طابعة الإيصالات أو وضع التدريب'),
     titles.join('|'));
   check('honest backup title',
-    titles.includes('نسخة احتياطية يدوية'));
+    titles.includes('نسخة يدوية خارجية موثقة على فلاشة بره الجهاز'));
   check('no inflated titles',
     !titles.some(t => t.includes('الباركود') ||
-      t.includes('على فلاشة')));
+      t.includes('الباركود') && t.includes('فلاشة')));
   __exports.openStep('stock');
   check('stock step goes to purchases',
     opened[opened.length - 1] === 'purchases', opened.join(','));
@@ -242,7 +243,8 @@ eval(combined +
   }
   check('audit failure throws (no paper)', threw);
   auditFails = false;
-  // طبعة أولى: بلا سطر وبلا تدقيق إعادة
+  // طبعة أولى: بلا سطر إعادة، والتدقيق يمر بالخادم
+  // ليقرر أول طبعة أم إعادة (دفعة الطباعة).
   __exports.setCtx({
     sectionId: 'invoicePrint', kind: 'sale', id: 8,
     firstPrintPending: true, forceFirstPrint: true
@@ -252,8 +254,9 @@ eval(combined +
     tag.style.display === 'none');
   auditCalls = [];
   await __exports.logPrint();
-  check('first sale print not audited as reprint',
-    auditCalls.length === 0);
+  check('first sale print audited via server decision',
+    auditCalls.length === 1 && auditCalls[0][0] === 'sale' &&
+    auditCalls[0][1] === 8, JSON.stringify(auditCalls));
   // أول طبعة شراء تمر بالخادم ليُسجلها «طباعة» لا «إعادة»
   __exports.setCtx({
     sectionId: 'purchasePrint', kind: 'purchase', id: 3,

@@ -250,11 +250,23 @@ eq('closing after settlement drawer 2100',
   closingAfterSettlement.expected_drawer_total, 2100);
 equation('closing after settlement', closingAfterSettlement);
 
-// تقفيل مسائي أولًا ثم صباحي منسي: لا عدّ للفرق مرتين.
+// تقفيل مسائي أولًا جمع فترة المال كلها من آخر تقفيل
+// (قاعدة 2026-12-25)، فتقفيل صباحي منسي بعده لنفس
+// الفلوس يُرفض تداخلًا ولا يُعد الفرق مرتين.
 cash(5000, morning, at(5, 10));
 cash(3000, evening, at(5, 15));
 close(evening, 10000, at(5, 14), at(5, 22));
-close(morning, 7000, at(5, 9), at(5, 14));
+let forgottenAfterNight = null;
+try {
+  forgottenAfterNight = close(
+    morning, 7000, at(5, 9), at(5, 14));
+} catch (error) {
+  forgottenAfterNight = {
+    success: false, message: String(error.message || error) };
+}
+check('forgotten closing after night closing refused overlap',
+  forgottenAfterNight && forgottenAfterNight.success === false,
+  JSON.stringify(forgottenAfterNight));
 const outOfOrder = summary(evening, at(5, 9), at(5, 22));
 eq('out-of-order net variance -100 once',
   outOfOrder.closing_variance_inside_period, -100);

@@ -789,6 +789,20 @@ if (!expenseColumns.some(c => c.name === 'payment_method')) {
     "TEXT NOT NULL DEFAULT 'cash'"
   );
 }
+// نسخة قديمة قبل عمود created_by في حركات الخزينة:
+// التعبئة أدناه تقرأه، وإضافته لاحقًا في قائمة
+// createdByTables تأتي بعدها بنحو 600 سطر فكانت
+// الاستعادة تنهار كل إقلاع. يُضاف هنا أولًا إن غاب.
+const cashboxColumnsEarly = db.prepare(
+  'PRAGMA table_info(cashbox_transactions)'
+).all();
+if (cashboxColumnsEarly.length > 0 &&
+    !cashboxColumnsEarly.some(c => c.name === 'created_by')) {
+  db.exec(
+    'ALTER TABLE cashbox_transactions ' +
+    'ADD COLUMN created_by INTEGER'
+  );
+}
 const expenseMovementsExisted = db.prepare(
   "SELECT name FROM sqlite_master WHERE type = 'table' " +
   "AND name = 'expense_movements'"
@@ -869,6 +883,14 @@ db.exec(`
 
   CREATE INDEX IF NOT EXISTS idx_audit_log_user
   ON audit_log(user_id);
+
+  -- فهرس نسبة العمليات (جولة 2026-12-25): استعلام audit_seq
+  -- المرتبط (أول سطر تدقيق لعملية بعينها) يمسح السجل كله لكل
+  -- دفعة عميل/مورد بلا هذا الفهرس، فيبطأ فتح شاشة البيع مع
+  -- نمو السجل. غيابه في نسخة قديمة مقبول عند الاستعادة
+  -- ويعيده بدء التشغيل، فلا رفع user_version.
+  CREATE INDEX IF NOT EXISTS idx_audit_log_action_entity
+  ON audit_log(action, entity, entity_id, id);
 `);
 
 // جدول الإعدادات: أزواج مفتاح/قيمة لنصوص وإعدادات
@@ -1579,6 +1601,11 @@ if (!hasSettlementColumn('expense_movements_cutoff_id')) {
     'ALTER TABLE owner_settlements ADD COLUMN expense_movements_cutoff_id INTEGER'
   );
 }
+if (!hasSettlementColumn('payment_corrections_cutoff_id')) {
+  db.exec(
+    'ALTER TABLE owner_settlements ADD COLUMN payment_corrections_cutoff_id INTEGER'
+  );
+}
 
 // تجاوزات صلاحيات فردية
 // JSON على صف المستخدم نفسه بصيغة
@@ -1627,6 +1654,16 @@ if (!userOverrideColumns.some(column => column.name === 'security_recovery_perma
 
 if (!userOverrideColumns.some(column => column.name === 'security_recovery_clock_floor')) {
   db.exec('ALTER TABLE users ADD COLUMN security_recovery_clock_floor INTEGER NOT NULL DEFAULT 0');
+}
+
+// كلمة مؤقتة إجبارية التغيير (جولة 2026-12-25): الكلمة التي
+// يكتبها المالك عند إنشاء حساب وردية أو إعادة تعيينه يعرفها
+// المالك، فأي عملية منسوبة للكاشير قبل تغييرها لا يستطيع
+// نفيها. الراية تُرفع عند الإنشاء/إعادة التعيين فقط، والحسابات
+// القائمة افتراضيها صفر فلا قفل جماعي عند التحديث، والمالك
+// والتدريب لا تُرفع لهما أبدًا.
+if (!userOverrideColumns.some(column => column.name === 'must_change_password')) {
+  db.exec('ALTER TABLE users ADD COLUMN must_change_password INTEGER NOT NULL DEFAULT 0');
 }
 
 // رقم هاتف مطبّع للعملاء
@@ -1982,6 +2019,11 @@ function groupCAddColumn(table, column, definition) {
 // إعادة تسمية/تعطيل/تغير دور لاحقًا لا يعيد كتابة الماضي.
 groupCAddColumn('audit_log', 'actor_display_name', 'TEXT');
 groupCAddColumn('audit_log', 'actor_role', 'TEXT');
+// عمود ظل بحث السجل: نسخة مطبّعة من التفاصيل واسمَي
+// المنفذ تُكتب مع الصف وتُعبَّأ رجعيًا للقديم، فبحث
+// LIKE '%x%' يمسح نصًا جاهزًا بدل تطبيع كل صف عند كل
+// بحث. بلا فهرس: LIKE ببادئة وايلدكارد لا يستخدمه.
+groupCAddColumn('audit_log', 'search_norm', 'TEXT');
 // مصحح حركة الخزينة العكسية بجانب صاحب الوردية الأصلي.
 groupCAddColumn('cashbox_transactions', 'corrected_by', 'INTEGER');
 // ختم تصنيف/اسم المصروف على حركته وقت إنشائها: تفصيل
@@ -2116,6 +2158,23 @@ groupCAddColumn(
   'shift_closings', 'counted_corrected_at', 'TEXT');
 groupCAddColumn(
   'shift_closings', 'counted_corrected_by', 'INTEGER');
+// حدود قطع وسائل فترة التقفيل (قاعدة أحمد 2026-12-25:
+// الورديتان تكملان على فلوس بعض والتقفيل آخر الليل):
+// ختم الفيزا/المحفظة/إنستا باي صار لفترة المال كلها بكل
+// المنفذين من آخر تقفيل/تسوية، فحركة وسيلة وقعت بعد تقفيل
+// في بقية ثانيته تحمل ختم الثانية نفسها وتضيع من الفترة
+// التالية لو كان الحد زمنيًا فقط — نفس سبب cashbox_cutoff_id
+// وحدود تسوية المالك حرفيًا. أعمدة إضافية NULL في القديم
+// تعني العمل بالحد الزمني كما كان، فلا رفع user_version
+// بقاعدة الرفع أعلى الملف.
+for (const column of [
+  'sales_cutoff_id', 'customer_payments_cutoff_id',
+  'sale_returns_cutoff_id', 'purchases_cutoff_id',
+  'supplier_payments_cutoff_id', 'purchase_returns_cutoff_id',
+  'expense_movements_cutoff_id', 'payment_corrections_cutoff_id'
+]) {
+  groupCAddColumn('shift_closings', column, 'INTEGER');
+}
 db.exec(`
   CREATE TABLE IF NOT EXISTS purchase_return_reversal_items (
     id INTEGER PRIMARY KEY AUTOINCREMENT,

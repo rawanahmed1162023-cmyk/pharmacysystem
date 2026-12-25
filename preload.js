@@ -249,6 +249,10 @@ contextBridge.exposeInMainWorld('pharmacyAPI', {
   updateCustomer: (data) =>
   ipcRenderer.invoke('customers:update', data),
 
+  updateCustomerPrescriptionNote: (data) =>
+  ipcRenderer.invoke(
+    'customers:updatePrescriptionNote', data),
+
   deleteCustomer: (id) =>
   ipcRenderer.invoke('customers:delete', id),
 
@@ -386,6 +390,8 @@ contextBridge.exposeInMainWorld('pharmacyAPI', {
  getAuditFilterOptions: () =>
   ipcRenderer.invoke('audit:filterOptions'),
 
+ logReportPrint: (data) =>
+    ipcRenderer.invoke('reports:logPrint', data),
  logAuditPrint: (data) =>
   ipcRenderer.invoke('audit:logPrint', data),
 

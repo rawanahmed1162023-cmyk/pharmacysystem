@@ -336,8 +336,10 @@ async function main() {
       next.opening_counted, 200);
     eq('expected after post-settlement closing 200',
       next.expected_drawer_total, 200);
-    eq('day cash stays post-settlement 200', next.day_cash_total, 200);
-    eq('day card stays post-settlement 200', next.day_card_total, 200);
+    // قاعدة 2026-12-25: التقفيل يبدأ فترة نظيفة بلا
+    // إعادة عدّ، فإجماليات الفترة بعده صفر لا 200 التسوية.
+    eq('period cash reset after closing 0', next.day_cash_total, 0);
+    eq('period card reset after closing 0', next.day_card_total, 0);
   } else if (scenario === 'settlement-inside-closing') {
     sale(1000, 0, ago(600));
     await settleBackdated(540);
@@ -347,7 +349,8 @@ async function main() {
     eq('closing spanning settlement variance 0', closing.variance, 0);
     const next = await summary(ago(180));
     eq('opening after spanning closing 200', next.opening_counted, 200);
-    eq('day cash after spanning closing 200', next.day_cash_total, 200);
+    eq('period cash reset after spanning closing 0',
+      next.day_cash_total, 0);
   } else if (scenario === 'past-zero-closing') {
     sale(1000, 0, ago(600));
     await close(1000, ago(660), ago(540));

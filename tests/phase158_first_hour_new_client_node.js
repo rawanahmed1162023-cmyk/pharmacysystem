@@ -55,7 +55,7 @@ check('license/recovery strip inner whitespace',
 check('restore disclosure warns owner password differs',
   idx.includes('كلمة مرور المالك في النسخة مختلفة عن الحالية'));
 check('guide backup step requires external destination',
-  idx.includes("details LIKE '%وجهة خارجية على قرص مختلف%'"));
+  idx.includes("details LIKE '%وجهة خارجية موثقة%'"));
 check('opening due live shows no supplier due recorded',
   html.includes('لا مستحق يُسجَّل هنا'));
 check('security recovery has confirm field wired',

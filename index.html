@@ -1085,6 +1085,47 @@ hr { margin: 20px 0; }
 .sale-pay { position: sticky; top: 14px; background: #fbfdfc; border: 1px solid var(--ph-border); border-radius: 14px; padding: 4px 16px 16px; }
 .sale-find { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 6px 18px; align-items: end; }
 .sale-find label { margin-top: 4px; }
+/* قائمة نتائج بحث البيع (إصلاح عيب جهاز المالك 2026-12-25):
+   قائمة <select> الأصلية في Chromium تتمدد بعرض أطول خيار
+   (تنبيه البطاقة التوأم ~180 حرفًا) فتخرج بدايات السطور
+   بره الشاشة في RTL وتطول بارتفاع حتى 50 نتيجة فوق السلة
+   صندوقًا أبيض شبه فارغ. البديل قائمة مدمجة بعرض خانة
+   الاختيار نفسها، ارتفاعها على قد نتائجها بسقف وتمرير
+   داخلي، وسطورها تلفّ فتنبيه التوأم مقروء كاملًا. */
+.sale-medicine-picker { position: relative; min-width: 0; }
+.sale-medicine-list {
+  position: absolute; top: calc(100% + 4px);
+  inset-inline: 0; z-index: 30;
+  width: 100%; max-width: 100%; box-sizing: border-box;
+  height: auto; max-height: min(300px, 45vh);
+  overflow-y: auto; overflow-x: hidden;
+  background: #fff; border: 1px solid var(--ph-border);
+  border-radius: 10px; box-shadow: 0 10px 28px rgba(11, 83, 64, 0.22);
+  font-size: var(--fs-base, 14px); line-height: 1.5;
+}
+.sale-medicine-list.hidden { display: none; }
+.sale-medicine-option {
+  padding: 8px 10px; cursor: pointer;
+  white-space: normal; overflow-wrap: anywhere;
+  border-bottom: 1px solid #e3ebe7; color: var(--ph-text);
+}
+.sale-medicine-option:last-child { border-bottom: none; }
+.sale-medicine-option.is-active {
+  background: var(--ph-primary-light);
+  box-shadow: inset 3px 0 0 var(--ph-primary);
+}
+.sale-medicine-option.is-selected { font-weight: 700; }
+.sale-medicine-option.is-disabled {
+  color: #5a6d65; cursor: default; font-weight: 600;
+}
+.sale-medicine-warning {
+  margin: 6px 0 0; padding: 6px 9px; border-radius: 8px;
+  background: #fef3c7; border: 1px solid #f59e0b;
+  color: #92400e; font-size: var(--fs-sm, 13px);
+  font-weight: 600; line-height: 1.6;
+  white-space: normal; overflow-wrap: anywhere;
+}
+.sale-medicine-warning:empty { display: none; }
 .sale-add-row { grid-template-columns: 150px minmax(170px, 1fr) auto; align-items: end; }
 .sale-add-row button { margin-bottom: 2px; white-space: nowrap; }
 .sale-cart-wrap { max-height: 420px; }
@@ -1488,11 +1529,12 @@ input:hover, select:hover, textarea:hover { border-color: #8fb09e; }
 </div>
 <header>
   <h1><img src="icon.png" alt="برشامة" style="width: 42px; height: 42px; border-radius: 10px; vertical-align: -10px; margin-inline-end: 10px;">برشامة Bershama</h1>
-  <p>نظام إدارة الصيدلية والمخزون — الإصدار 2.19.51</p>
+  <p>نظام إدارة الصيدلية والمخزون — الإصدار 2.19.61</p>
   <div id="userBar" class="hidden">
     <span id="currentUserLabel"></span>
     <span id="licenseStatusLabel"></span>
     <button type="button" id="changePasswordBtn">تغيير كلمة المرور</button>
+    <button type="button" onclick="openUserGuide()">📖 دليل الاستخدام</button>
     <button type="button" id="lockScreenBtn">🔒 قفل الشاشة</button>
     <button type="button" id="logoutBtn">تسجيل الخروج</button>
   </div>
@@ -1637,6 +1679,7 @@ input:hover, select:hover, textarea:hover { border-color: #8fb09e; }
     <div id="firstRunGuide" class="panel first-run-panel hidden">
       <h3>ابدأ هنا</h3>
       <ol id="firstRunSteps" class="first-run-steps"></ol>
+      <p class="hint">قبل أول بيعة: لو في فكة في الدرج سجّلها من الخزينة حركة واردة ببيان «رصيد افتتاحي» عشان أول تقفيل ما يطلعش فائض وهمي، ولو الدرج فاضي متعملش حاجة.</p>
       <div class="btn-row">
         <button type="button" class="btn-secondary" onclick="finishFirstRunGuide('skipped')">إخفاء القائمة</button>
       </div>
@@ -1657,6 +1700,7 @@ input:hover, select:hover, textarea:hover { border-color: #8fb09e; }
       <div class="grid">
       <div class="card" data-perm-any="medicines:view,medicines:add,medicines:price,medicines:delete,medicines:archive,inventory:adjust"><h3>💊 الأدوية والمخزون</h3><p>الكميات والجرد ومتابعة الصلاحية</p><p id="homeStockAlerts" class="home-stock-alerts"></p><button onclick="openInventory()">فتح القسم</button></div>
       <div class="card" data-perm-any="suppliers:view,suppliers:add,purchases:create,purchases:view,purchases:return"><h3>📦 المشتريات والموردون</h3><p>استلام الفواتير ودفع الموردين</p><button data-perm-any="purchases:create,purchases:view,purchases:return" onclick="openPurchases()">المشتريات</button> <button data-perm-any="suppliers:view,suppliers:add,purchases:create" onclick="openSuppliers()">الموردون</button></div>
+      <div class="card"><h3>🚨 حجر تشغيلة مسحوبة</h3><p>سحب شركة أو عطل ثلاجة: احجر التشغيلة فورًا مهما كانت صلاحياتك، والفك للمالك بس</p><button onclick="openBatchRecall()">حجر تشغيلة</button></div>
       <div class="card" data-perm="sales:view"><h3>📋 سجل الفواتير</h3><p>فواتير سابقة وإعادة طباعتها</p><button onclick="openSalesHistory()">فتح القسم</button></div>
       </div>
     </div>
@@ -1693,9 +1737,13 @@ input:hover, select:hover, textarea:hover { border-color: #8fb09e; }
     </div>
     <div>
     <label for="salesMedicine">اختار الدواء</label>
-    <select id="salesMedicine">
+    <div class="sale-medicine-picker">
+    <select id="salesMedicine" aria-haspopup="listbox" aria-expanded="false">
       <option value="">اختار الدواء</option>
     </select>
+    <div id="salesMedicineList" class="sale-medicine-list hidden" role="listbox" aria-label="نتائج بحث الدواء" tabindex="-1"></div>
+    </div>
+    <p id="salesMedicineWarning" class="sale-medicine-warning" role="alert"></p>
     </div>
     </div>
     <p id="salesEmptyCatalog" class="hint" style="display: none;">
@@ -1921,7 +1969,7 @@ input:hover, select:hover, textarea:hover { border-color: #8fb09e; }
     <button class="back-btn btn-secondary" onclick="showHome()">→ القائمة الرئيسية</button>
     <h2>💊 الأدوية والمخزون</h2>
 
-    <div class="panel">
+    <div class="panel" id="medicineListPanel">
       <h3>قائمة الأدوية</h3>
       <input id="search" placeholder="ابحث بالاسم أو الاسم العربي أو الباركود..." aria-label="بحث عن دواء" autocomplete="off">
       <label>
@@ -2899,6 +2947,15 @@ function expiryDaysLeftFromToday(dateText) {
 // يكتبها المستخدم بطرق مختلفة (إ/أ/آ/ٱ ← ا، ة ← ه، ى ← ي،
 // ؤ ← و، ئ ← ي) ويزيل التشكيل والتطويل، حتى يجد الكاشير
 // الدواء مهما اختلفت كتابته عن كتابة الإدخال.
+// تحليل كمية مكتوبة: أرقام عربية→لاتينية فقط، بلا
+// تطبيع بحث يبتلع إشارة السالب أو فاصلة الآلاف
+// («-2» كانت تُرفض فصارت 2، و«1,000» علبة واحدة).
+function parseQuantityInput(text) {
+  return Number(String(text || '').trim()
+    .replace(/[٠-٩]/g, d => String(d.charCodeAt(0) - 0x660))
+    .replace(/[۰-۹]/g, d => String(d.charCodeAt(0) - 0x6F0)));
+}
+
 function normalizeArabic(text) {
   return String(text || '')
     .toLowerCase()
@@ -2913,7 +2970,27 @@ function normalizeArabic(text) {
     // مراجعة «أربع عيون» و-ب5): بحث برقم فاتورة أو باركود
     // مكتوب بلوحة عربية كان لا يطابق شيئًا فيبدو عطلًا.
     .replace(/[٠-٩]/g, d => String(d.charCodeAt(0) - 0x660))
-    .replace(/[۰-۹]/g, d => String(d.charCodeAt(0) - 0x6F0));
+    .replace(/[۰-۹]/g, d => String(d.charCodeAt(0) - 0x6F0))
+    // نفس قاعدة الخادم: الترقيم ولصق الرقم بالحرف لا
+    // يفرّقان اسمًا في البحث («750mg» تجد «750 mg»)،
+    // والفاصلة العشرية بين رقمين تبقى فلا يندمج 2.5 مع 25.
+    .replace(/٫/g, '.')
+    .replace(/٬/g, '')
+    .replace(/(^|[^\d.])([1-9]\d*(?:,\d{3})+)(?:\.(\d{1,2}))?(?!\d)/g,
+      (whole, prefix, intPart, frac) =>
+        prefix + intPart.replace(/,/g, '') +
+        (frac ? '.' + frac : ''))
+    .replace(/(\d),(\d)/g, '$1.$2')
+    .replace(/(\d+)\.(\d+)/g, (whole, intPart, frac) => {
+      const trimmed = frac.replace(/0+$/, '');
+      return trimmed ? intPart + '.' + trimmed : intPart;
+    })
+    .replace(/[^\p{L}\p{N}.\s]/gu, ' ')
+    .replace(/\.(?!\d)|(?<!\d)\./g, ' ')
+    .replace(/\s+/g, ' ')
+    .replace(/(\d)\s+(?=[\p{L}])/gu, '$1')
+    .replace(/([\p{L}])\s+(?=\d)/gu, '$1')
+    .trim();
 }
 
 // تطبيع هاتف للبحث بنفس قاعدة الخادم: عميل محفوظ
@@ -3369,7 +3446,13 @@ function zeroStockSiblingWarning(medicine, list) {
 // تحوي كل كلمات البحث بأي ترتيب — عرض للاختيار اليدوي،
 // لا إضافة تلقائية أبدًا.
 function medicineWordRescueMatches(list, rawQuery) {
+  // normalizeArabic يلصق الحرف بالرقم («mg 500» تصير
+  // mg500) فتنهار كلمتا البحث في رمز واحد ويرجع الإنقاذ
+  // فارغًا؛ حد حرف/رقم يُفك قبل التقطيع فيعودان كلمتين.
+  // فصل mcg عن mg باقٍ في medicineSearchTextMatch نفسها.
   const tokens = normalizeArabic(rawQuery)
+    .replace(/([\p{L}])(\d)/gu, '$1 $2')
+    .replace(/(\d)([\p{L}])/gu, '$1 $2')
     .replace(/\s+/g, ' ').trim().split(' ')
     .filter(Boolean);
   if (tokens.length < 2) return [];
@@ -4024,24 +4107,57 @@ function roundedSellingPrice(sellingPrice) {
 // العميل أو تخسر الصيدلية الفرق بصمت. الخادم يرجّع
 // التغيّرات الفعلية فقط (قديم←جديد بالمقرّب)، فلا تنبيه
 // عند سعر لم يتغير، وبلا تتبّع أرفف ولا تدقيق جديد.
+function minStockDefaultsAlertText(minStockDefaults) {
+  const defaults = (Array.isArray(minStockDefaults)
+    ? minStockDefaults : []).filter(entry =>
+      entry && entry.medicineName &&
+      Number(entry.minStock) > 0);
+  if (defaults.length === 0) return '';
+  return '\nحد نواقص اتضبط تلقائيًا عند أول استلام: ' +
+    defaults.map(entry =>
+      '«' + entry.medicineName + '» حدها ' + entry.minStock +
+      ' علبة (ربع أول استلام ' + entry.receivedQuantity + ')'
+    ).join('؛ ') +
+    ' — تقدر تغيره من شاشة الأدوية.';
+}
+
 function labelReprintAlertText(priceChanges) {
+  const derivedMoved = (change) => change &&
+    change.derived &&
+    (change.derived.oldStripPriceCents !==
+      change.derived.newStripPriceCents ||
+     change.derived.oldTabletPriceCents !==
+      change.derived.newTabletPriceCents);
   const changes = (Array.isArray(priceChanges)
     ? priceChanges : [priceChanges]).filter(change =>
       change && Number(change.oldPrice) >= 0 &&
       Number.isFinite(Number(change.oldPrice)) &&
       Number.isFinite(Number(change.newPrice)) &&
-      roundedSellingPrice(change.oldPrice) !==
-        roundedSellingPrice(change.newPrice));
+      (roundedSellingPrice(change.oldPrice) !==
+        roundedSellingPrice(change.newPrice) ||
+       derivedMoved(change)));
   if (changes.length === 0) return '';
   return '\nتنبيه ملصقات الرف: تغيّر سعر بيع ' +
     changes.map(change =>
-      '«' + change.name + '» من ' +
-      (Number(change.oldPrice) > 0
-        ? formatMoney(roundedSellingPrice(change.oldPrice))
-        : 'بلا سعر') +
-      ' إلى ' +
-      formatMoney(roundedSellingPrice(change.newPrice)) +
-      ' جنيه').join('، ') +
+      '«' + change.name + '»' +
+      (roundedSellingPrice(change.oldPrice) !==
+        roundedSellingPrice(change.newPrice)
+        ? ' من ' + (Number(change.oldPrice) > 0
+            ? formatMoney(roundedSellingPrice(change.oldPrice))
+            : 'بلا سعر') +
+          ' إلى ' +
+          formatMoney(roundedSellingPrice(change.newPrice)) +
+          ' جنيه'
+        : ' (سعر العلبة ثابت)') +
+      (derivedMoved(change) &&
+        change.derived.oldStripPriceCents !==
+          change.derived.newStripPriceCents
+        ? '، وسعر الشريط المحسوب ' +
+          formatMoney(change.derived.oldStripPriceCents / 100) +
+          ' ← ' +
+          formatMoney(change.derived.newStripPriceCents / 100) +
+          ' جنيه'
+        : '')).join('، ') +
     ' — أعد طباعة ملصقاتها حتى لا يبقى سعر قديم على الرف.';
 }
 
@@ -4195,6 +4311,20 @@ function showSection(id) {
       typeof kbFocusSectionStart === 'function') {
     kbFocusSectionStart(target);
   }
+}
+
+// باب الحجر لأي مستخدم (جولة 2026-12-25): الخادم يسمح
+// بالحجر لأي مسجل دخول، لكن اللوحة داخل قسم الأدوية الذي
+// قد تُسحب كل صلاحياته من كاشير فيبقى المسحوب يتباع
+// والمالك غائب. البطاقة بلا صلاحية وتفتح اللوحة مباشرة.
+function openBatchRecall() {
+  showSection('inventory');
+  const panel = document.getElementById('batchRecallPanel');
+  if (panel) {
+    panel.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }
+  const search = document.getElementById('recallSearch');
+  if (search) search.focus();
 }
 
 function openInventory() {
@@ -4854,9 +4984,14 @@ async function loadPurchaseHistory() {
           (purchase.is_opening_stock ? 'بدون مورد' : 'غير محدد'),
         purchase.items_count,
         formatMoney(Number(purchase.total)) + ' جنيه',
-        formatMoney(Number(purchase.paid_total ?? purchase.paid_now ??
-          purchase.total)) + ' جنيه',
-        formatMoney(Number(purchase.due_amount || 0)) + ' جنيه',
+        purchase.is_opening_stock
+          ? '—'
+          : formatMoney(Number(purchase.paid_total ??
+              purchase.paid_now ?? purchase.total)) + ' جنيه',
+        purchase.is_opening_stock
+          ? '—'
+          : formatMoney(Number(purchase.due_amount || 0)) +
+            ' جنيه',
         formatLocalDateTime(purchase.created_at)
       ];
 
@@ -4953,11 +5088,16 @@ async function showPurchaseDetails(purchaseId) {
     container.classList.remove('hidden');
 
     const heading = document.createElement('h3');
-    heading.textContent =` تفاصيل فاتورة الشراء #${result.purchase.id}`;
+    heading.textContent = result.purchase.is_opening_stock
+      ? `مخزون افتتاحي #${result.purchase.id}`
+      : ` تفاصيل فاتورة الشراء #${result.purchase.id}`;
     container.appendChild(heading);
 
     const supplier = document.createElement('p');
-    supplier.textContent = 'المورد: ' + (result.purchase.supplier_name || 'غير محدد');
+    supplier.textContent = 'المورد: ' +
+      (result.purchase.supplier_name ||
+        (result.purchase.is_opening_stock
+          ? 'بدون مورد' : 'غير محدد'));
     container.appendChild(supplier);
 
     if (result.purchase.invoice_number) {
@@ -5024,7 +5164,16 @@ async function showPurchaseDetails(purchaseId) {
     const purchaseReturnRefund =
       purchaseReturnRefundBreakdown(result.purchase);
     const paidDue = document.createElement('p');
-    paidDue.textContent =
+    paidDue.textContent = result.purchase.is_opening_stock
+      ? 'قيمة الرف الافتتاحية ' +
+        formatMoney(Number(result.purchase.total)) +
+        ' جنيه — المقابل: ' +
+        (result.purchase.opening_counterpart === 'supplier_due'
+          ? 'مستحق مورد مسجّل قيدًا افتتاحيًا منفصلًا ' +
+            'في كشف المورد'
+          : 'رأس مال المالك (مدفوع قبل التشغيل)') +
+        ' — لا مدفوع الآن ولا حركة درج من هذه الفاتورة'
+      :
       'المدفوع الآن: ' +
       formatMoney(Number(result.purchase.paid_now ??
         result.purchase.total)) + ' جنيه (' +
@@ -5050,6 +5199,13 @@ async function showPurchaseDetails(purchaseId) {
           purchaseReturnRefund.text + ')'
         : '');
     container.appendChild(paidDue);
+
+    if (result.purchase.notes) {
+      const notesLine = document.createElement('p');
+      notesLine.textContent =
+        'ملاحظات الفاتورة: ' + result.purchase.notes;
+      container.appendChild(notesLine);
+    }
 
     // مرتجعات الفاتورة وعكسها الجزئي (دفعة 1): الأصلي
     // باقٍ ببنوده وما عُكس منه، ومستند العكس مرتبط به.
@@ -6124,7 +6280,8 @@ async function completePurchase() {
         : '') +
       labelReprintAlertText(result.priceChanges) +
       sellingPriceKeptAlertText(result.sellingPriceKept) +
-      sellingPriceRefreshedAlertText(result.sellingPriceRefreshed)
+      sellingPriceRefreshedAlertText(result.sellingPriceRefreshed) +
+      minStockDefaultsAlertText(result.minStockDefaults)
     );
 
     syncPurchaseMedicineCache(
@@ -6181,7 +6338,8 @@ async function completePurchase() {
           formatMoney(result.total) + ' جنيه' +
           labelReprintAlertText(result.priceChanges) +
           sellingPriceKeptAlertText(result.sellingPriceKept) +
-      sellingPriceRefreshedAlertText(result.sellingPriceRefreshed));
+      sellingPriceRefreshedAlertText(result.sellingPriceRefreshed) +
+      minStockDefaultsAlertText(result.minStockDefaults));
         syncPurchaseMedicineCache(
           purchaseCart, result.sellingPriceKept);
         purchaseCart = [];
@@ -6249,7 +6407,8 @@ async function completePurchase() {
             : '') +
           labelReprintAlertText(result.priceChanges) +
           sellingPriceKeptAlertText(result.sellingPriceKept) +
-      sellingPriceRefreshedAlertText(result.sellingPriceRefreshed));
+      sellingPriceRefreshedAlertText(result.sellingPriceRefreshed) +
+      minStockDefaultsAlertText(result.minStockDefaults));
         syncPurchaseMedicineCache(
           purchaseCart, result.sellingPriceKept
         );
@@ -6845,11 +7004,12 @@ async function showSupplierStatement(supplierId) {
           formatMoney(Number(entry.paid_now)) + ' جنيه (' +
           (SUPPLIER_PAYMENT_METHOD_LABELS[
             entry.payment_method || 'cash'
-          ] || entry.payment_method) + ')';
+          ] || entry.payment_method) + ')' +
+          (entry.notes ? ' — ' + entry.notes : '');
       } else if (entry.type === 'opening_balance') {
         details = 'مستحق افتتاحي من الدفتر — تاريخه ' +
           (entry.ledger_date || 'قبل التشغيل') +
-          (entry.note ? ' — ' + entry.note : '');
+          (entry.notes ? ' — ' + entry.notes : '');
       } else if (entry.type === 'purchase_return') {
         const refundBreakdown =
           purchaseReturnRefundBreakdown(entry);
@@ -7383,6 +7543,9 @@ function refreshSaleUnitOptions() {
   }
 
   highlightSaleUnit();
+  if (typeof updateSalesMedicineWarning === 'function') {
+    updateSalesMedicineWarning();
+  }
 }
 
 // تمييز الوحدة الحالية لونًا (الإصدار 2.6.0 — ع-6).
@@ -7401,6 +7564,210 @@ document.getElementById('salesMedicine')
   .addEventListener('change', refreshSaleUnitOptions);
 document.getElementById('salesUnit')
   .addEventListener('change', highlightSaleUnit);
+
+// قائمة نتائج بحث البيع المدمجة (عيب جهاز المالك
+// 2026-12-25): نافذة <select> الأصلية تتمدد بعرض أطول
+// خيار وارتفاع كل النتائج فتغطي السلة صندوقًا أبيض
+// وبدايات السطور بره الشاشة. الـ<select> نفسه يبقى مصدر
+// الحقيقة الوحيد (قيمة وخيارات وكل المنطق القائم)،
+// والقائمة المدمجة عرض له فقط: بعرض الخانة، ارتفاع على
+// قد النتائج بسقف 300px/45vh وتمرير داخلي، وسطور تلفّ
+// فتنبيه البطاقة التوأم يقرأ كاملًا. الأسهم وEnter كما
+// كانت: سهم لتحت من البحث يركز الاختيار، والأسهم على
+// الاختيار المغلق تغيّر القيمة أصليًا، وEnter عليه ينقل
+// للتالي؛ وداخل القائمة المفتوحة الأسهم تنقّل التمييز
+// وEnter/مسافة يختاران وEsc يقفل بلا تغيير.
+let saleMedicineListActiveIndex = -1;
+
+function saleMedicineListEl() {
+  return document.getElementById('salesMedicineList');
+}
+
+function saleMedicineListIsOpen() {
+  const list = saleMedicineListEl();
+  return !!list && !list.classList.contains('hidden');
+}
+
+// تنبيه التوأم/البطاقة الصفر للصنف المختار سطر مقروء
+// ملفوف تحت الخانة: نص الخيار الطويل كان يُقص في الخانة
+// المغلقة ويوسّع النافذة الأصلية بره الشاشة.
+function updateSalesMedicineWarning() {
+  const select = document.getElementById('salesMedicine');
+  const warning = document.getElementById('salesMedicineWarning');
+  if (!select || !warning) return;
+  const selected = Array.from(select.options)
+    .find(option => option.value &&
+      option.value === select.value);
+  const text = selected ? selected.textContent : '';
+  const alertAt = text.indexOf('⚠');
+  warning.textContent = alertAt >= 0
+    ? text.slice(alertAt).trim() : '';
+}
+
+function renderSaleMedicineList() {
+  const select = document.getElementById('salesMedicine');
+  const list = saleMedicineListEl();
+  if (!select || !list) return;
+  const options = Array.from(select.options);
+  if (saleMedicineListActiveIndex < 0 ||
+      saleMedicineListActiveIndex >= options.length ||
+      options[saleMedicineListActiveIndex].disabled) {
+    const selectedIndex = options.findIndex(option =>
+      option.value && option.value === select.value &&
+      !option.disabled);
+    saleMedicineListActiveIndex = selectedIndex >= 0
+      ? selectedIndex
+      : options.findIndex(option => !option.disabled);
+  }
+  list.replaceChildren();
+  options.forEach((option, index) => {
+    const row = document.createElement('div');
+    row.className = 'sale-medicine-option' +
+      (index === saleMedicineListActiveIndex ? ' is-active' : '') +
+      (option.value && option.value === select.value
+        ? ' is-selected' : '') +
+      (option.disabled ? ' is-disabled' : '');
+    row.setAttribute('role', 'option');
+    row.setAttribute('aria-selected',
+      option.value && option.value === select.value
+        ? 'true' : 'false');
+    row.dataset.index = String(index);
+    row.textContent = option.textContent.trim();
+    if (!option.disabled) {
+      row.addEventListener('mousedown', function (event) {
+        event.preventDefault();
+        chooseSaleMedicineOption(index);
+      });
+      row.addEventListener('mousemove', function () {
+        if (saleMedicineListActiveIndex !== index) {
+          saleMedicineListActiveIndex = index;
+          renderSaleMedicineList();
+        }
+      });
+    }
+    list.appendChild(row);
+  });
+  const activeRow = list.children[saleMedicineListActiveIndex];
+  if (activeRow && typeof activeRow.scrollIntoView === 'function') {
+    activeRow.scrollIntoView({ block: 'nearest' });
+  }
+  updateSalesMedicineWarning();
+}
+
+function openSaleMedicineList() {
+  const select = document.getElementById('salesMedicine');
+  const list = saleMedicineListEl();
+  if (!select || !list) return;
+  saleMedicineListActiveIndex = -1;
+  renderSaleMedicineList();
+  list.classList.remove('hidden');
+  select.setAttribute('aria-expanded', 'true');
+  list.focus();
+}
+
+function closeSaleMedicineList(refocusSelect) {
+  const select = document.getElementById('salesMedicine');
+  const list = saleMedicineListEl();
+  if (!list) return;
+  list.classList.add('hidden');
+  if (select) select.setAttribute('aria-expanded', 'false');
+  if (refocusSelect && select) select.focus();
+}
+
+function chooseSaleMedicineOption(index) {
+  const select = document.getElementById('salesMedicine');
+  const option = select && select.options[index];
+  if (!option || option.disabled) return;
+  select.value = option.value;
+  closeSaleMedicineList(true);
+  select.dispatchEvent(new Event('change', { bubbles: true }));
+  updateSalesMedicineWarning();
+}
+
+function moveSaleMedicineListActive(step) {
+  const select = document.getElementById('salesMedicine');
+  if (!select) return;
+  const options = Array.from(select.options);
+  let index = saleMedicineListActiveIndex;
+  for (let tried = 0; tried < options.length; tried += 1) {
+    index += step;
+    if (index < 0 || index >= options.length) return;
+    if (!options[index].disabled) {
+      saleMedicineListActiveIndex = index;
+      renderSaleMedicineList();
+      return;
+    }
+  }
+}
+
+(function initSaleMedicinePicker() {
+  const select = document.getElementById('salesMedicine');
+  const list = saleMedicineListEl();
+  if (!select || !list) return;
+  // النقر يفتح المدمجة لا نافذة Chromium الأصلية.
+  select.addEventListener('mousedown', function (event) {
+    event.preventDefault();
+    if (saleMedicineListIsOpen()) {
+      closeSaleMedicineList(true);
+    } else {
+      openSaleMedicineList();
+    }
+  });
+  select.addEventListener('keydown', function (event) {
+    if (event.key === ' ' ||
+        (event.altKey && event.key === 'ArrowDown')) {
+      event.preventDefault();
+      openSaleMedicineList();
+    }
+  });
+  select.addEventListener('change', updateSalesMedicineWarning);
+  list.addEventListener('keydown', function (event) {
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault();
+      moveSaleMedicineListActive(
+        event.key === 'ArrowDown' ? 1 : -1);
+    } else if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      if (!event.repeat) {
+        chooseSaleMedicineOption(saleMedicineListActiveIndex);
+      }
+    } else if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      closeSaleMedicineList(true);
+    } else if (event.key === 'Tab') {
+      closeSaleMedicineList(false);
+    }
+  });
+  list.addEventListener('focusout', function (event) {
+    const picker = select.parentElement;
+    if (picker && event.relatedTarget &&
+        !picker.contains(event.relatedTarget)) {
+      closeSaleMedicineList(false);
+    }
+  });
+  document.addEventListener('mousedown', function (event) {
+    if (!saleMedicineListIsOpen()) return;
+    const picker = select.parentElement;
+    if (picker && event.target &&
+        !picker.contains(event.target)) {
+      closeSaleMedicineList(false);
+    }
+  });
+  // خيارات البحث تتجدد مع كل حرف وفتح للبيع: القائمة
+  // والتنبيه يتبعانها بلا لمس منطق البحث القائم.
+  if (typeof MutationObserver === 'function') {
+    new MutationObserver(function () {
+      saleMedicineListActiveIndex = -1;
+      if (saleMedicineListIsOpen()) {
+        renderSaleMedicineList();
+      } else {
+        updateSalesMedicineWarning();
+      }
+    }).observe(select, { childList: true });
+  }
+  updateSalesMedicineWarning();
+})();
 
 async function openSales() {
   // الصنف المعلّق يُصان عند الرجوع لشاشة البيع مثل السلة
@@ -8287,6 +8654,12 @@ document.addEventListener('keydown', async function (event) {
       : null;
   if (openPrintId) {
     event.preventDefault();
+    // Esc أثناء تحديث/تدقيق ما قبل الطباعة يلغي المهمة:
+    // كان يقفل المعاينة ثم يعيد التحديث فتحها غصبًا
+    // وتخرج الورقة رغم الإلغاء.
+    if (typeof cancelPrintJob === 'function') {
+      cancelPrintJob();
+    }
     hidePrintSection(openPrintId);
     return;
   }
@@ -8571,11 +8944,17 @@ document.addEventListener('keydown', function (event) {
     // قوائم النتائج الديناميكية تبقى أصلية: السهم فيها
     // اختيار مقصود.
     if (tag === 'SELECT' &&
+        active.dataset && active.dataset.kbArrows === 'move') {
+      // أي سهم على قائمة مالية: تنقّل ومنع دائم، لا عند
+      // نجاح النقل فقط — عند حافة النطاق كان يمين/شمال
+      // وفوق/تحت يمران للأصل فيقلبان وسيلة الدفع صامتًا
+      // (بوابة 14:29).
+      event.preventDefault();
+      kbMove(event.key);
+      return;
+    }
+    if (tag === 'SELECT' &&
         (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
-      if (active.dataset && active.dataset.kbArrows === 'move') {
-        if (kbMove(event.key)) event.preventDefault();
-        return;
-      }
       return;
     }
     // خانة نصية: يمين/شمال لمؤشر النص إلا عند طرفه.
@@ -8935,6 +9314,7 @@ function attemptIdentityPayload(payload, kind) {
   delete copy.attemptKey;
   delete copy.requestKey;
   delete copy.confirmBelowCost;
+  delete copy.confirmDuplicateBackdated;
   delete copy.confirmDuplicateInvoice;
   delete copy.confirmDuplicateSupplier;
   delete copy.confirmDuplicateCustomer;
@@ -10115,6 +10495,11 @@ function renderSaleItems() {
   // تصفير/خروج/استعادة بعد قفل الخمول) فالعدد
   // المبلَّغ لتأكيد الخروج لا يقدُم.
   reportCartStateToMain();
+  // تنبيه التوأم يتبع الاختيار الحالي عند كل رسم للسلة
+  // (إضافة/تصفير/استعادة خمول تصفّر الاختيار بلا حدث).
+  if (typeof updateSalesMedicineWarning === 'function') {
+    updateSalesMedicineWarning();
+  }
 
   const rows = document.getElementById('salesRows');
   rows.replaceChildren();
@@ -11013,7 +11398,7 @@ submitOnEnter('supplierPaymentNotes', recordSupplierPaymentFromForm);
 function firstRunStepStates(input) {
   const data = input || {};
   return [
-    { key: 'pharmacy', title: 'اسم الصيدلية', done: !!data.pharmacy },
+    { key: 'pharmacy', title: 'اسم الصيدلية وتليفونها', done: !!data.pharmacy },
     { key: 'directory', title: 'استيراد دليل الأدوية', done: !!data.directory },
     { key: 'stock', title: 'أول أصناف برصيدها', done: !!data.stock },
     // العناوين على قد ما يُقاس فعلًا (دفعة أول يوم):
@@ -11021,8 +11406,8 @@ function firstRunStepStates(input) {
     // التدريب، وخطوة النسخة بأي نسخة يدوية — إرشاد
     // الفلاشة ظاهر في شاشة النسخ نفسها.
     { key: 'training', title: 'طابعة الإيصالات أو وضع التدريب', done: !!data.training },
-    { key: 'users', title: 'حسابات الشيفت', done: !!data.users },
-    { key: 'backup', title: 'نسخة احتياطية يدوية', done: !!data.backup },
+    { key: 'users', title: 'حسابات الشيفت — لو حد بيشتغل معاك', done: !!data.users },
+    { key: 'backup', title: 'نسخة يدوية خارجية موثقة على فلاشة بره الجهاز', done: !!data.backup },
     { key: 'security', title: 'سؤال الأمان', done: !!data.security }
   ];
 }
@@ -11520,7 +11905,7 @@ function backupStatusText(info) {
 // يظهر في شارة الرئيسية نفسها لا محبوسًا في قسم النسخ.
 function externalBackupAgeText(status, now) {
   if (!status || !status.last_external_backup_at) {
-    return '⚠ لا توجد نسخة خارجية على قرص مختلف بعد';
+    return '⚠ لا توجد نسخة خارجية موثقة على فلاشة بره الجهاز بعد';
   }
   const at = new Date(
     String(status.last_external_backup_at).replace(' ', 'T') +
@@ -11586,8 +11971,9 @@ async function refreshBackupUi() {
         }
         if (status.external_stale) {
           line.textContent +=
-            ' — ⚠ مرّ أكثر من 30 يوم من غير نسخة خارجية على ' +
-            'قرص مختلف (فلاشة) — نسخة على نفس قرص الجهاز ما ' +
+            ' — ⚠ مرّ أكثر من 30 يوم من غير نسخة خارجية ' +
+            'موثقة على فلاشة بره الجهاز — نسخة على نفس ' +
+            'القرص أو قسم تاني منه أو قرص داخلي تاني ما ' +
             'تطفّيش التنبيه ده: اعمل واحدة دلوقتي من زرار ' +
             '«إنشاء نسخة احتياطية يدوية الآن» تحت.';
         }
@@ -11962,6 +12348,11 @@ function applyRoleVisibility() {
   });
 
   const panelPermissions = [
+    // قائمة الأدوية بأسعار الشراء لا تظهر لمن دخل القسم
+    // لحجر تشغيلة وحده بلا أي صلاحية مخزون (جولة 2026-12-25).
+    ['medicineListPanel', ['medicines:view', 'medicines:add',
+      'medicines:price', 'medicines:delete',
+      'medicines:archive', 'inventory:adjust']],
     ['medicineAddPanel', 'medicines:add'],
     ['medicineImportPanel', 'medicines:add'],
     ['supplierAddPanel', 'suppliers:add'],
@@ -12007,9 +12398,12 @@ function applyRoleVisibility() {
   }
 }
 
+let forcedPasswordChange = false;
+
 async function onLoggedIn(user) {
   currentUserInfo = user;
   currentPermissions = user.permissions || [];
+  forcedPasswordChange = !!user.must_change_password;
 
   // جلسة جديدة لا ترث كشف مورد الجلسة السابقة (2.19.18)
   // حتى لو وصلت هنا بلا مرور بخروج صريح.
@@ -12031,6 +12425,21 @@ async function onLoggedIn(user) {
   document.getElementById('currentUserLabel').textContent =
     '👤 ' + user.display_name + ' — ' + roleName(user.role);
   document.getElementById('userBar').classList.remove('hidden');
+
+  // كلمة مؤقتة من المالك (جولة 2026-12-25): لا شغل باسم
+  // صاحبها قبل تغييرها، فلا أقسام ولا إعدادات ولا سلال
+  // مستعادة حتى يتم التغيير؛ الخادم يحبس العمليات أصلًا.
+  if (forcedPasswordChange) {
+    hideAppSections();
+    const panel = document.getElementById('changePasswordPanel');
+    panel.classList.remove('hidden');
+    document.getElementById('changePasswordMessage').textContent =
+      'كلمة المرور دي مؤقتة من المالك؛ غيّرها لكلمة تعرفها ' +
+      'أنت وحدك قبل أي عملية باسمك.';
+    document.getElementById('changePasswordCurrent').focus();
+    startIdleWatcher();
+    return;
+  }
 
   // مصالحة المفاتيح المعلقة (2.19.28): تُنتظر قبل إظهار
   // الشغل حتى لا يسبقها إدخال سريع، والمسجل منها يُمسح
@@ -12479,6 +12888,10 @@ function clearSessionState() {
   setText('purchaseReturnRefundHint', '');
   setText('purchaseReturnMessage', '');
   window.currentPurchaseReturnData = null;
+  // بحث مرتجع شراء معلّق لحظة الخروج لا يرسم بعد التصفير
+  // (بوابة 14:29) — نفس رفع تسلسل مرتجع البيع.
+  purchaseReturnSearchSeq += 1;
+  purchaseReturnPendingId = null;
 
   // بقية مرتجع البيع وطبعاته: قائمة آخر الفواتير نفسها
   // تتمسح لا اختيارها فقط، وأي بحث/نجاح متأخر من جلسة
@@ -12962,6 +13375,16 @@ async function doLogout() {
 }
 
 function closeChangePasswordPanel() {
+  // الإلغاء لا يهرب من تغيير الكلمة المؤقتة: إما تغييرها
+  // أو تسجيل الخروج.
+  if (forcedPasswordChange) {
+    const message = document.getElementById('changePasswordMessage');
+    if (message) {
+      message.textContent =
+        'لازم تغيّر الكلمة المؤقتة الأول، أو سجّل الخروج.';
+    }
+    return;
+  }
   const panel = document.getElementById('changePasswordPanel');
   const wasOpen = panel && !panel.classList.contains('hidden');
   if (panel) panel.classList.add('hidden');
@@ -13016,8 +13439,14 @@ async function saveChangePassword() {
 
   try {
     await api.changePassword({ currentPassword, newPassword });
+    const wasForced = forcedPasswordChange;
+    forcedPasswordChange = false;
     closeChangePasswordPanel();
     alert('تم تغيير كلمة المرور بنجاح');
+    if (wasForced) {
+      const fresh = await api.getCurrentUser();
+      if (fresh) await onLoggedIn(fresh);
+    }
   } catch (error) {
     message.textContent = friendlyErrorMessage(error);
   }
@@ -13770,7 +14199,9 @@ async function loadUsers() {
         user.username,
         user.display_name,
         roleName(user.role),
-        user.is_active ? 'نشط' : 'معطّل',
+        (user.is_active ? 'نشط' : 'معطّل') +
+          (user.must_change_password
+            ? ' — لسه ما غيّرش كلمته المؤقتة' : ''),
         formatLocalDateTime(user.created_at)
       ];
 
@@ -13992,17 +14423,19 @@ const PERMISSION_LABELS = {
   'suppliers:add': 'إضافة/تعديل الموردين',
   'purchases:create': 'تسجيل المشتريات ودفع مستحقات الموردين',
   'purchases:view': 'عرض سجل المشتريات',
-  'purchases:return': 'مرتجعات المشتريات',
+  'purchases:return':
+    'مرتجعات الشراء — تفتح سجل المشتريات كله بأسعار الشراء',
   'expenses:view': 'عرض المصروفات',
   'expenses:add': 'إضافة المصروفات',
   'expenses:manage': 'عرض/تعديل/حذف المصروفات',
-  'reports:view': 'عرض التقارير والأرباح',
-  'treasury:view': 'عرض الخزينة',
+  'reports:view': 'عرض التقارير والأرباح والمصروفات — تنبيه: منحها لغير المالك يكشف رواتب الموظفين وتسوية المالك، ولا تُحفظ إلا بتأكيد واعٍ',
+  'treasury:view': 'عرض الخزينة وحركاتها — تنبيه: منحها لغير المالك يكشف رواتب الموظفين وتسوية المالك، ولا تُحفظ إلا بتأكيد واعٍ',
   'treasury:manual': 'حركات خزينة يدوية',
   'inventory:adjust': 'الجرد وتعديل التشغيلات',
-  'audit:view': 'عرض سجل العمليات',
+  'audit:view': 'عرض سجل العمليات — تنبيه: منحها لغير المالك يكشف رواتب الموظفين وتسوية المالك، ولا تُحفظ إلا بتأكيد واعٍ',
   'customers:view': 'عرض العملاء وإضافة عميل وتسجيل دفعاته',
   'customers:manage': 'تعديل/حذف العملاء وحذف دفعاتهم',
+  'customers:prescription-note': 'تحديث ملحوظة روشتة العميل المزمن فقط',
   'requests:view': 'عرض طلبات العملاء وتسجيلها وتعديلها وربطها وتغيير حالتها وإعادة فتحها',
   'requests:manage': 'عرض طلبات العملاء بهواتفها وحذفها نهائيًا',
   'training:enter': 'دخول وضع التدريب'
@@ -14069,12 +14502,38 @@ async function saveUserPermissions() {
   const add = checked.filter(code => !base.includes(code));
   const remove = base.filter(code => !checked.includes(code));
 
+  // تحذير رواتب صريح وقت منح سجل العمليات أو الخزينة
+  // أو التقارير لغير المالك: لا حفظ إلا بتأكيد واعٍ،
+  // وإلغاء التحذير يوقف الحفظ كله بلا تغيير.
+  const effectiveBefore = permissionsEditorUser.permissions || [];
+  const salaryVisible = [
+    'audit:view', 'treasury:view', 'reports:view'
+  ].filter(code => checked.includes(code) &&
+    !effectiveBefore.includes(code));
+  let salaryVisibilityAcknowledged = false;
+  if (salaryVisible.length > 0) {
+    const names = salaryVisible
+      .map(code => PERMISSION_LABELS[code] || code).join('\n• ');
+    salaryVisibilityAcknowledged = confirm(
+      'تنبيه رواتب: منح الصلاحيات دي لغير المالك:\n• ' +
+      names +
+      '\nهيكشف لهذا الحساب رواتب الموظفين وتسوية ' +
+      'المالك في السجل والخزينة والتقارير. متأكد إنك ' +
+      'عايز تحفظ المنح ده؟ إلغاء التحذير مش هيحفظ حاجة.');
+    if (!salaryVisibilityAcknowledged) {
+      message.textContent =
+        'اتلغى الحفظ عند تحذير الرواتب — الصلاحيات كما هي.';
+      return;
+    }
+  }
+
   savePermissionsInFlight = true;
   try {
     const result = await api.setUserPermissions({
       id: permissionsEditorUser.id,
       add,
-      remove
+      remove,
+      salaryVisibilityAcknowledged
     });
     // النجاح يبقى مرئيًا في اللوحة لا يُكتب ثم تُغلق
     // فورًا فلا يُرى (دفعة المستخدمين).
@@ -14186,6 +14645,8 @@ const AUDIT_ACTION_LABELS = {
   shift_counted_correction: 'تصحيح معدود تقفيل وردية',
   shift_note_add: 'إضافة ملاحظة وردية',
   shift_note_done: 'إنجاز ملاحظة وردية',
+  shift_note_reopen: 'إعادة فتح ملاحظة وردية',
+  report_print: 'طباعة تقرير أرباح/أكثر مبيعًا',
   shift_note_delete: 'حذف ملاحظة وردية',
   customer_add: 'إضافة عميل',
   customer_update: 'تعديل عميل',
@@ -14217,6 +14678,7 @@ const AUDIT_ACTION_LABELS = {
   backup_create: 'إنشاء نسخة احتياطية يدوية',
   backup_auto: 'نسخة احتياطية تلقائية',
   backup_restore: 'استعادة نسخة احتياطية',
+  backup_restore_reconciliation_dismiss: 'إغلاق مصالحة الاستعادة',
   data_export: 'تصدير شامل للبيانات'
 };
 
@@ -14295,7 +14757,10 @@ function openAudit() {
 // للمالك وحده، وطلبها يُدقَّق خادميًا قبل خروج الورقة،
 // وترويستها معيار الفلتر وتاريخ الطباعة فلا تتنكر
 // ورقة مفلترة في صورة السجل الكامل.
-async function printAuditLog() {
+// لقطة آخر تحميل سجل ناجح: معيارها وعددها من الفلاتر
+// التي جُلبت بها الصفوف نفسها، لا من خانات تغيرت بعدها.
+let auditSnapshot = null;
+function auditCriteriaText() {
   // المعيار المطبوع والمدقّق يسمي كل فلاتر العرض —
   // المستخدم ونوع العملية أيضًا — فلا تبدو ورقة مفلترة
   // بمستخدم واحد وكأنها سجل الصيدلية كله.
@@ -14320,21 +14785,41 @@ async function printAuditLog() {
     document.getElementById('auditTo').value
       ? 'إلى ' + document.getElementById('auditTo').value : ''
   ].filter(Boolean).join(' — ') || 'بلا فلتر';
-  try {
-    await api.logAuditPrint({
-      criteria, count: auditShownCount
-    });
-  } catch (error) {
-    alert(friendlyErrorMessage(error));
+  return criteria;
+}
+
+async function printAuditLog() {
+  // ترويسة بمعيار حالي وصفوف بمعيار سابق ورقة تكذب،
+  // والتدقيق عند فتح المعاينة يقول «طُبع» بلا ورقة:
+  // اللقطة وحدها تُطبع، والتدقيق عند ضغطة الطباعة.
+  if (auditLoading) {
+    alert('السجل لسه بيتحمل — استنى يخلص وبعدين اطبع.');
     return;
   }
+  const currentKey = [
+    document.getElementById('auditUserFilter').value,
+    document.getElementById('auditActionFilter').value,
+    document.getElementById('auditFrom').value,
+    document.getElementById('auditTo').value,
+    document.getElementById('auditSearch').value.trim()
+  ].join('|');
+  if (!auditSnapshot || auditSnapshot.key !== currentKey) {
+    alert('غيّرت الفلاتر بعد آخر تحديث — اضغط «تحديث ' +
+      'السجل» الأول عشان الورقة تطابق المعروض.');
+    return;
+  }
+  const criteria = auditSnapshot.criteria;
   const section = document.getElementById('reportPrint');
   fillPrintHeader(section);
   document.getElementById('printReportTitle').textContent =
     'سجل العمليات المفلتر';
+  const copiedRows = [...document.getElementById('auditRows')
+      .querySelectorAll('tr')]
+    .filter(row => row.querySelectorAll('td').length > 1)
+    .length;
   fillReportPrintMeta(
     'المعيار: ' + criteria +
-    ' — المعروض ' + auditShownCount + ' سطر');
+    ' — المعروض ' + copiedRows + ' سطر');
   const body = document.getElementById('printReportBody');
   body.replaceChildren();
   const table = document.createElement('table');
@@ -14360,7 +14845,10 @@ async function printAuditLog() {
   // نوع صريح: بلا reportKind كان تحديث ما قبل الطباعة
   // يعيد بناء القسم كتقرير أرباح فتخرج ورقة غير المعاينة
   // والتدقيق يقول إن السجل طُبع (جولة 2026-12-25).
-  setPrintContext({ sectionId: 'reportPrint', reportKind: 'audit' });
+  setPrintContext({
+    sectionId: 'reportPrint', reportKind: 'audit',
+    auditCriteria: criteria, auditCount: copiedRows
+  });
   showPrintSection('reportPrint');
 }
 
@@ -14435,9 +14923,15 @@ async function loadAudit(append) {
       filters.to = localDateString(nextDay) + ' 00:00:00';
     }
 
+    const snapshotCriteria = auditCriteriaText();
     const entries = await api.getAuditLog(filters);
 
     auditShownCount += entries.length;
+    auditSnapshot = {
+      key: filterKey,
+      criteria: snapshotCriteria,
+      count: auditShownCount
+    };
     const auditSummary = document.getElementById('auditSummary');
     if (auditSummary) {
       auditSummary.textContent = auditShownCount === 0
@@ -14580,16 +15074,35 @@ async function doManualBackup() {
       return;
     }
 
-    message.textContent = result.external
-      ? 'تم إنشاء النسخة الاحتياطية على قرص مختلف ' +
-        '(خارجية) والتحقق من سلامتها: ' + result.filePath +
-        ' — اخرج الفلاشة بأمان من Windows قبل ما تنزعها، ' +
-        'وخليها بره الجهاز في مكان آمن.'
-      : 'تم إنشاء النسخة الاحتياطية والتحقق من سلامتها: ' +
-        result.filePath +
-        ' — بس دي على نفس قرص الجهاز، فهي مش نسخة خارجية ' +
-        'وتنبيه الخارجية لسه قائم: اعمل واحدة على فلاشة ' +
-        'بره الجهاز.';
+    // رسالة صادقة لكل حالة تصنيف (جولة 16:29): لا
+    // «اخرج الفلاشة» لقرص داخلي، وتنبيه الخارجية يفضل
+    // قائمًا لغير الموثقة مهما كان حرف قرصها.
+    message.textContent =
+      result.destinationKind === 'externalVerified' &&
+        result.verifiedVia === 'network'
+        ? 'تم إنشاء النسخة الاحتياطية الخارجية الموثقة ' +
+          'على جهاز آخر عبر الشبكة والتحقق من سلامتها: ' +
+          result.filePath + ' — خليها بره الجهاز في مكان آمن.'
+        : result.destinationKind === 'externalVerified'
+          ? 'تم إنشاء النسخة الاحتياطية الخارجية الموثقة ' +
+            'على وسيط قابل للإزالة والتحقق من سلامتها: ' +
+            result.filePath +
+            ' — اخرج الفلاشة بأمان من Windows قبل ما ' +
+            'تنزعها، وخليها بره الجهاز في مكان آمن.'
+          : result.destinationKind === 'internalDifferentDisk'
+            ? 'تم إنشاء النسخة الاحتياطية والتحقق من ' +
+              'سلامتها: ' + result.filePath +
+              ' — بس دي على قرص داخلي تاني جوه الجهاز، ' +
+              'تحميك لو قرص النظام وقع لكنها مش بره ' +
+              'الجهاز، فهي مش نسخة خارجية موثقة وتنبيه ' +
+              'الخارجية لسه قائم: اعمل واحدة على فلاشة ' +
+              'بره الجهاز.'
+            : 'تم إنشاء النسخة الاحتياطية والتحقق من ' +
+              'سلامتها: ' + result.filePath +
+              ' — بس ما اتأكدناش إنها بره الجهاز (نفس ' +
+              'القرص أو تعذر فحصه)، فهي مش نسخة خارجية ' +
+              'موثقة وتنبيه الخارجية لسه قائم: اعمل واحدة ' +
+              'على فلاشة بره الجهاز.';
 
     await loadBackups();
   } catch (error) {
@@ -15860,6 +16373,15 @@ async function showImportResult(result) {
   duplicateCardsCreatedLines(result).forEach(line => {
     lines.push(line);
   });
+  (result.barcodesAttached || []).slice(0, 20).forEach(entry => {
+    lines.push('لُصق باركود ' + entry.barcode +
+      ' بالصنف القائم «' + entry.name +
+      '» الذي كان بلا باركود (صف ' + entry.row + ').');
+  });
+  if ((result.barcodesAttached || []).length > 20) {
+    lines.push('...و' + (result.barcodesAttached.length - 20) +
+      ' باركودات أخرى لُصقت بأصناف قائمة بلا باركود.');
+  }
 
   (result.skippedDetails || []).slice(0, 5).forEach(entry => {
     lines.push('تُخطي الصف ' + entry.row + ': ' + entry.reason);
@@ -16023,7 +16545,12 @@ async function searchDrugDirectory() {
       // يُقال مؤرشفًا لا «موجودًا» (رحلة الدواء).
       text.textContent =
         (item.arabic ? item.arabic + ' — ' : '') + item.name +
-        (item.exists
+        (item.exists && item.match_kind === 'barcode_only'
+          ? ' · باركوده مسجل لـ«' +
+            (item.existing_name || 'دواء آخر') + '» بسعره ' +
+            formatMoney(roundedSellingPrice(item.existing_selling_price)) +
+            ' جنيه — راجع البطاقة قبل الاستيراد'
+          : item.exists
           ? ' · مسجل عندك بسعرك ' +
             formatMoney(roundedSellingPrice(item.existing_selling_price)) + ' جنيه' +
             (roundedSellingPrice(item.selling_price) !==
@@ -16133,15 +16660,26 @@ document.getElementById('drugDirectoryFold')
 // تعريف واحد لشارة المنتهي/قارب الانتهاء وقائمتها: ما
 // يُحسب في الشارة هو ما يظهر في الفلتر حرفيًا.
 function medicineIsExpiryAlert(medicine, today, limit) {
+  // المحجور المسحوب داخل التنبيه أيضًا: 40 علبة محجورة
+  // تنتهي في الحجر تضيع قيمتها عند المورد بلا شارة إن
+  // غابت، وحالتها في القائمة تسميها محجورة لا قابلة للبيع.
   return Boolean((medicine.invalid_expiry_quantity || 0) > 0 ||
     medicine.expired_quantity > 0 ||
     (medicine.expired_opened_quantity || 0) > 0 ||
     (medicine.expired_opened_tablets_quantity || 0) > 0 ||
+    (medicine.recalled_expired_quantity || 0) > 0 ||
+    (medicine.recalled_opened_expired_quantity || 0) > 0 ||
     (medicine.expiry_date && medicine.expiry_date >= today &&
       medicine.expiry_date <= limit) ||
     (medicine.opened_expiry_date &&
       medicine.opened_expiry_date >= today &&
-      medicine.opened_expiry_date <= limit));
+      medicine.opened_expiry_date <= limit) ||
+    (medicine.recalled_expiry_date &&
+      medicine.recalled_expiry_date >= today &&
+      medicine.recalled_expiry_date <= limit) ||
+    (medicine.recalled_opened_expiry_date &&
+      medicine.recalled_opened_expiry_date >= today &&
+      medicine.recalled_opened_expiry_date <= limit));
 }
 
 let medicineListLimit = 300;
@@ -16261,6 +16799,16 @@ function renderMedicines() {
      } else if (m.expired_quantity > 0 || (m.expired_opened_quantity || 0) > 0 ||
         (m.expired_opened_tablets_quantity || 0) > 0) {
      status = 'يوجد منتهي الصلاحية' +
+       (m.is_archived ? ' (مؤرشف)' : '');
+     } else if ((m.recalled_expired_quantity || 0) > 0 ||
+        (m.recalled_opened_expired_quantity || 0) > 0) {
+     status = 'محجور منتهي الصلاحية — راجع المورد' +
+       (m.is_archived ? ' (مؤرشف)' : '');
+     } else if ((m.recalled_expiry_date &&
+        m.recalled_expiry_date <= expiryLimit) ||
+        (m.recalled_opened_expiry_date &&
+        m.recalled_opened_expiry_date <= expiryLimit)) {
+     status = 'محجور قارب الانتهاء — راجع المورد' +
        (m.is_archived ? ' (مؤرشف)' : '');
      } else if (expiry && expiry <= expiryLimit) {
      status = 'قرب انتهاء الصلاحية' +
@@ -17005,13 +17553,22 @@ async function completeSale() {
         ' — قد تكون عملية سابقة مسجلة فعلًا؛ راجع فواتير ' +
         'البيع أولًا، ولا تضغط إتمام البيع مرة أخرى إلا ' +
         'لو متأكد إن دي عملية جديدة.');
-    } else if (message.includes('BELOW_COST_CONFIRM:')) {
-      const detail = message
-        .split('BELOW_COST_CONFIRM:')[1].trim();
+    } else if (message.includes('BELOW_COST_CONFIRM:') ||
+        message.includes('BACKDATED_DUPLICATE:')) {
+      const isBackdatedDuplicate =
+        message.includes('BACKDATED_DUPLICATE:');
+      const detail = message.split(
+        isBackdatedDuplicate
+          ? 'BACKDATED_DUPLICATE:' : 'BELOW_COST_CONFIRM:'
+      )[1].trim();
       if (confirm(detail + ' — متأكد تكمل البيع؟')) {
         submitting = false;
         setSaveButtonBusy(completeSaleBtn, false);
-        payload.confirmBelowCost = true;
+        if (isBackdatedDuplicate) {
+          payload.confirmDuplicateBackdated = true;
+        } else {
+          payload.confirmBelowCost = true;
+        }
         // نفس مفتاح المحاولة: التأكيد لا يبدأ عملية جديدة،
         // فلو قطع التيار بعد الحفظ وقبل الرد رجعت إعادة
         // الإدخال النتيجة الأولى بدل بيع ثانٍ.
@@ -17054,7 +17611,47 @@ async function completeSale() {
           renderSaleItems();
           await openSales();
         } catch (retryError) {
-          alert('تعذر إتمام البيع: ' + friendlyErrorMessage(retryError));
+          // تأكيد التكرار قد يكشف رفض تحت التكلفة بعده:
+          // تأكيد ثانٍ صريح ثم إرسال أخير بنفس المفتاح،
+          // بدل حلقة تأكيد تكرار لا تصل لتأكيد السعر أبدًا.
+          const retryMessage =
+            String(retryError.message || '');
+          if (retryMessage.includes('BELOW_COST_CONFIRM:') &&
+              confirm(retryMessage
+                .split('BELOW_COST_CONFIRM:')[1].trim() +
+                ' — متأكد تكمل البيع؟')) {
+            payload.confirmBelowCost = true;
+            payload.attempt_key =
+              durableAttemptKeyFor('sale', payload);
+            try {
+              const result = await api.completeSale(payload);
+              clearDurableAttemptKey('sale');
+              window.lastCompletedSaleId = result.saleId;
+              window.lastCompletedSaleInfo = {
+                id: result.saleId,
+                customerName:
+                  result.customerName || 'عميل نقدي',
+                total: Number(result.total) || 0
+              };
+              saleItems = [];
+              clearSaleInvoiceFields();
+              renderSaleItems();
+              await openSales();
+              const lastSaleInfo =
+                document.getElementById('lastSaleInfo');
+              if (lastSaleInfo) {
+                lastSaleInfo.textContent =
+                  saleSuccessText(result);
+                lastSaleInfo.classList.remove('hidden');
+              }
+            } catch (finalError) {
+              alert('تعذر إتمام البيع: ' +
+                friendlyErrorMessage(finalError));
+            }
+          } else {
+            alert('تعذر إتمام البيع: ' +
+              friendlyErrorMessage(retryError));
+          }
         }
       }
     } else {
@@ -17672,6 +18269,18 @@ function renderCustomers() {
         actionCell.appendChild(payButton);
       }
 
+      // ملحوظة روشتة المزمن: الوردية تحدّثها بصلاحيتها
+      // المستقلة وحدها، والخادم يرفض بلا الصلاحية ولو
+      // ظهر الزر؛ كل تحديث يتدقق قديم/جديد بمنفذه.
+      if (hasPerm('customers:prescription-note')) {
+        const noteButton = document.createElement('button');
+        noteButton.textContent = 'ملحوظة الروشتة';
+        noteButton.addEventListener('click', () => {
+          updateCustomerPrescriptionNote(customer);
+        });
+        actionCell.appendChild(noteButton);
+      }
+
       if (hasPerm('customers:manage')) {
         const editButton = document.createElement('button');
         editButton.textContent = 'تعديل';
@@ -17813,6 +18422,32 @@ async function addCustomerFromForm() {
   }
   } finally {
     endCreateForm('customer', savedCustomer);
+  }
+}
+
+async function updateCustomerPrescriptionNote(customer) {
+  const notes = await appPrompt(
+    'ملحوظة روشتة العميل المزمن «' + customer.name +
+    '» (500 حرف كحد أقصى — أصناف وتركيز وكميات وتاريخ ' +
+    'تحديث؛ التحديث بيتسجل باسمك والقديم بيتحفظ في ' +
+    'سجل العمليات لمراجعة المالك):',
+    customer.notes || '');
+  if (notes === null) return;
+  if (notes.trim().length > 500) {
+    alert('ملحوظة الروشتة أطول من اللازم (500 حرف كحد أقصى).');
+    return;
+  }
+  try {
+    await api.updateCustomerPrescriptionNote({
+      id: customer.id,
+      notes: notes.trim()
+    });
+    await loadCustomers();
+    if (selectedCustomerId === customer.id) {
+      await showCustomerStatement(customer.id);
+    }
+  } catch (error) {
+    alert(friendlyErrorMessage(error));
   }
 }
 
@@ -18310,7 +18945,7 @@ function customerStatementEntryCells(entry) {
   } else if (entry.type === 'opening_balance') {
     details = 'دين قديم افتتاحي من الدفتر — تاريخه ' +
       (entry.ledger_date || 'قبل التشغيل') +
-      (entry.note ? ' — ' + entry.note : '');
+      (entry.notes ? ' — ' + entry.notes : '');
   } else if (entry.type === 'return') {
     details = 'مرتجع #' + entry.id + ' على فاتورة #' + entry.sale_id +
       ' — قيمته الكلية ' + formatMoney(Number(entry.total_refund)) +
@@ -18389,7 +19024,11 @@ function customerStatementOpenDebtCells(debt) {
   return [
     debt.is_opening
       ? 'رصيد افتتاحي #' + debt.opening_id
-      : '#' + debt.sale_id,
+      : '#' + debt.sale_id +
+        (debt.is_backdated && debt.sale_date
+          ? ' (بيع ' + debt.sale_date +
+            ' — مسجلة متأخرًا)'
+          : ''),
     debt.is_opening && !debt.ledger_date
       ? 'قبل التشغيل'
       : formatLocalDateTime(debt.created_at),
@@ -18802,6 +19441,25 @@ function shiftNoteRow(note, isDone) {
     (currentUserInfo.role === 'owner' ||
       Number(note.created_by) === Number(currentUserInfo.id));
 
+  if (isDone && currentUserInfo &&
+      (currentUserInfo.role === 'owner' ||
+        Number(note.created_by) === Number(currentUserInfo.id) ||
+        Number(note.done_by) === Number(currentUserInfo.id))) {
+    const reopenButton = document.createElement('button');
+    reopenButton.type = 'button';
+    reopenButton.textContent = 'إعادة فتح';
+    reopenButton.addEventListener('click', async () => {
+      try {
+        await api.setShiftNoteDone({ id: note.id, done: false });
+        await loadShiftNotes();
+        loadHomeBadges();
+      } catch (error) {
+        alert(friendlyErrorMessage(error));
+      }
+    });
+    row.appendChild(reopenButton);
+  }
+
   if (!isDone) {
     const doneButton = document.createElement('button');
     doneButton.type = 'button';
@@ -18904,7 +19562,9 @@ async function fetchShiftNotesPage(append, generation) {
     const isOwner = currentUserInfo &&
       currentUserInfo.role === 'owner';
     const result = await api.getShiftNotes({
-      includeDone: Boolean(isOwner),
+      // الخادم يقيد المنجزة: الكل للمالك، ومنجزة المنفذ
+      // وحده لغيره حتى يفتح «تم» بالغلط.
+      includeDone: true,
       offset: append ? shiftNotesLoaded : 0
     });
     if (generation !== shiftNotesGeneration) return;
@@ -18956,14 +19616,15 @@ async function fetchShiftNotesPage(append, generation) {
     if (donePanel && doneList) {
       const doneCount = Number(result.done_count) || 0;
       donePanel.classList.toggle(
-        'hidden', !isOwner || doneCount === 0
+        'hidden', doneCount === 0
       );
       const doneSummary =
         document.getElementById('shiftNotesDoneSummary');
       if (doneSummary) {
         doneSummary.textContent = doneCount === 0
           ? ''
-          : 'منجزة محفوظة: ' + doneCount +
+          : (isOwner ? 'منجزة محفوظة: ' : 'منجزة تخصك: ') +
+            doneCount +
             (result.done_truncated
               ? ' — معروض ' + shiftNotesShownDone +
                 ' منها، و«عرض المزيد» يوصل للأقدم'
@@ -19045,11 +19706,21 @@ function renderRequestMedicineOptions() {
   defaultOption.textContent = '— اكتب اسمه تحت لو مش في الكتالوج —';
   select.appendChild(defaultOption);
 
-  requestMedicinesCache
+  // مسح باركود العلبة الفاضية يجد الصنف نفسه فيرتبط
+  // الطلب به وينبّه عند الوصول، بدل اسم حر لا ينبّه.
+  // وسقف عرض حتى لا تُبنى آلاف الخيارات مع كل حرف بعد
+  // استيراد الدليل؛ التضييق بالبحث يصل لأي صنف.
+  const barcodeSearch = search.replace(/[\s\-_]+/g, '')
+    .replace(/^0+(?=\d)/, '');
+  const matches = requestMedicinesCache
     .filter(medicine => !search ||
       normalizeArabic(medicine.name).includes(search) ||
-      normalizeArabic(medicine.arabic_name).includes(search))
-    .forEach(medicine => {
+      normalizeArabic(medicine.arabic_name).includes(search) ||
+      (barcodeSearch &&
+        normalizeArabic(medicine.barcode || '')
+          .replace(/[\s\-_]+/g, '')
+          .replace(/^0+(?=\d)/, '') === barcodeSearch));
+  matches.slice(0, 100).forEach(medicine => {
       const option = document.createElement('option');
       option.value = medicine.id;
       const stock = Number(medicine.quantity) || 0;
@@ -19075,7 +19746,16 @@ function renderRequestMedicineOptions() {
         (!(medicine.selling_price > 0)
           ? ' — صفر سعر، لا يُباع حتى يُسعَّر' : '');
       select.appendChild(option);
-    });
+  });
+  if (matches.length > 100) {
+    const moreOption = document.createElement('option');
+    moreOption.value = '';
+    moreOption.disabled = true;
+    moreOption.textContent =
+      '— وفيه ' + (matches.length - 100) +
+      ' صنف تاني مطابق؛ ضيّق البحث بالاسم أو الباركود —';
+    select.appendChild(moreOption);
+  }
 
   select.value = current;
 }
@@ -19279,7 +19959,7 @@ async function loadRequests() {
           );
           if (delivered === null) return;
           const deliveredQuantity =
-            Number(normalizeArabic(delivered));
+            parseQuantityInput(delivered);
           if (!Number.isInteger(deliveredQuantity) ||
               deliveredQuantity < 1 ||
               deliveredQuantity > request.quantity) {
@@ -19597,7 +20277,7 @@ async function editRequestPhoneQuantity(request) {
   const quantityText = await appPrompt(
     'الكمية المطلوبة بالعلب:', String(request.quantity));
   if (quantityText === null) return;
-  const quantity = Number(normalizeArabic(quantityText));
+  const quantity = parseQuantityInput(quantityText);
   if (!Number.isInteger(quantity) || quantity < 1) {
     alert('الكمية لازم تكون عددًا صحيحًا أكبر من صفر');
     return;
@@ -20001,7 +20681,10 @@ async function printProfitReport() {
   });
 
   setPrintContext({
-    sectionId: 'reportPrint', reportKind: 'profit'
+    sectionId: 'reportPrint', reportKind: 'profit',
+    reportCriteria: document.getElementById('printReportPeriod')
+      ? document.getElementById('printReportPeriod').textContent
+      : ''
   });
   showPrintSection('reportPrint');
   return true;
@@ -20141,7 +20824,9 @@ async function printTopMedicines() {
   body.appendChild(table);
 
   setPrintContext({
-    sectionId: 'reportPrint', reportKind: 'top'
+    sectionId: 'reportPrint', reportKind: 'top',
+    reportCriteria: reportPeriodDatesText(
+      periodSelect.value, rangeFrom, rangeTo)
   });
   showPrintSection('reportPrint');
   return true;
@@ -21107,6 +21792,35 @@ function visiblePrintSectionId() {
 let printContext = null;
 let printReturnFocus = null;
 let printActionInFlight = false;
+// رقم مهمة الطباعة: Esc/إغلاق أثناء التحديث أو التدقيق
+// يبطلها فلا ورقة ولا تدقيق، وتبديل المستند أثناء أي
+// انتظار يوقف المهمة قبل الورق بدل تدقيق مستند وورقة
+// لآخر. الإلغاء قبل إرسال الورق فقط؛ بعد بدء الطباعة
+// المباشرة الورقة ماشية.
+let printJobSeq = 0;
+let printJobCancelled = false;
+function cancelPrintJob() {
+  if (printActionInFlight) printJobCancelled = true;
+}
+function printJobSnapshot() {
+  const context = printContext || {};
+  return {
+    seq: ++printJobSeq,
+    sectionId: context.sectionId || visiblePrintSectionId(),
+    kind: context.kind || null,
+    id: context.id || null,
+    reportKind: context.reportKind || null
+  };
+}
+function printJobAlive(job) {
+  if (printJobCancelled || job.seq !== printJobSeq) {
+    return false;
+  }
+  const context = printContext || {};
+  return (context.kind || null) === job.kind &&
+    (context.id || null) === job.id &&
+    (context.reportKind || null) === job.reportKind;
+}
 
 function setPrintContext(context) {
   if (printContext && context &&
@@ -21157,9 +21871,28 @@ function applyReprintBanner() {
 // الحوار قد يترك طلبًا مسجلًا بلا ورقة ويستهلك علم الطبعة
 // الأولى فتُسجل الطبعة التالية كطلب إعادة. عرض المعاينة
 // أو إغلاقها لا يسجل شيئًا.
-async function logActualPrint() {
-  const context = printContext;
-  if (!context || !context.kind || !context.id) return;
+async function logActualPrint(contextOverride) {
+  const context = contextOverride || printContext;
+  if (!context) return;
+  // سجل العمليات وتقارير التكلفة/الربح: التدقيق عند
+  // ضغطة الطباعة بمعيار اللقطة، كل ضغطة بصفها، وفشله
+  // يوقف الورقة.
+  if (context.reportKind === 'audit') {
+    await api.logAuditPrint({
+      criteria: context.auditCriteria || '',
+      count: context.auditCount || 0
+    });
+    return;
+  }
+  if (context.reportKind === 'profit' ||
+      context.reportKind === 'top') {
+    await api.logReportPrint({
+      kind: context.reportKind,
+      criteria: context.reportCriteria || ''
+    });
+    return;
+  }
+  if (!context.kind || !context.id) return;
   // التدقيق قبل خروج أي ورقة ولكل مستند (دفعة الطباعة):
   // الخادم وحده يقرر أول طبعة أم إعادة من سجل العمليات،
   // فانقطاع التيار قبل أول طبعة لا يوسمها إعادة ولا يتهم
@@ -21396,10 +22129,16 @@ async function printDocument(size) {
   const visibleId = visiblePrintSectionId();
   if (!visibleId) return;
   printActionInFlight = true;
+  printJobCancelled = false;
+  const job = printJobSnapshot();
   setPrintButtonsBusy(visibleId, true);
   try {
     // لا طباعة من معاينة قديمة: إعادة جلب أولًا.
     if (!(await refreshPrintPreview(visibleId))) return;
+    if (!printJobAlive(job)) {
+      hidePrintSection(visibleId);
+      return;
+    }
     const labelsSection = document.getElementById('labelsPrint');
 
     // رول الملصقات: مقاسه من اختيار الورق نفسه يُعاد ضبطه
@@ -21430,10 +22169,18 @@ async function printDocument(size) {
       } else {
         clearPrintPageStyles();
       }
+      if (!printJobAlive(job)) {
+        hidePrintSection(visibleId);
+        return;
+      }
       try {
         await logActualPrint();
       } catch (error) {
         alert(friendlyErrorMessage(error));
+        return;
+      }
+      if (!printJobAlive(job)) {
+        hidePrintSection(visibleId);
         return;
       }
       window.print();
@@ -21470,16 +22217,25 @@ async function printDocument(size) {
       document.body.classList.remove('print-thermal');
       setPrintPageStyle('a4PageStyle', a4PageStyleCss());
     }
+    if (!printJobAlive(job)) {
+      hidePrintSection(visibleId);
+      return;
+    }
     try {
       await logActualPrint();
     } catch (error) {
       alert(friendlyErrorMessage(error));
       return;
     }
+    if (!printJobAlive(job)) {
+      hidePrintSection(visibleId);
+      return;
+    }
     window.print();
   } finally {
     setPrintButtonsBusy(visibleId, false);
     printActionInFlight = false;
+    printJobCancelled = false;
   }
 }
 
@@ -21498,6 +22254,7 @@ async function printReceiptDirect(sectionId) {
   }
   receiptPrintInFlight = true;
   printActionInFlight = true;
+  printJobCancelled = false;
   setPrintButtonsBusy(sectionId, true);
   try {
     await printReceiptDirectInner(sectionId);
@@ -21505,12 +22262,18 @@ async function printReceiptDirect(sectionId) {
     setPrintButtonsBusy(sectionId, false);
     receiptPrintInFlight = false;
     printActionInFlight = false;
+    printJobCancelled = false;
   }
 }
 
 async function printReceiptDirectInner(sectionId) {
+  const job = printJobSnapshot();
   // إعادة جلب قبل الطباعة الفعلية لا نسخة معاينة قديمة.
   if (!(await refreshPrintPreview(sectionId))) return;
+  if (!printJobAlive(job)) {
+    hidePrintSection(sectionId);
+    return;
+  }
 
   const printer =
     appSettings && appSettings.receipt_printer
@@ -21538,21 +22301,42 @@ async function printReceiptDirectInner(sectionId) {
     window.print();
   };
 
-  // التدقيق أولًا وقبل أي ورقة (دفعة الطباعة): فشله
-  // يوقف الطباعة كلها، ونجاحه مرة واحدة لهذه الضغطة
-  // فلا يتكرر لو رجعنا لنافذة الطباعة بعد فشل مباشر.
-  try {
-    await logActualPrint();
-  } catch (error) {
-    alert(friendlyErrorMessage(error));
-    return;
-  }
-
   if (!printer) {
+    // مسار الحوار لا يبلّغ الإلغاء: التدقيق قبل فتحه حدّ
+    // معلن كما كان، حتى يثبت حوار العملية الرئيسية على
+    // ويندوز أحمد.
+    if (!printJobAlive(job)) {
+      hidePrintSection(sectionId);
+      return;
+    }
+    try {
+      await logActualPrint();
+    } catch (error) {
+      alert(friendlyErrorMessage(error));
+      return;
+    }
+    if (!printJobAlive(job)) {
+      hidePrintSection(sectionId);
+      return;
+    }
     printThermalDialog();
     return;
   }
 
+  // المسار الحراري المباشر نتيجته معروفة: التدقيق بعد
+  // خروج الورقة فعلًا، فطابعة واقفة أو busy لا تستهلك
+  // «الطبعة الأولى» وتوسم الكاشير بإعادة ما عملهاش.
+  // نافذة انقطاع التيار بين الورقة والتدقيق مللي ثوانٍ
+  // وأهون من اتهام بريء.
+  const paperContext = printContext;
+  const logAfterPaper = async () => {
+    try {
+      await logActualPrint(paperContext);
+    } catch (error) {
+      alert('الورقة خرجت ولم تُسجَّل في سجل العمليات: ' +
+        friendlyErrorMessage(error));
+    }
+  };
   try {
     const result = await api.printDirect(printer, heightMicrons);
     if (result && result.busy) {
@@ -21562,6 +22346,7 @@ async function printReceiptDirectInner(sectionId) {
       );
       return;
     }
+    await logAfterPaper();
     hidePrintSection(sectionId);
   } catch (error) {
     // الطابعة قد تقف في النص بعد خروج جزء من الورقة، أو
@@ -21588,6 +22373,13 @@ async function printReceiptDirectInner(sectionId) {
       '«إلغاء» = لا، لم يخرج شيء — سنفتح نافذة الطباعة.'
     );
     if (paperCameOut) {
+      await logAfterPaper();
+      return;
+    }
+    try {
+      await logActualPrint();
+    } catch (logError) {
+      alert(friendlyErrorMessage(logError));
       return;
     }
     printThermalDialog();
@@ -22000,7 +22792,8 @@ function showPrintablePurchase(result) {
     id: Number(result.purchase.id),
     // أول طبعة شراء ليست إعادة (دفعة الطباعة): الخادم
     // يقول هل طُبعت قبلًا، فالأولى بلا سطر إعادة طباعة.
-    firstPrintPending: !result.purchase.printed_before
+    firstPrintPending: !result.purchase.printed_before,
+    forceFirstPrint: true
   });
   const section = document.getElementById('purchasePrint');
 
@@ -22020,8 +22813,37 @@ function showPrintablePurchase(result) {
   } else {
     invoiceRow.style.display = 'none';
   }
+  document.getElementById('printPurchaseTitle').textContent =
+    result.purchase.is_opening_stock
+      ? 'مخزون افتتاحي' : 'فاتورة شراء';
   document.getElementById('printPurchaseSupplier').textContent =
-    result.purchase.supplier_name || 'غير محدد';
+    result.purchase.supplier_name ||
+      (result.purchase.is_opening_stock
+        ? 'بدون مورد' : 'غير محدد');
+  const openingRow =
+    document.getElementById('printPurchaseOpeningRow');
+  if (result.purchase.is_opening_stock) {
+    document.getElementById('printPurchaseOpening').textContent =
+      'قيمة الرف الافتتاحية ' +
+      formatMoney(Number(result.purchase.total)) +
+      ' جنيه — المقابل: ' +
+      (result.purchase.opening_counterpart === 'supplier_due'
+        ? 'مستحق مورد مسجّل قيدًا افتتاحيًا منفصلًا في كشف المورد'
+        : 'رأس مال المالك (مدفوع قبل التشغيل)') +
+      ' — لا مدفوع الآن ولا حركة درج من هذه الفاتورة';
+    openingRow.style.display = '';
+  } else {
+    openingRow.style.display = 'none';
+  }
+  const notesRow =
+    document.getElementById('printPurchaseNotesRow');
+  if (result.purchase.notes) {
+    document.getElementById('printPurchaseNotes').textContent =
+      result.purchase.notes;
+    notesRow.style.display = '';
+  } else {
+    notesRow.style.display = 'none';
+  }
   document.getElementById('printPurchaseDate').textContent =
     formatLocalDateTime(result.purchase.created_at);
   document.getElementById('printPurchasePrintedAt').textContent =
@@ -23003,9 +23825,11 @@ async function loadMedicineMovement() {
 
 // ===== المرحلة 6و: تقفيل الوردية =====
 // الملخص يأتي جاهزًا من reports:shiftSummary؛ الوردية ترى
-// نفسها فقط (قائمة المستخدمين للمالك وحده)، والفترة الافتراضية
-// من بداية الجلسة إلى الآن. كل النصوص المعروضة تُبنى بـ
-// textContent لأنها بيانات مستخدمين وحركات.
+// نشاطها منسوبًا لها (قائمة المستخدمين للمالك وحده)،
+// والفترة الافتراضية فترة المال من آخر تقفيل/تسوية حتى
+// الآن مهما تبدلت الحسابات أو أُعيد الدخول أو عبرت منتصف
+// الليل. كل النصوص المعروضة تُبنى بـ textContent لأنها
+// بيانات مستخدمين وحركات.
 
 const SHIFT_CASHBOX_LABELS = {
   'in:sale': 'داخل — كاش مبيعات',
@@ -23047,8 +23871,9 @@ async function prepareShiftPanel() {
   const fromInput = document.getElementById('shiftFrom');
   const toInput = document.getElementById('shiftTo');
 
-  // جلسة داخلة جديدة: «من» من بداية جلستها هي دائمًا
-  // (دفعة الدرج 2127)، لا من فترة مستخدم سابق لاصقة.
+  // جلسة داخلة جديدة: خانات الفترة تُصفَّر فلا ترث فترة
+  // مستخدم سابق لاصقة، والخادم يبدأ من آخر تقفيل/تسوية
+  // لا من بداية جلسة الداخل — الفلوس تكمل على بعضها.
   const sessionKey = currentUserInfo
     ? currentUserInfo.id + '|' +
       (currentUserInfo.started_at || '')
@@ -23068,41 +23893,10 @@ async function prepareShiftPanel() {
     if (resultEl) resultEl.textContent = '';
   }
 
-  if (fromInput && !fromInput.value) {
-    let start = null;
-
-    // مراجعة المالك لوردية غيره (دفعة الدليل
-    // والمستندات): البداية من أول اليوم لا من جلسة
-    // المالك، فكاشير باع 3,000 من 8 صباحًا والمالك
-    // دخل 3 عصرًا لا يفوّت بيع الصباح بصمت. مرآة
-    // افتراضي الخادم نفسه للمستخدم غير صاحب الجلسة.
-    const selectedShiftUser =
-      document.getElementById('shiftUser');
-    const reviewingOther = currentUserInfo &&
-      currentUserInfo.role === 'owner' &&
-      selectedShiftUser && selectedShiftUser.value &&
-      String(selectedShiftUser.value) !==
-        String(currentUserInfo.id);
-
-    if (reviewingOther) {
-      const nowDay = new Date();
-      start = new Date(
-        nowDay.getFullYear(), nowDay.getMonth(),
-        nowDay.getDate()
-      );
-    } else if (currentUserInfo && currentUserInfo.started_at) {
-      start = new Date(currentUserInfo.started_at);
-    }
-
-    if (!start || Number.isNaN(start.getTime())) {
-      const now = new Date();
-      start = new Date(
-        now.getFullYear(), now.getMonth(), now.getDate()
-      );
-    }
-
-    fromInput.value = toLocalInputValue(start);
-  }
+  // «من» فارغة عمدًا: الخادم يملؤها من مرساة فترة
+  // التقفيل (آخر تقفيل/تسوية) ويعيدها في الملخص فتظهر
+  // في الخانة بعد التحميل. ملؤها هنا ببداية جلسة الداخل
+  // أو منتصف الليل كان يقطع فلوس الوردية السابقة.
 
   // حقل «إلى» يُحدَّث لـ«الآن» عند كل فتح للوحة (دفعة
   // الإصلاحات النهائية): كان يتجمد عند أول فتح فيستبعد ملخصُ
@@ -23218,6 +24012,9 @@ function shiftSummaryEntries(summary) {
     ['المستخدم',
       summary.display_name + ' (' + summary.username + ') — ' +
         roleName(summary.role)],
+    ['فترة التقفيل (من آخر تقفيل/تسوية — كل الحسابات تكمل على بعضها)',
+      formatLocalDateTime(summary.period_from || summary.from) +
+        ' — ' + formatShiftPeriodEnd(summary.to)],
     ['عدد المبيعات', summary.sales_count],
     // التوضيح (دفعة الإصلاحات النهائية): إجمالي المبيعات صافي
     // الفواتير بكل وسائل الدفع، فلا يُقارن بصافي الدرج النقدي.
@@ -23396,10 +24193,10 @@ function shiftSummaryEntries(summary) {
       formatReportMoney(summary.total_out) + ' جنيه'],
     ['صافي كاش الفترة',
       formatReportMoney(summary.expected_drawer_net) + ' جنيه'],
-    // التكامل (2.14.4): الورديات تكمل بعضها — أول الفترة
-    // معدود التقفيل السابق، والمتوقع هو ما يجب أن يجده
-    // الكاشير في الدرج فعلًا، وإجمالي اليوم تراكمي كل
-    // الورديات لكل وسيلة.
+    // التكامل: الورديات تكمل على فلوس بعض من آخر
+    // تقفيل/تسوية حتى تقفيل الليل — أول الفترة معدود
+    // التقفيل السابق، والمتوقع ما يجده الكاشير في الدرج
+    // فعلًا، وإجماليات الفترة بكل الحسابات لكل وسيلة.
     ['رصيد أول الفترة (معدود التقفيل السابق)',
       formatReportMoney(summary.opening_counted || 0) + ' جنيه'],
     // صافي صاحب الوردية على نافذة السلسلة يظهر فقط لو
@@ -23443,14 +24240,43 @@ function shiftSummaryEntries(summary) {
         summary.expected_drawer_total ??
           summary.expected_drawer_net
       ) + ' جنيه'],
-    ['إجمالي اليوم — كاش',
-      formatReportMoney(summary.day_cash_total || 0) + ' جنيه'],
-    ['إجمالي اليوم — فيزا/كارت',
-      formatReportMoney(summary.day_card_total || 0) + ' جنيه'],
-    ['إجمالي اليوم — محفظة إلكترونية',
-      formatReportMoney(summary.day_wallet_total || 0) + ' جنيه'],
-    ['إجمالي اليوم — إنستا باي',
-      formatReportMoney(summary.day_instapay_total || 0) + ' جنيه'],
+    ['إجمالي فترة التقفيل — كاش (كل الحسابات من آخر تقفيل/تسوية)',
+      formatReportMoney(
+        summary.period_cash_total ?? summary.day_cash_total ?? 0) +
+        ' جنيه'],
+    ['إجمالي فترة التقفيل — فيزا/كارت (كل الحسابات)',
+      formatReportMoney(
+        summary.period_card_total ?? summary.day_card_total ?? 0) +
+        ' جنيه'],
+    ['إجمالي فترة التقفيل — محفظة إلكترونية (كل الحسابات)',
+      formatReportMoney(
+        summary.period_wallet_total ??
+          summary.day_wallet_total ?? 0) + ' جنيه'],
+    ['إجمالي فترة التقفيل — إنستا باي (كل الحسابات)',
+      formatReportMoney(
+        summary.period_instapay_total ??
+          summary.day_instapay_total ?? 0) + ' جنيه'],
+    // نسبة كل عملية لمنفذها داخل الفترة الواحدة: مجموع
+    // المنفذين يطابق إجماليات الفترة أعلاه بالقرش. المنفذ
+    // الوحيد يظهر دائمًا ولو لم يكن صاحب الشاشة (عيب
+    // كريم 2): صباحي وحده باع فيزا 200 والمسائي يطبع
+    // الملخص باسمه فلا تختفي نسبة الصباحي.
+    ...((summary.executors || []).length >= 1
+      ? (summary.executors || []).map(executor => [
+          'منفذ في الفترة: ' + executor.display_name,
+          'كاش صافي ' +
+            formatReportMoney(executor.cash_net || 0) +
+            ' — فيزا ' +
+            formatReportMoney(executor.card_total || 0) +
+            ' — محفظة ' +
+            formatReportMoney(executor.wallet_total || 0) +
+            ' — إنستا باي ' +
+            formatReportMoney(executor.instapay_total || 0) +
+            ' جنيه (مبيعات ' + (executor.sales_count || 0) +
+            ' بمبلغ ' +
+            formatReportMoney(executor.sales_total || 0) +
+            ' جنيه)'])
+      : []),
     ['عدد العمليات المسجلة', summary.audit_count]
   );
 
@@ -23473,7 +24299,21 @@ function shiftSummaryEntries(summary) {
       : 'تقفيل سابق داخل الفترة — ';
     entries.push(
       [closingPrefix + 'رقم التقفيل المسجل',
-        '#' + summary.closing.id],
+        '#' + summary.closing.id +
+          (summary.closing.closed_by_name ||
+              summary.closing.display_name ||
+              summary.closing.username
+            ? ' — قفّله ' +
+              (summary.closing.closed_by_name ||
+                summary.closing.display_name ||
+                summary.closing.username) +
+              (summary.closing.closed_by_name &&
+                  summary.closing.display_name &&
+                  summary.closing.closed_by_name !==
+                    summary.closing.display_name
+                ? ' عن فترة ' + summary.closing.display_name
+                : '')
+            : '')],
       [closingPrefix + 'فترة التقفيل المسجل',
         formatLocalDateTime(summary.closing.from) + ' — ' +
           formatShiftPeriodEnd(summary.closing.to)],
@@ -23615,15 +24455,13 @@ async function refreshShiftStatusLine() {
   line.textContent = parts.join(' — ');
 }
 
-// «وردية اليوم» (الإصدار 2.6.0 — و-ك10): الفترة من أول
-// اليوم لدلوقتي بضغطة واحدة.
+// «فترة التقفيل الحالية»: تصفير خانتي الفترة فيبدأ
+// الخادم من آخر تقفيل/تسوية حتى الآن، مهما تبدلت
+// الحسابات أو عبرت الفترة منتصف الليل.
 async function setShiftToday() {
-  const now = new Date();
-  const start = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-
-  document.getElementById('shiftFrom').value = toLocalInputValue(start);
-  document.getElementById('shiftTo').value = toLocalInputValue(now);
-
+  document.getElementById('shiftFrom').value = '';
+  document.getElementById('shiftTo').value =
+    toLocalInputValue(new Date());
   await loadShiftSummary();
 }
 
@@ -23722,34 +24560,22 @@ async function closeShiftCounted() {
 
   const fromValue = document.getElementById('shiftFrom').value;
   const toValue = document.getElementById('shiftTo').value;
-  const toDate = toValue ? new Date(toValue) : null;
-
-  if (
-    toDate &&
-    !Number.isNaN(toDate.getTime()) &&
-    Date.now() - toDate.getTime() > 60 * 60 * 1000
-  ) {
-    const confirmed = confirm(
-      'انت بتقفّل فترة خلصت من بدري (وردية منسية؟).\n' +
-      'الفرق اللي هيتحسب معناه صح بس لو الدرج ما اتلمسش ' +
-      'من وقت ما الفترة دي خلصت — لو حد اشتغل على الدرج ' +
-      'بعدها فالفرق هيبقى خليط ورديتين.\n' +
-      'متأكد إن الدرج ما اتلمسش وعايز تكمل التقفيل؟'
-    );
-
-    if (!confirmed) {
-      return;
-    }
-  }
+  // سؤال «المعدود عدّ وقت نهاية الفترة» لا يُسأل بتخمين
+  // الواجهة من عمر الفترة: الخادم يكشف حركات الدرج بعد
+  // نهايتها ويرفض بصافيها، فتسأل الواجهة برقمه الحقيقي
+  // ولو من 30 دقيقة، ومن عدّ الآن يُوجَّه للتقفيل حتى
+  // الآن (تحت عند رفض الخادم).
 
   // تأكيد المعدود منسّقًا قبل الحفظ (جولة 2026-12-24
   // 18:42): صفر زيادة (1,250←12,500) كان يحفظ فرقًا
   // وهميًا في سجل التقفيلات يتهم الكاشير، والتقفيل مرة
   // واحدة في الوردية فلا احتكاك يومي.
   if (!confirm(
-    'هتقفّل الوردية بالمبلغ المعدود ' +
+    'هتقفّل فترة التقفيل كلها بالمبلغ المعدود ' +
     formatMoney(counted) + ' جنيه.\n' +
-    'الفرق عن الدرج هيتحفظ باسمك في سجل التقفيلات. ' +
+    'التقفيل ده بيجمع فلوس كل الحسابات من آخر تقفيل/تسوية ' +
+    '(كاش وفيزا ومحفظة وإنستا باي)، والفرق عن الدرج ' +
+    'هيتحفظ في سجل التقفيلات. ' +
     'متأكد إن ده اللي عدّيته فعلًا؟')) {
     return;
   }
@@ -23779,7 +24605,32 @@ async function closeShiftCounted() {
       payload.userId = Number(userSelect.value);
     }
 
-    const closing = await api.closeShift(payload);
+    let closing;
+    try {
+      closing = await api.closeShift(payload);
+    } catch (closeError) {
+      const closeMessage = friendlyErrorMessage(closeError);
+      if (!closeMessage.includes(
+            'صافي حركات الدرج بعد نهاية الفترة')) {
+        throw closeError;
+      }
+      const countedAtEnd = confirm(
+        closeMessage + '\n\n' +
+        'أكّد بس لو المعدود ' + formatMoney(counted) +
+        ' جنيه ده عدّ وقت نهاية الفترة فعلًا. لو عدّيت ' +
+        'الدرج دلوقتي، دوس إلغاء واقفل حتى الآن (امسح ' +
+        'خانة «إلى» أو خلّيها دلوقتي) بدل الفترة المنتهية.');
+      if (!countedAtEnd) {
+        resultEl.textContent =
+          'ما اتقفلتش الفترة المنتهية: المعدود الآن شامل ' +
+          'فلوس ما بعدها. اقفل حتى الآن بدلها، أو اكتب ' +
+          'معدود وقت نهاية الفترة وأكّده.';
+        resultEl.style.color = '#b45309';
+        return;
+      }
+      payload.countedAtPeriodEnd = true;
+      closing = await api.closeShift(payload);
+    }
 
     lastShiftClosing = closing;
 
@@ -23796,6 +24647,11 @@ async function closeShiftCounted() {
       : '#b45309';
 
     countedInput.value = '';
+    // فترة جديدة نظيفة بعد التقفيل: تصفير الخانتين فلا
+    // يعيد الملخص عرض الفترة المقفولة كأنها الحالية.
+    document.getElementById('shiftFrom').value = '';
+    document.getElementById('shiftTo').value =
+      toLocalInputValue(new Date());
 
     await loadShiftSummary();
     await loadShiftClosings();
@@ -23887,6 +24743,9 @@ async function ownerSettlement() {
       formatMoney(Number(settlement.amount)) +
       ' جنيه — الوردية التالية تبدأ من صفر.';
     resultEl.style.color = '#137333';
+    document.getElementById('shiftFrom').value = '';
+    document.getElementById('shiftTo').value =
+      toLocalInputValue(new Date());
     await loadShiftSummary();
     await loadShiftClosings();
   } catch (error) {
@@ -23924,8 +24783,9 @@ async function loadShiftClosings() {
     register.classList.add('hidden');
     return;
   }
-  // الكاشير يرى تقفيلاته هو بنطاق الخادم الجاهز (دفعة
-  // الدرج 2127) كما وعد الدليل، والمالك يرى الكل.
+  // كل حساب يرى سجل التقفيلات: الفترة واحدة وتقفيل
+  // الليل يجمع فلوس الورديتين، فختم فلوس الصباحي لا
+  // يُحجب عنه لأن المسائي هو من قفّل.
 
   try {
     const closingsResult = await api.getShiftClosings(
@@ -23987,7 +24847,11 @@ async function loadShiftClosings() {
       const row = document.createElement('tr');
       const corrected = Boolean(closing.counted_corrected_at);
       const values = [
-        closing.display_name + ' (' + closing.username + ')',
+        closing.display_name + ' (' + closing.username + ')' +
+          (closing.closed_by_name &&
+              closing.closed_by_name !== closing.display_name
+            ? ' — قفّله ' + closing.closed_by_name
+            : ''),
         formatLocalDateTime(closing.period_from),
         formatShiftPeriodEnd(closing.period_to),
         formatReportMoney(Number(closing.expected_cents) / 100),
@@ -24131,6 +24995,11 @@ async function loadShiftSummary() {
 
     lastShiftSummary = summary;
 
+    // خانة «من» تبقى فارغة عمدًا: دقتها دقيقة ومرساة
+    // الفترة بثانيتها، وزرعها مقتطعة كان يتداخل مع
+    // التقفيل السابق أو يقطع أول الفترة. بداية الفترة
+    // الفعلية تظهر سطرًا في الملخص والمطبوع بثانيتها.
+
     fillShiftRows(
       document.getElementById('shiftSummaryRows'), summary
     );
@@ -24145,7 +25014,7 @@ async function loadShiftSummary() {
 
       if (spanMs > 24 * 60 * 60 * 1000) {
         longWarning.textContent =
-          '⚠ الفترة دي أطول من 24 ساعة — راجع «من/إلى»، أو اضغط «وردية اليوم» لو قصدك وردية النهاردة.';
+          '⚠ الفترة دي أطول من 24 ساعة — ده طبيعي لو ما اتعملش تقفيل من امبارح والفلوس مكملة على بعضها؛ راجع «من/إلى» لو قصدك فترة تانية، أو اضغط «فترة التقفيل الحالية».';
         longWarning.classList.remove('hidden');
       } else {
         longWarning.classList.add('hidden');
@@ -25075,6 +25944,53 @@ async function searchReturnSale(keepLastReturnPrint) {
               : '');
         nameCell.appendChild(batchNote);
       });
+      // اختيار التشغيلة يظهر بس لو الفاتورة على أكثر من
+      // تشغيلة للدواء ده، وافتراضيه أول تشغيلة بترتيب
+      // البيع؛ القائمة بالانتهاء والمتبقي، والأسهم
+      // وEnter شغالين عليها كأي قائمة، والخادم يرفض فوق
+      // متبقي المختارة ولا ينساب لغيرها.
+      const distinctBatches = [];
+      const seenBatchIds = new Set();
+      (group.batchAllocations || []).forEach(allocation => {
+        if (allocation.batch_id &&
+            !seenBatchIds.has(allocation.batch_id)) {
+          seenBatchIds.add(allocation.batch_id);
+          distinctBatches.push(allocation);
+        }
+      });
+      if (distinctBatches.length > 1) {
+        const batchLabel = document.createElement('label');
+        batchLabel.textContent =
+          'تشغيلة المرتجع (طابق علبة العميل):';
+        const batchSelect = document.createElement('select');
+        batchSelect.dataset.returnBatch = String(groupIndex);
+        batchSelect.setAttribute('data-kb-arrows', 'move');
+        distinctBatches.forEach(allocation => {
+          const option = document.createElement('option');
+          option.value = String(allocation.batch_id);
+          option.textContent =
+            'تشغيلة ' + allocation.batch_number +
+            ' — صلاحية ' + allocation.expiry_date +
+            ' — متبقي للإرجاع ' +
+            (allocation.remaining_boxes !== null &&
+                allocation.remaining_boxes !== undefined
+              ? allocation.remaining_boxes + ' علبة'
+              : allocation.quantity + ' من الفاتورة');
+          batchSelect.appendChild(option);
+        });
+        batchSelect.addEventListener('keydown', event => {
+          if (event.key === 'Enter') {
+            event.preventDefault();
+            const next = document.querySelector(
+              'input[data-return-group="' + groupIndex + '"]');
+            if (next) { next.focus(); next.select(); }
+          }
+        });
+        batchSelect.addEventListener(
+          'change', updateReturnLiveHint);
+        nameCell.appendChild(batchLabel);
+        nameCell.appendChild(batchSelect);
+      }
       if (group.archived) {
         const archivedNote = document.createElement('div');
         archivedNote.className = 'hint';
@@ -25260,6 +26176,13 @@ function returnLooseDecomposition(group, quantity) {
   return quantity + ' ' + smallest + ' = ' + parts.join(' + ');
 }
 
+function selectedReturnBatchId(groupIndex) {
+  const select = document.querySelector(
+    'select[data-return-batch="' + groupIndex + '"]');
+  const value = select ? Number(select.value) : null;
+  return Number.isInteger(value) && value > 0 ? value : null;
+}
+
 function updateReturnLiveHint() {
   const hint = document.getElementById('returnLiveHint');
   const result = window.currentReturnSaleData;
@@ -25290,7 +26213,11 @@ function updateReturnLiveHint() {
       saleItemId: Number(input.dataset.saleItemId),
       quantity,
       unit: input.dataset.returnKind === 'sealed'
-        ? 'box' : input.dataset.returnUnit
+        ? 'box' : input.dataset.returnUnit,
+      ...(selectedReturnBatchId(input.dataset.returnGroup)
+        ? { batchId:
+            selectedReturnBatchId(input.dataset.returnGroup) }
+        : {})
     });
   });
   if (items.length === 0) {
@@ -25383,7 +26310,11 @@ async function completeReturnInner() {
         quantity,
         unit: input.dataset.returnKind === 'sealed'
           ? 'box'
-          : input.dataset.returnUnit
+          : input.dataset.returnUnit,
+        ...(selectedReturnBatchId(input.dataset.returnGroup)
+          ? { batchId:
+              selectedReturnBatchId(input.dataset.returnGroup) }
+          : {})
       });
     }
   }
@@ -25707,6 +26638,10 @@ function updatePurchaseReturnRefundHint() {
 }
 
 let purchaseReturnSearchSeq = 0;
+// رقم بحث مرتجع الشراء الجاري (بوابة 14:29): تغيير الرقم
+// أثناء البحث يُبطله كما بعد وصوله، فلا تُرسم تفاصيل
+// فاتورة تحت رقم غيرها.
+let purchaseReturnPendingId = null;
 
 async function searchPurchaseReturn() {
   const searchSeq = ++purchaseReturnSearchSeq;
@@ -25725,13 +26660,16 @@ async function searchPurchaseReturn() {
   if (deductionInput) deductionInput.value = '';
 
   if (!Number.isInteger(purchaseId) || purchaseId < 1) {
+    purchaseReturnPendingId = null;
     message.textContent = 'أدخل رقم فاتورة شراء صحيح.';
     return;
   }
+  purchaseReturnPendingId = purchaseId;
 
   try {
     const result = await api.getPurchaseReturnDetails(purchaseId);
     if (searchSeq !== purchaseReturnSearchSeq) return;
+    purchaseReturnPendingId = null;
 
     window.currentPurchaseReturnData = result;
 
@@ -25870,6 +26808,10 @@ async function searchPurchaseReturn() {
     }
 
   } catch (error) {
+    // فشل بحث قديم متأخر لا يمسح بحثًا أحدث سليمًا
+    // وكمياته المكتوبة (بوابة 14:29).
+    if (searchSeq !== purchaseReturnSearchSeq) return;
+    purchaseReturnPendingId = null;
     window.currentPurchaseReturnData = null;
     message.textContent = 'تعذر البحث: ' + friendlyErrorMessage(error);
   }
@@ -26157,8 +27099,11 @@ document.getElementById('searchPurchaseReturnBtn')
 document.getElementById('purchaseReturnPurchaseId')
   .addEventListener('input', function () {
     const data = window.currentPurchaseReturnData;
-    if (data && Number(this.value) !==
-        Number(data.purchase.id)) {
+    const shownId = data ? Number(data.purchase.id)
+      : purchaseReturnPendingId;
+    if (shownId !== null && shownId !== undefined &&
+        Number(this.value) !== Number(shownId)) {
+      purchaseReturnPendingId = null;
       purchaseReturnSearchSeq += 1;
       window.currentPurchaseReturnData = null;
       const container =
@@ -27468,7 +28413,7 @@ submitOnEnter('recallSearch', searchRecallBatches);
   <p style="text-align: center;">العنوان: <span data-print-address>__</span></p>
   <p style="text-align: center;">تليفون: <span data-print-phone>__</span></p>
   <hr>
-  <h3 style="text-align: center;">فاتورة شراء</h3>
+  <h3 style="text-align: center;" id="printPurchaseTitle">فاتورة شراء</h3>
 
   <div class="invoice-info">
     <p>رقم الفاتورة: <span id="printPurchaseId"></span></p>
@@ -27503,6 +28448,8 @@ submitOnEnter('recallSearch', searchRecallBatches);
     <p id="printPurchaseReturnOffsetRow" style="display: none;">مرتجعات خُصمت من المستحق: <span id="printPurchaseReturnOffset">0.00</span> جنيه</p>
     <p id="printPurchaseReturnRefundRow" style="display: none;">فائض مرتجعات رُدّ من المورد: <span id="printPurchaseReturnRefund">0.00</span> جنيه <span id="printPurchaseReturnRefundMethods"></span></p>
     <p>المستحق للمورد: <span id="printPurchaseDue">0.00</span> جنيه</p>
+    <p id="printPurchaseOpeningRow" style="display: none;"><span id="printPurchaseOpening"></span></p>
+    <p id="printPurchaseNotesRow" style="display: none;">ملاحظات الفاتورة: <span id="printPurchaseNotes"></span></p>
   </div>
 
   <div class="no-print">
@@ -27971,7 +28918,7 @@ submitOnEnter('recallSearch', searchRecallBatches);
 
     <div class="btn-row">
 <button type="button" onclick="loadShiftSummary()">عرض الملخص</button>
-<button type="button" onclick="setShiftToday()">وردية اليوم</button>
+<button type="button" onclick="setShiftToday()">فترة التقفيل الحالية</button>
 <button type="button" onclick="printShiftSummary()">🖨 طباعة الملخص</button>
 <button class="btn-secondary" type="button" onclick="showHome()">رجوع للقائمة الرئيسية</button>
 </div>
@@ -28368,7 +29315,7 @@ submitOnEnter('recallSearch', searchRecallBatches);
 </div>
 <div class="field">
 <label>الدواء من الكتالوج:</label>
-    <input id="requestMedicineSearch" type="text" placeholder="ابحث في الكتالوج بالاسم" autocomplete="off" oninput="renderRequestMedicineOptions()">
+    <input id="requestMedicineSearch" type="text" placeholder="ابحث في الكتالوج بالاسم أو امسح الباركود" autocomplete="off" oninput="renderRequestMedicineOptions()">
     <select id="requestMedicine">
       <option value="">— اكتب اسمه تحت لو مش في الكتالوج —</option>
     </select>

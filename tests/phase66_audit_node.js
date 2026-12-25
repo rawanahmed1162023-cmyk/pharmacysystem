@@ -149,6 +149,11 @@ const audit = (action, entityId) => entityId === undefined
   : db.prepare('SELECT * FROM audit_log WHERE action=? AND entity_id=? ORDER BY id DESC').all(action, entityId);
 
 asOwner();
+// عهدة افتتاحية 20,000 قبل شراء كاش 18,000 (حارس الدرج
+// لا يسمح بشراء كاش من درج فاضٍ).
+call('treasury:addManual', {
+  direction: 'in', amount: 20000, notes: 'عهدة افتتاحية 66'
+});
 const supplierId = call('suppliers:add', { name: 'مورد 66' }).id;
 const medId = call('medicines:add', {
   name: 'دواء 66', barcode: '66001', selling_price: 100, min_stock: 5
@@ -251,15 +256,15 @@ const manualOut = call('treasury:addManual', {
   direction: 'out', amount: 6000, notes: 'صرف كبير للمراجعة'
 });
 const profit = call('reports:getProfit', 'all');
-near('profit manual in', profit.total_manual_in, 1000);
+near('profit manual in', profit.total_manual_in, 21000);
 near('profit manual out', profit.total_manual_out, 6000);
-near('profit manual net', profit.total_manual_net, -5000);
+near('profit manual net', profit.total_manual_net, 15000);
 near('profit after manual', profit.net_profit_after_manual,
-  profit.net_profit - 5000);
+  profit.net_profit + 15000);
 const summary = call('reports:shiftSummary', { from: periodStart });
 check('shift summary explicit manual line fields',
-  summary.manual_count === 2 && summary.manual_in_total === 1000 &&
-  summary.manual_out_total === 6000 && summary.manual_net_total === -5000,
+  summary.manual_count === 3 && summary.manual_in_total === 21000 &&
+  summary.manual_out_total === 6000 && summary.manual_net_total === 15000,
   JSON.stringify(summary));
 check('large manual movement audited normally without owner alert',
   audit('treasury_manual', manualOut.id).length === 1 &&

@@ -5,7 +5,7 @@
 ساكنة (دالة السلسلة في الخادم، سطور الشاشة/الطباعة، عمود
 رصيد أول الفترة) + بطارية Node بالـ Handlers الحقيقية
 (phase43_cumulative_shift_node.js) بمثال المالك حرفيًا
-50+50=100 لكل وسيلة، وفكة باقية، وسحب مالك مصروفًا، وسداد/
+درج 100 وفترة ثانية 50 بلا إعادة عدّ، وفكة باقية، وسحب مالك مصروفًا، وسداد/
 مرتجع كل وسيلة صافيًا، وتقفيل متأخر لا يكسر السلسلة.
 """
 
@@ -50,11 +50,12 @@ check("opening_cents migration",
 
 print("== B) Screen and print lines ==")
 entries_start = INDEX_HTML.index("function shiftSummaryEntries")
-entries = INDEX_HTML[entries_start:entries_start + 9000]
+entries = INDEX_HTML[entries_start:entries_start + 16000]
 for label in ("رصيد أول الفترة", "الدرج",
-              "إجمالي اليوم — كاش", "إجمالي اليوم — فيزا/كارت",
-              "إجمالي اليوم — محفظة إلكترونية",
-              "إجمالي اليوم — إنستا باي"):
+              "إجمالي فترة التقفيل — كاش",
+              "إجمالي فترة التقفيل — فيزا/كارت",
+              "إجمالي فترة التقفيل — محفظة إلكترونية",
+              "إجمالي فترة التقفيل — إنستا باي"):
     check("entry label: " + label, label in entries)
 check("print uses expected drawer total",
       "summary.expected_drawer_total" in INDEX_HTML)

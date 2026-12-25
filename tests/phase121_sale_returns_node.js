@@ -102,11 +102,7 @@ const combined = sliceBetween(
 const __exports = {};
 eval(combined +
   '\n;__exports.setUser = (u) => { currentUser = u; };' +
-  '\n;__exports.hashPassword = hashPassword;' +
-  '\n;__exports.inspectDatabaseFile = inspectDatabaseFile;' +
-  '\n;__exports.collectExportTables = collectExportTables;' +
-  '\n;__exports.collectExportTablesChunked =' +
-  ' collectExportTablesChunked;');
+  '\n;__exports.hashPassword = hashPassword;');
 const call = (channel, ...args) => handlers[channel](null, ...args);
 const one = (sql, ...args) => db.prepare(sql).get(...args);
 

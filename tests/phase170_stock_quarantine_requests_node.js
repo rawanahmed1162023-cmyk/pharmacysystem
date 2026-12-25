@@ -437,7 +437,12 @@ check('bonus box sells at zero cost',
     bonusSale.saleId).unit_cost === 0);
 
 // ===== حد نواقص افتراضي أول استلام
-const medMin = addMed('MinStock170', { min_stock: 0 });
+// بذرة بإدخال مباشر تحاكي صنف دليل مستورد بلا تدقيق
+// medicine_add ولا صفر صريح من المالك، فيفرض أول
+// استلام حد النواقص الافتراضي.
+const medMin = Number(db.prepare(
+  "INSERT INTO medicines (name, selling_price, min_stock) " +
+  "VALUES ('MinStock170', 50, 0)").run().lastInsertRowid);
 const minBuy1 = buy(medMin, 'M1', 100);
 check('first receipt 100 sets min_stock 25',
   one('SELECT min_stock FROM medicines WHERE id=?', medMin)

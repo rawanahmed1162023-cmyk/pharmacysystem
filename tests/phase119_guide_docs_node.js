@@ -127,6 +127,13 @@ async function main() {
   // فائض مرتجع شراء غير نقدي يزيد التسوية: مرتجع
   // 4 علب×300=1,200 والمستحق 8,000 فيخصم كله بلا
   // فائض؛ نسدد الباقي ثم مرتجع آخر فائضه فيزا.
+  // عهدة 10,000 قبل سداد مورد كاش 8,000 (حارس الدرج).
+  const float119 = await call('treasury:addManual', {
+    direction: 'in', amount: 10000, notes: 'عهدة 119',
+    attempt_key: 'p119-float'
+  });
+  check('drawer float 10000', float119.success !== false,
+    JSON.stringify(float119));
   const payRest = await call('suppliers:pay', {
     supplierId: supplier.id, amount: 8000,
     paymentMethod: 'cash', attempt_key: 'p119-pay2'
@@ -209,6 +216,21 @@ async function main() {
       debt && debt.bucket === bucket &&
       debt.age_days === ageDays, JSON.stringify(debt));
   }
+
+  // نسخة README مشتقة من package.json لا رقمًا ثابتًا
+  // يقدُم، وعبارات الدليل الثابتة على السلوك الحالي.
+  const pkgVersion = JSON.parse(fs.readFileSync(
+    path.join(REPO, 'package.json'), 'utf8')).version;
+  const readme = fs.readFileSync(
+    path.join(REPO, 'README.md'), 'utf8');
+  const guide = fs.readFileSync(
+    path.join(REPO, 'USER_GUIDE.md'), 'utf8');
+  check('README version derived from package.json',
+    readme.includes('الإصدار الحالي: ' + pkgVersion), pkgVersion);
+  check('guide fixed phrases current',
+    guide.includes('الخارجية الموثقة') &&
+    guide.includes('قسم D على نفس القرص الفيزيائي') &&
+    !guide.includes('على قرص مختلف (خارجية)'));
 
   console.log('phase119 node: ' +
     (checks - failures) + '/' + checks);

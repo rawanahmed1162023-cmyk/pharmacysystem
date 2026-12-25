@@ -4,12 +4,17 @@
 //
 // الاستخدام:
 //   node generate-license.js <machineCode> <customerName> [days]
+//   node generate-license.js <machineCode> <customerName> --expires YYYY-MM-DD
 //   node generate-license.js --reset <machineCode> [days]
 //
 //   machineCode : بصمة الجهاز التي يعرضها البرنامج على شاشة
 //                 التفعيل عند العميل (بشرطات أو بدونها — تُطبَّع هنا).
 //   customerName: اسم العميل/الصيدلية كما سيظهر في الترخيص.
 //   days        : اختياري — مدة الترخيص بالأيام. غيابه = دائم.
+//   --expires   : تاريخ انتهاء صريح (آخر يوم شاملًا) بدل
+//                 الأيام — لنقل الملكية حتى يكمل المالك
+//                 الجديد نفس تاريخ الانتهاء المتبقي بلا
+//                 تقريب أيام يمتد أو ينقص ساعات.
 //
 //   --reset     : كود استعادة كلمة مرور المالك (الإصدار 2.6.0):
 //                 يوقّع حمولة kind:'owner-reset' قصيرة العمر
@@ -48,8 +53,26 @@ if (!machineCode || !customerName) {
 }
 
 let days = null;
+let expiresAtOverride = null;
 
-if (daysArg !== undefined) {
+if (!resetMode && daysArg === '--expires') {
+  const dateArg = rawArgs[3];
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(dateArg || ''))) {
+    fail('--expires يحتاج تاريخًا بصيغة YYYY-MM-DD');
+  }
+  const parts = dateArg.split('-').map(Number);
+  const endOfDay = new Date(
+    parts[0], parts[1] - 1, parts[2], 23, 59, 59, 999);
+  if (endOfDay.getFullYear() !== parts[0] ||
+      endOfDay.getMonth() !== parts[1] - 1 ||
+      endOfDay.getDate() !== parts[2]) {
+    fail('تاريخ --expires غير صحيح: ' + dateArg);
+  }
+  if (endOfDay.getTime() <= Date.now()) {
+    fail('تاريخ --expires فات فعلًا: ' + dateArg);
+  }
+  expiresAtOverride = endOfDay.toISOString();
+} else if (daysArg !== undefined) {
   days = Number(daysArg);
 
   if (!Number.isInteger(days) || days <= 0) {
@@ -115,9 +138,9 @@ const payload = {
   machine,
   name: customerName,
   issuedAt: now.toISOString(),
-  expiresAt: days
+  expiresAt: expiresAtOverride || (days
     ? new Date(now.getTime() + days * 24 * 60 * 60 * 1000).toISOString()
-    : null
+    : null)
 };
 
 if (resetMode) {

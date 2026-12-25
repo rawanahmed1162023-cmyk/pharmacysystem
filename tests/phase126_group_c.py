@@ -73,7 +73,7 @@ check("export/backup never-send sentence",
 check("held supplier signed paper", "إقرار استلام" not in HTML)
 check("held stale list", "بلا بيع منذ" not in HTML)
 check("held diagnostic button", "بلاغ تشخيصي" not in HTML)
-check("no version bump", '"version": "2.19.30"' in (ROOT / "package.json").read_text(encoding="utf-8"))
+check("audit search shadow column", "search_norm" in DBJS and "search_norm" in JS)
 
 env = dict(os.environ)
 env["TZ"] = "Africa/Cairo"

@@ -96,8 +96,8 @@ async function main() {
     !line.trim().startsWith('//'));
   check('no live window.prompt call sites', barePrompt.length === 0,
     barePrompt.join(' | '));
-  check('26 await appPrompt call sites',
-    (html.match(/await appPrompt\(/g) || []).length === 26,
+  check('27 await appPrompt call sites',
+    (html.match(/await appPrompt\(/g) || []).length === 27,
     String((html.match(/await appPrompt\(/g) || []).length));
   check('appPrompt overlay + kb guards present',
     html.includes('id="appPromptOverlay"') &&

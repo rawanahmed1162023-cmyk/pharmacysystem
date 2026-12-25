@@ -81,6 +81,14 @@ async function main() {
     name: 'دواء النزاع', barcode: 'P126-1', selling_price: 50,
     min_stock: 0, attempt_key: key('med') });
   check('med+supplier', !!supplier.id && !!med.id);
+  // عهدة درج 5000 قبل شراء كاش 1743 (حارس الدرج السالب):
+  // بلا تمويل يرفض الشراء فوق ما في الدرج، والمستحق
+  // يبقى 2000 كما هو. counted آخر الملف محسوب عليها.
+  const float126 = await call('treasury:addManual', {
+    direction: 'in', amount: 5000, notes: 'عهدة درج 126',
+    attempt_key: key('float') });
+  check('drawer float 5000', float126.success !== false,
+    JSON.stringify(float126));
   const purchase = await call('purchases:complete', {
     supplierId: supplier.id,
     items: [{ medicineId: med.id, quantity: 100, bonusQuantity: 10,
@@ -93,8 +101,10 @@ async function main() {
   eq('due 2000', purchase.due, 2000);
   const purchaseDetails = await call('purchases:getDetails', purchase.purchaseId);
   check('purchase executor_name stamped',
+    !!(purchaseDetails && purchaseDetails.purchase) &&
     purchaseDetails.purchase.executor_name === owner.display_name,
-    JSON.stringify(purchaseDetails.purchase.executor_name));
+    JSON.stringify(purchaseDetails && purchaseDetails.purchase &&
+      purchaseDetails.purchase.executor_name));
 
   const customer = await call('customers:add', {
     name: 'عميل النزاع', phone: '01001112233', attempt_key: key('cust') });
