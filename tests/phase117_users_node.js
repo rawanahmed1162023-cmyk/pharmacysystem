@@ -158,7 +158,8 @@ async function main() {
     JSON.stringify(upd));
 
   const perm = await call('users:setPermissions',
-    { id: ahmedId, add: ['reports:view'], remove: [] });
+    { id: ahmedId, add: ['reports:view'], remove: [],
+      salaryVisibilityAcknowledged: true });
   check('permissions add', perm.success === true, JSON.stringify(perm));
   const permAudit = one(
     "SELECT details FROM audit_log WHERE action='user_permissions_update' ORDER BY id DESC LIMIT 1");
@@ -168,7 +169,8 @@ async function main() {
     permAudit && permAudit.details);
   before = auditCount();
   const permSame = await call('users:setPermissions',
-    { id: ahmedId, add: ['reports:view'], remove: [] });
+    { id: ahmedId, add: ['reports:view'], remove: [],
+      salaryVisibilityAcknowledged: true });
   check('permissions unchanged no audit',
     permSame.unchanged === true && auditCount() === before,
     JSON.stringify(permSame));

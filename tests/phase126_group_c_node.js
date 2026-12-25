@@ -150,6 +150,78 @@ async function main() {
   const byPercent = await call('audit:getLog', { search: '%', limit: 50 });
   check('audit search % literal not wildcard',
     Array.isArray(byPercent) && byPercent.length === 0, JSON.stringify(byPercent));
+
+  // ===== عمود ظل البحث search_norm =====
+  check('audit shadow written with row',
+    typeof saleAudit.search_norm === 'string' &&
+    saleAudit.search_norm.includes('عميلالنزاع'),
+    JSON.stringify(saleAudit.search_norm));
+  const seedShadow = Number(db.prepare(
+    'INSERT INTO audit_log (user_id, username, action, entity, ' +
+    'entity_id, details, actor_display_name, actor_role, ' +
+    'search_norm) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+  ).run(owner.id, 'seed126', 'seed_shadow', 'seed', 999126,
+    'إبراهيم مدرسة الفتى ٥٠٠', 'منفذ البذرة', 'owner',
+    'ابراهيممدرسهالفتي500\u0001seed126\u0001منفذالبذره')
+    .lastInsertRowid);
+  const shadowSearch = async (term) =>
+    call('audit:getLog', { search: term, limit: 50 });
+  const findsSeed = (rows) => Array.isArray(rows) &&
+    rows.some(r => r.id === seedShadow);
+  check('audit shadow hamza variant',
+    findsSeed(await shadowSearch('ابراهيم')));
+  check('audit shadow taa marbuta variant',
+    findsSeed(await shadowSearch('مدرسه')));
+  check('audit shadow alef maqsura variant',
+    findsSeed(await shadowSearch('الفتي')));
+  check('audit shadow arabic digits',
+    findsSeed(await shadowSearch('٥٠٠')));
+  check('audit shadow actor display name',
+    findsSeed(await shadowSearch('منفذ البذرة')));
+  check('audit shadow no cross-part match',
+    !findsSeed(await shadowSearch('500seed126')));
+  // صف NULL (قديم/زرع استعادة): البديل الحي يجده حتى
+  // تشفيه التعبئة الرجعية عند الإقلاع التالي.
+  const seedNull = Number(db.prepare(
+    'INSERT INTO audit_log (user_id, username, action, entity, ' +
+    'entity_id, details, actor_display_name, actor_role, ' +
+    'search_norm) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)'
+  ).run(owner.id, null, 'seed_null', 'seed', 999127,
+    'سطر قديم بلا ظل إسماعيل', null, null).lastInsertRowid);
+  const nullRows = await shadowSearch('اسماعيل');
+  check('audit NULL shadow found by live fallback',
+    Array.isArray(nullRows) &&
+    nullRows.some(r => r.id === seedNull),
+    JSON.stringify(nullRows && nullRows.length));
+  // التصدير بلا عمود الظل في النسختين (نواة التصدير كما
+  // تستخدمها القناة، وضع التدريب يمنع القناة نفسها).
+  const indexSource126 = fs.readFileSync(
+    path.join(REPO, 'index.js'), 'utf8');
+  const exportStart = indexSource126.indexOf(
+    'const EXPORT_TABLES = [');
+  const exportEnd = indexSource126.indexOf(
+    '// ===== نهاية نواة التصدير الشامل =====', exportStart);
+  const exportCore126 = new Function(
+    indexSource126.slice(exportStart, exportEnd) +
+    '\nreturn { collectExportTables, ' +
+    'collectExportTablesChunked };'
+  )();
+  const auditSheet = exportCore126.collectExportTables(db)
+    .find(t => t.name === 'audit_log');
+  check('export audit columns exclude search_norm',
+    !!auditSheet &&
+    !auditSheet.columns.includes('search_norm') &&
+    auditSheet.columns.includes('details'),
+    JSON.stringify(auditSheet && auditSheet.columns));
+  const auditSheetChunked =
+    (await exportCore126.collectExportTablesChunked(db))
+      .find(t => t.name === 'audit_log');
+  check('chunked export audit columns exclude search_norm',
+    !!auditSheetChunked &&
+    !auditSheetChunked.columns.includes('search_norm') &&
+    auditSheetChunked.columns.includes('details'),
+    JSON.stringify(auditSheetChunked &&
+      auditSheetChunked.columns));
   const printLog = await call('audit:logPrint', { criteria: 'بحث: عميل النزاع', count: 3 });
   check('audit print logged owner', printLog.success === true, JSON.stringify(printLog));
   check('audit_print row', !!one(
@@ -236,6 +308,13 @@ async function main() {
     id: cashierRow.id, add: ['expenses:add'], remove: [] });
   await call('auth:logout');
   await call('auth:login', { username: 'cashier126', password: 'cashier126pass' });
+  // كلمة المالك المؤقتة تُغيَّر بعد أول دخول قبل أي
+  // عملية باسم الحساب (سلوك مقصود).
+  const cashierPw = await call('auth:changePassword', {
+    currentPassword: 'cashier126pass',
+    newPassword: 'cashier126-own' });
+  check('cashier temp password changed',
+    cashierPw.success === true, JSON.stringify(cashierPw));
   const expense = await call('expenses:add', {
     title: 'كهرباء ديسمبر', amount: 1200, category: 'كهرباء',
     notes: '', payment_method: 'cash', attempt_key: key('exp') });
@@ -252,7 +331,10 @@ async function main() {
     id: expense.id, title: 'كهرباء ديسمبر', amount: 1300,
     category: 'كهرباء', notes: '', payment_method: 'cash' });
   rejected('expense amount change needs reason', updAmountNoReason, 'سبب');
-  // تغيير تصنيف فقط بلا سبب: مسموح، ولا يعيد تصنيف حركة الفترة
+  // تغيير تصنيف فقط بلا سبب: مسموح، ويصل التفصيل
+  // بحركتين في فترة التصحيح (داخل بالقديم وخارج
+  // بالجديد) فلا تُعاد كتابة حركة الأصل؛ صافي كل
+  // الفترات على التصنيف الجديد والقديم صفر.
   const updCategory = await call('expenses:update', {
     id: expense.id, title: 'كهرباء ديسمبر', amount: 1200,
     category: 'مياه', notes: '', payment_method: 'cash' });
@@ -260,12 +342,14 @@ async function main() {
     updCategory.success === true, JSON.stringify(updCategory));
   let profit = await call('reports:getProfit', 'all');
   const catRow = (profit.expenses_by_category || [])
-    .find(r => r.category === 'كهرباء');
-  check('expense category stamped at movement time',
+    .find(r => r.category === 'مياه');
+  check('reclassified category net in all periods',
     !!catRow && Math.abs(catRow.total - 1200) < 1e-9,
     JSON.stringify(profit.expenses_by_category));
-  check('renamed category does not rewrite period',
-    !(profit.expenses_by_category || []).some(r => r.category === 'مياه'),
+  check('old category nets zero after reclassify',
+    !(profit.expenses_by_category || [])
+      .some(r => r.category === 'كهرباء' &&
+        Math.abs(r.total) > 1e-9),
     JSON.stringify(profit.expenses_by_category));
   const movementRow = one(
     'SELECT * FROM expense_movements WHERE expense_id=? ORDER BY id LIMIT 1',
@@ -285,7 +369,7 @@ async function main() {
     expAudit && expAudit.details.includes('اتسجل مرتين'), expAudit && expAudit.details);
   profit = await call('reports:getProfit', 'all');
   const catAfter = (profit.expenses_by_category || [])
-    .find(r => r.category === 'كهرباء');
+    .find(r => r.category === 'مياه');
   check('category net zero after delete',
     !catAfter || Math.abs(catAfter.total) < 1e-9,
     JSON.stringify(profit.expenses_by_category));
@@ -320,11 +404,41 @@ async function main() {
   const counted = 5000 - 1743 + 300 + 160 - 160 + 1000 - 1000 - 1200 + 1200;
   const dayStart = new Date();
   dayStart.setHours(0, 0, 0, 0);
+  // ختم الفيزا لفترة المال كلها بكل المنفذين، وأول
+  // تقفيل يوسّع بدايته لأول حركة مال (بذرة التدريب قبل
+  // اليوم داخلة)، فيُشتق من الجداول كلها لا رقم مثبت
+  // ولا ملخص منفذ واحد.
+  const cardSum = (sql) => Number(one(sql).s || 0);
+  const expectedCardCents = Math.round((
+    cardSum('SELECT COALESCE(SUM(paid_card),0) s FROM sales ' +
+      'WHERE COALESCE(is_backdated,0)=0') +
+    cardSum('SELECT COALESCE(SUM(amount),0) s FROM ' +
+      "customer_payments WHERE 1=1 " +
+      "AND payment_method='card'") -
+    cardSum('SELECT COALESCE(SUM(card_refund),0) s FROM ' +
+      'sale_returns WHERE 1=1') -
+    cardSum('SELECT COALESCE(SUM(COALESCE(paid_now,total)),0) s ' +
+      "FROM purchases WHERE " +
+      "COALESCE(payment_method,'cash')='card'") -
+    cardSum('SELECT COALESCE(SUM(amount),0) s FROM ' +
+      "supplier_payments WHERE " +
+      "payment_method='card'") +
+    cardSum('SELECT COALESCE(SUM(card_refund),0) s FROM ' +
+      'purchase_returns WHERE 1=1') -
+    cardSum('SELECT COALESCE(SUM(CASE WHEN ' +
+      "direction='out' THEN amount ELSE -amount END),0) s " +
+      'FROM expense_movements WHERE ' +
+      "payment_method='card'")
+  ) * 100);
   const closing = await call('reports:closeShift',
     { counted, from: dayStart.toISOString() });
   check('close shift', !!closing.id, JSON.stringify(closing));
   const closingRow = one('SELECT * FROM shift_closings WHERE id=?', closing.id);
-  eq('closing card stamped 300', closingRow.card_total_cents, 30000);
+  eq('closing card stamped = all executors card',
+    closingRow.card_total_cents, expectedCardCents);
+  check('closing card stamp includes sale 300',
+    closingRow.card_total_cents >= 30000,
+    JSON.stringify(closingRow.card_total_cents));
   check('closing card count stamped >=1', closingRow.card_count >= 1,
     JSON.stringify(closingRow.card_count));
   check('closing wallet/instapay stamped columns exist',

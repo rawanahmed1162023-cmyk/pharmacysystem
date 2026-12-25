@@ -199,8 +199,8 @@ const previewA1 = call('sales:returnPreview', {
   items: [{ saleItemId: stripLineA.id, quantity: 2, unit: 'strip' }],
   reason: 'رجع شريطين'
 });
-check('preview 2 strips relative 66.75',
-  eq(previewA1.totalRefund, 66.75) &&
+check('preview 2 strips targeted-source 66.83',
+  eq(previewA1.totalRefund, 66.83) &&
   previewA1.items.length === 1 &&
   previewA1.items[0].quantity === 2 &&
   previewA1.items[0].unit === 'strip',
@@ -210,8 +210,8 @@ const returnA1 = call('sales:return', {
   items: [{ saleItemId: stripLineA.id, quantity: 2, unit: 'strip' }],
   reason: 'رجع شريطين', requestKey: nextKey()
 });
-check('return 2 strips 66.75 cash',
-  eq(returnA1.totalRefund, 66.75) && eq(returnA1.cashRefund, 66.75),
+check('return 2 strips 66.83 cash',
+  eq(returnA1.totalRefund, 66.83) && eq(returnA1.cashRefund, 66.83),
   JSON.stringify(returnA1));
 check('loose strips not sealed box: batch18 opened4',
   batchQty(medA) === 18 && openedQty(medA) === 4,
@@ -221,15 +221,15 @@ check('return lot marked from_sale_return',
     'WHERE medicine_id = ? AND from_sale_return = 1',
     medA).c === 1);
 const printA1 = call('sales:getReturnPrint', returnA1.returnId);
-check('print merged 2 strips gross66.75',
+check('print merged 2 strips gross66.83',
   printA1.items.length === 1 &&
   printA1.items[0].quantity === 2 &&
   printA1.items[0].unit === 'strip' &&
-  eq(printA1.items[0].gross_total, 66.75) &&
-  eq(printA1.items[0].line_total, 66.75),
+  eq(printA1.items[0].gross_total, 66.83) &&
+  eq(printA1.items[0].line_total, 66.83),
   JSON.stringify(printA1.items));
-check('print unit price exact 33.375 x2 = 66.75',
-  Math.abs(printA1.items[0].unit_price - 33.375) < 1e-9 &&
+check('print unit price exact 33.415 x2 = 66.83',
+  Math.abs(printA1.items[0].unit_price - 33.415) < 1e-9 &&
   Math.abs(printA1.items[0].quantity *
     printA1.items[0].unit_price -
     printA1.items[0].gross_total) < 1e-9,
@@ -250,8 +250,8 @@ const returnA2 = call('sales:return', {
   items: [{ saleItemId: stripLineA.id, quantity: 2, unit: 'strip' }],
   reason: 'رجع الباقي', requestKey: nextKey()
 });
-check('second 2 strips 66.75 cumulative cap 133.50',
-  eq(returnA2.totalRefund, 66.75) &&
+check('second 2 strips 66.67 cumulative cap 133.50',
+  eq(returnA2.totalRefund, 66.67) &&
   eq(one('SELECT SUM(total_refund) AS t FROM sale_returns ' +
     'WHERE sale_id = ?', saleA.saleId).t, 133.50),
   JSON.stringify(returnA2));
@@ -305,7 +305,7 @@ check('sealed box back to batch +1',
   batchQty(medA) === batchBeforeB + 1,
   batchQty(medA) + ' vs ' + batchBeforeB);
 
-// ===== 3) خصم: صافي 120، شريطان 60 ثم 60 =====
+// ===== 3) خصم: صافي 120، شريطان 60.07 ثم 59.93 =====
 const saleC = call('sales:complete', {
   items: [{ id: medA, quantity: 4, unit: 'strip' }],
   discountType: 'percent', discountValue: 10
@@ -325,8 +325,8 @@ const returnC2 = call('sales:return', {
   items: [{ saleItemId: stripLineC.id, quantity: 2, unit: 'strip' }],
   reason: 'خصم', requestKey: nextKey()
 });
-check('discount cross returns 60+60 cap net',
-  eq(returnC1.totalRefund, 60) && eq(returnC2.totalRefund, 60),
+check('discount cross returns 60.07+59.93 cap net',
+  eq(returnC1.totalRefund, 60.07) && eq(returnC2.totalRefund, 59.93),
   returnC1.totalRefund + '/' + returnC2.totalRefund);
 
 // ===== 4) برشامات: 35 برشامة 105، 15 ثم 20 =====
@@ -542,11 +542,12 @@ db.prepare('UPDATE medicines SET is_archived = 0 WHERE id = ?')
   .run(medB);
 
 // ===== 6ب) قديم بلا وحدة بعد عابر لنفس الدواء يُرفض =====
-// شريط مفتوح عابر 33.38 ثم علبة بلا وحدة بسعر بندها 100
-// كانا يغلقان على 133.38 من 133.50 (نقص 12 قرشًا). الخادم
-// يرفض القديم بعد العابر لنفس الدواء ويوجّه للوحدة الصريحة
-// التي تغلق على 100.12؛ قديم دواء آخر في الفاتورة نفسها
-// والمسار القديم النقي لا يمسان.
+// شريطان مفتوحان عابران 66.83 (بند الشريط 33.50 + ثلث
+// العلبة 33.33 بتقييم بند المصدر المقصود) ثم علبة بلا
+// وحدة بسعر بندها 100 كانا يتجاوزان/ينقصان المدفوع.
+// الخادم يرفض القديم بعد العابر لنفس الدواء ويوجّه
+// للوحدة الصريحة التي تغلق على 66.67؛ قديم دواء آخر في
+// الفاتورة نفسها والمسار القديم النقي لا يمسان.
 const saleModes = call('sales:complete', {
   items: [
     { id: medA, quantity: 4, unit: 'strip' },
@@ -561,11 +562,11 @@ const boxModes = linesModes.find(
 const otherModes = linesModes.find(i => i.medicine_id === medB);
 const crossOne = call('sales:return', {
   saleId: saleModes.saleId,
-  items: [{ saleItemId: stripModes.id, quantity: 1, unit: 'strip' }],
-  reason: 'شريط عابر', requestKey: nextKey()
+  items: [{ saleItemId: stripModes.id, quantity: 2, unit: 'strip' }],
+  reason: 'شريطان عابران', requestKey: nextKey()
 });
-check('cross 1 strip 33.38',
-  eq(crossOne.totalRefund, 33.38), JSON.stringify(crossOne));
+check('cross 2 strips targeted-source 66.83',
+  eq(crossOne.totalRefund, 66.83), JSON.stringify(crossOne));
 const legacyOther = call('sales:return', {
   saleId: saleModes.saleId,
   items: [{ saleItemId: otherModes.id, quantity: 1 }],
@@ -595,11 +596,11 @@ check('refused legacy recorded nothing, drawer untouched',
   eq(cashOut(), cashBeforeModes));
 const crossBox = call('sales:return', {
   saleId: saleModes.saleId,
-  items: [{ saleItemId: boxModes.id, quantity: 1, unit: 'box' }],
-  reason: 'علبة صريحة', requestKey: nextKey()
+  items: [{ saleItemId: stripModes.id, quantity: 2, unit: 'strip' }],
+  reason: 'شريطان صريحان', requestKey: nextKey()
 });
-check('explicit sealed box closes 100.12, sale total 233.50',
-  eq(crossBox.totalRefund, 100.12) &&
+check('explicit loose 2 strips closes 66.67, sale total 233.50',
+  eq(crossBox.totalRefund, 66.67) &&
   eq(one('SELECT SUM(total_refund) AS t FROM sale_returns ' +
     'WHERE sale_id = ?', saleModes.saleId).t, 233.50),
   JSON.stringify(crossBox));
@@ -677,19 +678,19 @@ check('UI archived inline note',
   INDEX_HTML.includes('صنف مؤرشف — المرتجع مسموح'));
 check('UI method default proportional option',
   INDEX_HTML.includes('بنسب وسائل دفع الفاتورة الأصلية'));
-// أرقام ورقة المرتجع تضرب في نفسها: 33.375×2=66.75 لا
-// 33.38×2=66.76، وكسر غير منتهٍ (100.13÷3) لا سعر وحدة
+// أرقام ورقة المرتجع تضرب في نفسها: 33.415×2=66.83 لا
+// 33.42×2=66.84، وكسر غير منتهٍ (100.13÷3) لا سعر وحدة
 // مضلّلًا فيه — «—» وإجمالي السطر هو الحكم.
 const formatReturnUnitPrice = eval('(' + sliceBetween(
   INDEX_HTML, 'function formatReturnUnitPrice',
   '\nfunction showPrintableReturn').trim() + ')');
-check('receipt unit 66.75/2 prints 33.375 exact',
+check('receipt unit 66.83/2 prints 33.415 exact',
   formatReturnUnitPrice({
-    quantity: 2, gross_total: 66.75, unit_price: 33.375
-  }) === '33.375 جنيه' &&
+    quantity: 2, gross_total: 66.83, unit_price: 33.415
+  }) === '33.415 جنيه' &&
   parseFloat(formatReturnUnitPrice({
-    quantity: 2, gross_total: 66.75, unit_price: 33.375
-  })) * 2 === 66.75);
+    quantity: 2, gross_total: 66.83, unit_price: 33.415
+  })) * 2 === 66.83);
 check('receipt unit repeating fraction prints dash',
   formatReturnUnitPrice({
     quantity: 3, gross_total: 100.13, unit_price: 100.13 / 3
@@ -703,8 +704,8 @@ check('receipt unit exact cents unchanged 100.00/33.50',
   }) === '33.50 جنيه');
 check('receipt unit without gross derives from stored price',
   formatReturnUnitPrice({
-    quantity: 2, unit_price: 33.375
-  }) === '33.375 جنيه');
+    quantity: 2, unit_price: 33.415
+  }) === '33.415 جنيه');
 check('receipt row uses exact-or-dash unit formatter',
   INDEX_HTML.includes('formatReturnUnitPrice(item)'));
 

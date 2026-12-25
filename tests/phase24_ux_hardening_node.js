@@ -393,6 +393,8 @@ function sliceBetween(startMarker, endMarker) {
 const combined =
   sliceBetween('const insertCashbox', '// ===== المرحلة 3أ') +
   sliceBetween('const insertAudit', 'function validateUserFields') +
+  sliceBetween('function normalizeDirectoryName',
+    '// مفتاح باركود قانوني') +
   sliceBetween("ipcMain.handle('medicines:getAll'", "ipcMain.handle('medicines:add'") +
   sliceBetween("ipcMain.handle('expenses:add'", "ipcMain.handle('expenses:delete'");
 

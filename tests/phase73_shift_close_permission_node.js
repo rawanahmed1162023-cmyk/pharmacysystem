@@ -85,6 +85,8 @@ const combined =
   sliceBetween('let currentUser', 'const insertAudit') +
   sliceBetween('const insertCashbox', '// ===== المرحلة 3أ') +
   sliceBetween('const insertAudit', 'function validateUserFields') +
+  sliceBetween('function normalizeDirectoryName',
+    '// مفتاح باركود قانوني') +
   sliceBetween('function hasMoreThanTwoDecimals',
     '// مبلغ الخصم نفسه') +
   sliceBetween('function utcBoundText',

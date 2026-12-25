@@ -103,7 +103,6 @@ const __exports = {};
 eval(combined +
   '\n;__exports.setUser = (u) => { currentUser = u; };' +
   '\n;__exports.hashPassword = hashPassword;' +
-  '\n;__exports.inspectDatabaseFile = inspectDatabaseFile;' +
   '\n;__exports.collectExportTables = collectExportTables;' +
   '\n;__exports.collectExportTablesChunked =' +
   ' collectExportTablesChunked;');
@@ -120,6 +119,13 @@ __exports.setUser({
   startedAt: new Date().toISOString()
 });
 call('settings:update', { pharmacy_name: 'صيدلية الاختبار' });
+// عهدة افتتاحية: مشتريات الاختبار مدفوعة كاش وحارس
+// الدرج السالب يرفض الشراء من درج فارغ.
+call('treasury:addManual', {
+  direction: 'in', amount: 100000,
+  notes: 'رصيد افتتاحي للاختبار',
+  attempt_key: 'phase96-opening'
+});
 
 // ===== 1) توأم الاسم اليدوي بلا باركود =====
 const supplierId = call('suppliers:add', { name: 'مورد 96' }).id;
@@ -1018,9 +1024,13 @@ check('reopen of cancelled returns pending',
     { name: 'كونكور \u06F5', barcode: '96202',
       selling_price: 55, source_row: 2 }
   ]);
-  check('persian concor file twin skipped name_no_barcode',
-    concorPersianFile.inserted === 0 &&
-    concorPersianFile.skippedSummary.name_no_barcode === 1,
+  // أول استيراد لصق باركوده بالبطاقة القائمة، فالتوأم
+  // الفارسي بباركود مختلف بطاقة مكررة مُبلَّغ عنها
+  // (سلوك phase163 المقصود) لا تخطٍّ صامت.
+  check('persian concor file twin duplicate card reported',
+    concorPersianFile.inserted === 1 &&
+    concorPersianFile.duplicateCardsCreated.length === 1 &&
+    concorPersianFile.duplicateCardsCreated[0].barcode === '96202',
     JSON.stringify(concorPersianFile));
   const concorExcelBuffer = buildXlsx([{
     name: 'medicines',
@@ -1030,17 +1040,18 @@ check('reopen of cancelled returns pending',
   }]);
   const concorExcel = call('medicines:importXlsx',
     Buffer.from(concorExcelBuffer).toString('base64'));
-  check('persian concor excel twin skipped name_no_barcode',
-    concorExcel.inserted === 0 &&
-    concorExcel.skippedSummary.name_no_barcode === 1,
+  check('persian concor excel twin duplicate card reported',
+    concorExcel.inserted === 1 &&
+    concorExcel.duplicateCardsCreated.length === 1 &&
+    concorExcel.duplicateCardsCreated[0].barcode === '96203',
     JSON.stringify(concorExcel));
   expectThrow('manual add arabic persian name vs existing arabic refused',
     () => call('medicines:add', {
       name: 'كونكور \u06F5', selling_price: 55, min_stock: 0
     }), 'نفس الاسم');
-  check('concor still one medicine after all twin attempts',
+  check('concor original plus two reported duplicate cards',
     one('SELECT COUNT(*) AS c FROM medicines WHERE id = ?', concorId).c === 1 &&
-    one("SELECT COUNT(*) AS c FROM medicines WHERE name LIKE 'كونكور%'").c === 0);
+    one("SELECT COUNT(*) AS c FROM medicines WHERE name LIKE 'كونكور%'").c === 2);
 
   // يدوي: الاتجاهان والمؤرشف وإعادة التسمية والفارسي.
   call('medicines:add', {
@@ -1175,12 +1186,14 @@ check('reopen of cancelled returns pending',
   });
   const barcodeCrossB = call('medicines:add', {
     name: 'دواء باركود متقاطع 96', barcode: '96302',
-    selling_price: 45, min_stock: 0
+    selling_price: 45, min_stock: 0,
+    confirmDuplicateMedicineCard: true
   }).id;
   const barcodeCrossC = call('medicines:add', {
     name: 'Barcode Cross Other 96',
     arabic_name: 'دواء باركود متقاطع 96', barcode: '96303',
-    selling_price: 46, min_stock: 0
+    selling_price: 46, min_stock: 0,
+    confirmDuplicateMedicineCard: true
   }).id;
   check('manual two real barcodes via arabic stay distinct',
     barcodeCrossB !== barcodeCrossC &&

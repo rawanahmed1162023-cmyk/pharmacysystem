@@ -82,7 +82,7 @@ const Database = require('better-sqlite3');
 // database.js يفتح القاعدة عند التحميل من مسار userData الذي
 // يعيده الـ stub أعلاه (نفس نمط بطارية المرحلة 11).
 const db = require(path.join(REPO, 'database.js'));
-const { buildXlsx, parseXlsx } = require(path.join(REPO, 'xlsx.js'));
+const { buildXlsx, parseXlsx, writeXlsxStreaming } = require(path.join(REPO, 'xlsx.js'));
 
 const ownerUser = { id: 1, username: 'owner', display_name: 'المالك', role: 'owner' };
 let currentUser = ownerUser;
@@ -130,6 +130,8 @@ function sliceBetween(startMarker, endMarker) {
 const combined =
   sliceBetween('const insertCashbox', '// ===== المرحلة 3أ') +
   sliceBetween('const insertAudit', 'function validateUserFields') +
+  sliceBetween('function normalizeDirectoryName',
+    '// مفتاح باركود قانوني') +
   sliceBetween('function effectiveNowMs',
     'function loginLockKey') +
   sliceBetween('function validateStripDefinition', 'function importMedicineRows') +

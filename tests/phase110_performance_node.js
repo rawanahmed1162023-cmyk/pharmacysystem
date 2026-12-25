@@ -411,14 +411,24 @@ check('xlsx parsed first sheet rows', parsed.length === 10,
   String(parsed.length));
 
 // ===== 6) فحص سلامة النسخة في عملية منفصلة + مساحة =====
+// الثوابت الأربعة فقط حتى SUPPORTED_USER_VERSION: الشريحة
+// القديمة حتى «قبل require» ابتلعت ألف سطر فيه const
+// مفككة فانكسر الاستخراج بـSyntaxError (عفن مرحلة).
 const constSlice = slice(JS, 'const BACKUP_CORE_TABLES',
-  '// قبل require(\'./database\')');
-eval(constSlice.replace(/const /g, 'globalThis.'));
+  'const SUPPORTED_USER_VERSION');
+eval(constSlice.replace(/^const /gm, 'globalThis.'));
 // inspect + helpers slice; globals: fs, path, spawn, Database, db
 globalThis.fs = fs; globalThis.path = path;
 globalThis.spawn = spawn; globalThis.Database = Database;
+// الدوال تفرقت في الملف: inspectDatabaseFile قرب الثوابت
+// والوليدة والمساحة قرب بوابة الاستعادة؛ الشريحة الواحدة
+// القديمة ابتلعت الملف كله وانكسرت (عفن مرحلة).
 eval(slice(JS, 'function inspectDatabaseFile(filePath, options)',
-  '// بوابة قبول واحدة') +
+    'function validateRestoreCandidate') +
+  'function financialSnapshot() {' +
+  ' throw new Error("financial snapshot not in phase110"); }\n' +
+  slice(JS, 'function betterSqlite3ChildPath()',
+    '// بوابة قبول واحدة') +
   ';globalThis.__inspect = {inspectDatabaseFile, inspectBackupFile,' +
   ' backupSpaceStatus, assertBackupSpace};');
 const INSP = globalThis.__inspect;

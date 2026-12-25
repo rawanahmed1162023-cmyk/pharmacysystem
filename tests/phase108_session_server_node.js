@@ -84,7 +84,7 @@ const TRAINING_NAME_PATH =
   path.join(tempDir, 'training-pharmacy-name.txt');
 const TRAINING_PRINTER_PATH =
   path.join(tempDir, 'training-printer.txt');
-const { buildXlsx, parseXlsx, parseXlsxRows } =
+const { buildXlsx, parseXlsx, parseXlsxRows, writeXlsxStreaming } =
   require(path.join(REPO, 'xlsx.js'));
 function clearTrainingSidecars() {
   for (const sidecar of

@@ -131,6 +131,7 @@ const uiNames = [
   'searchQueryParts', 'normalizedSearchQuery',
   'isNumericSearchQuery', 'barcodeMatchesSearch',
   'medicineBarcodeMatchesQuery', 'medicineSearchKey',
+  'canonSearchText', 'medicineSearchCanonMatch',
   'medicineSearchTextMatch', 'medicineMatchesQuery',
   'medicineDisplayKey', 'medicineTwinKeys',
   'medicineTwinSuffix', 'medicineWordRescueMatches',
@@ -283,8 +284,45 @@ check('ترخيص بعد 31 يومًا لا ينبه',
   ui.licenseExpiryInfo(new Date(Date.now() + 31 * 86400000).toISOString(), Date.now()).expiringSoon === false);
 
 // شارات السلة وسطور المستند المتأخر: وجود الكود الحاكم.
-check('شارة شريط تستخدم علبة ستُفتح عند غياب مفتوح',
-  html.includes('!cartMedicine.opened_expiry_date'));
+// شارة قرب الانتهاء لأقرب صلاحية في الحوضين معًا
+// (مقفل/مفتوح): حساب nearest نفسه يُستخرج ويُشغَّل
+// على الحالات، لا مطابقة نص قديم.
+const nearestStart = html.indexOf('const nearest = [');
+const nearestEnd = html.indexOf(
+  'const today = localDateString();', nearestStart);
+const nearestOf = new Function('cartMedicine',
+  html.slice(nearestStart, nearestEnd) +
+  '\nreturn nearest;');
+const nearestClosed = nearestOf({
+  expiry_date: '2027-01-10',
+  expiry_batch_number: 'CLOSED136',
+  opened_expiry_date: '2027-03-10',
+  opened_expiry_batch_number: 'OPEN136'
+});
+const nearestOpened = nearestOf({
+  expiry_date: '2027-03-10',
+  expiry_batch_number: 'CLOSED136',
+  opened_expiry_date: '2027-01-10',
+  opened_expiry_batch_number: 'OPEN136'
+});
+const nearestNoOpened = nearestOf({
+  expiry_date: '2027-01-10',
+  expiry_batch_number: 'CLOSED136',
+  opened_expiry_date: null,
+  opened_expiry_batch_number: null
+});
+check('شارة قرب الانتهاء لأقرب الحوضين مقفلًا ومفتوحًا',
+  nearestStart >= 0 && nearestEnd > nearestStart &&
+  nearestClosed.date === '2027-01-10' &&
+  nearestClosed.opened === false &&
+  nearestClosed.batch === 'CLOSED136' &&
+  nearestOpened.date === '2027-01-10' &&
+  nearestOpened.opened === true &&
+  nearestOpened.batch === 'OPEN136' &&
+  nearestNoOpened.date === '2027-01-10' &&
+  nearestNoOpened.opened === false,
+  JSON.stringify(
+    [nearestClosed, nearestOpened, nearestNoOpened]));
 check('شارة المنتهي تشمل المفتوح شرائط وبرشامات',
   html.includes('expired_opened_quantity') &&
   html.includes('expired_opened_tablets_quantity'));
@@ -597,10 +635,25 @@ check('رقما محفظة وإنستا الصيدلية محفوظان',
   savedSettings.instapay_number ===
     'pharmacy136@instapay',
   JSON.stringify(savedSettings));
+// لا عدّ وقوعات: الرقمان قد يظهران في إعدادات وبيع
+// بمواضع مشروعة كثيرة؛ الحارس أن لا دالة طباعة بعينها
+// تقرأهما أصلًا، والدوال تُكتشف من المصدر لا قائمة مثبتة.
+const printFunctionNames = [...html.matchAll(
+  /(?:async\s+)?function\s+([A-Za-z_$][\w$]*)\s*\(/g)]
+  .map((match) => match[1])
+  .filter((name) => /print/i.test(name));
+const printSources = printFunctionNames.map((name) =>
+  extractFunction(html, name));
 check('رقما الدفع يظهران في البيع ولا يدخلان الطباعة',
   html.includes('saleElectronicNumbers') &&
-  (html.match(/wallet_number/g) || []).length <= 6 &&
-  guide.includes('ولا يُطبع على الفاتورة'));
+  printFunctionNames.length > 10 &&
+  printSources.every((source) =>
+    !source.includes('wallet_number') &&
+    !source.includes('instapay_number')) &&
+  guide.includes('ولا يُطبع على الفاتورة'),
+  printFunctionNames.filter((name, index) =>
+    printSources[index].includes('wallet_number') ||
+    printSources[index].includes('instapay_number')));
 
 // ثلاجة: 100 + 10 بونص × 180، بيع 20 بخصم 5%،
 // مرتجع علبتين، ثم حجر 92. الأساس 18,000 على 110.

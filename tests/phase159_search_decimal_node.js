@@ -85,6 +85,7 @@ const uiNames = [
   'medicineKeys', 'searchQueryParts',
   'normalizedSearchQuery',
   'medicineBarcodeMatchesQuery', 'medicineSearchKey',
+  'canonSearchText', 'medicineSearchCanonMatch',
   'medicineSearchTextMatch', 'medicineMatchesQuery',
   'medicineWordRescueMatches'
 ];
@@ -272,6 +273,31 @@ expectIds('بحث 1,0000 لا ينهار إلى 1mg',
 expectIds('بحث 1 لا يجد مخزّنًا 1,0000',
   [{ id: 1, name: 'Drug 1,0000mg', barcode: '' }],
   '1', []);
+
+// نقطة بعدها 3 أرقام غير صفرية تركيز عشري لا فاصل
+// آلاف: «3.375mg» ليست 3375 و«1.250mg» ليست 1250،
+// وفاصل الآلاف بالنقطة لمجموعات .000 فقط كالهوية
+// الخادمية («50.000» هي 50000).
+const decimalThreeMeds = [
+  { id: 1, name: 'Drug 3.375mg', barcode: '' },
+  { id: 2, name: 'Drug 3375mg', barcode: '' },
+  { id: 3, name: 'Drug 1.250mg', barcode: '' },
+  { id: 4, name: 'Drug 1250mg', barcode: '' },
+  { id: 5, name: 'a-viton 50.000 i.u', barcode: '' },
+  { id: 6, name: 'Drug 1.25mg', barcode: '' }
+];
+expectIds('بحث 3375 لا يجد 3.375mg',
+  decimalThreeMeds, '3375', [2]);
+expectIds('بحث 3.375 يجد 3.375mg وحدها',
+  decimalThreeMeds, '3.375', [1]);
+expectIds('بحث 3,375 آلاف لا يجد 3.375mg',
+  decimalThreeMeds, '3,375', [2]);
+expectIds('بحث 1250 لا يجد 1.250mg',
+  decimalThreeMeds, '1250', [4]);
+expectIds('بحث 1.25 يجد 1.250mg و1.25mg',
+  decimalThreeMeds, '1.25', [3, 6]);
+expectIds('بحث 50000 ما زال يجد 50.000',
+  decimalThreeMeds, '50000', [5]);
 
 console.log(
   '\nphase159: ' + passed + ' passed, ' +

@@ -229,6 +229,10 @@ function backdatedSale(qty, payload, backdated) {
   return call('sales:complete', Object.assign({
     items: [{ id: medId, quantity: qty, unit: 'box' }],
     attempt_key: attempt('sale'),
+    // تكرارات هذا الملف مقصودة (نفس الصنف والكمية
+    // والتاريخ لأماكن فلوس مختلفة) فيُؤكَّد التكرار
+    // صراحة؛ فحص الرفض بلا تأكيد يمرر false بنفسه.
+    confirmDuplicateBackdated: true,
     backdated
   }, payload || {}));
 }
@@ -377,6 +381,26 @@ backdatedSale(1, { paidCash: 100 }, {
 });
 check('دخلت درج النهاردة: الدرج زاد 100',
   drawer() === drawerBefore2 + 100, drawer());
+
+// تكرار نفس الفاتورة بلا تأكيد صريح مرفوض، بلا فاتورة
+// ولا حركة درج ولا مخزون.
+const salesCountBeforeDup = one(
+  'SELECT COUNT(*) AS c FROM sales').c;
+const drawerBeforeDup = drawer();
+const stockBeforeDup = stockBoxes(medId);
+expectThrow('تكرار بيع سابق بلا تأكيد مرفوض', () =>
+  backdatedSale(1, {
+    paidCash: 100, confirmDuplicateBackdated: false
+  }, {
+    saleDate: yesterday, reason: 'إعادة إدخال محتملة',
+    moneyLocation: 'today_drawer'
+  }), 'BACKDATED_DUPLICATE');
+check('رفض التكرار: لا فاتورة ولا درج ولا مخزون تغير',
+  one('SELECT COUNT(*) AS c FROM sales').c ===
+    salesCountBeforeDup &&
+  drawer() === drawerBeforeDup &&
+  stockBoxes(medId) === stockBeforeDup,
+  { drawer: drawer(), stock: stockBoxes(medId) });
 
 // مكان الفلوس 3: آجل/تحويل → لا كاش درج
 const custId = call('customers:add', {

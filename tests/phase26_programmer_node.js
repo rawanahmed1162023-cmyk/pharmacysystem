@@ -141,6 +141,8 @@ function sliceHandler(channel) {
 const combined =
   sliceBetween('const insertCashbox', '// ===== المرحلة 3أ') +
   sliceBetween('const insertAudit', 'function validateUserFields') +
+  sliceBetween('function normalizeDirectoryName',
+    '// مفتاح باركود قانوني') +
   sliceBetween('function validateStripDefinition', 'function importMedicineRows') +
   // 2.19.2: periodFilter('s') delegates to salesPeriodFilter/
   // salesPeriodBounds defined just above it; start the slice there.

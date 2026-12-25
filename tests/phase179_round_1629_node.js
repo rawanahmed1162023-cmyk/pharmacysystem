@@ -387,18 +387,20 @@ const one = (sql, ...args) => db.prepare(sql).get(...args);
     .toISOString();
   const HOUR = 3600000;
   const seedSale = (cash, card, msAgo) => {
+    const at = stamp(msAgo);
     db.prepare(`
       INSERT INTO sales (total, paid_cash, paid_card,
         created_by, created_at)
       VALUES (?, ?, ?, ?, ?)`)
-      .run(cash + card, cash, card, ownerId, stamp(msAgo));
+      .run(cash + card, cash, card, ownerId, at);
     db.prepare(`
       INSERT INTO cashbox_transactions
         (direction, source, amount, created_by, created_at)
       VALUES ('in', 'sale', ?, ?, ?)`)
-      .run(cash, ownerId, stamp(msAgo));
+      .run(cash, ownerId, at);
+    return at;
   };
-  seedSale(300, 200, 6 * HOUR);
+  const morningStamp = seedSale(300, 200, 6 * HOUR);
   seedSale(100, 50, 2 * HOUR);
   const firstClose = call('reports:closeShift', {
     counted: 5000, from: isoAgo(3 * HOUR)
@@ -407,7 +409,7 @@ const one = (sql, ...args) => db.prepare(sql).get(...args);
     firstClose.card_total === 250 &&
     firstClose.variance === 0 &&
     firstClose.period_from ===
-      new Date(stamp(6 * HOUR).replace(' ', 'T') + 'Z')
+      new Date(morningStamp.replace(' ', 'T') + 'Z')
         .toISOString(),
     JSON.stringify(firstClose));
 

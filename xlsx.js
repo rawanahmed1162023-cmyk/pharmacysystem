@@ -36,14 +36,20 @@ const CRC_TABLE = (() => {
   return table;
 })();
 
-function crc32(buffer) {
-  let crc = 0xffffffff;
+// CRC تزايدي للكتابة المتدفقة: الحالة الداخلية تمر بين
+// القطع، والنتيجة النهائية مطابقة لحساب القطعة الواحدة.
+function crc32Update(state, buffer) {
+  let crc = state;
 
   for (let i = 0; i < buffer.length; i += 1) {
     crc = CRC_TABLE[(crc ^ buffer[i]) & 0xff] ^ (crc >>> 8);
   }
 
-  return (crc ^ 0xffffffff) >>> 0;
+  return crc;
+}
+
+function crc32(buffer) {
+  return (crc32Update(0xffffffff, buffer) ^ 0xffffffff) >>> 0;
 }
 
 // --- أدوات XML --------------------------------------------------------------
@@ -202,42 +208,50 @@ function buildZip(entries) {
 
 // --- بناء ملف xlsx -----------------------------------------------------------
 
-function sheetXml(rows) {
-  const rowParts = ['<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
-    '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
-    '<sheetData>'];
+const SHEET_XML_HEAD =
+  '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+  '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
+  '<sheetData>';
+const SHEET_XML_TAIL = '</sheetData></worksheet>';
 
-  (rows || []).forEach((row, rowIndex) => {
-    const cells = [];
+// XML صف واحد — نفس ما كان يبنيه sheetXml حرفيًا، مفصولًا
+// حتى يكتبه الكاتب المتدفق صفًا صفًا بلا تجميع الورقة كلها.
+function sheetRowXml(row, rowIndex) {
+  const cells = [];
 
-    (row || []).forEach((value, colIndex) => {
-      if (value === null || value === undefined) {
-        return; // خلية فارغة: تُحذف، ومرجع الخلية التالية يبقي المحاذاة
-      }
+  (row || []).forEach((value, colIndex) => {
+    if (value === null || value === undefined) {
+      return; // خلية فارغة: تُحذف، ومرجع الخلية التالية يبقي المحاذاة
+    }
 
-      const ref = columnName(colIndex) + (rowIndex + 1);
+    const ref = columnName(colIndex) + (rowIndex + 1);
 
-      if (typeof value === 'number' && Number.isFinite(value)) {
-        cells.push('<c r="' + ref + '"><v>' + String(value) + '</v></c>');
-      } else if (typeof value === 'boolean') {
-        cells.push(
-          '<c r="' + ref + '" t="b"><v>' + (value ? '1' : '0') + '</v></c>'
-        );
-      } else {
-        cells.push(
-          '<c r="' + ref + '" t="inlineStr"><is>' +
-          '<t xml:space="preserve">' + escapeXmlText(value) + '</t>' +
-          '</is></c>'
-        );
-      }
-    });
-
-    rowParts.push(
-      '<row r="' + (rowIndex + 1) + '">' + cells.join('') + '</row>'
-    );
+    if (typeof value === 'number' && Number.isFinite(value)) {
+      cells.push('<c r="' + ref + '"><v>' + String(value) + '</v></c>');
+    } else if (typeof value === 'boolean') {
+      cells.push(
+        '<c r="' + ref + '" t="b"><v>' + (value ? '1' : '0') + '</v></c>'
+      );
+    } else {
+      cells.push(
+        '<c r="' + ref + '" t="inlineStr"><is>' +
+        '<t xml:space="preserve">' + escapeXmlText(value) + '</t>' +
+        '</is></c>'
+      );
+    }
   });
 
-  rowParts.push('</sheetData></worksheet>');
+  return '<row r="' + (rowIndex + 1) + '">' + cells.join('') + '</row>';
+}
+
+function sheetXml(rows) {
+  const rowParts = [SHEET_XML_HEAD];
+
+  (rows || []).forEach((row, rowIndex) => {
+    rowParts.push(sheetRowXml(row, rowIndex));
+  });
+
+  rowParts.push(SHEET_XML_TAIL);
 
   return rowParts.join('');
 }
@@ -371,11 +385,391 @@ function buildXlsx(sheets, options) {
   ]);
 }
 
+// --- كتابة xlsx متدفقة (تصدير شامل بلا تحميل الذاكرة) -------------------------
+//
+// نفس صيغة buildXlsx ومحتواها حرفيًا: نفس ترتيب أجزاء ZIP،
+// نفس XML الأوراق (inlineStr)، نفس تقسيم الورقة عند حد
+// الصفوف بالترويسة المكررة وأسماء «الاسم (2)»… الفرق
+// الوحيد بنيوي داخل ZIP: كل جزء يُكتب بـ data descriptor
+// (علم البت 3) لأن CRC والحجمين لا يُعرفان قبل بثّ المحتوى،
+// والدليل المركزي في النهاية يحمل القيم الحقيقية كما هو
+// معتاد — Excel وLibreOffice وopenpyxl وقارئنا هنا يقرأونها.
+// الصفوف تُستهلك من مكرِّر (sync أو async) قطعة قطعة، فلا
+// تُحمَّل ورقة كاملة ولا الملف كله في الذاكرة مهما كبر الجدول.
+
+// خطة أجزاء الأوراق من أعداد الصفوف وحدها (بالترويسة):
+// أسماء الأجزاء يجب أن تُعرف قبل كتابة workbook.xml،
+// والعدد يأتي من COUNT في القاعدة لا من تحميل الصفوف.
+// منطق الأسماء والتقسيم مطابق لـ splitSheetsForRowLimit.
+function planSheetParts(sheets, maxRows) {
+  const limit = Number.isInteger(maxRows) && maxRows >= 2
+    ? maxRows
+    : XLSX_MAX_ROWS_PER_SHEET;
+  const usedNames = new Set(
+    sheets.map((sheet) => String(sheet.name || ''))
+  );
+  return sheets.map((sheet) => {
+    const totalRows = sheet.rowCount;
+    if (!Number.isInteger(totalRows) || totalRows < 0) {
+      throw new Error('عدد صفوف الورقة غير صالح للتصدير المتدفق');
+    }
+    if (totalRows <= limit) {
+      return [{
+        name: String(sheet.name || ''),
+        dataRows: Math.max(0, totalRows - 1)
+      }];
+    }
+    const perSheet = limit - 1;
+    const baseName = String(sheet.name || 'Sheet');
+    const parts = [];
+    for (let done = 0, part = 1;
+         done < totalRows - 1;
+         done += perSheet, part += 1) {
+      let name = baseName;
+      if (part > 1) {
+        const suffix = ' (' + part + ')';
+        name = baseName.slice(0, 31 - suffix.length) + suffix;
+        let extra = 2;
+        while (usedNames.has(name)) {
+          const altSuffix = ' (' + part + '-' + extra + ')';
+          name = baseName.slice(0, 31 - altSuffix.length) +
+            altSuffix;
+          extra += 1;
+        }
+        usedNames.add(name);
+      }
+      parts.push({
+        name,
+        dataRows: Math.min(perSheet, totalRows - 1 - done)
+      });
+    }
+    return parts;
+  });
+}
+
+function rowIteratorOf(sheet) {
+  const source = typeof sheet.rows === 'function'
+    ? sheet.rows()
+    : sheet.rows;
+  if (source && typeof source[Symbol.asyncIterator] === 'function') {
+    return source[Symbol.asyncIterator]();
+  }
+  if (source && typeof source[Symbol.iterator] === 'function') {
+    return source[Symbol.iterator]();
+  }
+  throw new Error('مصدر صفوف الورقة غير صالح للتصدير المتدفق');
+}
+
+// writeXlsxStreaming(sheets, writeChunk, options):
+// sheets = [{name, rowCount (بالترويسة), rows}] وrows مكرِّر
+// صفوف (أولها الترويسة) أو دالة تعيده. writeChunk(Buffer)
+// قد يعيد وعدًا (ضغط خلفي). أي اختلاف بين rowCount المعلن
+// والصفوف الفعلية يرمي خطأً بدل ملف ناقص صامت — المستدعي
+// يكتب في ملف مؤقت ويحذفه عند الخطأ.
+async function writeXlsxStreaming(sheets, writeChunk, options) {
+  if (!Array.isArray(sheets) || sheets.length === 0) {
+    throw new Error('لا توجد أوراق لبناء ملف Excel');
+  }
+  const partsBySheet = planSheetParts(
+    sheets, options && options.maxRowsPerSheet
+  );
+  const flatParts = [];
+  partsBySheet.forEach((parts, sheetIndex) => {
+    parts.forEach((part) => flatParts.push({ sheetIndex, ...part }));
+  });
+
+  const contentTypes = [
+    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>',
+    '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">',
+    '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>',
+    '<Default Extension="xml" ContentType="application/xml"/>',
+    '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
+  ];
+  const workbookSheets = [];
+  const workbookRels = [
+    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>',
+    '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+  ];
+  flatParts.forEach((part, index) => {
+    const partName = 'xl/worksheets/sheet' + (index + 1) + '.xml';
+    contentTypes.push(
+      '<Override PartName="/' + partName + '" ' +
+      'ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'
+    );
+    workbookSheets.push(
+      '<sheet name="' + escapeXmlAttr(part.name || ('Sheet' + (index + 1))) +
+      '" sheetId="' + (index + 1) + '" r:id="rId' + (index + 1) + '"/>'
+    );
+    workbookRels.push(
+      '<Relationship Id="rId' + (index + 1) + '" ' +
+      'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" ' +
+      'Target="worksheets/sheet' + (index + 1) + '.xml"/>'
+    );
+  });
+  contentTypes.push('</Types>');
+  workbookRels.push('</Relationships>');
+  const workbookXml =
+    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+    '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" ' +
+    'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">' +
+    '<sheets>' + workbookSheets.join('') + '</sheets></workbook>';
+  const rootRels =
+    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+    '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+    '<Relationship Id="rId1" ' +
+    'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" ' +
+    'Target="xl/workbook.xml"/></Relationships>';
+
+  const { dosTime, dosDate } = dosDateTime(new Date());
+  const centralParts = [];
+  let offset = 0;
+  let entryCount = 0;
+
+  const emit = async (buffer) => {
+    offset += buffer.length;
+    if (offset > 0xffffffff) {
+      throw new Error(
+        'ملف التصدير أكبر من حد صيغة ZIP الحالية (4GB)؛ ' +
+        'صدّر بصيغة CSV بدلًا منه'
+      );
+    }
+    await writeChunk(buffer);
+  };
+
+  // جزء ZIP واحد متدفق: feed(write) يغذّي المحتوى الخام
+  // قطعًا، والضغط وCRC والحجمان يُحسبون أثناء المرور.
+  const writeEntry = async (name, feed) => {
+    const nameBytes = Buffer.from(name, 'utf8');
+    const localOffset = offset;
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(20, 4);
+    local.writeUInt16LE(0x0808, 6); // UTF-8 + data descriptor
+    local.writeUInt16LE(8, 8); // deflate
+    local.writeUInt16LE(dosTime, 10);
+    local.writeUInt16LE(dosDate, 12);
+    // CRC والحجمان صفر هنا؛ الحقيقي في الواصف والدليل المركزي.
+    local.writeUInt16LE(nameBytes.length, 26);
+    await emit(local);
+    await emit(nameBytes);
+
+    const deflater = zlib.createDeflateRaw();
+    let crcState = 0xffffffff;
+    let uncompressedSize = 0;
+    let compressedSize = 0;
+    let deflateError = null;
+    const pendingWrites = [];
+    deflater.on('data', (chunk) => {
+      compressedSize += chunk.length;
+      const pending = emit(chunk);
+      // معالج صامت حتى لا يصير رفض الكتابة (قرص ممتلئ)
+      // unhandled قبل أن يصله الانتظار في writeRaw؛
+      // الانتظار نفسه ما زال يرمي الخطأ الأصلي.
+      pending.catch(() => {});
+      pendingWrites.push(pending);
+    });
+    deflater.on('error', (error) => { deflateError = error; });
+    // نهاية الضغط بسباق ضد error/close أيضًا: خطأ ضغط أو
+    // تدمير بلا end كان يعلّق الانتظار للأبد. finished
+    // يحسم دائمًا، والفحص بعده يرمي deflateError أو غياب
+    // الـend بدل قبول ملف مقطوع.
+    let deflateEnded = false;
+    const finished = new Promise((resolve) => {
+      deflater.once('end', () => {
+        deflateEnded = true;
+        resolve();
+      });
+      deflater.once('error', resolve);
+      deflater.once('close', resolve);
+    });
+
+    const writeRaw = async (chunk) => {
+      const buffer = Buffer.isBuffer(chunk)
+        ? chunk
+        : Buffer.from(String(chunk), 'utf8');
+      if (buffer.length === 0) {
+        return;
+      }
+      crcState = crc32Update(crcState, buffer);
+      uncompressedSize += buffer.length;
+      if (uncompressedSize > 0xffffffff) {
+        throw new Error(
+          'ورقة في ملف التصدير أكبر من حد صيغة ZIP الحالية ' +
+          '(4GB)؛ صدّر بصيغة CSV بدلًا منه'
+        );
+      }
+      if (!deflater.write(buffer)) {
+        // drain وحده لا يكفي: خطأ/إغلاق أثناء الانتظار
+        // لا يُصدر drain، فيُرفض فورًا بدل تعليق البثّ.
+        await new Promise((resolve, reject) => {
+          const cleanup = () => {
+            deflater.off('drain', onDrain);
+            deflater.off('error', onError);
+            deflater.off('close', onClose);
+          };
+          const onDrain = () => { cleanup(); resolve(); };
+          const onError = (error) => { cleanup(); reject(error); };
+          const onClose = () => {
+            cleanup();
+            reject(deflateError || new Error(
+              'أُغلق ضاغط ملف التصدير أثناء الكتابة قبل اكتماله'
+            ));
+          };
+          deflater.once('drain', onDrain);
+          deflater.once('error', onError);
+          deflater.once('close', onClose);
+          if (deflateError) {
+            cleanup();
+            reject(deflateError);
+          }
+        });
+      }
+      if (deflateError) {
+        throw deflateError;
+      }
+      // تصريف ما خرج مضغوطًا أولًا بأول حتى لا يتراكم.
+      while (pendingWrites.length > 0) {
+        await pendingWrites.shift();
+      }
+    };
+
+    try {
+      await feed(writeRaw);
+    } catch (error) {
+      deflater.destroy();
+      await Promise.allSettled(pendingWrites);
+      throw error;
+    }
+    deflater.end();
+    await finished;
+    if (deflateError || !deflateEnded) {
+      await Promise.allSettled(pendingWrites);
+      throw deflateError || new Error(
+        'أُغلق ضاغط ملف التصدير أثناء الكتابة قبل اكتماله'
+      );
+    }
+    while (pendingWrites.length > 0) {
+      await pendingWrites.shift();
+    }
+
+    const crc = (crcState ^ 0xffffffff) >>> 0;
+    const descriptor = Buffer.alloc(16);
+    descriptor.writeUInt32LE(0x08074b50, 0);
+    descriptor.writeUInt32LE(crc, 4);
+    descriptor.writeUInt32LE(compressedSize, 8);
+    descriptor.writeUInt32LE(uncompressedSize, 12);
+    await emit(descriptor);
+
+    const central = Buffer.alloc(46);
+    central.writeUInt32LE(0x02014b50, 0);
+    central.writeUInt16LE(20, 4);
+    central.writeUInt16LE(20, 6);
+    central.writeUInt16LE(0x0808, 8);
+    central.writeUInt16LE(8, 10);
+    central.writeUInt16LE(dosTime, 12);
+    central.writeUInt16LE(dosDate, 14);
+    central.writeUInt32LE(crc, 16);
+    central.writeUInt32LE(compressedSize, 20);
+    central.writeUInt32LE(uncompressedSize, 24);
+    central.writeUInt16LE(nameBytes.length, 28);
+    central.writeUInt32LE(localOffset, 42);
+    centralParts.push(central, nameBytes);
+    entryCount += 1;
+  };
+
+  await writeEntry('[Content_Types].xml', async (writeRaw) => {
+    await writeRaw(contentTypes.join(''));
+  });
+  await writeEntry('_rels/.rels', async (writeRaw) => {
+    await writeRaw(rootRels);
+  });
+  await writeEntry('xl/workbook.xml', async (writeRaw) => {
+    await writeRaw(workbookXml);
+  });
+  await writeEntry('xl/_rels/workbook.xml.rels', async (writeRaw) => {
+    await writeRaw(workbookRels.join(''));
+  });
+
+  let partIndex = 0;
+  for (let sheetIndex = 0; sheetIndex < sheets.length; sheetIndex += 1) {
+    const sheet = sheets[sheetIndex];
+    const iterator = rowIteratorOf(sheet);
+    let header = null;
+    if (sheet.rowCount > 0) {
+      const first = await iterator.next();
+      if (first.done) {
+        throw new Error(
+          'عدد صفوف ورقة «' + sheet.name + '» تغيّر أثناء ' +
+          'التصدير؛ أعد المحاولة'
+        );
+      }
+      header = first.value;
+    }
+    for (const part of partsBySheet[sheetIndex]) {
+      partIndex += 1;
+      const partName = 'xl/worksheets/sheet' + partIndex + '.xml';
+      await writeEntry(partName, async (writeRaw) => {
+        let batch = SHEET_XML_HEAD;
+        let rowIndex = 0;
+        if (header !== null) {
+          batch += sheetRowXml(header, rowIndex);
+          rowIndex += 1;
+        }
+        for (let i = 0; i < part.dataRows; i += 1) {
+          const next = await iterator.next();
+          if (next.done) {
+            throw new Error(
+              'عدد صفوف ورقة «' + sheet.name + '» تغيّر أثناء ' +
+              'التصدير؛ أعد المحاولة'
+            );
+          }
+          batch += sheetRowXml(next.value, rowIndex);
+          rowIndex += 1;
+          if (batch.length >= 65536) {
+            await writeRaw(batch);
+            batch = '';
+          }
+        }
+        batch += SHEET_XML_TAIL;
+        await writeRaw(batch);
+      });
+    }
+    const extra = await iterator.next();
+    if (!extra.done) {
+      throw new Error(
+        'عدد صفوف ورقة «' + sheet.name + '» تغيّر أثناء ' +
+        'التصدير؛ أعد المحاولة'
+      );
+    }
+    if (typeof iterator.return === 'function') {
+      await iterator.return();
+    }
+  }
+
+  const centralStart = offset;
+  let centralSize = 0;
+  for (const part of centralParts) {
+    centralSize += part.length;
+    await emit(part);
+  }
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0);
+  end.writeUInt16LE(entryCount, 8);
+  end.writeUInt16LE(entryCount, 10);
+  end.writeUInt32LE(centralSize, 12);
+  end.writeUInt32LE(centralStart, 16);
+  await emit(end);
+}
+
 // --- قراءة ZIP -----------------------------------------------------------------
 
 // يفك أرشيف ZIP (من الدليل المركزي) ويعيد Map: اسم الملف → Buffer.
 // أي خلل بنيوي يرمي خطأً عربيًا واضحًا بدل انهيار أو بيانات ناقصة.
-function unzipEntries(buffer) {
+// shouldInflate(name) اختياري: الاستيراد يقرأ أول ورقة ظاهرة
+// فقط، فلا يفك باقي أوراق تصدير شامل ضخم (سجل عمليات بملايين
+// الصفوف) في الذاكرة ولا يصطدم بسقوف الفك بسبب ورقة لن تُقرأ.
+// الفحص البنيوي للدليل المركزي يمر على كل الأجزاء كما هو.
+function unzipEntries(buffer, shouldInflate) {
   if (!Buffer.isBuffer(buffer)) {
     buffer = Buffer.from(buffer || []);
   }
@@ -457,11 +851,12 @@ function unzipEntries(buffer) {
     }
 
     // فك الأجزاء اللازمة فقط (2.13.1).
-    const needed =
-      name === 'xl/workbook.xml' ||
-      name === 'xl/_rels/workbook.xml.rels' ||
-      name === 'xl/sharedStrings.xml' ||
-      /^xl\/worksheets\/[^/]+\.xml$/.test(name);
+    const needed = shouldInflate
+      ? shouldInflate(name)
+      : name === 'xl/workbook.xml' ||
+        name === 'xl/_rels/workbook.xml.rels' ||
+        name === 'xl/sharedStrings.xml' ||
+        /^xl\/worksheets\/[^/]+\.xml$/.test(name);
 
     if (needed) {
       if (uncompressedSize > MAX_ENTRY_BYTES) {
@@ -506,6 +901,9 @@ function unzipEntries(buffer) {
       }
 
       files.set(name, data);
+    } else if (shouldInflate) {
+      // الاسم معروف والمحتوى غير مفكوك عمدًا (null).
+      files.set(name, null);
     }
     pos += 46 + nameLength + extraLength + commentLength;
   }
@@ -804,7 +1202,13 @@ function parseXlsx(buffer) {
 }
 
 function parseXlsxInternal(buffer, withMeta) {
-  const files = unzipEntries(buffer);
+  // أول ورقة ظاهرة فقط تُفك: مصنف وعلاقات ونصوص مشتركة
+  // أولًا لتحديدها، ثم ورقتها وحدها — تصدير شامل بسجل
+  // عمليات ضخم يُستورد منه الأدوية دون فك باقي الأوراق.
+  const files = unzipEntries(buffer, (name) =>
+    name === 'xl/workbook.xml' ||
+    name === 'xl/_rels/workbook.xml.rels' ||
+    name === 'xl/sharedStrings.xml');
 
   if (!files.has('xl/workbook.xml')) {
     throw new Error(
@@ -818,7 +1222,7 @@ function parseXlsxInternal(buffer, withMeta) {
 
   const sheet = firstSheetPath(files);
 
-  if (!sheet.path || !files.has(sheet.path)) {
+  if (!sheet.path) {
     throw new Error(
       sheet.hiddenSheetNames.length > 0
         ? 'كل أوراق ملف Excel مخفية؛ أظهر ورقة الأدوية في ' +
@@ -827,8 +1231,17 @@ function parseXlsxInternal(buffer, withMeta) {
     );
   }
 
+  const sheetFiles = unzipEntries(
+    buffer, (name) => name === sheet.path
+  );
+  if (!sheetFiles.has(sheet.path)) {
+    throw new Error(
+      'الملف ليس ملف Excel صالحًا: لا توجد ورقة عمل قابلة للقراءة'
+    );
+  }
+
   const rows = parseSheetRows(
-    files.get(sheet.path).toString('utf8'), sharedStrings, withMeta
+    sheetFiles.get(sheet.path).toString('utf8'), sharedStrings, withMeta
   );
   rows.hiddenSheetNames = sheet.hiddenSheetNames;
   rows.sheetName = sheet.sheetName || '';
@@ -839,5 +1252,6 @@ function parseXlsxInternal(buffer, withMeta) {
 
 module.exports = {
   buildXlsx, parseXlsx, parseXlsxRows, crc32, buildZip,
-  splitSheetsForRowLimit, XLSX_MAX_ROWS_PER_SHEET
+  splitSheetsForRowLimit, XLSX_MAX_ROWS_PER_SHEET,
+  writeXlsxStreaming, planSheetParts
 };

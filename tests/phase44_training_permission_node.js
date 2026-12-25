@@ -66,6 +66,8 @@ const combined =
   sliceBetween('const SCRYPT_N', 'let currentUser') +
   sliceBetween('let currentUser', 'const insertAudit') +
   sliceBetween('const insertAudit', 'function validateUserFields') +
+  sliceBetween('function normalizeDirectoryName',
+    '// مفتاح باركود قانوني') +
   sliceHandler('training:enter') +
   sliceHandler('users:setPermissions');
 const exported = {}; const __exports = exported;

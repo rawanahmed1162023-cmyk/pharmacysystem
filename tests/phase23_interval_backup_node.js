@@ -91,7 +91,14 @@ function sliceBetween(startMarker, endMarker) {
 }
 
 const combined =
+  // writesFrozenReason/assertNotFrozen خارج شرائح هذا
+  // السائق وكاتبو التدقيق داخلها ينادونهما (عفن مرحلة).
+  'let writesFrozenReason = null;\n' +
+  sliceBetween('function assertNotFrozen()',
+    'function refreshSessionReadOnly') +
   sliceBetween('const insertAudit', 'function validateUserFields') +
+  sliceBetween('function normalizeDirectoryName',
+    '// مفتاح باركود قانوني') +
   sliceBetween('// ===== تهيئة النسخ والطوارئ قبل بدء التشغيل =====',
     '// ===== نهاية تهيئة النسخ والطوارئ قبل بدء التشغيل =====') +
   sliceBetween('function backupsDir()', "ipcMain.handle('data:exportAll'");

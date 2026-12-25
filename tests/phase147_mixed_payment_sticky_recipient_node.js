@@ -23,8 +23,10 @@ const start = html.indexOf('function shiftSummaryEntries');
 const end = html.indexOf('function ', start + 10);
 const shiftSummaryEntries = new Function(
   'formatReportMoney', 'roleName',
+  'formatLocalDateTime', 'formatShiftPeriodEnd',
   html.slice(start, end) + '\nreturn shiftSummaryEntries;')(
-  value => Number(value || 0).toFixed(2), () => 'كاشير');
+  value => Number(value || 0).toFixed(2), () => 'كاشير',
+  value => String(value || ''), value => String(value || ''));
 const base = {
   display_name: 'أ', username: 'a', role: 'cashier',
   sales_count: 0, sales_total: 0, returns_count: 0,

@@ -337,13 +337,16 @@ check('عكس الباقي 4: مخزون 50 ومستحق 3743 كما قبل ال
   supplierDue(supplier.id));
 
 // ---------- دفعة 1: فائض نقدي وغير نقدي وانقسام بالقرش ----------
-// شراء مدفوع كاش 10×10.01، مرتجع 3 بخصم 30.03 فائض كاش،
-// عكس 1 ثم 2: الدرج ينقص اليوم والمستحق لا يتحرك.
+// شراء مدفوع كاش 10×10.01، مرتجع 3 بخصم 30.03:
+// للمورد مستحق قائم من شراء سابق فيقاصّ الفائض
+// المستحق أولًا والدرج ثابت، وعكس 1 يزيد المستحق
+// 10.01 والدرج ثابت، وعكس الباقي يعيد المستحق كما كان.
 const med2 = addMed({ name: 'Sur147', barcode: '1470002', selling_price: 20 });
 const pur2 = purchase(med2, {
   quantity: 10, cost: 10.01, price: 20, batch: 'S147',
   paidNow: 100.10 });
 const drawerBeforeSurplus = drawer();
+const dueBeforeSurplus = supplierDue(supplier.id);
 const ret2 = call('purchases:return', {
   purchaseId: pur2.purchaseId,
   items: [{ purchaseItemId: one(
@@ -352,8 +355,12 @@ const ret2 = call('purchases:return', {
   reason: 'مرتجع فائض كاش',
   attempt_key: attempt('return2')
 });
-check('فائض كاش 30.03 دخل الدرج',
-  near(drawer() - drawerBeforeSurplus, 30.03), drawer());
+check('فائض 30.03 قاصّ مستحق المورد والدرج ثابت',
+  near(ret2.dueOffset, 30.03) &&
+  near(supplierDue(supplier.id) - dueBeforeSurplus, -30.03) &&
+  near(drawer() - drawerBeforeSurplus, 0),
+  JSON.stringify({ ret2, drawer: drawer(),
+    due: supplierDue(supplier.id) }));
 const retItem2 = returnItemOf(ret2.returnId);
 const rev2a = call('purchases:reverseReturn', {
   returnId: ret2.returnId,
@@ -361,28 +368,41 @@ const rev2a = call('purchases:reverseReturn', {
   reason: 'عكس علبة من الفائض',
   attempt_key: attempt('reversal2a')
 });
-check('عكس فائض كاش 1: درج -10.01 ومستحق بلا حركة',
-  near(rev2a.cashSurplusReversed, 10.01) &&
-  near(rev2a.restoredDue, 0) &&
-  near(drawer() - drawerBeforeSurplus, 20.02), drawer());
+check('عكس فائض 1: مستحق +10.01 والدرج ثابت',
+  near(rev2a.cashSurplusReversed, 0) &&
+  near(rev2a.restoredDue, 10.01) &&
+  near(supplierDue(supplier.id) - dueBeforeSurplus, -20.02) &&
+  near(drawer() - drawerBeforeSurplus, 0), drawer());
 call('purchases:reverseReturn', {
   returnId: ret2.returnId,
   items: [{ returnItemId: retItem2.id, quantity: 2 }],
   reason: 'عكس باقي الفائض',
   attempt_key: attempt('reversal2b')
 });
-check('عكس باقي الفائض: الدرج رجع كما قبل المرتجع والمخزون 10',
+check('عكس باقي الفائض: درج ومستحق كما قبل المرتجع والمخزون 10',
   near(drawer() - drawerBeforeSurplus, 0) &&
+  near(supplierDue(supplier.id), dueBeforeSurplus) &&
   stockBoxes(med2) === 10, drawer());
 
 // انقسام مختلط: شراء 100×37.43 دفع الآن 3000 كاش فالمستحق
 // 743، مرتجع 40 خصمه 1497.20 = إزاحة 743 + فائض إنستا
 // 754.20، عكس 36 ينقسم بنفس النسبة تراكميًا بالقرش.
 const med3 = addMed({ name: 'Mix147', barcode: '1470003', selling_price: 50 });
+// مورد مستقل للخلط: مستحق المورد الأول القائم كان
+// سيبتلع خصم المرتجع كله مقاصةً فلا ينقسم إزاحة/فائض
+// كما صُمم القسم. عهدة درج قبل مدفوع الآن 3000 كاش
+// (حارس الدرج السالب).
+const supplierMix = call('suppliers:add', {
+  name: 'مورد خلط 147', phone: '01000000148',
+  attempt_key: attempt('supplierMix') });
+call('treasury:addManual', {
+  direction: 'in', amount: 5000, notes: 'عهدة درج 147',
+  attempt_key: attempt('float147') });
 const pur3 = purchase(med3, {
+  supplierId: supplierMix.id,
   quantity: 100, cost: 37.43, price: 50, batch: 'M147',
   paidNow: 3000 });
-const dueBeforeMix = supplierDue(supplier.id);
+const dueBeforeMix = supplierDue(supplierMix.id);
 const ret3 = call('purchases:return', {
   purchaseId: pur3.purchaseId,
   items: [{ purchaseItemId: one(
@@ -400,6 +420,7 @@ const rev3 = call('purchases:reverseReturn', {
   returnId: ret3.returnId,
   items: [{ returnItemId: retItem3.id, quantity: 36 }],
   reason: 'عكس 36 من المختلط',
+  recipientNumber: '01000014798',
   attempt_key: attempt('reversal3')
 });
 check('انقسام العكس بالقرش: مستعاد+فائض=1347.48 والفائض إنستا',
@@ -411,13 +432,14 @@ const rev3b = call('purchases:reverseReturn', {
   returnId: ret3.returnId,
   items: [{ returnItemId: retItem3.id, quantity: 4 }],
   reason: 'عكس باقي المختلط',
+  recipientNumber: '01000014798',
   attempt_key: attempt('reversal3b')
 });
 check('عكسا المختلط يجمعان على الأصلي: إزاحة 743 وفائض 754.20',
   near(rev3.restoredDue + rev3b.restoredDue, 743) &&
   near(rev3.surplusReversed + rev3b.surplusReversed, 754.20) &&
-  near(supplierDue(supplier.id), dueBeforeMix),
-  supplierDue(supplier.id));
+  near(supplierDue(supplierMix.id), dueBeforeMix),
+  supplierDue(supplierMix.id));
 
 // ---------- دفعة 1: بونص وأساس ----------
 // 100+10 بونص ×37.43، مرتجع 10 بونص بخصم صفر، عكسها:
@@ -526,7 +548,10 @@ todayStart.setHours(0, 0, 0, 0);
 const summaryTodayCashier = () => call('reports:shiftSummary',
   { from: todayStart.toISOString(), userId: cashierId });
 const closing6 = call('reports:closeShift',
-  { counted: Math.max(0, drawer()), from: yFrom, to: yTo });
+  { counted: Math.max(0, drawer()), from: yFrom, to: yTo,
+    // حارس حركات ما بعد الفترة: المعدود هنا عدّ نهاية
+    // فترة أمس في سيناريو الاختبار، فيُؤكَّد صراحة.
+    countedAtPeriodEnd: true });
 let ys6 = summaryYesterday();
 check('أمس قبل العكس: تحصيل فيزا الكاشير 500',
   near(ys6.customer_payments_card_total, 500), ys6);
@@ -788,11 +813,17 @@ const tzPay = call('customers:recordPayment', {
   notes: 'فيزا أول الفترة', attempt_key: attempt('tzpay') });
 db.prepare("UPDATE customer_payments SET created_at = " +
   "datetime('now', '-100 minutes') WHERE id = ?").run(tzPay.id);
-call('reports:closeShift', {
-  counted: Math.max(0, drawer()),
-  from: new Date(Date.now() - 120 * 60 * 1000).toISOString(),
-  to: new Date(Date.now() - 90 * 60 * 1000).toISOString()
-});
+// تقفيل الفترة القائم يُزرع صفًا: كتابته الآن بالمعالج
+// تقفيل منسي داخل تقفيل أحدث ابتلع فترته، مرفوض بقرار
+// أحمد رقم 5 — والمقصود هنا أثر تقفيل قائم على الحذف.
+db.prepare(
+  'INSERT INTO shift_closings (user_id, username, ' +
+  'display_name, period_from, period_to, expected_cents, ' +
+  'counted_cents, variance_cents) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+).run(ownerId, owner.username, owner.display_name,
+  new Date(Date.now() - 120 * 60 * 1000).toISOString(),
+  new Date(Date.now() - 90 * 60 * 1000).toISOString(),
+  Math.round(drawer() * 100), Math.round(drawer() * 100), 0);
 asCashier();
 expectThrow('نفس اليوم أول فترة مقفولة: غير المالك مرفوض بأي منطقة', () =>
   call('customers:deletePayment', {

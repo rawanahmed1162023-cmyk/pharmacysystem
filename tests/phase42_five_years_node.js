@@ -195,7 +195,7 @@ const REAL_USER_DATA_PATH = tempDir;
 const TRAINING_FLAG_PATH = path.join(tempDir, 'training-mode.flag');
 const TRAINING_NAME_PATH =
   path.join(tempDir, 'training-pharmacy-name.txt');
-const { buildXlsx, parseXlsx } = require(path.join(REPO, 'xlsx.js'));
+const { buildXlsx, parseXlsx, writeXlsxStreaming } = require(path.join(REPO, 'xlsx.js'));
 
 function sliceBetween(src, a, b) {
   const start = src.indexOf(a);

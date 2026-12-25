@@ -94,6 +94,8 @@ const combined =
   sliceBetween('let currentUser', 'const insertAudit') +
   sliceBetween('const insertCashbox', '// ===== المرحلة 3أ') +
   sliceBetween('const insertAudit', 'function validateUserFields') +
+  sliceBetween('function normalizeDirectoryName',
+    '// مفتاح باركود قانوني') +
   sliceBetween('function hasMoreThanTwoDecimals',
     '// مبلغ الخصم نفسه') +
   sliceBetween('function utcBoundText',
@@ -273,7 +275,8 @@ async function main() {
   asUser(evening, true);
   const closing = await call('reports:closeShift',
     { counted: 560 });
-  check('closing succeeded', !closing.success || closing.id,
+  check('closing succeeded',
+    closing.success !== false && !!closing.id,
     JSON.stringify(closing));
   eq('closing expected 560', closing.expected, 560);
   eq('closing variance 0', closing.variance, 0);

@@ -135,6 +135,8 @@ const combined =
   sliceBetween('let currentUser', 'const insertAudit') +
   sliceBetween('const insertCashbox', '// ===== المرحلة 3أ') +
   sliceBetween('const insertAudit', 'function validateUserFields') +
+  sliceBetween('function normalizeDirectoryName',
+    '// مفتاح باركود قانوني') +
   sliceBetween('function validateStripDefinition', 'function importMedicineRows') +
   sliceBetween('function periodFilter', "ipcMain.handle('purchases:complete'") +
   sliceBetween('// ===== تهيئة النسخ والطوارئ قبل بدء التشغيل =====',

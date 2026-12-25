@@ -429,23 +429,23 @@ body.print-thermal .invoice-print td {
    window.prompt غير المنفذ في Electron — أزرار كاملة
    (تعديل عميل، حذف/نقل دفعة، طلبات، عكس افتتاحي)
    كانت ميتة على جهاز العميل والاختبارات تزوّر prompt. */
-#appPromptOverlay {
+#appPromptOverlay, #appChoiceOverlay {
   position: fixed; inset: 0; background: rgba(0,0,0,.45);
   display: flex; align-items: center; justify-content: center;
   z-index: 9999;
 }
-#appPromptOverlay.hidden { display: none; }
-#appPromptBox {
+#appPromptOverlay.hidden, #appChoiceOverlay.hidden { display: none; }
+#appPromptBox, #appChoiceBox {
   background: #fff; border-radius: 10px; padding: 20px 24px;
   max-width: 520px; width: calc(100% - 48px);
   box-shadow: 0 12px 40px rgba(0,0,0,.35);
 }
-#appPromptMessage {
+#appPromptMessage, #appChoiceMessage {
   white-space: pre-wrap; line-height: 1.7; margin: 0 0 14px;
   max-height: 45vh; overflow-y: auto;
 }
 #appPromptInput { width: 100%; box-sizing: border-box; }
-#appPromptBox .btn-row {
+#appPromptBox .btn-row, #appChoiceBox .btn-row {
   display: flex; gap: 12px; justify-content: flex-start;
   margin-top: 16px;
 }
@@ -1529,7 +1529,7 @@ input:hover, select:hover, textarea:hover { border-color: #8fb09e; }
 </div>
 <header>
   <h1><img src="icon.png" alt="برشامة" style="width: 42px; height: 42px; border-radius: 10px; vertical-align: -10px; margin-inline-end: 10px;">برشامة Bershama</h1>
-  <p>نظام إدارة الصيدلية والمخزون — الإصدار 2.19.61</p>
+  <p>نظام إدارة الصيدلية والمخزون — الإصدار 2.19.62</p>
   <div id="userBar" class="hidden">
     <span id="currentUserLabel"></span>
     <span id="licenseStatusLabel"></span>
@@ -1690,7 +1690,7 @@ input:hover, select:hover, textarea:hover { border-color: #8fb09e; }
       <div class="card card-primary" data-perm="sales:create"><h3>🛒 المبيعات</h3><p>بيع الأدوية وإصدار الفواتير</p><button onclick="openSales()">فتح القسم</button></div>
       <div class="card card-primary"><h3>🔒 تقفيل الوردية</h3><p>ملخص الوردية والدرج</p><button onclick="openShiftClosing()">فتح القسم</button></div>
       <div class="card" data-perm="sales:return"><h3>↩️ مرتجعات المبيعات</h3><p>إرجاع أصناف فواتير البيع</p><button onclick="openReturns()">فتح القسم</button></div>
-      <div class="card" data-perm-any="customers:view,customers:manage"><h3>📒 العملاء والآجل</h3><p>حسابات الآجل وكشوف العملاء</p><button onclick="openCustomers()">فتح القسم</button></div>
+      <div class="card" data-perm-any="customers:view,customers:manage,customers:prescription-note"><h3>📒 العملاء والآجل</h3><p>حسابات الآجل وكشوف العملاء</p><button onclick="openCustomers()">فتح القسم</button></div>
       <div class="card"><h3>🗒️ دفتر الملاحظات</h3><p>اكتب ملاحظة لمن بعدك</p><p id="homeNotesBadge" class="home-stock-alerts"></p><button onclick="openShiftNotes()">فتح القسم</button></div>
       <div class="card" data-perm-any="requests:view,requests:manage"><h3>📝 طلبات العملاء</h3><p>أدوية ناقصة طلبها عملاء</p><p id="homeRequestsBadge" class="home-stock-alerts"></p><button onclick="openRequests()">فتح القسم</button></div>
       </div>
@@ -2771,6 +2771,16 @@ input:hover, select:hover, textarea:hover { border-color: #8fb09e; }
   </div>
 </div>
 
+<div id="appChoiceOverlay" class="hidden" role="dialog" aria-modal="true" aria-labelledby="appChoiceMessage">
+  <div id="appChoiceBox">
+    <p id="appChoiceMessage"></p>
+    <div class="btn-row">
+      <button type="button" id="appChoiceSafeBtn">تصحيح تسجيل بس — مفيش كاش اتحرك (Enter)</button>
+      <button type="button" id="appChoiceCashBtn" class="btn-secondary">أيوه، الكاش اتحرك فعلًا النهاردة</button>
+    </div>
+  </div>
+</div>
+
 <div id="appPromptOverlay" class="hidden" role="dialog" aria-modal="true" aria-labelledby="appPromptMessage">
   <div id="appPromptBox">
     <p id="appPromptMessage"></p>
@@ -2860,6 +2870,77 @@ function showAppPrompt(message, defaultValue) {
     overlay.addEventListener('keydown', onKeydown, true);
     okBtn.addEventListener('click', onOk);
     cancelBtn.addEventListener('click', onCancel);
+  });
+}
+
+// سؤال واقعة مادية لا تأكيد نية (جولة 2026-12-25): «هل
+// الكاش اتحرك فعلًا؟» كان confirm أصليًا افتراضيه «موافق»،
+// فإيقاع Enter بعد سبب وتأكيد كان يصنع حركة خزينة وهمية
+// وعجز تقفيل يتهم الوردية. الافتراضي هنا هو الآمن
+// (تصحيح تسجيل بس) وهو المركّز، وEnter/Esc عليه، ولا
+// يُحسب الكاش متحركًا إلا بضغطة صريحة على زرّه.
+function appCashMovedChoice(message) {
+  return appFactChoice(message,
+    'تصحيح تسجيل بس — مفيش كاش اتحرك (Enter)',
+    'أيوه، الكاش اتحرك فعلًا النهاردة');
+}
+// سؤال واقعة عام بنفس العقد: الآمن مركّز وEnter/Esc عليه
+// ويرجع false، ولا ترجع true إلا بضغطة صريحة على زر
+// الواقعة (جولة 19:49: ما قبضتش/عدّ نهاية الفترة/خرجت ورقة).
+function appFactChoice(message, safeLabel, explicitLabel) {
+  const run = () => showAppCashMovedChoice(
+    message, safeLabel, explicitLabel);
+  const result = appPromptQueue.then(run, run);
+  appPromptQueue = result.then(() => {}, () => {});
+  return result;
+}
+function showAppCashMovedChoice(message, safeLabel, explicitLabel) {
+  return new Promise(resolve => {
+    const overlay = document.getElementById('appChoiceOverlay');
+    const messageEl = document.getElementById('appChoiceMessage');
+    const safeBtn = document.getElementById('appChoiceSafeBtn');
+    const cashBtn = document.getElementById('appChoiceCashBtn');
+    if (!overlay || !messageEl || !safeBtn || !cashBtn) {
+      resolve(false);
+      return;
+    }
+    const returnFocus = document.activeElement;
+    messageEl.textContent = String(message || '');
+    safeBtn.textContent = safeLabel ||
+      'تصحيح تسجيل بس — مفيش كاش اتحرك (Enter)';
+    cashBtn.textContent = explicitLabel ||
+      'أيوه، الكاش اتحرك فعلًا النهاردة';
+    overlay.classList.remove('hidden');
+    safeBtn.focus();
+    let settled = false;
+    function cleanup(value) {
+      if (settled) return;
+      settled = true;
+      overlay.removeEventListener('keydown', onKeydown, true);
+      safeBtn.removeEventListener('click', onSafe);
+      cashBtn.removeEventListener('click', onCash);
+      overlay.classList.add('hidden');
+      if (returnFocus && document.contains(returnFocus) &&
+          typeof returnFocus.focus === 'function') {
+        returnFocus.focus();
+      }
+      resolve(value);
+    }
+    function onSafe() { cleanup(false); }
+    function onCash() { cleanup(true); }
+    function onKeydown(event) {
+      if (event.key === 'Escape' && !event.repeat) {
+        event.preventDefault();
+        event.stopPropagation();
+        cleanup(false);
+      } else if (/^F\d{1,2}$/.test(event.key) || event.altKey) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    }
+    overlay.addEventListener('keydown', onKeydown, true);
+    safeBtn.addEventListener('click', onSafe);
+    cashBtn.addEventListener('click', onCash);
   });
 }
 
@@ -2976,12 +3057,33 @@ function normalizeArabic(text) {
     // والفاصلة العشرية بين رقمين تبقى فلا يندمج 2.5 مع 25.
     .replace(/٫/g, '.')
     .replace(/٬/g, '')
+    // فاصلة عشرية في أول عدد («.5mg» و«,5mg» و«٫5mg»)
+    // هي 0.5 لا 5: حذفها كان يحوّل البحث لتركيز عشرة
+    // أضعاف يُضاف بـEnter كنتيجة وحيدة. أول العدد يعني
+    // قبلها بداية أو فاصل غير حرف/رقم؛ أما ملتصقة بحرف
+    // («b.p.2013» و«Drug,500») فنقطة اختصار/فاصلة قائمة
+    // تبقى فاصلًا أدناه، ونقطة نهاية جملة قبل مسافة أو
+    // حرف كذلك.
+    .replace(/(^|[^\p{L}\p{N}])[.,](?=\d)/gu, '$10.')
     .replace(/(^|[^\d.])([1-9]\d*(?:,\d{3})+)(?:\.(\d{1,2}))?(?!\d)/g,
       (whole, prefix, intPart, frac) =>
         prefix + intPart.replace(/,/g, '') +
         (frac ? '.' + frac : ''))
+    // فاصل آلاف بالنقطة لمجموعات .000 فقط («50.000»
+    // وحدة دولية هي 50000 لا 50): تركيز حقيقي بثلاثة
+    // أرقام عشرية («3.375mg») لا يُمس.
+    .replace(/(^|[^\d.])([1-9]\d*(?:\.\d{3})*\.000)(?:[.,](\d{1,2}))?(?!\d)/g,
+      (whole, prefix, intPart, frac) =>
+        prefix + intPart.replace(/\./g, '') +
+        (frac ? '.' + frac : ''))
     .replace(/(\d),(\d)/g, '$1.$2')
     .replace(/(\d+)\.(\d+)/g, (whole, intPart, frac) => {
+      // كسر أربعة أرقام فأكثر بجزء صحيح غير صفري
+      // («1,0000» صفر زائد بعد فاصل آلاف) لا يُجرَّد
+      // لأصفار فينهار لعدد أصغر؛ يبقى فيعزله canon.
+      if (frac.length >= 4 && /[1-9]/.test(intPart)) {
+        return whole;
+      }
       const trimmed = frac.replace(/0+$/, '');
       return trimmed ? intPart + '.' + trimmed : intPart;
     })
@@ -3123,6 +3225,7 @@ function medicineKeys(medicine) {
     const barcodeLower =
       String(medicine.barcode || '').toLowerCase();
     return {
+      canonSearchKey: canonSearchText(searchKey),
       rawName: medicine.name,
       rawArabic: medicine.arabic_name,
       rawBarcode: medicine.barcode,
@@ -3159,6 +3262,8 @@ function searchQueryParts(rawQuery) {
     const trimmed = normalizeArabic(raw).trim();
     lastQueryParts = {
       query: trimmed.replace(/\s+/g, ' '),
+      canonQuery: canonSearchText(
+        trimmed.replace(/\s+/g, ' ')),
       trimmed,
       compact: trimmed.replace(/[\s\-_]+/g, ''),
       key: barcodeZeroNormalized(trimmed)
@@ -3235,7 +3340,11 @@ function medicineSearchKey(medicine) {
 // 15/25 و«500» لا تطابق داخل 1500 — حد رقم قبل الرقم
 // وبعده. «مجم» و«mg» نفس الوحدة، و«mcg» وحدة أخرى لا
 // تخلط بهما. الأرقام المشرقية مطبّعة أصلًا في normalizeArabic.
-function medicineSearchTextMatch(key, query) {
+// توحيد بحث التركيز (canon) دالة مستقلة لتُحسب مرة
+// واحدة لكل صنف في مفاتيحه المحفوظة ومرة لكل استعلام،
+// لا ~10 استبدالات regex على كل صنف مع كل ضغطة
+// (قياس 27k كان 173-241ms فوق سقف 50ms).
+function canonSearchText(text) {
   // توحيد الطرفين قبل المطابقة: الفاصلة العشرية
   // (٫ أو فاصلة بين رقمين أو قبل رقم في أول عدد)
   // نقطة واحدة، و«.5» في أول عدد هي 0.5 — بحث .5mg
@@ -3244,16 +3353,24 @@ function medicineSearchTextMatch(key, query) {
   // و5.0 هي 5)، وحد الحرف والرقم يُفصل بمسافة
   // (concor5 تجد Concor 5 ولا تجد Concor 50، وb12
   // تجد B 12) ثم تُعاد لصق mg برقمها فلا تخلط mcg.
-  const canon = (text) => String(text || '')
+  return String(text || '')
     .replace(/مجم/g, 'mg')
     .replace(/٫/g, '.')
     // فاصل الآلاف قبل الفاصلة العشرية: 1,000 هي ألف
-    // لا 1، و1,500 ليست 1.5، و50.000 هي 50000 —
-    // فاصلة/نقطة بعدها 3 أرقام بالضبط وجزء صحيح
-    // غير صفري تُحذف، والعشرية تبقى لرقم أو رقمين.
-    .replace(/(^|[^\d.])([1-9]\d*(?:[.,]\d{3})+)(?:[.,](\d{1,2}))?(?!\d)/g,
+    // لا 1، و1,500 ليست 1.5 — فاصلة بعدها 3 أرقام
+    // بالضبط وجزء صحيح غير صفري تُحذف. أما النقطة
+    // ففاصل آلاف لمجموعات .000 فقط (50.000 هي
+    // 50000) كالهوية الخادمية: نقطة بعدها 3 أرقام
+    // غير صفرية تركيز عشري (3.375mg ليست 3375
+    // و1.250mg ليست 1250) فلا تنهار لعدد أكبر
+    // يُضاف بـEnter كنتيجة وحيدة.
+    .replace(/(^|[^\d.])([1-9]\d*(?:,\d{3})+)(?:[.,](\d{1,2}))?(?!\d)/g,
       (whole, prefix, intPart, frac) =>
-        prefix + intPart.replace(/[.,]/g, '') +
+        prefix + intPart.replace(/,/g, '') +
+        (frac ? '.' + frac : ''))
+    .replace(/(^|[^\d.])([1-9]\d*(?:\.\d{3})*\.000)(?:[.,](\d{1,2}))?(?!\d)/g,
+      (whole, prefix, intPart, frac) =>
+        prefix + intPart.replace(/\./g, '') +
         (frac ? '.' + frac : ''))
     // فاصلة بعدها 4 أرقام فأكثر وجزء صحيح غير صفري
     // (صفر زائد بالخطأ بعد 1,000) لا تنهار عشريًا
@@ -3269,8 +3386,9 @@ function medicineSearchTextMatch(key, query) {
     .replace(/([a-z\u0621-\u064A])(\d)/g, '$1 $2')
     .replace(/(\d)([a-z\u0621-\u064A])/g, '$1 $2')
     .replace(/(\d)\s+mg(?![a-z])/g, '$1mg');
-  const haystack = canon(key);
-  const needle = canon(query);
+}
+
+function medicineSearchCanonMatch(haystack, needle) {
   if (!needle) return true;
   let index = haystack.indexOf(needle);
   while (index >= 0) {
@@ -3301,11 +3419,17 @@ function medicineSearchTextMatch(key, query) {
   return false;
 }
 
+function medicineSearchTextMatch(key, query) {
+  return medicineSearchCanonMatch(
+    canonSearchText(key), canonSearchText(query));
+}
+
 function medicineMatchesQuery(medicine, rawQuery) {
-  const query = normalizedSearchQuery(rawQuery);
-  if (!query) return true;
-  return medicineSearchTextMatch(
-      medicineSearchKey(medicine), query) ||
+  const parts = searchQueryParts(rawQuery);
+  if (!parts.query) return true;
+  return medicineSearchCanonMatch(
+      medicineKeys(medicine).canonSearchKey,
+      parts.canonQuery) ||
     medicineBarcodeMatchesQuery(medicine, rawQuery);
 }
 
@@ -3456,10 +3580,11 @@ function medicineWordRescueMatches(list, rawQuery) {
     .replace(/\s+/g, ' ').trim().split(' ')
     .filter(Boolean);
   if (tokens.length < 2) return [];
+  const canonTokens = tokens.map(canonSearchText);
   return (list || []).filter(medicine => {
-    const key = medicineSearchKey(medicine);
-    return tokens.every(token =>
-      medicineSearchTextMatch(key, token));
+    const canonKey = medicineKeys(medicine).canonSearchKey;
+    return canonTokens.every(token =>
+      medicineSearchCanonMatch(canonKey, token));
   });
 }
 
@@ -3807,13 +3932,28 @@ document.addEventListener('paste', event => {
 // يحتفظ بمعناه المعتمد.
 function badNumberInputIn(ids) {
   for (const id of ids || []) {
-    const el = document.getElementById(id);
+    const el = typeof id === 'string'
+      ? document.getElementById(id) : id;
     if (el && el.validity && el.validity.badInput) {
       return el;
     }
   }
   return null;
 }
+// فراغ الشرائط/البرشامات له معنى (إلغاء التعريف) فكتابة
+// «3..» كانت تقابلها فقاعة تحقق المتصفح غير العربية
+// وحدها (جولة 18:49)؛ الرسالة عربية وتسمي الخانة.
+['medStripsPerBox', 'medTabletsPerBox'].forEach(id => {
+  const el = document.getElementById(id);
+  if (!el) return;
+  el.addEventListener('invalid', () => {
+    el.setCustomValidity(el.validity.badInput
+      ? 'العدد مكتوب غلط — اكتبه رقمًا كاملًا، أو امسحه ' +
+        'خالص لو قصدك تسيبه فاضي.'
+      : '');
+  });
+  el.addEventListener('input', () => el.setCustomValidity(''));
+});
 function rejectBadNumberInput(ids, label) {
   const el = badNumberInputIn(ids);
   if (!el) return false;
@@ -4363,6 +4503,16 @@ function openPurchases() {
     openingControls.classList.toggle(
       'hidden',
       !(currentUserInfo && currentUserInfo.role === 'owner'));
+  }
+  // وضع افتتاحي لاصق من جلسة مالك سابقة لا يعلّق الكاشير:
+  // غير المالك يبدأ شراءً عاديًا دائمًا.
+  if (!(currentUserInfo && currentUserInfo.role === 'owner')) {
+    const openingBox =
+      document.getElementById('purchaseOpeningStock');
+    if (openingBox && openingBox.checked) {
+      openingBox.checked = false;
+      syncOpeningStockMode();
+    }
   }
   showSection('purchases');
   renderPurchaseRequestAlerts([]);
@@ -5119,6 +5269,7 @@ async function showPurchaseDetails(purchaseId) {
           <th>التشغيلة</th>
           <th>مدفوعة + بونص = مستلمة</th>
           <th>سعر فاتورة المورد / التكلفة الفعلية</th>
+          <th>إجمالي البند</th>
           <th>سعر البيع</th>
           <th>الصلاحية</th>
         </tr>
@@ -5137,12 +5288,27 @@ async function showPurchaseDetails(purchaseId) {
         item.quantity + ' + ' +
           Number(item.bonus_quantity || 0) + ' = ' +
           Number(item.received_quantity ??
-            (item.quantity + Number(item.bonus_quantity || 0))),
+            (item.quantity + Number(item.bonus_quantity || 0))) +
+          (Number(item.opening_loose_quantity || 0) > 0
+            ? ' + بقايا مفتوحة ' +
+              Number(item.opening_loose_quantity) +
+              ' بأصغر وحدة بقيمة ' +
+              formatMoney(
+                Number(item.loose_value_cents || 0) / 100)
+            : ''),
         formatMoney(Number(item.purchase_price)) +
-          (Number(item.bonus_quantity || 0) > 0
+          (Number(item.bonus_quantity || 0) > 0 ||
+           (item.line_total_cents !== undefined &&
+            Number(item.line_total_cents) !==
+              Math.round(Number(item.quantity) *
+                Number(item.purchase_price) * 100))
             ? ' / فعلي تقريبًا ' +
               formatMoney(Number(item.effective_cost))
             : ''),
+        formatMoney(item.line_total_cents !== undefined
+          ? Number(item.line_total_cents) / 100
+          : Math.round(Number(item.quantity) *
+              Number(item.purchase_price) * 100) / 100),
         formatMoney(Number(item.selling_price)),
         item.expiry_date || '—'
       ].forEach(value => {
@@ -5695,6 +5861,15 @@ function addPurchaseItem() {
       'كمية/بونص/سعر الشراء')) {
     return;
   }
+  // قيمة الرف الكلية والبقايا: الفراغ فيهما له معنى
+  // («لا أساس/لا بقايا») فالمكتوب الغلط لا يصير فراغًا
+  // صامتًا يلغي قيمة دفتر الرف.
+  if (document.getElementById('purchaseOpeningStock')?.checked &&
+      rejectBadNumberInput(
+        ['purchaseOpeningBasisTotal', 'purchaseOpeningLoose'],
+        'قيمة الرف الكلية/البقايا المفتوحة')) {
+    return;
+  }
   const medicineSelect = document.getElementById('purchaseMedicine');
 
   const item = {
@@ -6122,6 +6297,11 @@ async function completePurchase() {
   }
 
   const purchaseTotalForPay = purchaseCartTotal();
+  // الوضع الافتتاحي يعطّل الخانة ويفرض صفرًا: فراغها بعد
+  // فاتورة افتتاحية سابقة لا يمنع الثانية.
+  if (isOpeningStockMode()) {
+    document.getElementById('purchasePaidNow').value = '0';
+  }
   const paidNowRaw =
     document.getElementById('purchasePaidNow').value.trim();
   // فارغ ليس صفرًا صامتًا ولا مدفوعًا كاملًا: المستلم
@@ -7101,12 +7281,12 @@ async function showSupplierStatement(supplierId) {
           }
           const cashActuallyMoved =
             (entry.payment_method || 'cash') === 'cash'
-              ? confirm(
-                  'هل المورد رجّع مبلغ الدفعة كاش فعلًا النهاردة؟\n' +
-                  'موافق = رجع فعلًا وهيدخل الدرج.\n' +
-                  'إلغاء = تصحيح تسجيل بس (الفلوس ما خرجتش ' +
-                  'أصلًا أو الفرق اتمتص في تقفيل سابق) ومش ' +
-                  'هتتعمل حركة خزينة بعد تقفيل يغطي الدفعة.')
+              ? await appCashMovedChoice(
+                  'هل المورد رجّع مبلغ الدفعة كاش فعلًا النهاردة؟ ' +
+                  'لو رجع فعلًا هيدخل الدرج. ولو ده تصحيح ' +
+                  'تسجيل بس (الفلوس ما خرجتش أصلًا أو الفرق ' +
+                  'اتمتص في تقفيل سابق) مش هتتعمل حركة خزينة ' +
+                  'بعد تقفيل يغطي الدفعة.')
               : false;
           try {
             const payload = {
@@ -8233,8 +8413,9 @@ function updateSaleCustomerState() {
   reportCartStateToMain();
 }
 
-document.getElementById('salesSearch').addEventListener('input', function () {
-  const rawQuery = this.value.trim().toLowerCase();
+function renderCounterSearch() {
+  const searchInput = document.getElementById('salesSearch');
+  const rawQuery = searchInput.value.trim().toLowerCase();
   // مطابقة الاسم بعد توحيد الحروف العربية (الإصدار 2.5.0):
   // اختلاف كتابة الهمزة أو التاء المربوطة لا يخفي الدواء.
   const query = normalizeArabic(rawQuery);
@@ -8271,7 +8452,7 @@ document.getElementById('salesSearch').addEventListener('input', function () {
       const none = document.createElement('option');
       none.value = '';
       none.disabled = true;
-      none.textContent = 'لا نتائج لـ«' + this.value.trim() +
+      none.textContent = 'لا نتائج لـ«' + searchInput.value.trim() +
         '» — راجع الاسم أو الباركود';
       select.appendChild(none);
     }
@@ -8287,7 +8468,38 @@ document.getElementById('salesSearch').addEventListener('input', function () {
   }
 
   refreshSaleUnitOptions();
-});
+}
+
+// debounce بحث الكاونتر 150ms كنظيره في قائمة الأدوية:
+// مسح الكتالوج كله مع كل ضغطة كان يخنق الكتابة على
+// كتالوج كبير. الباركود الدقيق الوحيد والبحث الفارغ
+// والأحداث البرمجية (dispatchEvent من مسارات المسح
+// والاستعادة) ترسم فورًا كما كانت، وEnter/السهم/الإضافة
+// تفرّغ أي رسم معلّق أولًا فلا يُضاف اختيار قديم.
+let salesSearchTimer = null;
+function flushCounterSearch() {
+  if (salesSearchTimer) {
+    clearTimeout(salesSearchTimer);
+    salesSearchTimer = null;
+    renderCounterSearch();
+  }
+}
+document.getElementById('salesSearch')
+  .addEventListener('input', function (event) {
+    const rawQuery = this.value.trim().toLowerCase();
+    if (!event.isTrusted || !rawQuery ||
+        exactBarcodeMatches(medicines, rawQuery).length === 1) {
+      clearTimeout(salesSearchTimer);
+      salesSearchTimer = null;
+      renderCounterSearch();
+      return;
+    }
+    clearTimeout(salesSearchTimer);
+    salesSearchTimer = setTimeout(() => {
+      salesSearchTimer = null;
+      renderCounterSearch();
+    }, 150);
+  });
 
 // اختيار نتيجة Enter في قائمة أدوية البيع (رحلة الدواء):
 // Enter لا يضيف مطابقة جزئية غامضة — كان يختار أول نتيجة
@@ -8400,9 +8612,11 @@ document.getElementById('salesSearch').addEventListener('keydown', function (eve
   }
 
   // السهم لأسفل ينقل لقائمة النتائج للتنقل فيها بالأسهم
-  // (الإصدار 2.6.0 — س-ك5).
+  // (الإصدار 2.6.0 — س-ك5). رسم معلّق يُفرَّغ أولًا
+  // فالنتائج المعروضة هي نتائج النص الحالي.
   if (event.key === 'ArrowDown') {
     event.preventDefault();
+    flushCounterSearch();
     document.getElementById('salesMedicine').focus();
     return;
   }
@@ -8410,6 +8624,9 @@ document.getElementById('salesSearch').addEventListener('keydown', function (eve
   if (event.key !== 'Enter') {
     return;
   }
+  // Enter قبل انقضاء debounce: فرّغ الرسم المعلّق حتى
+  // لا يضيف اختيارًا من نص سابق.
+  flushCounterSearch();
 
   event.preventDefault();
   if (event.repeat) {
@@ -8469,7 +8686,7 @@ document.getElementById('salesQty').addEventListener('keydown', function (event)
 function kbDialogOpen() {
   // لوحة تغيير كلمة المرور نافذة حقيقية (دفعة الاختصارات):
   // اختصارات البيع (F9 وغيرها) لا تعمل فوقها أبدًا.
-  return ['appPromptOverlay', 'exitConfirmOverlay', 'editExpenseModal',
+  return ['appPromptOverlay', 'appChoiceOverlay', 'exitConfirmOverlay', 'editExpenseModal',
           'shortcutsOverlay', 'changePasswordPanel']
     .some(id => {
       const el = document.getElementById(id);
@@ -8639,8 +8856,10 @@ document.addEventListener('keydown', async function (event) {
 
   const shortcutsOverlay = document.getElementById('shortcutsOverlay');
   const promptOverlay = document.getElementById('appPromptOverlay');
+  const choiceOverlay = document.getElementById('appChoiceOverlay');
   if (blocked ||
       (promptOverlay && !promptOverlay.classList.contains('hidden')) ||
+      (choiceOverlay && !choiceOverlay.classList.contains('hidden')) ||
       (exitOverlay && !exitOverlay.classList.contains('hidden')) ||
       (shortcutsOverlay && !shortcutsOverlay.classList.contains('hidden'))) {
     return;
@@ -8750,7 +8969,7 @@ function kbIsVisible(el) {
 }
 
 function kbScope() {
-  for (const id of ['appPromptOverlay', 'shortcutsOverlay',
+  for (const id of ['appPromptOverlay', 'appChoiceOverlay', 'shortcutsOverlay',
                     'exitConfirmOverlay', 'editExpenseModal',
                     'changePasswordPanel']) {
     const el = document.getElementById(id);
@@ -8900,6 +9119,7 @@ document.addEventListener('keydown', function (event) {
       PRINT_SECTION_IDS.includes(scope.id);
     if (scope && (printScope ||
                   scope.id === 'appPromptOverlay' ||
+                  scope.id === 'appChoiceOverlay' ||
                   scope.id === 'shortcutsOverlay' ||
                   scope.id === 'exitConfirmOverlay' ||
                   scope.id === 'editExpenseModal' ||
@@ -9130,6 +9350,7 @@ document.addEventListener('keydown', function (event) {
     // نافذة تأكيد أو تعديل مفتوحة: F1 ساكت حتى لا يكسرها.
     const scope = kbScope();
     if (scope && (scope.id === 'appPromptOverlay' ||
+                  scope.id === 'appChoiceOverlay' ||
                   scope.id === 'exitConfirmOverlay' ||
                   scope.id === 'editExpenseModal' ||
                   scope.id === 'changePasswordPanel')) {
@@ -9928,11 +10149,19 @@ function confirmExit(mode) {
     okBtn.textContent =
       mode === 'home' ? 'الرجوع للرئيسية' : 'إكمال الإغلاق';
 
+    const returnFocus = document.activeElement;
     overlay.classList.remove('hidden');
     cancelBtn.focus();
 
     const finish = (confirmed) => {
       overlay.classList.add('hidden');
+      // إلغاء الخروج يرجع التركيز لخانة الباركود/النداء،
+      // وإلا ضربات الماسح التالية تذهب للفراغ (19:49).
+      if (!confirmed && returnFocus &&
+          document.contains(returnFocus) &&
+          typeof returnFocus.focus === 'function') {
+        returnFocus.focus();
+      }
       cancelBtn.removeEventListener('click', onCancel);
       okBtn.removeEventListener('click', onOk);
       overlay.removeEventListener('click', onOverlayClick);
@@ -10163,6 +10392,9 @@ function confirmAbnormalQuantity(medicine, unit, quantity,
 }
 
 function addSaleItem() {
+  // إضافة بزر قبل انقضاء debounce البحث: فرّغ الرسم
+  // المعلّق حتى يكون الاختيار لنتائج النص الحالي.
+  flushCounterSearch();
   // حارس إتمام جارٍ (دفعة البحث والباركود): إضافة أثناء
   // انتظار إتمام البيع كانت تدخل سلة العميل التالي ثم
   // تُمسح عند نجاح الأولى.
@@ -12302,6 +12534,17 @@ let setupNoticeDismissed = false;
 function hasPerm(permission) {
   return currentPermissions.includes(permission);
 }
+// قائمة الأدوية خادميًا لعشر صلاحيات؛ مناداة تحميلها
+// بعد فعل متاح لأي مسجل (الحجر) كانت تنبه «تعذر
+// تحميل الأدوية» كأن الفعل فشل لمن سُحبت منه كلها.
+function canLoadMedicines() {
+  return [
+    'medicines:view', 'medicines:add', 'medicines:delete',
+    'medicines:archive', 'inventory:adjust',
+    'purchases:create', 'sales:create', 'requests:view',
+    'reports:view', 'medicines:price'
+  ].some(hasPerm);
+}
 
 function roleName(role) {
   return role === 'owner'
@@ -12509,7 +12752,10 @@ async function onLoggedIn(user) {
   // عدد الشارة بإعداد المالك ويساوي قائمتها.
   loadHomeBadges();
 
-  loadMedicines();
+  // من سُحبت منه صلاحيات الأدوية كلها كان يقابله تنبيه
+  // «تعذر تحميل الأدوية» عند كل دخول وهو لم يطلبها
+  // (جولة 18:49، نفس عيب لوحة الحجر من مناداة الدخول).
+  if (canLoadMedicines()) loadMedicines();
 }
 
 async function initTrainingUi() {
@@ -12826,6 +13072,13 @@ function clearSessionState() {
   setValue('expenseRecipient', '');
   setValue('expenseRecipientReference', '');
   setValue('expenseNotes', '');
+  // وضع المخزون الافتتاحي لا يعبر الجلسات.
+  const openingBoxEl =
+    document.getElementById('purchaseOpeningStock');
+  if (openingBoxEl && openingBoxEl.checked) {
+    openingBoxEl.checked = false;
+    syncOpeningStockMode();
+  }
   hide('editExpenseModal');
   editExpenseReturnFocus = null;
   changePasswordReturnFocus = null;
@@ -12935,6 +13188,23 @@ function clearSessionState() {
   setText('medicineFormTitle', 'إضافة دواء جديد');
   setText('medicineSubmitBtn', 'حفظ الدواء');
   hide('medicineCancelEditBtn');
+  // تعطيل خانات تعديل دواء بصلاحية جزئية لا يعبر الجلسة
+  // (جولة 2026-12-25): كاشير سعر فقط كان يترك الاسم
+  // والباركود معطلين للمالك التالي وزر الإلغاء مخفيًا.
+  ['medName', 'medArabicName', 'medCode', 'medSell',
+   'medMinStock', 'medStripsPerBox', 'medTabletsPerBox']
+    .forEach(id => {
+      const el = document.getElementById(id);
+      if (el) el.disabled = false;
+    });
+  setValue('recallReason', '');
+  // مسودة رصيد افتتاحي لا تعبر الجلسة: الطرف يُعاد بناؤه
+  // لأول القائمة فمبلغ/بيان باقيان كانا يُسجلان على غير
+  // صاحبهما بضغطة حفظ واحدة.
+  ['openingSupplierAmount', 'openingSupplierDate',
+   'openingSupplierNote', 'openingCustomerAmount',
+   'openingCustomerDate', 'openingCustomerNote']
+    .forEach(id => setValue(id, ''));
   setValue('importCsvFile', '');
   setText('importResult', '');
   hide('csvTemplateBox');
@@ -13131,6 +13401,9 @@ function clearSessionState() {
   setText('movementPeriodLine', '');
   setValue('movementMedicine', '');
   setValue('movementMedicineSearch', '');
+  // تشغيلة كارت الحركة لا تعبر الجلسة ولا الدواء (جولة
+  // 2026-12-25): بقاؤها كان يرفض كارت أي دواء آخر دائمًا.
+  setValue('movementBatch', '');
   movementMedicinesCache = [];
   setValue('movementPeriod', 'all');
   setValue('movementFrom', '');
@@ -13698,6 +13971,14 @@ function captureIdleCarts() {
     purchasePaidNow: idleFieldValue('purchasePaidNow'),
     purchasePaymentMethod: idleFieldValue('purchasePaymentMethod'),
     purchaseNotes: idleFieldValue('purchaseNotes'),
+    // وضع المخزون الافتتاحي ومقابله (جولة 2026-12-25):
+    // ضياعه من قفل الخمول كان يسجل سلة الرف شراءً عاديًا
+    // بمستحق مورد وهمي بدل قيد افتتاحي.
+    purchaseOpening: {
+      on: !!(document.getElementById('purchaseOpeningStock') &&
+        document.getElementById('purchaseOpeningStock').checked),
+      counterpart: idleFieldValue('purchaseOpeningCounterpart')
+    },
     lost: pending ? ['صنف معلّق لم يُضف ' + pending] : []
   };
 }
@@ -13791,6 +14072,17 @@ function restoreIdleCarts(stash) {
     'purchasePaymentMethod', stash.purchasePaymentMethod || 'cash'
   );
   setIdleFieldValue('purchaseNotes', stash.purchaseNotes);
+  const openingStash = stash.purchaseOpening || {};
+  const openingToggleEl =
+    document.getElementById('purchaseOpeningStock');
+  if (openingToggleEl) {
+    openingToggleEl.checked = !!openingStash.on;
+    if (openingStash.counterpart) {
+      setIdleFieldValue(
+        'purchaseOpeningCounterpart', openingStash.counterpart);
+    }
+    syncOpeningStockMode();
+  }
   renderPurchaseCart();
   updatePurchaseDueLive();
 }
@@ -14411,7 +14703,7 @@ async function saveUserPasswordReset() {
 // خانات بكل الصلاحيات معلّمة بالفعّالة حاليًا، والحفظ يحسب
 // الإضافات والإزالات مقابل صلاحيات الدور الأساسية.
 const PERMISSION_LABELS = {
-  'medicines:view': 'عرض الأدوية',
+  'medicines:view': 'عرض الأدوية والمخزون بآخر سعر شراء للعلبة',
   'medicines:add': 'إضافة/تعديل بيانات/استيراد الأدوية (بلا تغيير سعر قائم)',
   'medicines:price': 'تغيير سعر البيع (من التعديل واستلام الشراء)',
   'medicines:delete': 'حذف الأدوية',
@@ -14425,9 +14717,9 @@ const PERMISSION_LABELS = {
   'purchases:view': 'عرض سجل المشتريات',
   'purchases:return':
     'مرتجعات الشراء — تفتح سجل المشتريات كله بأسعار الشراء',
-  'expenses:view': 'عرض المصروفات',
+  'expenses:view': 'عرض المصروفات — تنبيه: منحها لغير المالك يكشف رواتب الموظفين وتسوية المالك، ولا تُحفظ إلا بتأكيد واعٍ',
   'expenses:add': 'إضافة المصروفات',
-  'expenses:manage': 'عرض/تعديل/حذف المصروفات',
+  'expenses:manage': 'عرض/تعديل/حذف المصروفات — تنبيه: منحها لغير المالك يكشف رواتب الموظفين وتسوية المالك، ولا تُحفظ إلا بتأكيد واعٍ',
   'reports:view': 'عرض التقارير والأرباح والمصروفات — تنبيه: منحها لغير المالك يكشف رواتب الموظفين وتسوية المالك، ولا تُحفظ إلا بتأكيد واعٍ',
   'treasury:view': 'عرض الخزينة وحركاتها — تنبيه: منحها لغير المالك يكشف رواتب الموظفين وتسوية المالك، ولا تُحفظ إلا بتأكيد واعٍ',
   'treasury:manual': 'حركات خزينة يدوية',
@@ -14503,11 +14795,12 @@ async function saveUserPermissions() {
   const remove = base.filter(code => !checked.includes(code));
 
   // تحذير رواتب صريح وقت منح سجل العمليات أو الخزينة
-  // أو التقارير لغير المالك: لا حفظ إلا بتأكيد واعٍ،
+  // أو التقارير أو عرض/إدارة المصروفات لغير المالك (الراتب مصروف بعنوانه في قائمتها): لا حفظ إلا بتأكيد واعٍ،
   // وإلغاء التحذير يوقف الحفظ كله بلا تغيير.
   const effectiveBefore = permissionsEditorUser.permissions || [];
   const salaryVisible = [
-    'audit:view', 'treasury:view', 'reports:view'
+    'audit:view', 'treasury:view', 'reports:view',
+    'expenses:view', 'expenses:manage'
   ].filter(code => checked.includes(code) &&
     !effectiveBefore.includes(code));
   let salaryVisibilityAcknowledged = false;
@@ -14518,7 +14811,7 @@ async function saveUserPermissions() {
       'تنبيه رواتب: منح الصلاحيات دي لغير المالك:\n• ' +
       names +
       '\nهيكشف لهذا الحساب رواتب الموظفين وتسوية ' +
-      'المالك في السجل والخزينة والتقارير. متأكد إنك ' +
+      'المالك في السجل والخزينة والتقارير والمصروفات. متأكد إنك ' +
       'عايز تحفظ المنح ده؟ إلغاء التحذير مش هيحفظ حاجة.');
     if (!salaryVisibilityAcknowledged) {
       message.textContent =
@@ -14746,8 +15039,7 @@ function openAudit() {
   const printBtn = document.getElementById('auditPrintBtn');
   if (printBtn) {
     printBtn.classList.toggle(
-      'hidden',
-      !(currentUserInfo && currentUserInfo.role === 'owner'));
+      'hidden', !hasPerm('audit:view'));
   }
   prepareAuditFilters();
   loadAudit();
@@ -15112,7 +15404,12 @@ async function doManualBackup() {
   }
 }
 
+let exportBusy = false;
 async function doExportAll(format) {
+  // دوسة ثانية أثناء التصدير كانت تُطابَق في قفل النسخ
+  // فيظهر حوار حفظ ثانٍ مفاجئ ويتجمّد البيع من جديد
+  // (جولة 2026-12-25).
+  if (exportBusy) return;
   const message = document.getElementById('exportMessage');
   message.textContent = '';
 
@@ -15125,12 +15422,20 @@ async function doExportAll(format) {
     'ملاحظات الورديات، أرقام تليفونات العملاء والموردين، ' +
     'وأسعار الشراء، وتاريخ أدوية كل عميل، وهو تراكمي ' +
     'كل السنوات من أول يوم.\n' +
+    'تنبيه: البيع هيقف أثناء التصدير لحد ما يخلص، فاعمله ' +
+    'في وقت هادي.\n' +
     'متأكد إنك عايز تصدّره وتحفظه في مكان آمن؟'
   )) {
     message.textContent = 'أُلغي التصدير.';
     return;
   }
 
+  exportBusy = true;
+  const exportButtons = ['exportXlsxBtn', 'exportCsvFolderBtn']
+    .map(id => document.getElementById(id)).filter(Boolean);
+  exportButtons.forEach(btn => { btn.disabled = true; });
+  message.textContent =
+    'جارٍ التصدير… البيع واقف لحد ما يخلص، ما تقفلش البرنامج.';
   try {
     let result;
     try {
@@ -15156,6 +15461,9 @@ async function doExportAll(format) {
   } catch (error) {
     message.textContent =
       'فشل التصدير الشامل: ' + friendlyErrorMessage(error);
+  } finally {
+    exportBusy = false;
+    exportButtons.forEach(btn => { btn.disabled = false; });
   }
 }
 
@@ -18079,6 +18387,7 @@ function refreshCustomerPaymentAvailability() {
     displayedStatementCustomerId !== null &&
     displayedStatementCustomerId === selectedCustomerId;
   ['customerPaymentAmount', 'customerPaymentMethod',
+   'customerPaymentReceived',
    'customerPaymentNotes', 'recordPaymentBtn'].forEach(id => {
     const el = document.getElementById(id);
     if (el) el.disabled = !ready;
@@ -18094,6 +18403,11 @@ function clearCustomerPaymentForm() {
   if (method) method.value = 'cash';
   const notes = document.getElementById('customerPaymentNotes');
   if (notes) notes.value = '';
+  // المستلم كاش لا يلتصق بعميل آخر ولا بجلسة تالية فيطبع
+  // باقيًا لم يحدث.
+  const received =
+    document.getElementById('customerPaymentReceived');
+  if (received) received.value = '';
   const message =
     document.getElementById('customerPaymentMessage');
   if (message) message.textContent = '';
@@ -18112,14 +18426,20 @@ async function openCustomers() {
   if (typeof refreshOpeningPanels === 'function') {
     refreshOpeningPanels();
   }
-  if (hasPerm('customers:view') || hasPerm('customers:manage')) {
+  // ملحوظة الروشتة وحدها تفتح القسم وتحمل القائمة
+  // (الخادم يحجب الهاتف والديون عنها): بلا هذا الشرط
+  // كانت الصلاحية ديكورًا لا باب لها.
+  if (hasPerm('customers:view') || hasPerm('customers:manage') ||
+      hasPerm('customers:prescription-note')) {
     const loaded = await loadCustomers();
     // كشف مفتوح من زيارة سابقة يُعاد جلبه مع القائمة: كشف
     // يقول 800 بجانب قائمة تقول 1000 ونموذج دفع مفعّل كان
     // يخلي العميل يدفع 800 ويمشي ظانًّا إنه سدّد. أثناء
     // إعادة الجلب نموذج الدفع معطّل بقاعدة التحميل نفسها.
     if (loaded && selectedCustomerId !== null) {
-      if (customersCache.some(
+      if ((hasPerm('customers:view') ||
+          hasPerm('customers:manage')) &&
+          customersCache.some(
         customer => customer.id === selectedCustomerId
       )) {
         await showCustomerStatement(selectedCustomerId);
@@ -18157,12 +18477,27 @@ async function loadCustomers() {
 // العملية الرئيسية بتخصيص FIFO لكل عميل، فالعميل الواحد
 // ممكن يساهم في أكثر من خانة، ومجموع الخانات يساوي
 // إجمالي المستحق بالضبط.
+// صاحب ملحوظة الروشتة وحده (بلا عرض/إدارة عملاء) يرى
+// الأسماء وزر الملحوظة فقط: الهواتف والديون محجوبة
+// خادميًا، وعرضها أصفارًا في الواجهة يضلل كأن لا دين.
+function customerDetailsVisible() {
+  return hasPerm('customers:view') ||
+    hasPerm('customers:manage');
+}
+
 function updateCustomerTotalsLine() {
   const line = document.getElementById('customerTotalsLine');
 
   if (!line) {
     return;
   }
+
+  if (!customerDetailsVisible()) {
+    line.textContent = '';
+    line.classList.add('hidden');
+    return;
+  }
+  line.classList.remove('hidden');
 
   let total = 0;
   let current = 0;
@@ -18182,7 +18517,16 @@ function updateCustomerTotalsLine() {
     over60 += Number(customer.aging_over60) || 0;
   });
 
+  const totalCustomers = customersCache.length > 0
+    ? Number(customersCache[0].total_customers) ||
+      customersCache.length
+    : 0;
   line.textContent =
+    (totalCustomers > customersCache.length
+      ? '⚠ معروض أول ' + customersCache.length + ' عميل ' +
+        'من ' + totalCustomers + ' — الإجماليات التالية ' +
+        'للمعروض فقط. '
+      : '') +
     'إجمالي المستحق على كل العملاء: ' + formatMoney(total) + ' جنيه — ' +
     'حالي (حتى 30 يوم): ' + formatMoney(current) + ' — ' +
     'أكثر من 30 يوم: ' + formatMoney(over30) + ' — ' +
@@ -18194,6 +18538,17 @@ function renderCustomers() {
 
   if (!rows) {
     return;
+  }
+
+  // أعمدة الهاتف والديون تختفي كلها عن صاحب الملحوظة
+  // وحده (رأسًا وصفوفًا)، لا أصفار مضللة مكانها.
+  const detailsVisible = customerDetailsVisible();
+  const headRow = document.getElementById('customerTableHeadRow');
+  if (headRow) {
+    Array.from(headRow.children).forEach((cell, index) => {
+      cell.classList.toggle(
+        'hidden', !detailsVisible && index >= 1 && index <= 6);
+    });
   }
 
   rows.replaceChildren();
@@ -18242,20 +18597,25 @@ function renderCustomers() {
           : '—'
       ];
 
-      values.forEach(value => {
+      values.forEach((value, index) => {
         const cell = document.createElement('td');
-        cell.textContent = value;
+        cell.textContent = detailsVisible || index === 0
+          ? value : '—';
+        cell.classList.toggle(
+          'hidden', !detailsVisible && index >= 1);
         row.appendChild(cell);
       });
 
       const actionCell = document.createElement('td');
 
-      const statementButton = document.createElement('button');
-      statementButton.textContent = 'كشف حساب';
-      statementButton.addEventListener('click', () => {
-        showCustomerStatement(customer.id);
-      });
-      actionCell.appendChild(statementButton);
+      if (detailsVisible) {
+        const statementButton = document.createElement('button');
+        statementButton.textContent = 'كشف حساب';
+        statementButton.addEventListener('click', () => {
+          showCustomerStatement(customer.id);
+        });
+        actionCell.appendChild(statementButton);
+      }
 
       // «تسجيل دفعة» من صف العميل مباشرة (الإصدار 2.6.0 —
       // و-ك4): يفتح كشف حسابه ويركّز خانة مبلغ الدفعة.
@@ -18443,7 +18803,8 @@ async function updateCustomerPrescriptionNote(customer) {
       notes: notes.trim()
     });
     await loadCustomers();
-    if (selectedCustomerId === customer.id) {
+    if (selectedCustomerId === customer.id &&
+        customerDetailsVisible()) {
       await showCustomerStatement(customer.id);
     }
   } catch (error) {
@@ -18747,12 +19108,12 @@ async function showCustomerStatement(customerId) {
 
           const cashActuallyMoved =
             (entry.payment_method || 'cash') === 'cash'
-              ? confirm(
-                  'هل رجّعت مبلغ الدفعة كاش للعميل فعلًا النهاردة؟\n' +
-                  'موافق = خرج من الدرج اليوم.\n' +
-                  'إلغاء = تصحيح تسجيل بس (الفلوس ما دخلتش ' +
-                  'أصلًا أو الفرق اتمتص في تقفيل سابق) ومش ' +
-                  'هتتعمل حركة خزينة بعد تقفيل يغطي الدفعة.')
+              ? await appCashMovedChoice(
+                  'هل رجّعت مبلغ الدفعة كاش للعميل فعلًا النهاردة؟ ' +
+                  'لو خرج فعلًا هيتخصم من الدرج اليوم. ولو ده ' +
+                  'تصحيح تسجيل بس (الفلوس ما دخلتش أصلًا أو ' +
+                  'الفرق اتمتص في تقفيل سابق) مش هتتعمل حركة ' +
+                  'خزينة بعد تقفيل يغطي الدفعة.')
               : false;
           try {
             const payload = {
@@ -19816,13 +20177,22 @@ function requestAvailability(request) {
   };
 }
 
+// بحث المصروفات والطلبات بمهلة 150ms كنظير الكاونتر
+// (جولة 18:49): كل حرف كان مسحًا كاملًا متزامنًا، ورد
+// قديم متأخر لا يغطي بحثًا أحدث.
+let loadRequestsTimer = null;
+let loadRequestsSeq = 0;
+function scheduleLoadRequests() {
+  if (loadRequestsTimer) clearTimeout(loadRequestsTimer);
+  loadRequestsTimer = setTimeout(loadRequests, 150);
+}
 async function loadRequests() {
   const rows = document.getElementById('requestRows');
 
   if (!rows) {
     return;
   }
-
+  const seq = ++loadRequestsSeq;
   rows.replaceChildren();
 
   try {
@@ -19830,6 +20200,7 @@ async function loadRequests() {
       status: document.getElementById('requestStatusFilter').value,
       search: document.getElementById('requestSearch').value.trim()
     });
+    if (seq !== loadRequestsSeq) return;
 
     // المعروض فعلًا أول 200، والمحمّل قد يصل 500
     // والمطابق كله قد يتجاوزها (total_matching): عدّادا
@@ -20433,13 +20804,21 @@ function clearReportRows(rowsId, periodLineId, message) {
   if (line) line.textContent = message;
 }
 
+let loadExpensesTimer = null;
+let loadExpensesSeq = 0;
+function scheduleLoadExpenses() {
+  if (loadExpensesTimer) clearTimeout(loadExpensesTimer);
+  loadExpensesTimer = setTimeout(loadExpenses, 150);
+}
 async function loadExpenses() {
+  const seq = ++loadExpensesSeq;
   try {
     const searchEl = document.getElementById('expenseSearch');
     const expenseSearch = searchEl ? searchEl.value.trim() : '';
     const expenses = await api.getExpenses(
       { limit: 200, search: expenseSearch }
     );
+    if (seq !== loadExpensesSeq) return;
     const totalMatching = expenses.length > 0
       ? Number(expenses[0].total_matching) || expenses.length
       : 0;
@@ -21610,6 +21989,16 @@ async function savePharmacySettings() {
   ];
   for (const [id, , min, max, allowEmpty, errorMessage]
       of numericSettings) {
+    // مكتوب غلط (1..0) قيمته فارغة؛ والفراغ في إعدادين
+    // له معنى (يبقى 10 / إلغاء التنبيه) فلا يمر صامتًا
+    // أثناء حفظ إعداد آخر.
+    if (document.getElementById(id).validity &&
+        document.getElementById(id).validity.badInput) {
+      if (message) message.textContent = errorMessage;
+      document.getElementById(id).focus();
+      document.getElementById(id).select();
+      return;
+    }
     const raw = document.getElementById(id).value.trim()
       .replace(/[٠-٩]/g, d => String(d.charCodeAt(0) - 0x660))
       .replace(/[۰-۹]/g, d => String(d.charCodeAt(0) - 0x6F0));
@@ -22363,14 +22752,14 @@ async function printReceiptDirectInner(sectionId) {
       ? (kindLabels[printContext.kind] || 'مستند رقم ') +
         printContext.id
       : 'المستند';
-    const paperCameOut = confirm(
+    const paperCameOut = await appFactChoice(
       'تعذرت الطباعة المباشرة: ' + friendlyErrorMessage(error) + '\n' +
       docLabel + ' محفوظة في البرنامج برقمها، والطباعة ' +
       'لا تنشئ نسخة جديدة في الحسابات.\n' +
       'هل خرجت ورقة من الطابعة ولو جزئيًا؟ راجع الطابعة ' +
-      'نفسها قبل ما تجاوب.\n' +
-      '«موافق» = نعم، خرجت ورقة — لن نفتح طباعة ثانية.\n' +
-      '«إلغاء» = لا، لم يخرج شيء — سنفتح نافذة الطباعة.'
+      'نفسها قبل ما تجاوب.',
+      'لم يخرج شيء — افتح نافذة الطباعة (Enter)',
+      'أيوه، خرجت ورقة — ما تفتحش طباعة ثانية'
     );
     if (paperCameOut) {
       await logAfterPaper();
@@ -22600,7 +22989,7 @@ async function showPrintableInvoice(saleId, details) {
   document.getElementById('printInvoiceExecutor').textContent =
     sale.executor_name || '';
   document.getElementById('printInvoiceTotal').textContent =
-    Number(sale.total).toFixed(2);
+    formatMoney(Number(sale.total));
 
   // المرحلة 6ج: سطور الخصم والمدفوع تظهر فقط عند وجودها فعليًا
   // (خصم > 0 أو فيزا > 0) حتى تبقى الفاتورة العادية كما هي.
@@ -22622,9 +23011,9 @@ async function showPrintableInvoice(saleId, details) {
 
   if (saleDiscount > 0) {
     document.getElementById('printInvoiceSubtotal').textContent =
-      (Number(sale.total) + saleDiscount).toFixed(2);
+      formatMoney(Number(sale.total) + saleDiscount);
     document.getElementById('printInvoiceDiscount').textContent =
-      saleDiscount.toFixed(2);
+      formatMoney(saleDiscount);
     subtotalRow.style.display = '';
     discountRow.style.display = '';
   } else {
@@ -22641,26 +23030,26 @@ async function showPrintableInvoice(saleId, details) {
       salePaidInstapay > 0 ||
       (saleDeferredForPaid > 0 && salePaidCash > 0)) {
     document.getElementById('printInvoicePaidCash').textContent =
-      salePaidCash.toFixed(2);
+      formatMoney(salePaidCash);
 
     const cardPart =
       document.getElementById('printInvoicePaidCardPart');
     cardPart.style.display = salePaidCard > 0 ? '' : 'none';
     document.getElementById('printInvoicePaidCard').textContent =
-      salePaidCard.toFixed(2);
+      formatMoney(salePaidCard);
 
     const walletPart =
       document.getElementById('printInvoicePaidWalletPart');
     walletPart.style.display = salePaidWallet > 0 ? '' : 'none';
     document.getElementById('printInvoicePaidWallet').textContent =
-      salePaidWallet.toFixed(2);
+      formatMoney(salePaidWallet);
 
     const instapayPart =
       document.getElementById('printInvoicePaidInstapayPart');
     instapayPart.style.display =
       salePaidInstapay > 0 ? '' : 'none';
     document.getElementById('printInvoicePaidInstapay').textContent =
-      salePaidInstapay.toFixed(2);
+      formatMoney(salePaidInstapay);
 
     paidRow.style.display = '';
   } else {
@@ -22685,7 +23074,7 @@ async function showPrintableInvoice(saleId, details) {
 
   if (saleDeferred > 0) {
     document.getElementById('printInvoiceDeferred').textContent =
-      saleDeferred.toFixed(2);
+      formatMoney(saleDeferred);
     deferredRow.style.display = '';
   } else {
     deferredRow.style.display = 'none';
@@ -22725,8 +23114,8 @@ async function showPrintableInvoice(saleId, details) {
           ? saleItemDisplayName(item) + ' (برشامة)'
           : saleItemDisplayName(item),
       item.quantity,
-      Number(item.unit_price).toFixed(2) + ' جنيه',
-      Number(item.line_total).toFixed(2) + ' جنيه'
+      formatMoney(Number(item.unit_price)) + ' جنيه',
+      formatMoney(Number(item.line_total)) + ' جنيه'
     ].forEach(value => {
       const cell = document.createElement('td');
       cell.textContent = value;
@@ -22904,14 +23293,29 @@ function showPrintablePurchase(result) {
       item.quantity + ' + ' +
         Number(item.bonus_quantity || 0) + ' = ' +
         Number(item.received_quantity ??
-          (item.quantity + Number(item.bonus_quantity || 0))),
+          (item.quantity + Number(item.bonus_quantity || 0))) +
+        (Number(item.opening_loose_quantity || 0) > 0
+          ? ' + بقايا مفتوحة ' +
+            Number(item.opening_loose_quantity) +
+            ' بأصغر وحدة بقيمة ' +
+            formatMoney(Number(item.loose_value_cents || 0) / 100) +
+            ' جنيه'
+          : ''),
       formatMoney(Number(item.purchase_price)) + ' جنيه' +
-        (Number(item.bonus_quantity || 0) > 0
+        (Number(item.bonus_quantity || 0) > 0 ||
+         (item.line_total_cents !== undefined &&
+          Number(item.line_total_cents) !==
+            Math.round(Number(item.quantity) *
+              Number(item.purchase_price) * 100))
           ? ' / فعلي تقريبًا ' +
             formatMoney(Number(item.effective_cost)) + ' جنيه'
           : ''),
-      formatMoney(Math.round(Number(item.quantity) *
-        Number(item.purchase_price) * 100) / 100) + ' جنيه',
+      // إجمالي البند المسجل بالقرش (مجمع + بقايا) لا
+      // الكمية × السعر المكتوب: بنود الورقة تجمع إجماليها.
+      formatMoney(item.line_total_cents !== undefined
+        ? Number(item.line_total_cents) / 100
+        : Math.round(Number(item.quantity) *
+            Number(item.purchase_price) * 100) / 100) + ' جنيه',
       formatMoney(Number(item.selling_price)) + ' جنيه',
       item.expiry_date || '—'
     ].forEach(value => {
@@ -22975,7 +23379,7 @@ function showPrintableReturn(data) {
   document.getElementById('printReturnId').textContent = data.returnId;
   document.getElementById('printReturnSaleId').textContent = data.saleId;
   document.getElementById('printReturnRefund').textContent =
-    Number(data.totalRefund).toFixed(2);
+    formatMoney(Number(data.totalRefund));
   document.getElementById('printReturnReason').textContent =
     data.reason || '—';
   document.getElementById('printReturnDate').textContent =
@@ -23011,12 +23415,12 @@ function showPrintableReturn(data) {
   // سطر «المسترد نقدًا» دائم حتى في الكاش الخالص وحتى لو
   // صفرًا: الإيصال يقول صراحة كم خرج من الدرج دائمًا.
   document.getElementById('printReturnCash').textContent =
-    Number(data.cashRefund || 0).toFixed(2);
+    formatMoney(Number(data.cashRefund || 0));
   cashRow.style.display = '';
 
   if (cardRefund > 0) {
     document.getElementById('printReturnCard').textContent =
-      cardRefund.toFixed(2);
+      formatMoney(cardRefund);
     cardRow.style.display = '';
   } else {
     cardRow.style.display = 'none';
@@ -23024,7 +23428,7 @@ function showPrintableReturn(data) {
 
   if (walletRefund > 0) {
     document.getElementById('printReturnWallet').textContent =
-      walletRefund.toFixed(2);
+      formatMoney(walletRefund);
     walletRow.style.display = '';
   } else {
     walletRow.style.display = 'none';
@@ -23032,7 +23436,7 @@ function showPrintableReturn(data) {
 
   if (instapayRefund > 0) {
     document.getElementById('printReturnInstapay').textContent =
-      instapayRefund.toFixed(2);
+      formatMoney(instapayRefund);
     instapayRow.style.display = '';
   } else {
     instapayRow.style.display = 'none';
@@ -23040,7 +23444,7 @@ function showPrintableReturn(data) {
 
   if (deferredRefund > 0) {
     document.getElementById('printReturnDeferred').textContent =
-      deferredRefund.toFixed(2);
+      formatMoney(deferredRefund);
     deferredRow.style.display = '';
   } else {
     deferredRow.style.display = 'none';
@@ -23064,9 +23468,9 @@ function showPrintableReturn(data) {
     discountNote.style.display =
       returnDiscountAmount > 0.004 ? '' : 'none';
     document.getElementById('printReturnGross').textContent =
-      returnGross.toFixed(2);
+      formatMoney(returnGross);
     document.getElementById('printReturnDiscountAmount')
-      .textContent = returnDiscountAmount.toFixed(2);
+      .textContent = formatMoney(returnDiscountAmount);
   }
 
   const tbody = document.getElementById('printReturnItems');
@@ -23083,7 +23487,7 @@ function showPrintableReturn(data) {
           : saleItemDisplayName(item),
       item.quantity,
       formatReturnUnitPrice(item),
-      Number(item.line_total).toFixed(2) + ' جنيه'
+      formatMoney(Number(item.line_total)) + ' جنيه'
     ].forEach(value => {
       const cell = document.createElement('td');
       cell.textContent = value;
@@ -23904,6 +24308,12 @@ async function prepareShiftPanel() {
   if (toInput) {
     toInput.value = toLocalInputValue(new Date());
   }
+  // المعدود يُكتب بعد آخر حركة دائمًا (19:49): معدود
+  // لاصق من قبل بيعة كاش كان يُقفَّل بفرق وهمي يتهم
+  // الوردية، و«إلى» تتحدث للآن عند كل فتح فلا يطابقها.
+  const countedClear =
+    document.getElementById('shiftCountedAmount');
+  if (countedClear) countedClear.value = '';
 
   // قائمة اختيار المستخدم للمالك فقط؛ الوردية لا تراها أصلًا
   // والعملية الرئيسية تتجاهل أي userId يرسله غير المالك.
@@ -24501,7 +24911,7 @@ function updateShiftOpenCartWarning() {
   }
 }
 
-function guardOpenCartCashBeforeDrawerClose(actionLabel) {
+async function guardOpenCartCashBeforeDrawerClose(actionLabel) {
   updateShiftOpenCartWarning();
   const receivedEl = document.getElementById('saleReceived');
   const received = receivedEl && receivedEl.value !== ''
@@ -24512,7 +24922,7 @@ function guardOpenCartCashBeforeDrawerClose(actionLabel) {
         (document.getElementById('salePaidCash') || {}).value) || 0
     : 0;
   if (!(received > 0) && !(splitCash > 0)) return true;
-  const confirmedNoReceipt = confirm(
+  const confirmedNoReceipt = await appFactChoice(
     'فيه ' +
     (received > 0
       ? 'مستلم مكتوب ' + formatMoney(received) + ' جنيه'
@@ -24523,7 +24933,9 @@ function guardOpenCartCashBeforeDrawerClose(actionLabel) {
     'لو قبضت الكاش ده فعلًا: ألغي ' + actionLabel +
     ' وأتمم البيع الأول، عشان ما يتعدش في الدرج مرتين.\n' +
     'لو ما قبضتش حاجة: أكّد عدم القبض وهيتصفر المستلم/' +
-    'التقسيم ونكمل ' + actionLabel + '.');
+    'التقسيم ونكمل ' + actionLabel + '.',
+    'قبضت فعلًا — ألغي وأتمم البيع أولًا (Enter)',
+    'ما قبضتش حاجة — صفّر المستلم وكمل');
   if (!confirmedNoReceipt) return false;
   if (receivedEl) receivedEl.value = '';
   resetPaidSplit();
@@ -24534,7 +24946,7 @@ function guardOpenCartCashBeforeDrawerClose(actionLabel) {
 
 async function closeShiftCounted() {
   if (shiftCloseInFlight) return;
-  if (!guardOpenCartCashBeforeDrawerClose('التقفيل')) return;
+  if (!(await guardOpenCartCashBeforeDrawerClose('التقفيل'))) return;
   if (rejectBadNumberInput(
       ['shiftCountedAmount'], 'المبلغ المعدود')) {
     return;
@@ -24614,12 +25026,14 @@ async function closeShiftCounted() {
             'صافي حركات الدرج بعد نهاية الفترة')) {
         throw closeError;
       }
-      const countedAtEnd = confirm(
+      const countedAtEnd = await appFactChoice(
         closeMessage + '\n\n' +
         'أكّد بس لو المعدود ' + formatMoney(counted) +
         ' جنيه ده عدّ وقت نهاية الفترة فعلًا. لو عدّيت ' +
-        'الدرج دلوقتي، دوس إلغاء واقفل حتى الآن (امسح ' +
-        'خانة «إلى» أو خلّيها دلوقتي) بدل الفترة المنتهية.');
+        'الدرج دلوقتي، اختر الآمن واقفل حتى الآن (امسح ' +
+        'خانة «إلى» أو خلّيها دلوقتي) بدل الفترة المنتهية.',
+        'عدّيت دلوقتي — إلغاء وأقفل حتى الآن (Enter)',
+        'أيوه، ده عدّ وقت نهاية الفترة فعلًا');
       if (!countedAtEnd) {
         resultEl.textContent =
           'ما اتقفلتش الفترة المنتهية: المعدود الآن شامل ' +
@@ -24674,7 +25088,7 @@ let ownerSettlementInFlight = false;
 
 async function ownerSettlement() {
   if (ownerSettlementInFlight) return;
-  if (!guardOpenCartCashBeforeDrawerClose('التسوية')) return;
+  if (!(await guardOpenCartCashBeforeDrawerClose('التسوية'))) return;
   ownerSettlementInFlight = true;
 
   const resultEl = document.getElementById('shiftCloseResult');
@@ -24900,11 +25314,13 @@ async function loadShiftClosings() {
             '): اكتب ما عُدّ فعلًا بالجنيه:',
             String(Number(closing.counted_cents) / 100));
           if (countedText === null) return;
-          const counted = Number(
-            String(countedText).trim()
-              .replace(/[٠-٩]/g,
-                d => String(d.charCodeAt(0) - 0x660))
-              .replace(/,/g, ''));
+          // نفس قاعدة فاصلة خانات الأرقام: 1250,50 هي
+          // 1250.50 لا 125050، و1,250 آلاف، والملتبس
+          // يُرفض بدل تخمينه في فرق تقفيل يتهم وردية.
+          const countedNormalized =
+            normalizeNumberInputText(countedText);
+          const counted = countedNormalized === null
+            ? NaN : Number(countedNormalized);
           if (!Number.isFinite(counted) || counted < 0 ||
               hasMoreThanTwoDecimals(counted)) {
             alert('اكتب المعدود الصحيح بالقرش (خانتان كحد أقصى).');
@@ -25552,12 +25968,11 @@ async function deleteExpense(id) {
   // امتص الفرق في المعدود، تصحيح التسجيل بلا خزينة
   // ورد رجع اليوم وحده يدخلها.
   // يُسأل لكل الوسائل: مصروف فيزا قد يُرد كاش اليوم.
-  const cashActuallyMoved = confirm(
-      'هل مبلغ المصروف رجع كاش فعلًا النهاردة؟\n' +
-      'موافق = رجع فعلًا وهيدخل الخزينة.\n' +
-      'إلغاء = تصحيح تسجيل بس (الفلوس ما خرجتش أصلًا ' +
-      'أو الفرق اتمتص في تقفيل سابق) ومش هتتعمل ' +
-      'حركة خزينة بعد تقفيل يغطي المصروف.');
+  const cashActuallyMoved = await appCashMovedChoice(
+      'هل مبلغ المصروف رجع كاش فعلًا النهاردة؟ ' +
+      'لو رجع فعلًا هيدخل الخزينة. ولو ده تصحيح تسجيل بس ' +
+      '(الفلوس ما خرجتش أصلًا أو الفرق اتمتص في تقفيل ' +
+      'سابق) مش هتتعمل حركة خزينة بعد تقفيل يغطي المصروف.');
 
   expenseBusy = true;
   try {
@@ -25673,19 +26088,22 @@ async function saveExpenseEdit() {
   }
 
   let cashActuallyMoved = false;
+  // يُسأل أيضًا عند تغيّر مبلغ مصروف غير نقدي بنفس
+  // وسيلته: رد جزئي كاش عن فيزا كان بلا سؤال ولا مخرج
+  // صحيح فيظهر فائض درج (19:49).
   if (originalExpense &&
-      (payment_method === 'cash' ||
-        (originalExpense.payment_method || 'cash') ===
-          'cash') &&
       (Math.round(amount * 100) !==
           Math.round(Number(originalExpense.amount) * 100) ||
-        payment_method !==
-          (originalExpense.payment_method || 'cash'))) {
-    cashActuallyMoved = confirm(
-      'هل فرق الكاش اتحرك فعلًا النهاردة (اتدفع أو رجع)؟\n' +
-      'موافق = حركة فعلية النهاردة في الخزينة.\n' +
-      'إلغاء = تصحيح تسجيل بس، ومش هتتعمل حركة خزينة ' +
-      'بعد تقفيل امتص الفرق في المعدود.');
+        ((payment_method === 'cash' ||
+          (originalExpense.payment_method || 'cash') ===
+            'cash') &&
+         payment_method !==
+          (originalExpense.payment_method || 'cash')))) {
+    cashActuallyMoved = await appCashMovedChoice(
+      'هل فرق الكاش اتحرك فعلًا النهاردة (اتدفع أو رجع)؟ ' +
+      'لو اتحرك فعلًا هتتسجل حركة النهاردة في الخزينة. ' +
+      'ولو ده تصحيح تسجيل بس، مش هتتعمل حركة خزينة بعد ' +
+      'تقفيل امتص الفرق في المعدود.');
   }
 
   expenseBusy = true;
@@ -26197,6 +26615,14 @@ function updateReturnLiveHint() {
     const quantity = Number(input.value);
     const group =
       result.returnGroups[Number(input.dataset.returnGroup)];
+    // كمية مكتوبة غلط («2..») قيمتها فارغة فكانت تسقط
+    // البند صامتًا من التلميح والتنفيذ (جولة 18:49).
+    if (input.validity && input.validity.badInput) {
+      valid = false;
+      lines.push('⚠ كمية مرتجع ' +
+        (group ? group.name : 'صنف') + ' مكتوبة غلط');
+      return;
+    }
     if (!group || !Number.isInteger(quantity) || quantity < 0 ||
         quantity > Number(input.max)) {
       if (input.value !== '' && quantity !== 0) valid = false;
@@ -26221,7 +26647,7 @@ function updateReturnLiveHint() {
     });
   });
   if (items.length === 0) {
-    hint.textContent = '';
+    hint.textContent = valid ? '' : lines.join(' — ');
     return;
   }
   hint.textContent = lines.join(' — ') +
@@ -26285,6 +26711,15 @@ async function completeReturnInner() {
     const saleItemId = Number(input.dataset.saleItemId);
     const group =
       result.returnGroups[Number(input.dataset.returnGroup)];
+
+    if (input.validity && input.validity.badInput) {
+      message.textContent =
+        'كمية مرتجع ' + (group ? group.name : 'صنف') +
+        ' مكتوبة غلط (نقطة مزدوجة مثلًا) — راجعها ' +
+        'واكتبها رقمًا كاملًا. المرتجع ما تمش.';
+      input.focus();
+      return;
+    }
 
     if (!Number.isInteger(quantity) || quantity < 0) {
       message.textContent = 'راجع كميات المرتجع.';
@@ -26789,6 +27224,7 @@ async function searchPurchaseReturn() {
       quantityInput.max = String(item.returnable_quantity);
       quantityInput.value = '0';
       quantityInput.dataset.purchaseItemId = String(item.id);
+      quantityInput.dataset.medicineName = item.medicine_name;
       quantityInput.style.width = '80px';
 
       if (item.returnable_quantity === 0) {
@@ -26865,6 +27301,16 @@ async function completePurchaseReturnInner() {
     const quantity = Number(input.value);
     const purchaseItemId = Number(input.dataset.purchaseItemId);
 
+    if (input.validity && input.validity.badInput) {
+      message.textContent =
+        'كمية مرتجع ' +
+        (input.dataset.medicineName || 'صنف') +
+        ' مكتوبة غلط (نقطة مزدوجة مثلًا) — راجعها ' +
+        'واكتبها رقمًا كاملًا. المرتجع ما تمش.';
+      input.focus();
+      return;
+    }
+
     if (!Number.isInteger(quantity) || quantity < 0) {
       message.textContent = 'راجع كميات المرتجع.';
       return;
@@ -26932,6 +27378,15 @@ async function completePurchaseReturnInner() {
   );
   const deductionInput =
     document.getElementById('purchaseReturnSupplierDeduction');
+  if (deductionInput && deductionInput.validity &&
+      deductionInput.validity.badInput) {
+    message.textContent =
+      'خصم المورد مكتوب غلط (نقطة مزدوجة مثلًا) — ' +
+      'اكتبه رقمًا كاملًا من ورقة المورد، أو امسحه خالص ' +
+      'لو قصدك الخصم الافتراضي. المرتجع ما تمش.';
+    deductionInput.focus();
+    return;
+  }
   const deductionRaw = deductionInput
     ? deductionInput.value.trim() : '';
   const explicitDeductionNeeded = items.some(item => {
@@ -27990,7 +28445,8 @@ async function searchRecallBatches() {
         }
         if (!confirm(
           'حجر تشغيلة «' + batch.batch_number + '» لدواء «' +
-          batch.medicine_name + '»؟\nمقفل ' + batch.quantity +
+          batch.medicine_name + '»؟\nسبب الحجر: ' + reason +
+          '\nمقفل ' + batch.quantity +
           ' علبة + مفتوح ' + batch.opened_remaining +
           ' — مش هتتباع بعد الحجر. اعزل علبها فعليًا وعلّمها.'
         )) return;
@@ -28025,8 +28481,12 @@ async function searchRecallBatches() {
                   formatMoney(result.valueCents / 100) +
                   ' جنيه.');
           await searchRecallBatches();
+          // سبب الحجر لا يلتصق بتشغيلة تالية (جولة
+          // 2026-12-25): «عطل ثلاجة» صباحًا كان يُسجل على
+          // سحب شركة مساءً.
+          document.getElementById('recallReason').value = '';
           message.textContent = recallMessage;
-          await loadMedicines();
+          if (canLoadMedicines()) await loadMedicines();
           if (hasPerm('inventory:adjust')) {
             await loadInventoryCountPanel();
           }
@@ -28058,7 +28518,7 @@ async function searchRecallBatches() {
             ' مفتوح من المخزون، بلا خسارة تانية وبلا حركة درج.';
           await searchRecallBatches();
           message.textContent = msg;
-          await loadMedicines();
+          if (canLoadMedicines()) await loadMedicines();
         } catch (error) {
           message.textContent =
             'تعذر الإعدام: ' + friendlyErrorMessage(error);
@@ -28088,7 +28548,7 @@ async function searchRecallBatches() {
             'لحد الإعدام، والدرج ما اتحركش.';
           await searchRecallBatches();
           message.textContent = msg;
-          await loadMedicines();
+          if (canLoadMedicines()) await loadMedicines();
         } catch (error) {
           message.textContent =
             'تعذر إثبات التلف: ' + friendlyErrorMessage(error);
@@ -28116,7 +28576,7 @@ async function searchRecallBatches() {
             : 'تم فك الحجر.';
           await searchRecallBatches();
           message.textContent = unrecallMessage;
-          await loadMedicines();
+          if (canLoadMedicines()) await loadMedicines();
           if (hasPerm('inventory:adjust')) {
             await loadInventoryCountPanel();
           }
@@ -28127,6 +28587,14 @@ async function searchRecallBatches() {
       });
       line.appendChild(unrecallBtn);
       }
+    }
+    // التتبع يعرض أسماء عملاء اشتروا التشغيلة وقناته
+    // لثلاث صلاحيات؛ الزر بلا شرط كان يرد «تعذر التتبع»
+    // لمن يحجر بصلاحيات مسحوبة.
+    if (!['medicines:view', 'inventory:adjust', 'sales:view']
+        .some(hasPerm)) {
+      results.appendChild(line);
+      return;
     }
     const traceBtn = document.createElement('button');
     traceBtn.type = 'button';
@@ -28836,7 +29304,7 @@ submitOnEnter('recallSearch', searchRecallBatches);
 </div>
 <div class="field">
 <label for="movementMedicine">الدواء:</label>
-    <select id="movementMedicine">
+    <select id="movementMedicine" onchange="document.getElementById('movementBatch').value='';">
       <option value="">اختر الدواء</option>
     </select>
 </div>
@@ -29029,7 +29497,7 @@ submitOnEnter('recallSearch', searchRecallBatches);
     <p id="expensesSummary" class="summary-line"></p>
     <div class="field">
       <label for="expenseSearch">بحث في المصروفات</label>
-      <input id="expenseSearch" type="text" placeholder="ابحث بالعنوان أو التصنيف أو الملاحظات للوصول لأي مصروف قديم" autocomplete="off" oninput="loadExpenses()">
+      <input id="expenseSearch" type="text" placeholder="ابحث بالعنوان أو التصنيف أو الملاحظات للوصول لأي مصروف قديم" autocomplete="off" oninput="scheduleLoadExpenses()">
     </div>
 
   <table>
@@ -29167,7 +29635,7 @@ submitOnEnter('recallSearch', searchRecallBatches);
 
     <table>
       <thead>
-        <tr>
+        <tr id="customerTableHeadRow">
           <th>العميل</th>
           <th>التليفون</th>
           <th>إجمالي الآجل</th>
@@ -29355,7 +29823,7 @@ submitOnEnter('recallSearch', searchRecallBatches);
 </div>
 <div class="field field-wide">
 <label>بحث بالعميل أو الصنف أو التليفون:</label>
-    <input id="requestSearch" type="text" oninput="loadRequests()" autocomplete="off" placeholder="اكتب اسم العميل أو الدواء أو رقم التليفون">
+    <input id="requestSearch" type="text" oninput="scheduleLoadRequests()" autocomplete="off" placeholder="اكتب اسم العميل أو الدواء أو رقم التليفون">
 </div>
 </div>
 
@@ -29556,7 +30024,7 @@ submitOnEnter('recallSearch', searchRecallBatches);
 </div>
 
     <button type="button" id="refreshAuditBtn">تحديث السجل</button>
-    <button type="button" id="auditPrintBtn" class="hidden" onclick="printAuditLog()">🖨 طباعة المفلتر (للمالك)</button>
+    <button type="button" id="auditPrintBtn" class="hidden" onclick="printAuditLog()">🖨 طباعة المفلتر</button>
     <p id="auditSummary" class="summary-line"></p>
 
     <table>

@@ -279,6 +279,7 @@ async function serverTests() {
     extractFn(INDEX_JS, 'lastPositivePurchasePrices'),
     extractFn(INDEX_JS, 'exportRowValues'),
     extractFn(INDEX_JS, 'exportTableRows'),
+    extractFn(INDEX_JS, 'exportColumns'),
     extractFn(INDEX_JS, 'collectExportTables'),
     'return collectExportTables;'
   ].join('\n');

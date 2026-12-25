@@ -171,6 +171,8 @@ const combined =
   sliceBetween('const insertCashbox', '// ===== المرحلة 3أ') +
   // audit logging + created_by stamping (used by all three paths)
   sliceBetween('const insertAudit', 'function validateUserFields') +
+  sliceBetween('function normalizeDirectoryName',
+    '// مفتاح باركود قانوني') +
   // backup constants + helpers + auto backup + close
   sliceBetween('// ===== تهيئة النسخ والطوارئ قبل بدء التشغيل =====',
     '// ===== نهاية تهيئة النسخ والطوارئ قبل بدء التشغيل =====') +

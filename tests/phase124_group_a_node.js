@@ -657,6 +657,11 @@ async function main() {
   });
   check('cashier login', cashierLogin.success !== false,
     JSON.stringify(cashierLogin));
+  // كلمة المالك المؤقتة تُلزم التغيير قبل أي عملية
+  await call('auth:changePassword', {
+    currentPassword: 'cashier124pass',
+    newPassword: 'cashier124own!'
+  });
   const found = await call('batches:find', { query: 'RECALL-X' });
   check('cashier finds batch by number',
     Array.isArray(found) && found.length === 1,

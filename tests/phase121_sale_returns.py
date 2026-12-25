@@ -22,8 +22,9 @@ def check(name, cond, detail=""):
         print(f"FAIL: {name} :: {detail}")
 
 
-check("guide cross-unit example 66.75",
-      "شريطين مفتوحين بـ66.75" in GUIDE
+check("guide cross-unit example 66.83 then 66.67",
+      "شريطين مفتوحين بـ66.83" in GUIDE
+      and "الشريطين الباقيين بـ66.67" in GUIDE
       and "لا علبة مقفلة قابلة لمرتجع مورد" in GUIDE)
 check("guide chosen method executed, debt stays",
       "كل جزء الرد المدفوع للعميل فعلًا هيترد ويتسجل بها" in GUIDE
