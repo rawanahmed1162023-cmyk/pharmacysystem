@@ -913,27 +913,179 @@ function unzipEntries(buffer, shouldInflate) {
 
 // --- قراءة xlsx ------------------------------------------------------------------
 
+// مسح عناصر XML خطي بـindexOf بدل regex كسول ([\s\S]*?):
+// ملف مصنّع فيه آلاف العناصر غير المغلقة (<row> بلا </row>)
+// كان يجعل الـregex يعيد المحاولة من كل عنصر ويمسح لآخر
+// الملف، فنما الزمن تربيعيًا وجمّد الاستيراد دقائق عند حد
+// الدخول 64MB (فحص 2026-12-26: 20 ألف صف غير مغلق = 8+
+// ثوانٍ). الماسح هنا يمر مرة واحدة: أول إغلاق يقفل العنصر
+// كما كان الـregex الكسول يفعل، وعنصر مفتوح بلا إغلاق في
+// بقية الملف رفض واضح فوري بدل تجميد — ملف Excel السليم
+// يغلق كل عناصره دائمًا. نهاية الوسم تحترم علامات الاقتباس
+// فلا ينكسر وسم فيه > داخل قيمة سمة (اسم ورقة مثلًا).
+function findXmlTagEnd(xml, from) {
+  let quote = '';
+
+  for (let i = from; i < xml.length; i += 1) {
+    const ch = xml[i];
+
+    if (quote) {
+      if (ch === quote) {
+        quote = '';
+      }
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (ch === '>') {
+      return i;
+    }
+  }
+
+  return -1;
+}
+
+// يمر على عناصر <tag ...>...</tag> و<tag .../> بالترتيب،
+// وينادي onElement(attrs, inner) وinner=null للذاتي الإغلاق؛
+// إرجاع false من المناداة يوقف المسح. الخيارات:
+// - boundary: 'word' لعناصر كانت \b (row/c/v/cols) و'space'
+//   لعناصر كانت (?:\s[^>]*)? (si/t) فلا يلتبس <six> بـ<si>.
+// - selfClosing:false يعامل <v/> فتحًا عاديًا كما كان regex
+//   ‏<v\b[^>]*> يفعل، فلا يتغير سلوك ملف شاذ قديم.
+// - unclosedError: رسالة رفض عند عنصر بلا إغلاق؛ غيابها
+//   يعني التوقف بصمت كما كان غياب تطابق الـregex (v/cols).
+function scanXmlElements(xml, tag, options, onElement) {
+  const open = '<' + tag;
+  const close = '</' + tag + '>';
+  let pos = 0;
+
+  while (pos < xml.length) {
+    const start = xml.indexOf(open, pos);
+
+    if (start === -1) {
+      break;
+    }
+
+    const afterName = start + open.length;
+    const next = xml[afterName];
+    const boundaryOk = options.boundary === 'space'
+      ? next === undefined || next === '>' || next === '/' ||
+        next === ' ' || next === '\t' || next === '\n' ||
+        next === '\r'
+      : !(next !== undefined &&
+          ((next >= 'a' && next <= 'z') ||
+           (next >= 'A' && next <= 'Z') ||
+           (next >= '0' && next <= '9') || next === '_'));
+
+    if (!boundaryOk) {
+      pos = afterName;
+      continue;
+    }
+
+    const tagEnd = findXmlTagEnd(xml, afterName);
+
+    if (tagEnd === -1) {
+      if (options.unclosedError) {
+        throw new Error(options.unclosedError);
+      }
+      break;
+    }
+
+    const selfClosing = options.selfClosing !== false &&
+      xml[tagEnd - 1] === '/';
+    const attrs = xml.slice(
+      afterName, selfClosing ? tagEnd - 1 : tagEnd
+    );
+
+    if (selfClosing) {
+      if (onElement(attrs, null) === false) {
+        break;
+      }
+      pos = tagEnd + 1;
+      continue;
+    }
+
+    const closeStart = xml.indexOf(close, tagEnd + 1);
+
+    if (closeStart === -1) {
+      if (options.unclosedError) {
+        throw new Error(options.unclosedError);
+      }
+      break;
+    }
+
+    if (onElement(attrs, xml.slice(tagEnd + 1, closeStart)) ===
+        false) {
+      break;
+    }
+    pos = closeStart + close.length;
+  }
+}
+
+// وسوم مفردة بلا محتوى (<sheet .../> و<Relationship .../> و
+// <col .../>): نفس المسح الخطي، فوسم بلا > في ملف مصنّع
+// كان يجعل regex الوسوم يعيد المسح من كل وسم تربيعيًا.
+function scanXmlTags(xml, tag) {
+  const tags = [];
+  const open = '<' + tag;
+  let pos = 0;
+
+  while (pos < xml.length) {
+    const start = xml.indexOf(open, pos);
+
+    if (start === -1) {
+      break;
+    }
+
+    const afterName = start + open.length;
+    const next = xml[afterName];
+
+    if (next !== undefined &&
+        ((next >= 'a' && next <= 'z') ||
+         (next >= 'A' && next <= 'Z') ||
+         (next >= '0' && next <= '9') || next === '_')) {
+      pos = afterName;
+      continue;
+    }
+
+    const tagEnd = findXmlTagEnd(xml, afterName);
+
+    if (tagEnd === -1) {
+      break;
+    }
+
+    tags.push(xml.slice(start, tagEnd + 1));
+    pos = tagEnd + 1;
+  }
+
+  return tags;
+}
+
+// نص عنصر <t> داخل si أو خلية inlineStr: قد يتعدد (runs).
+function scanTextRuns(inner, unclosedError) {
+  let text = '';
+
+  scanXmlElements(inner, 't',
+    { boundary: 'space', unclosedError },
+    (attrs, runInner) => {
+      text += unescapeXml(runInner || '');
+    });
+
+  return text;
+}
+
 function parseSharedStrings(xml) {
   const strings = [];
   // مدخل فارغ ذاتي الإغلاق <si/> صالح في OOXML: بلا بديل
   // صريح كان يبتلع المدخل التالي كله فيزحّف كل النصوص
   // بعده موضعًا (جولة 2026-12-25 12:19 بند 6).
-  const siRegex =
-    /<si(?:\s[^>]*)?\/>|<si(?:\s[^>]*)?>([\s\S]*?)<\/si>/g;
-  let siMatch;
+  const unclosedError =
+    'الملف ليس ملف Excel صالحًا: جدول النصوص المشتركة تالف ' +
+    '(عنصر غير مغلق) — اطلب نسخة سليمة من الملف';
 
-  while ((siMatch = siRegex.exec(xml)) !== null) {
-    const tRegex =
-      /<t(?:\s[^>]*)?\/>|<t(?:\s[^>]*)?>([\s\S]*?)<\/t>/g;
-    let text = '';
-    let tMatch;
-
-    while ((tMatch = tRegex.exec(siMatch[1] || '')) !== null) {
-      text += unescapeXml(tMatch[1] || '');
-    }
-
-    strings.push(text);
-  }
+  scanXmlElements(xml, 'si',
+    { boundary: 'space', unclosedError },
+    (attrs, inner) => {
+      strings.push(scanTextRuns(inner || '', unclosedError));
+    });
 
   return strings;
 }
@@ -950,16 +1102,13 @@ function firstSheetPath(files) {
 
   if (workbook && relsFile) {
     const workbookText = workbook.toString('utf8');
-    const sheetTags = workbookText.match(/<sheet\b[^>]*>/g) || [];
+    const sheetTags = scanXmlTags(workbookText, 'sheet');
 
     if (sheetTags.length > 0) {
       const relsText = relsFile.toString('utf8');
       const relTargets = new Map();
-      const relRegex = /<Relationship\b[^>]*>/g;
-      let relMatch;
 
-      while ((relMatch = relRegex.exec(relsText)) !== null) {
-        const tag = relMatch[0];
+      for (const tag of scanXmlTags(relsText, 'Relationship')) {
         const relId = (tag.match(/Id="([^"]+)"/) || [])[1];
         const target = (tag.match(/Target="([^"]+)"/) || [])[1];
 
@@ -1039,15 +1188,19 @@ function parseSheetRows(xml, sharedStrings, withMeta) {
   // تُستورد أسعار عمود مخفي قديم بصمت، والأعمدة التي فُرّغت
   // فعلًا (كان فيها محتوى) تُبلَّغ بحروفها (دفعة Excel).
   const hiddenColIndexes = new Set();
-  const colsMatch = xml.match(/<cols\b[^>]*>([\s\S]*?)<\/cols>/);
+  let colsInner = null;
 
-  if (colsMatch) {
-    const colRegex = /<col\b[^>]*>/g;
-    let colMatch;
+  // أول <cols> فقط كما كان match الأول، وبلا إغلاق = لا
+  // أعمدة مخفية كما كان غياب التطابق، لكن بلا مسح تربيعي.
+  scanXmlElements(xml, 'cols',
+    { boundary: 'word', selfClosing: false },
+    (attrs, inner) => {
+      colsInner = inner;
+      return false;
+    });
 
-    while ((colMatch = colRegex.exec(colsMatch[1])) !== null) {
-      const attrs = colMatch[0];
-
+  if (colsInner !== null) {
+    for (const attrs of scanXmlTags(colsInner, 'col')) {
       if (!/\bhidden="(?:1|true)"/.test(attrs)) {
         continue;
       }
@@ -1067,17 +1220,18 @@ function parseSheetRows(xml, sharedStrings, withMeta) {
   const blankedColIndexes = new Set();
   const errorCells = [];
   const rows = [];
-  const rowRegex =
-    /<row\b([^>]*?)(?:\/>|>([\s\S]*?)<\/row>)/g;
-  let rowMatch;
   let sequentialRow = 0;
+  const unclosedError =
+    'الملف ليس ملف Excel صالحًا: ورقة العمل تالفة ' +
+    '(عنصر غير مغلق) — اطلب نسخة سليمة من الملف';
 
-  while ((rowMatch = rowRegex.exec(xml)) !== null) {
+  scanXmlElements(xml, 'row',
+    { boundary: 'word', unclosedError },
+    (rowAttrs, rowInner) => {
     if (rows.length >= 200000) {
       throw new Error('الملف فيه صفوف أكثر من المعقول — راجع الملف');
     }
     sequentialRow += 1;
-    const rowAttrs = rowMatch[1] || '';
     const declaredRow = Number(
       (rowAttrs.match(/\br="(\d+)"/) || [])[1]
     );
@@ -1085,12 +1239,11 @@ function parseSheetRows(xml, sharedStrings, withMeta) {
       declaredRow > 0 ? declaredRow : sequentialRow;
     const hidden = /\bhidden="(?:1|true)"/.test(rowAttrs);
     const cells = [];
-    const cellRegex = /<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g;
-    let cellMatch;
 
-    while ((cellMatch = cellRegex.exec(rowMatch[2] || '')) !== null) {
-      const attrs = cellMatch[1] || '';
-      const inner = cellMatch[2] || '';
+    scanXmlElements(rowInner || '', 'c',
+      { boundary: 'word', unclosedError },
+      (attrs, cellInner) => {
+      const inner = cellInner || '';
       const ref = (attrs.match(/r="([A-Z]+)\d+"/) || [])[1];
       const type = (attrs.match(/t="([^"]+)"/) || [])[1] || '';
       const col = ref ? columnIndex(ref) : cells.length;
@@ -1101,18 +1254,21 @@ function parseSheetRows(xml, sharedStrings, withMeta) {
       let value = '';
 
       if (type === 'inlineStr') {
-        const tRegex =
-          /<t(?:\s[^>]*)?\/>|<t(?:\s[^>]*)?>([\s\S]*?)<\/t>/g;
-        let tMatch;
-
-        while ((tMatch = tRegex.exec(inner)) !== null) {
-          value += unescapeXml(tMatch[1] || '');
-        }
+        value = scanTextRuns(inner, unclosedError);
       } else {
-        const vMatch = inner.match(/<v\b[^>]*>([\s\S]*?)<\/v>/);
+        // أول <v> فقط، وبلا إغلاق = خلية فارغة كما كان
+        // غياب التطابق، لكن بلا مسح تربيعي على <v> مكررة.
+        let vInner = null;
 
-        if (vMatch) {
-          const raw = unescapeXml(vMatch[1]);
+        scanXmlElements(inner, 'v',
+          { boundary: 'word', selfClosing: false },
+          (vAttrs, foundInner) => {
+            vInner = foundInner;
+            return false;
+          });
+
+        if (vInner !== null) {
+          const raw = unescapeXml(vInner);
 
           if (type === 's') {
             const idx = Number.parseInt(raw, 10);
@@ -1157,14 +1313,14 @@ function parseSheetRows(xml, sharedStrings, withMeta) {
       }
 
       cells[col] = value;
-    }
+      });
 
     if (withMeta) {
       rows.push({ rowNumber, hidden, cells });
     } else {
       rows.push(cells);
     }
-  }
+    });
 
   const hiddenColumns = [...blankedColIndexes]
     .sort((a, b) => a - b)

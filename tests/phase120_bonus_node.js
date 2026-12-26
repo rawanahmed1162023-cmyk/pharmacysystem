@@ -561,15 +561,18 @@ async function main() {
   eq('multi preview inventory 4743', multiPreview.inventoryValue, 4743);
   eq('multi preview difference -1000',
     multiPreview.settlementDifference, -1000);
-  eq('multi preview pnl 0', multiPreview.settlementPnl, 0);
+  // جولة 2026-12-26 00:39: خصم 3743 غطى المدفوع في أ،
+  // و10 علب ب رجعت بلا ائتمان فخسارتها 1000 فورية لا
+  // رسملة في أساس التسعين الباقية فوق سعر فاتورتها.
+  eq('multi preview pnl -1000', multiPreview.settlementPnl, -1000);
   const multiReturn = await call('purchases:return', multiPayload);
   check('multi return', multiReturn.success === true,
     JSON.stringify(multiReturn));
-  eq('multi pnl 0', multiReturn.settlementPnl, 0);
+  eq('multi pnl -1000', multiReturn.settlementPnl, -1000);
   const multiBatchB = one(
     'SELECT * FROM batches WHERE id=?', multiItems[1].batch_id);
   eq('multi B qty 90', multiBatchB.quantity, 90);
-  eq('multi B basis 1000000', basis(multiBatchB), 1000000);
+  eq('multi B basis 900000', basis(multiBatchB), 900000);
 
 
 

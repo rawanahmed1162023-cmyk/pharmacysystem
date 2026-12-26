@@ -26,8 +26,8 @@ check("opened count value is cost-basis delta F(actual)-F(system)",
       "function openedCountAdjustmentValueCents(lot, difference)" in JS
       and "openedCountAdjustmentValueCents(lot, difference)" in JS)
 check("honest permission label both surfaces",
-      "'inventory:adjust': 'الجرد وتعديل التشغيلات'" in JS
-      and "'inventory:adjust': 'الجرد وتعديل التشغيلات'" in HTML
+      "'inventory:adjust': 'الجرد وتعديل التشغيلات وتتبعها — التتبع يكشف اسم مشتري التشغيلة وهاتفه'" in JS
+      and "'inventory:adjust': 'الجرد وتعديل التشغيلات وتتبعها — التتبع يكشف اسم مشتري التشغيلة وهاتفه'" in HTML
       and "'inventory:adjust': 'الجرد وتسوية المخزون'" not in HTML)
 check("no purchase price in inventory lists",
       "شراء: ${Number(batch.purchase_price" not in HTML

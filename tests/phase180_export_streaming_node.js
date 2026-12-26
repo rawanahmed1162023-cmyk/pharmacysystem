@@ -103,6 +103,7 @@ const exportCore = new Function(
   'fs', 'path', 'writeXlsxStreaming',
   extractArrayConst(INDEX_JS, 'const SETTINGS_KEYS = [') + '\n' +
   extractFunction(INDEX_JS, 'function fsyncFile(') +
+  extractFunction(INDEX_JS, 'async function fsyncFileAsync(') +
   extractFunction(INDEX_JS, 'function fsyncDirBestEffort(') +
   extractFunction(INDEX_JS, 'function writeFileAtomic(') +
   INDEX_JS.slice(exportBlockStart, exportBlockEnd) +

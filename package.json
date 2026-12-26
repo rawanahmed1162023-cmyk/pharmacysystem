@@ -62,6 +62,6 @@
     "start": "electron ."
   },
   "type": "commonjs",
-  "version": "2.19.62",
+  "version": "2.19.63",
   "private": true
 }

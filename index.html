@@ -1529,7 +1529,7 @@ input:hover, select:hover, textarea:hover { border-color: #8fb09e; }
 </div>
 <header>
   <h1><img src="icon.png" alt="برشامة" style="width: 42px; height: 42px; border-radius: 10px; vertical-align: -10px; margin-inline-end: 10px;">برشامة Bershama</h1>
-  <p>نظام إدارة الصيدلية والمخزون — الإصدار 2.19.62</p>
+  <p>نظام إدارة الصيدلية والمخزون — الإصدار 2.19.63</p>
   <div id="userBar" class="hidden">
     <span id="currentUserLabel"></span>
     <span id="licenseStatusLabel"></span>
@@ -1864,7 +1864,7 @@ input:hover, select:hover, textarea:hover { border-color: #8fb09e; }
     </div>
     <div>
     <label for="backdatedMoneyLocation">الفلوس فين؟</label>
-    <select id="backdatedMoneyLocation">
+    <select id="backdatedMoneyLocation" data-kb-arrows="move">
       <option value="">اختر مكان الفلوس</option>
       <option value="today_drawer">دخلت درج النهاردة</option>
       <option value="previous_closing">كانت في تقفيل سابق مختوم</option>
@@ -2836,7 +2836,8 @@ function showAppPrompt(message, defaultValue) {
     function cleanup(value) {
       if (settled) return;
       settled = true;
-      overlay.removeEventListener('keydown', onKeydown, true);
+      document.removeEventListener('keydown', onKeydown, true);
+      overlay.removeEventListener('click', onBackdrop);
       okBtn.removeEventListener('click', onOk);
       cancelBtn.removeEventListener('click', onCancel);
       overlay.classList.add('hidden');
@@ -2848,11 +2849,23 @@ function showAppPrompt(message, defaultValue) {
     }
     function onOk() { cleanup(input.value); }
     function onCancel() { cleanup(null); }
+    // نقرة على الرسالة/الخلفية كانت تنقل التركيز لـbody
+    // فيموت Esc وEnter والاختصارات محجوبة (جولة 20:29):
+    // المفاتيح على document بالتقاط طوال فتح المربع،
+    // ونقر الخلفية إلغاء، ونقر جسم الصندوق يعيد التركيز.
+    function onBackdrop(event) {
+      if (event.target === overlay) { cleanup(null); return; }
+      if (event.target !== input && event.target !== okBtn &&
+          event.target !== cancelBtn) {
+        input.focus();
+      }
+    }
     function onKeydown(event) {
       if (event.key === 'Enter' && !event.repeat &&
           !event.isComposing && !event.ctrlKey &&
           !event.altKey && !event.metaKey &&
-          event.target === input) {
+          (event.target === input ||
+           event.target === document.body)) {
         event.preventDefault();
         event.stopPropagation();
         cleanup(input.value);
@@ -2867,7 +2880,8 @@ function showAppPrompt(message, defaultValue) {
         event.stopPropagation();
       }
     }
-    overlay.addEventListener('keydown', onKeydown, true);
+    document.addEventListener('keydown', onKeydown, true);
+    overlay.addEventListener('click', onBackdrop);
     okBtn.addEventListener('click', onOk);
     cancelBtn.addEventListener('click', onCancel);
   });
@@ -2894,6 +2908,15 @@ function appFactChoice(message, safeLabel, explicitLabel) {
   appPromptQueue = result.then(() => {}, () => {});
   return result;
 }
+// تأكيد آمن بديل confirm الأصلي (جولة 20:29): افتراضي
+// الأصلي «موافق» فختم ماسح/Enter ثانية يؤكد تحذيرًا لم
+// يُقرأ (تحت التكلفة، تقفيل بمعدود غلط، حذف). هنا الآمن
+// مركّز وEnter/Esc رجوع، والتنفيذ بضغطة صريحة وحدها.
+function appConfirmSafe(message, explicitLabel) {
+  return appFactChoice(message,
+    'رجوع — لا تنفّذ (Enter)',
+    explicitLabel || 'أيوه، نفّذ');
+}
 function showAppCashMovedChoice(message, safeLabel, explicitLabel) {
   return new Promise(resolve => {
     const overlay = document.getElementById('appChoiceOverlay');
@@ -2916,7 +2939,8 @@ function showAppCashMovedChoice(message, safeLabel, explicitLabel) {
     function cleanup(value) {
       if (settled) return;
       settled = true;
-      overlay.removeEventListener('keydown', onKeydown, true);
+      document.removeEventListener('keydown', onKeydown, true);
+      overlay.removeEventListener('click', onBackdrop);
       safeBtn.removeEventListener('click', onSafe);
       cashBtn.removeEventListener('click', onCash);
       overlay.classList.add('hidden');
@@ -2928,8 +2952,21 @@ function showAppCashMovedChoice(message, safeLabel, explicitLabel) {
     }
     function onSafe() { cleanup(false); }
     function onCash() { cleanup(true); }
+    function onBackdrop(event) {
+      if (event.target === overlay) { cleanup(false); return; }
+      if (event.target !== safeBtn && event.target !== cashBtn) {
+        safeBtn.focus();
+      }
+    }
     function onKeydown(event) {
       if (event.key === 'Escape' && !event.repeat) {
+        event.preventDefault();
+        event.stopPropagation();
+        cleanup(false);
+      } else if (event.key === 'Enter' && !event.repeat &&
+          event.target !== cashBtn) {
+        // Enter الآمن حتى لو ضاع التركيز بنقرة (جولة
+        // 20:29)؛ زر الواقعة المركّز بـTab وحده ينفّذ.
         event.preventDefault();
         event.stopPropagation();
         cleanup(false);
@@ -2938,7 +2975,8 @@ function showAppCashMovedChoice(message, safeLabel, explicitLabel) {
         event.stopPropagation();
       }
     }
-    overlay.addEventListener('keydown', onKeydown, true);
+    document.addEventListener('keydown', onKeydown, true);
+    overlay.addEventListener('click', onBackdrop);
     safeBtn.addEventListener('click', onSafe);
     cashBtn.addEventListener('click', onCash);
   });
@@ -3165,7 +3203,7 @@ function customerDisplayName(customer) {
 // تنبيه صيغة هاتف قبل الحفظ: رقم ناقص رقمًا كان يعدي
 // ويصنع عميلًا مكررًا لا يجده بحث الرقم الصحيح. تنبيه
 // لا منع: أرقام أرضية ودولية مشروعة تمر بتأكيد صريح.
-function confirmCustomerPhoneFormat(phone, label) {
+async function confirmCustomerPhoneFormat(phone, label) {
   const raw = String(phone || '').trim();
   if (!raw) return true;
   // رقمان في خانة واحدة (لصق واتساب) يصنعان رقمًا ثالثًا
@@ -3174,7 +3212,7 @@ function confirmCustomerPhoneFormat(phone, label) {
     .filter(group => group.replace(/\D/g, '').length >= 7);
   const allDigits = normalizeArabic(raw).replace(/\D/g, '');
   if (digitGroups.length >= 2 && allDigits.length >= 18) {
-    return confirm(
+    return await appConfirmSafe(
       'خانة ' + (label || 'رقم التليفون') +
       ' فيها ما يشبه رقمين: «' + raw + '» — احفظ رقمًا ' +
       'واحدًا بس عشان البحث والتكرار يلاقوه. تكمل كده؟'
@@ -3184,7 +3222,7 @@ function confirmCustomerPhoneFormat(phone, label) {
   const egyptianMobile = /^201[0125]\d{8}$/.test(normalized);
   const egyptianLandline = /^20[2-9]\d{7,8}$/.test(normalized);
   if (egyptianMobile || egyptianLandline) return true;
-  return confirm(
+  return await appConfirmSafe(
     (label || 'رقم التليفون') + ' «' + raw + '» شكله مش رقم موبايل ' +
     'مصري معتاد (11 رقمًا يبدأ بـ01) — ممكن يكون ناقص ' +
     'رقمًا. تكمل بيه زي ما هو؟'
@@ -3718,15 +3756,24 @@ function normalizeNumberInputText(text) {
     .replace(/[٠-٩]/g, d => String(d.charCodeAt(0) - 0x660))
     .replace(/[۰-۹]/g, d => String(d.charCodeAt(0) - 0x6F0))
     .replace(/٫/g, '.')
-    .replace(/٬/g, '')
+    .replace(/٬/g, ',')
     .replace(/\s+/g, '');
   if (!converted.includes(',')) {
     return converted;
   }
-  if (/^[+-]?\d{1,3}(,\d{3})+(\.\d+)?$/.test(converted)) {
+  // جزء صحيح صفري لا يكون فاصل آلاف أبدًا (جولة
+  // 2026-12-26 00:39): «0,500» نصف جنيه لا 500، كما
+  // يقرأها البحث أصلًا بشرط [1-9]. تبقى عشرية ظاهرة
+  // فيرفضها فحص الخانتين بصوت في خانات الفلوس.
+  if (/^[+-]?0+,\d+$/.test(converted)) {
+    return converted.replace(',', '.');
+  }
+  if (/^[+-]?[1-9]\d{0,2}(,\d{3})+(\.\d+)?$/
+      .test(converted)) {
     return converted.replace(/,/g, '');
   }
-  if (/^[+-]?\d{1,3}(\.\d{3})+,\d{1,2}$/.test(converted)) {
+  if (/^[+-]?[1-9]\d{0,2}(\.\d{3})+,\d{1,2}$/
+      .test(converted)) {
     return converted.replace(/\./g, '').replace(',', '.');
   }
   if (/^[+-]?\d+,\d{1,2}$/.test(converted)) {
@@ -3780,7 +3827,8 @@ function parsePastedNumberText(rawText) {
   // مسافة داخل الرقم لا تكون إلا فاصل آلاف ثلاثيًا واضحًا
   // (12 500)؛ «100 37.43» رقمان فيُرفض لا يُلحم 10037.43.
   if (/\s/.test(text) &&
-      !/^[+-]?\d{1,3}( \d{3})+(\.\d+)?$/.test(text)) {
+      !/^[+-]?[1-9]\d{0,2}( \d{3})+(\.\d+)?$/
+        .test(text)) {
     return { error:
       'الملصق فيه رقمان أو مسافة ملتبسة — الصق رقمًا واحدًا بس' };
   }
@@ -3873,6 +3921,12 @@ document.addEventListener('input', event => {
     return;
   }
   const integerPart = match[1].replace('-', '');
+  if (/^0+$/.test(integerPart)) {
+    // «0,500» مكتوبة: عشرية ظاهرة لا آلاف (انظر
+    // normalizeNumberInputText) فلا تتحول 500 صامتًا.
+    typedCommaPending = null;
+    return;
+  }
   if (integerPart.length > 3 && !typedCommaPending.chain) {
     // 1234,567 ملتبسة كملصقها: تبقى عشرية ظاهرة فيرفضها
     // فحص الخانتين بصوت، لا تتحول آلافًا بصمت.
@@ -5109,7 +5163,7 @@ async function loadPurchaseHistory() {
                 ? 'نتائج البحث: '
                 : 'عدد فواتير الشراء المعروضة: ') +
               purchases.length) +
-          ' — إجمالي الكل: ' + formatMoney(purchasesTotal) +
+          ' — إجمالي الكل (بدون الافتتاحي): ' + formatMoney(purchasesTotal) +
           ' جنيه';
     }
     if (purchases.length === 0) {
@@ -5171,6 +5225,12 @@ if (purchase.is_opening_stock && currentUserInfo &&
       'سبب عكس قيد المخزون الافتتاحي #' + purchase.id +
       '؟ العكس قبل أول بيع/لمس بس، وبعده التصحيح بالجرد.');
     if (!reason || !reason.trim()) return;
+    if (!await appConfirmSafe(
+      'عكس قيد المخزون الافتتاحي #' + purchase.id +
+      ' (' + (purchase.supplier_name || 'بدون مورد') +
+      ' — ' + purchase.items_count + ' صنف بقيمة ' +
+      formatMoney(Number(purchase.total)) + ' جنيه)؟' +
+      '\nسبب العكس: ' + reason.trim())) return;
     try {
       await api.reverseOpeningStock({
         purchaseId: purchase.id, reason: reason.trim()
@@ -5352,11 +5412,27 @@ async function showPurchaseDetails(purchaseId) {
       ' — المستحق للمورد: ' +
       formatMoney(Number(result.purchase.due_amount || 0)) +
       ' جنيه' +
-      (Number(result.purchase.due_offset || 0) > 0
-        ? ' — منها مرتجعات خُصمت من المستحق: ' +
-          formatMoney(Number(result.purchase.due_offset)) +
-          ' جنيه'
-        : '') +
+      (() => {
+        const offset = purchaseOffsetBreakdown(result.purchase);
+        return (offset.ownApplied > 0
+          ? ' — منها مرتجعات خُصمت من مستحقها: ' +
+            formatMoney(offset.ownApplied) + ' جنيه'
+          : '') +
+        (offset.crossIn > 0
+          ? ' — ومرتجعات من فواتير أخرى لنفس المورد ' +
+            'خُصمت من مستحقها: ' +
+            formatMoney(offset.crossIn) + ' جنيه'
+          : '') +
+        (offset.crossOut > 0
+          ? ' — ومرتجعاتها خُصمت من مستحق فواتير أخرى ' +
+            'لنفس المورد: ' +
+            formatMoney(offset.crossOut) + ' جنيه'
+          : '') +
+        (offset.excess > 0
+          ? ' — وفائض مرتجعات لم يجد مستحقًا بعد: ' +
+            formatMoney(offset.excess) + ' جنيه'
+          : '');
+      })() +
       // الشاشة كالمطبوعة: فائض المرتجعات رُدّ من المورد
       // بكل وسائله لا الكاش وحده، مع تفصيل كل وسيلة.
       (purchaseReturnRefund.total > 0
@@ -5510,8 +5586,22 @@ async function showPurchaseDetails(purchaseId) {
                     return;
                   }
                 }
+                // رد كاش امتص تقفيل فرقه: تصحيح التسجيل
+                // بلا خزينة ودفع فعلي اليوم وحده يخرج،
+                // كعكس دفعة المورد حرفيًا.
+                const cashActuallyMoved =
+                  Number(preview.cashSurplusReversed || 0) > 0
+                    ? await appCashMovedChoice(
+                        'هل هتدفع مبلغ فائض الكاش للمورد ' +
+                        'فعلًا النهاردة؟ لو هتدفع فعلًا ' +
+                        'هيخرج من الدرج. ولو ده تصحيح ' +
+                        'تسجيل بس (المورد ما ردش المبلغ ' +
+                        'أصلًا أو الفرق اتمتص في تقفيل ' +
+                        'سابق) مش هتتعمل حركة خزينة بعد ' +
+                        'تقفيل يغطي المرتجع.')
+                    : false;
                 const previewLine = preview.lines[0] || {};
-                if (!confirm(
+                if (!await appConfirmSafe(
                   'عكس ' + quantity + ' علبة من ' +
                   line.medicine_name + ' ترجع لتشغيلتها ' +
                   '(مخزونها ' + previewLine.stockBefore +
@@ -5531,6 +5621,7 @@ async function showPurchaseDetails(purchaseId) {
                   returnId: purchaseReturn.id,
                   items: [{ returnItemId: line.id, quantity }],
                   reason: reason.trim(),
+                  cashActuallyMoved,
                   ...(recipientNumber.trim()
                     ? { recipientNumber: recipientNumber.trim() }
                     : {}),
@@ -5622,7 +5713,7 @@ async function showPurchaseDetails(purchaseId) {
         const newName = moveSelect.options[
           moveSelect.selectedIndex
         ].textContent;
-        if (!confirm(
+        if (!await appConfirmSafe(
           'نقل فاتورة الشراء #' + result.purchase.id +
           ' من «' +
           (result.purchase.supplier_name || 'غير محدد') +
@@ -5658,12 +5749,12 @@ let purchaseCart = [];
 
 // تنبيه فقط: سعر بيع علبة أقل من جنيه غالبًا علامة عشرية
 // في مكان غلط؛ المستخدم يراجع ويقدر يكمل كما هو.
-function confirmLowBoxSalePrice(price, medicineName) {
+async function confirmLowBoxSalePrice(price, medicineName) {
   const value = Number(price);
   if (!Number.isFinite(value) || value <= 0 || value >= 1) {
     return true;
   }
-  return confirm(
+  return await appConfirmSafe(
     'تنبيه: سعر بيع علبة ' + (medicineName || 'الدواء') +
     ' ' + formatMoney(value) + ' جنيه — أقل من جنيه.\n' +
     'راجع السعر، يمكن العلامة العشرية في مكان غلط.\n' +
@@ -5701,7 +5792,7 @@ function purchasePriceNeedsAlert(item, items) {
       Math.round(targetPrice * 100);
 }
 
-function confirmPurchasePriceAlert(items) {
+async function confirmPurchasePriceAlert(items) {
   const risky = (items || []).filter(item =>
     purchasePriceNeedsAlert(item, items) &&
     !item.purchasePriceAlertConfirmed
@@ -5732,7 +5823,7 @@ function confirmPurchasePriceAlert(items) {
         : (item.currentSellingPrice ?? item.sellingPrice))) +
       ' جنيه).';
   });
-  const confirmed = confirm(
+  const confirmed = await appConfirmSafe(
     lines.join('\n') + '\nتسجيل كده؟'
   );
   if (confirmed) {
@@ -5779,6 +5870,19 @@ function updatePurchaseBonusSummary() {
 function isOpeningStockMode() {
   const box = document.getElementById('purchaseOpeningStock');
   return !!(box && box.checked);
+}
+// بعد حفظ افتتاحي ناجح الوضع لا يلزق (جولة 20:29):
+// فاتورة مورد حقيقية بعده في نفس الجلسة كانت تخرج قيدًا
+// افتتاحيًا بلا مدفوع ولا مستحق. رف ثانٍ يكلّف نقرة واعية.
+function resetOpeningStockModeAfterSave() {
+  const box = document.getElementById('purchaseOpeningStock');
+  if (box && box.checked) {
+    box.checked = false;
+    const counterpart =
+      document.getElementById('purchaseOpeningCounterpart');
+    if (counterpart) counterpart.value = 'capital';
+    syncOpeningStockMode();
+  }
 }
 function syncOpeningStockMode() {
   const opening = isOpeningStockMode();
@@ -5847,7 +5951,7 @@ function updatePurchaseExpiryLive() {
   }
 });
 
-function addPurchaseItem() {
+async function addPurchaseItem() {
   // إضافة أثناء حفظ فاتورة الشراء كانت تُمسح صامتًا عند
   // نجاح الحفظ (جولة 14:29) — نفس حارس سلة البيع.
   if (submitting) {
@@ -6024,12 +6128,12 @@ function addPurchaseItem() {
     return;
   }
 
-  if (!confirmLowBoxSalePrice(item.sellingPrice, item.medicineName)) {
+  if (!await confirmLowBoxSalePrice(item.sellingPrice, item.medicineName)) {
     document.getElementById('purchaseSellingPrice').focus();
     return;
   }
 
-  if (!confirmPurchasePriceAlert([...purchaseCart, item])) {
+  if (!await confirmPurchasePriceAlert([...purchaseCart, item])) {
     return;
   }
 
@@ -6292,7 +6396,7 @@ async function completePurchase() {
   // بونص واصل منفصلًا يُستلم وحده بلا مدفوع ولا مستحق:
   // الخادم يدخله بمجمع صفر وكمية صفرية صريحة.
 
-  if (!confirmPurchasePriceAlert(purchaseCart)) {
+  if (!await confirmPurchasePriceAlert(purchaseCart)) {
     return;
   }
 
@@ -6396,7 +6500,7 @@ async function completePurchase() {
       : '(لن يتغير سعر الرف بلا صلاحية تغيير سعر البيع)')
   ).join('\n');
 
-  const confirmed = confirm(
+  const confirmed = await appConfirmSafe(
     (openingStock
       ? 'حفظ مخزون افتتاحي؟\nالمورد: ' +
         (supplierName || 'بدون مورد') +
@@ -6476,6 +6580,7 @@ async function completePurchase() {
     document.getElementById('purchasePaidNow').value = '';
     document.getElementById('purchaseRecipient').value = '';
     document.getElementById('purchaseRecipientReference').value = '';
+    resetOpeningStockModeAfterSave();
     document.getElementById('purchasePaymentMethod').value = 'cash';
     updatePurchaseDueLive();
     await loadPurchaseHistory();
@@ -6504,7 +6609,7 @@ async function completePurchase() {
       PRICE_STALE: 'confirmStalePrice'
     };
     if (confirmable && confirmFlags[confirmable.prefix] &&
-        confirm(confirmable.text + '\n\nتأكيد الحفظ؟')) {
+        await appConfirmSafe(confirmable.text + '\n\nتأكيد الحفظ؟')) {
       purchase[confirmFlags[confirmable.prefix]] = true;
       purchase.attempt_key =
         durableAttemptKeyFor('purchase', purchase);
@@ -6530,6 +6635,7 @@ async function completePurchase() {
         document.getElementById('purchasePaidNow').value = '';
         document.getElementById('purchaseRecipient').value = '';
         document.getElementById('purchaseRecipientReference').value = '';
+        resetOpeningStockModeAfterSave();
         document.getElementById('purchasePaymentMethod').value = 'cash';
         updatePurchaseDueLive();
         await loadPurchaseHistory();
@@ -6557,7 +6663,7 @@ async function completePurchase() {
     } else {
     const dup = /DUPLICATE_INVOICE:(\d+):([\d.]+):(.*)$/
       .exec(error.message || '');
-    if (dup && confirm(
+    if (dup && await appConfirmSafe(
       'رقم فاتورة المورد ده مسجل قبل كده برقم داخلي ' + dup[1] +
       ' بإجمالي ' + formatMoney(Number(dup[2])) + ' جنيه.\n' +
       'تسجيلها تاني هيضاعف المخزون والفلوس. متأكد؟'
@@ -6600,6 +6706,7 @@ async function completePurchase() {
         document.getElementById('purchasePaidNow').value = '';
         document.getElementById('purchaseRecipient').value = '';
         document.getElementById('purchaseRecipientReference').value = '';
+        resetOpeningStockModeAfterSave();
         document.getElementById('purchasePaymentMethod').value = 'cash';
         updatePurchaseDueLive();
         await loadPurchaseHistory();
@@ -6646,13 +6753,27 @@ async function refreshOpeningPanels() {
     const select =
       document.getElementById('openingSupplierParty');
     if (select) {
+      // هوية الطرف (جولة 20:59): خيار فارغ إلزامي فلا
+      // يُختار الأول افتراضيًا، والاختيار القائم يبقى
+      // بعد إعادة البناء فلا يرجع للأول تحت مسودة
+      // مبلغ/بيان، والمتكرر مميز بالهاتف و#id كبقية
+      // القوائم فلا يلتصق مستحق بمورد غلط بصمت.
+      const previous = select.value;
       select.replaceChildren();
+      const empty = document.createElement('option');
+      empty.value = '';
+      empty.textContent = 'اختر المورد';
+      select.appendChild(empty);
       suppliers.forEach(supplier => {
         const option = document.createElement('option');
         option.value = supplier.id;
-        option.textContent = supplier.name;
+        option.textContent =
+          supplierOptionText(supplier, suppliers);
         select.appendChild(option);
       });
+      select.value = previous &&
+          suppliers.some(s => String(s.id) === previous)
+        ? previous : '';
     }
   } catch (error) { /* القائمة تفضل فارغة بصوت عند الحفظ */ }
   try {
@@ -6660,13 +6781,31 @@ async function refreshOpeningPanels() {
     const select =
       document.getElementById('openingCustomerParty');
     if (select) {
+      const previous = select.value;
       select.replaceChildren();
+      const empty = document.createElement('option');
+      empty.value = '';
+      empty.textContent = 'اختر العميل';
+      select.appendChild(empty);
       customers.forEach(customer => {
         const option = document.createElement('option');
         option.value = customer.id;
-        option.textContent = customer.name;
+        const duplicate = customers.filter(other =>
+          String(other.name || '').replace(/\s+/g, ' ')
+            .trim().toLowerCase() ===
+          String(customer.name || '').replace(/\s+/g, ' ')
+            .trim().toLowerCase()).length > 1;
+        const phoneDigits =
+          String(customer.phone || '').replace(/\D/g, '');
+        option.textContent = customer.name +
+          (duplicate ? ' (#' + customer.id + ')' : '') +
+          (phoneDigits.length >= 4
+            ? ' — ت: …' + phoneDigits.slice(-4) : '');
         select.appendChild(option);
       });
+      select.value = previous &&
+          customers.some(c => String(c.id) === previous)
+        ? previous : '';
     }
   } catch (error) { /* كما فوق */ }
 }
@@ -6699,6 +6838,23 @@ async function addOpeningBalanceFromForm(kind) {
     }
     return;
   }
+  // تأكيد يسمّي الطرف والمبلغ قبل الحفظ (جولة 20:59):
+  // قيد دفتر على غير صاحبه لا لحظة أخيرة تكشفه،
+  // والآمن مركّز فEnter رجوع لا تنفيذ.
+  const partySelect =
+    document.getElementById('opening' + K + 'Party');
+  const partyLabel = partySelect.selectedOptions &&
+      partySelect.selectedOptions[0]
+    ? partySelect.selectedOptions[0].textContent
+    : ('#' + partyId);
+  if (!await appConfirmSafe(
+      'تسجيل رصيد افتتاحي ' + amount.toFixed(2) +
+      ' جنيه على ' +
+      (kind === 'supplier' ? 'المورد «' : 'العميل «') +
+      partyLabel + '»؟\nالبيان: ' + note,
+      'أيوه، سجّل على الطرف ده')) {
+    return;
+  }
   const payload = { kind, partyId, amount, ledgerDate, note };
   // مفتاح محاولة دائم لنية القيد الواحدة: تأكيد منعكس
   // لسؤال التكرار بعد رد ضائع يرجع القيد الأول موسومًا
@@ -6715,7 +6871,7 @@ async function addOpeningBalanceFromForm(kind) {
       const confirmable = confirmPrefixOf(error);
       if (!confirmable ||
           confirmable.prefix !== 'OPENING_DUPLICATE_CONFIRM' ||
-          !confirm(confirmable.text + '\n\nتسجيل قيد إضافي؟')) {
+          !await appConfirmSafe(confirmable.text + '\n\nتسجيل قيد إضافي؟')) {
         throw error;
       }
       openingResult = await api.addOpeningBalance({
@@ -6725,7 +6881,8 @@ async function addOpeningBalanceFromForm(kind) {
     clearDurableAttemptKey(attemptKind);
     savedOpening = true;
     message.textContent = attemptReplayText(openingResult) ||
-      'تم تسجيل الرصيد الافتتاحي.';
+      ('تم تسجيل رصيد افتتاحي ' + amount.toFixed(2) +
+       ' جنيه على «' + partyLabel + '».');
     document.getElementById('opening' + K + 'Amount').value = '';
     document.getElementById('opening' + K + 'Note').value = '';
     // تاريخ الدفتر لا يلتصق بالقيد التالي صامتًا.
@@ -6782,6 +6939,14 @@ async function loadOpeningBalances(kind) {
             'سبب عكس متبقي الرصيد الافتتاحي #' + row.id +
             '؟ المسدد/المحصّل فعليًا لا يُعكس.');
           if (!reason || !reason.trim()) return;
+          // جولة 23:29: تأكيد يسمي الطرف والمبلغ الفعّال —
+          // ضغطة على صف غلط كانت تعكس بلا لحظة تسمية.
+          if (!await appConfirmSafe(
+            'عكس متبقي الرصيد الافتتاحي على «' +
+            (row.party_name || '') + '» بمبلغ فعّال ' +
+            formatMoney(row.effective_cents / 100) +
+            ' جنيه؟\nسبب العكس: ' + reason.trim() +
+            '\nالمسدد/المحصّل فعليًا لا يُعكس.')) return;
           try {
             const result = await api.reverseOpeningBalance({
               openingId: row.id, reason: reason.trim()
@@ -7130,7 +7295,12 @@ async function showSupplierStatement(supplierId) {
           formatMoney((Number(invoice.paid_now) +
             Number(invoice.allocated_payments))) +
             ' جنيه',
-          formatMoney(Number(invoice.due_offset || 0)) + ' جنيه',
+          formatMoney((() => {
+            const offset = purchaseOffsetBreakdown(invoice);
+            return Math.round(
+              (offset.ownApplied + offset.crossIn) * 100
+            ) / 100;
+          })()) + ' جنيه',
           formatMoney(Number(invoice.due)) + ' جنيه'
         ].forEach(value => {
           const cell = document.createElement('td');
@@ -7269,7 +7439,7 @@ async function showSupplierStatement(supplierId) {
         reverseButton.className = 'btn-danger';
         reverseButton.textContent = 'عكس الدفعة';
         reverseButton.addEventListener('click', async () => {
-          if (!confirm(supplierPaymentReverseConfirmText(
+          if (!await appConfirmSafe(supplierPaymentReverseConfirmText(
             entry, selectedSupplierName
           ))) return;
           const reason = await appPrompt(
@@ -7382,7 +7552,7 @@ async function recordSupplierPaymentFromForm() {
 
   // التأكيد يسمّي المورد (2.19.18): مبلغ ووسيلة بلا اسم
   // كانا يمرّان على كشف مورد آخر مفتوح من قبل بصمت.
-  if (!confirm(
+  if (!await appConfirmSafe(
     'تسجيل دفعة سداد للمورد «' +
     (paymentSupplierName ||
       document.getElementById('supplierStatementName')
@@ -7487,7 +7657,7 @@ async function saveSupplierEdit() {
     return;
   }
 
-  if (!confirmCustomerPhoneFormat(
+  if (!await confirmCustomerPhoneFormat(
       document.getElementById('supplierEditPhone').value,
       'رقم تليفون المورد')) {
     document.getElementById('supplierEditPhone').focus();
@@ -7512,7 +7682,7 @@ async function saveSupplierEdit() {
     if (message.includes('DUPLICATE_SUPPLIER_CONFIRM:')) {
       const detail = message
         .split('DUPLICATE_SUPPLIER_CONFIRM:')[1].trim();
-      if (confirm(detail + ' متأكد تحفظ التعديل؟')) {
+      if (await appConfirmSafe(detail + ' متأكد تحفظ التعديل؟')) {
         try {
           editPayload.confirmDuplicateSupplier = true;
           await api.updateSupplier(editPayload);
@@ -7546,7 +7716,7 @@ async function addSupplier() {
       createFormWasJustSaved('supplier')) {
     return;
   }
-  if (!confirmCustomerPhoneFormat(
+  if (!await confirmCustomerPhoneFormat(
       supplier.phone, 'رقم تليفون المورد')) {
     document.getElementById('supplierPhone').focus();
     return;
@@ -7572,7 +7742,7 @@ async function addSupplier() {
     if (message.includes('DUPLICATE_SUPPLIER_CONFIRM:')) {
       const detail = message
         .split('DUPLICATE_SUPPLIER_CONFIRM:')[1].trim();
-      if (confirm(detail + ' متأكد تضيفه موردًا جديدًا؟')) {
+      if (await appConfirmSafe(detail + ' متأكد تضيفه موردًا جديدًا؟')) {
         try {
           supplier.confirmDuplicateSupplier = true;
           supplier.attempt_key =
@@ -8647,14 +8817,14 @@ document.getElementById('salesSearch').addEventListener('keydown', function (eve
     // نجاح الإضافة يصفّر البحث والاختيار داخل addSaleItem
     // والتركيز يرجع هنا للمسح التالي. فشلها يبقي البحث كما
     // هو والتركيز في خانة التصحيح التي حددتها الإضافة.
-    if (addSaleItem()) {
-      this.focus();
-    }
+    addSaleItem().then((added) => {
+      if (added) this.focus();
+    });
   }
 });
 
-function addSaleItemAndRefocus() {
-  if (addSaleItem()) {
+async function addSaleItemAndRefocus() {
+  if (await addSaleItem()) {
     document.getElementById('salesSearch').focus();
   }
 }
@@ -8673,9 +8843,11 @@ document.getElementById('salesQty').addEventListener('keydown', function (event)
     return;
   }
 
-  if (addSaleItem()) {
-    document.getElementById('salesSearch').focus();
-  }
+  addSaleItem().then((added) => {
+    if (added) {
+      document.getElementById('salesSearch').focus();
+    }
+  });
 });
 
 // اختصارات الكاونتر المباشرة (الإصدار 2.17.0 — اعتماد المالك):
@@ -8705,9 +8877,9 @@ function focusSaleField(id) {
 // للوسيلة المختارة والتركيز يقف في خانتها. لو الكاشير بدأ
 // تقسيم بنفسه، الاختصار ينقل التركيز بس ولا يمس مبلغ كتبه —
 // ضغطة بالغلط ما تمسحش تقسيم جاهز.
-function setSalePaymentMethod(fieldId) {
+async function setSalePaymentMethod(fieldId) {
   if (typeof submitting !== 'undefined' && submitting) return;
-  if (!commitFocusedCartQuantity()) return;
+  if (!await commitFocusedCartQuantity()) return;
   if (!paidSplitTouched || paymentMethodIntentField) {
     const { net } = saleMoneySummary();
     if (true) {
@@ -9209,10 +9381,14 @@ document.addEventListener('keydown', function (event) {
     if (active && active.classList &&
         active.classList.contains('cart-qty-input')) {
       event.preventDefault();
-      if (typeof commitFocusedCartQuantity === 'function' &&
-          commitFocusedCartQuantity()) {
-        const search = document.getElementById('salesSearch');
-        if (search) search.focus();
+      if (typeof commitFocusedCartQuantity === 'function') {
+        commitFocusedCartQuantity().then((committed) => {
+          if (committed) {
+            const search =
+              document.getElementById('salesSearch');
+            if (search) search.focus();
+          }
+        });
       }
       return;
     }
@@ -10370,7 +10546,7 @@ function cartBoxEquivalent(medicine, excludeIndex) {
 // والباركود): 30 ثم 30 كانت تعدي بلا سؤال لأن كل إضافة
 // وحدها تحت الحد. othersBoxes ما في السلة من غير البند
 // الجاري، وbeforeTotalBoxes المجموع قبل التغيير كله.
-function confirmAbnormalQuantity(medicine, unit, quantity,
+async function confirmAbnormalQuantity(medicine, unit, quantity,
     othersBoxes, beforeTotalBoxes) {
   const others = othersBoxes || 0;
   const beforeTotal = beforeTotalBoxes === undefined
@@ -10381,7 +10557,7 @@ function confirmAbnormalQuantity(medicine, unit, quantity,
   const unitLabel = unit === 'strip' ? 'شريط'
     : unit === 'tablet' ? 'برشامة' : 'علبة';
   const totalLabel = Math.round(afterTotal * 100) / 100;
-  const confirmed = confirm(beforeTotal > 0
+  const confirmed = await appConfirmSafe(beforeTotal > 0
     ? 'مجموع «' + medicine.name + '» في الفاتورة هيوصل لما ' +
       'يعادل ' + totalLabel + ' علبة، أكبر بكتير من المعتاد، متأكد؟'
     : 'الكمية ' + quantity + ' ' + unitLabel + ' من «' +
@@ -10391,7 +10567,7 @@ function confirmAbnormalQuantity(medicine, unit, quantity,
   return confirmed;
 }
 
-function addSaleItem() {
+async function addSaleItem() {
   // إضافة بزر قبل انقضاء debounce البحث: فرّغ الرسم
   // المعلّق حتى يكون الاختيار لنتائج النص الحالي.
   flushCounterSearch();
@@ -10443,7 +10619,7 @@ function addSaleItem() {
     return false;
   }
 
-  if (!confirmAbnormalQuantity(medicine, unit, quantity,
+  if (!await confirmAbnormalQuantity(medicine, unit, quantity,
       cartBoxEquivalent(medicine))) {
     focusSaleField('salesQty');
     return false;
@@ -10569,7 +10745,7 @@ function focusCartQuantityInput(index) {
 // إضافته؛ الآن تُعدَّل في مكانها مع إعادة فحص المخزون بنفس
 // منطق الإضافة (بأصغر وحدة للأدوية المعرّفة، وبالعلب لغيرها)
 // وأي تجاوز يرجع بالقيمة القديمة مع رسالة تذكر المتاح.
-function setCartLineQuantity(index, rawValue) {
+async function setCartLineQuantity(index, rawValue) {
   // تعديل كمية أثناء إتمام جارٍ ممنوع (دفعة البحث
   // والباركود): القيمة ترجع لما في الفاتورة المرسلة.
   if (submitting) {
@@ -10595,7 +10771,7 @@ function setCartLineQuantity(index, rawValue) {
   const medicine = medicines.find(m => m.id === item.id);
 
   if (medicine && quantity > item.quantity &&
-      !confirmAbnormalQuantity(medicine, item.unit || 'box',
+      !await confirmAbnormalQuantity(medicine, item.unit || 'box',
         quantity, cartBoxEquivalent(medicine, index),
         cartBoxEquivalent(medicine))) {
     renderSaleItems();
@@ -10666,7 +10842,7 @@ function setCartLineQuantity(index, rawValue) {
 // (دفعة رحلة البيع): تعديل 1 إلى 3 ثم F9 من نفس الخانة
 // كان يبيع واحدة لأن change لا يقع قبل الإتمام. قيمة
 // مرفوضة توقف الإتمام ولا تبيع بالكمية القديمة بصمت.
-function commitFocusedCartQuantity() {
+async function commitFocusedCartQuantity() {
   const active = document.activeElement;
   if (!active || !active.classList ||
       !active.classList.contains('cart-qty-input')) {
@@ -10679,7 +10855,8 @@ function commitFocusedCartQuantity() {
   if (String(saleItems[index].quantity) === String(active.value).trim()) {
     return true;
   }
-  const committed = setCartLineQuantity(index, active.value);
+  const committed =
+    await setCartLineQuantity(index, active.value);
   if (!committed) {
     const recreated = document.querySelector(
       '.cart-qty-input[data-sale-index="' + index + '"]'
@@ -11245,7 +11422,7 @@ function currentSaleDiscount(subtotal) {
 // وإجمالي السلة لتبدأ منها — اشتقاق تقريبي بطبيعته لأن
 // النسب الصحيحة وحدها المسموحة ومبلغًا مقرّبًا قد لا تقابله
 // نسبة دقيقة.
-function onSaleDiscountTypeChange() {
+async function onSaleDiscountTypeChange() {
   const typeSelect = document.getElementById('saleDiscountType');
   const valueInput = document.getElementById('saleDiscountValue');
   const newType = typeSelect.value;
@@ -11273,7 +11450,7 @@ function onSaleDiscountTypeChange() {
 
     if (effective > 0 &&
         Math.abs(derivedEffective - effective) > 0.004 &&
-        !confirm(
+        !await appConfirmSafe(
           'التبديل للنسبة هيغيّر الخصم من ' +
           formatMoney(effective) + ' جنيه إلى ' +
           formatMoney(derivedEffective) + ' جنيه (' +
@@ -11617,7 +11794,11 @@ submitOnEnter('purchaseExpiry', addPurchaseItem);
 // الثاني آخر الصفحة بعد وجود العناصر.
 // دفعة المورد نفس النمط: مبلغ→وسيلة→ملاحظات ثم الحفظ.
 enterNext('supplierPaymentAmount', 'supplierPaymentMethod');
-enterNext('supplierPaymentMethod', 'supplierPaymentNotes');
+enterNext('supplierPaymentMethod', 'supplierPaymentRecipient');
+enterNext('supplierPaymentRecipient',
+  'supplierPaymentRecipientReference');
+enterNext('supplierPaymentRecipientReference',
+  'supplierPaymentNotes');
 submitOnEnter('supplierPaymentNotes', recordSupplierPaymentFromForm);
 
 
@@ -12182,7 +12363,17 @@ async function refreshBackupUi() {
       if (badge) {
         badge.textContent += ' — ' + externalText +
           (status.external_stale
-            ? ' — ⚠ اعمل نسخة على فلاشة دلوقتي' : '');
+            ? ' — ⚠ اعمل نسخة على فلاشة دلوقتي' : '') +
+          // الدليل يعد أن بطاقة الرئيسية تنبّه لقرب
+          // نفاد المساحة وفشل التلقائية (جولة 21:59):
+          // كانتا في قسم النسخ وحده فلا يراهما المالك
+          // من الرئيسية أصلًا.
+          (status.space_warning
+            ? ' — ⚠ ' + status.space_warning : '') +
+          (status.last_auto_error
+            ? ' — ⚠ آخر نسخة تلقائية فشلت: ' +
+              friendlyErrorMessage(status.last_auto_error)
+            : '');
       }
       if (line) {
         line.textContent += ' — ' + externalText;
@@ -12200,6 +12391,10 @@ async function refreshBackupUi() {
         }
         if (status.space_warning) {
           line.textContent += ' — ⚠ ' + status.space_warning;
+        }
+        if (status.inspect_fallback) {
+          line.textContent += ' — ⚠ ' +
+            status.inspect_fallback.message;
         }
         if (status.external_stale) {
           line.textContent +=
@@ -12608,8 +12803,9 @@ function applyRoleVisibility() {
     ['treasuryHistoryPanel', 'treasury:view'],
     ['purchaseCreatePanel', 'purchases:create'],
     ['purchaseHistoryPanel', ['purchases:view', 'purchases:return']],
-    ['customerAddPanel', 'customers:view'],
-    ['customerPaymentPanel', 'customers:view'],
+    ['customerAddPanel', ['customers:view', 'customers:manage']],
+    ['customerPaymentPanel',
+      ['customers:view', 'customers:manage']],
     ['requestAddPanel', 'requests:view'],
     // المرحلة 6و: لوحات تقارير المالك تُخفى عن الورديات داخل
     // قسم التقارير نفسه، حتى تصل الوردية للوحة تقفيل ورديتها
@@ -12809,7 +13005,7 @@ async function enterTrainingMode() {
     : '';
 
   if (
-    !confirm(
+    !await appConfirmSafe(
       cartWarning +
       'سيتم إغلاق البرنامج وإعادة فتحه في وضع التدريب ' +
       'ببيانات تجريبية منفصلة تمامًا عن بيانات صيدليتك.\n' +
@@ -12838,7 +13034,7 @@ async function enterTrainingMode() {
 
 async function exitTrainingMode() {
   if (
-    !confirm('الخروج من وضع التدريب والعودة إلى بيانات الصيدلية الحقيقية؟')
+    !await appConfirmSafe('الخروج من وضع التدريب والعودة إلى بيانات الصيدلية الحقيقية؟')
   ) {
     return;
   }
@@ -12993,7 +13189,7 @@ async function doSetupOwner() {
   // تأجيل سؤال الأمان مسموح بقرار المالك، لكن بتحذير صريح
   // قبل إنشاء الحساب لا بتلميح خفيف بعده.
   if (!securityQuestion || !securityAnswer.trim()) {
-    const proceed = confirm(
+    const proceed = await appConfirmSafe(
       'انت ما ضبطتش سؤال أمان.\n' +
       'لو نسيت كلمة مرور المالك مش هتقدر تستعيدها بنفسك، ' +
       'والحل الوحيد هيبقى كود استعادة من البائع.\n' +
@@ -13072,7 +13268,23 @@ function clearSessionState() {
   setValue('expenseRecipient', '');
   setValue('expenseRecipientReference', '');
   setValue('expenseNotes', '');
-  // وضع المخزون الافتتاحي لا يعبر الجلسات.
+  // مسودة البيع السابق لا تعبر الخروج/تبديل الوردية
+  // (جولة 21:39): بقاؤها كان يسجّل بيعًا عاديًا سريعًا
+  // بتاريخ وسبب ومكان فلوس عملية سابقة بصمت. استعادة
+  // قفل الخمول لصاحبها بتنبيه تبقى كما هي.
+  const backdatedToggleEl =
+    document.getElementById('backdatedSaleToggle');
+  if (backdatedToggleEl) backdatedToggleEl.checked = false;
+  setValue('backdatedSaleDate', '');
+  setValue('backdatedReason', '');
+  setValue('backdatedMoneyLocation', '');
+  hide('backdatedSaleFields');
+  // وضع المخزون الافتتاحي لا يعبر الجلسات، وحقوله
+  // الفرعية معه: مقابل وقيمة رف وبقايا قديمة كانت
+  // تُورث لأول صنف افتتاحي في الجلسة التالية.
+  setValue('purchaseOpeningCounterpart', 'capital');
+  setValue('purchaseOpeningBasisTotal', '');
+  setValue('purchaseOpeningLoose', '');
   const openingBoxEl =
     document.getElementById('purchaseOpeningStock');
   if (openingBoxEl && openingBoxEl.checked) {
@@ -14128,6 +14340,22 @@ async function onIdleTimeout() {
   }
 );
 
+// عجلة الماوس فوق خانة رقم/تاريخ/قائمة مركّزة كانت
+// تغيّر قيمتها صامتًا أثناء تمرير الصفحة (جولة 22:39؛
+// الأسهم محروسة أصلًا لنفس السبب). المنع فوق الخانة
+// المركّزة وحدها، والتمرير يعمل بمجرد إبعاد المؤشر.
+window.addEventListener('wheel', (event) => {
+  const active = document.activeElement;
+  if (!active || event.target !== active) return;
+  const tag = active.tagName;
+  const type = (active.type || '').toLowerCase();
+  if (tag === 'SELECT' || (tag === 'INPUT' &&
+      ['number', 'date', 'time', 'month', 'week',
+       'datetime-local'].includes(type))) {
+    event.preventDefault();
+  }
+}, { passive: false });
+
 document.getElementById('loginBtn')
   .addEventListener('click', doLogin);
 
@@ -14515,7 +14743,7 @@ async function loadUsers() {
           toggleButton.disabled = true;
           // تأكيد قبل التعطيل بالاسم والعاقبة (الإصدار 2.6.0
           // — و-ت16): التعطيل يمنع الدخول فورًا ولا يمسح شيئًا.
-          if (user.is_active && !confirm(
+          if (user.is_active && !await appConfirmSafe(
             'تعطيل حساب «' + user.display_name + ' (' +
             user.username + ')»؟\n' +
             'مش هيقدر يسجل دخول لحد ما تفعّله تاني — عملياته ' +
@@ -14527,7 +14755,7 @@ async function loadUsers() {
           // التفعيل بنقرة واحدة كان يعيد موظفًا مشي بكلمة
           // مروره القديمة وصلاحياته المخصصة بصمت (جولة
           // 23:13)؛ تأكيد متماثل مع التعطيل.
-          if (!user.is_active && !confirm(
+          if (!user.is_active && !await appConfirmSafe(
             'تفعيل حساب «' + user.display_name + ' (' +
             user.username + ')»؟\n' +
             'هيرجع يقدر يسجل دخول بكلمة مروره القديمة ' +
@@ -14712,7 +14940,7 @@ const PERMISSION_LABELS = {
   'sales:view': 'عرض سجل الفواتير وإعادة طباعتها',
   'sales:return': 'مرتجعات البيع',
   'suppliers:view': 'عرض الموردين وكشوف حساباتهم',
-  'suppliers:add': 'إضافة/تعديل الموردين',
+  'suppliers:add': 'إضافة/تعديل الموردين — تفتح قائمتهم بهواتفهم وعناوينهم ومستحقاتهم وكشوف حساباتهم',
   'purchases:create': 'تسجيل المشتريات ودفع مستحقات الموردين',
   'purchases:view': 'عرض سجل المشتريات',
   'purchases:return':
@@ -14723,13 +14951,13 @@ const PERMISSION_LABELS = {
   'reports:view': 'عرض التقارير والأرباح والمصروفات — تنبيه: منحها لغير المالك يكشف رواتب الموظفين وتسوية المالك، ولا تُحفظ إلا بتأكيد واعٍ',
   'treasury:view': 'عرض الخزينة وحركاتها — تنبيه: منحها لغير المالك يكشف رواتب الموظفين وتسوية المالك، ولا تُحفظ إلا بتأكيد واعٍ',
   'treasury:manual': 'حركات خزينة يدوية',
-  'inventory:adjust': 'الجرد وتعديل التشغيلات',
+  'inventory:adjust': 'الجرد وتعديل التشغيلات وتتبعها — التتبع يكشف اسم مشتري التشغيلة وهاتفه',
   'audit:view': 'عرض سجل العمليات — تنبيه: منحها لغير المالك يكشف رواتب الموظفين وتسوية المالك، ولا تُحفظ إلا بتأكيد واعٍ',
-  'customers:view': 'عرض العملاء وإضافة عميل وتسجيل دفعاته',
-  'customers:manage': 'تعديل/حذف العملاء وحذف دفعاتهم',
+  'customers:view': 'عرض العملاء بهواتفهم وديونهم وكشوفهم وملاحظاتهم وإضافة عميل وتسجيل دفعاته',
+  'customers:manage': 'عرض العملاء بهواتفهم وديونهم وإضافتهم وتسجيل دفعاتهم وتعديلهم وحذفهم وحذف دفعاتهم',
   'customers:prescription-note': 'تحديث ملحوظة روشتة العميل المزمن فقط',
-  'requests:view': 'عرض طلبات العملاء وتسجيلها وتعديلها وربطها وتغيير حالتها وإعادة فتحها',
-  'requests:manage': 'عرض طلبات العملاء بهواتفها وحذفها نهائيًا',
+  'requests:view': 'عرض طلبات العملاء بهواتفهم وتسجيلها وتعديلها وربطها وتغيير حالتها وإعادة فتحها',
+  'requests:manage': 'عرض قائمة طلبات العملاء بهواتفها وحذفها نهائيًا (الهواتف ظاهرة لصلاحية العرض أصلًا أيضًا)',
   'training:enter': 'دخول وضع التدريب'
 };
 
@@ -14765,10 +14993,12 @@ function openUserPermissionsPanel(user) {
     list.appendChild(wrapper);
   });
 
-  document.getElementById('userPermissionsPanel')
-    .classList.remove('hidden');
-  const firstBox = list.querySelector('input[type="checkbox"]');
-  if (firstBox) firstBox.focus();
+  const permissionsPanel =
+    document.getElementById('userPermissionsPanel');
+  permissionsPanel.classList.remove('hidden');
+  // جولة 23:29: التركيز على اللوحة لا أول مربع اختيار —
+  // مسافة تمرير كانت تقلب صلاحية عرض أسعار الشراء صامتًا.
+  permissionsPanel.focus();
 }
 
 let savePermissionsInFlight = false;
@@ -14807,7 +15037,7 @@ async function saveUserPermissions() {
   if (salaryVisible.length > 0) {
     const names = salaryVisible
       .map(code => PERMISSION_LABELS[code] || code).join('\n• ');
-    salaryVisibilityAcknowledged = confirm(
+    salaryVisibilityAcknowledged = await appConfirmSafe(
       'تنبيه رواتب: منح الصلاحيات دي لغير المالك:\n• ' +
       names +
       '\nهيكشف لهذا الحساب رواتب الموظفين وتسوية ' +
@@ -15304,9 +15534,21 @@ async function loadBackups() {
 
     const backupsSummary = document.getElementById('backupsSummary');
     if (backupsSummary) {
+      // جولة 23:29: التالفة المحفوظة للدعم لا تُعدّ نسخة
+      // رجوع — العدد يفرّق نقاط الرجوع عن غيرها.
+      const restorePoints = files.filter(file =>
+        file.kind !== 'corrupt' &&
+        file.kind !== 'pre-owner' &&
+        file.hasActiveOwner).length;
+      const corruptCount = files.filter(file =>
+        file.kind === 'corrupt').length;
       backupsSummary.textContent = files.length === 0
         ? 'لا نسخ محفوظة بعد — اعمل نسخة يدوية على فلاشة.'
-        : 'عدد النسخ المحفوظة في المجلد: ' + files.length + ' نسخة';
+        : 'نقاط الرجوع المحفوظة في المجلد: ' + restorePoints +
+          ' نسخة' + (corruptCount
+            ? ' + ' + corruptCount +
+              ' ملف تالف محفوظ للدعم (مش نقطة رجوع)'
+            : '');
     }
 
     if (files.length === 0) {
@@ -15328,7 +15570,13 @@ async function loadBackups() {
           ? 'نسخة أمان قبل استعادة'
           : file.kind === 'auto'
             ? 'نسخة تلقائية'
-            : 'أخرى',
+            : file.kind === 'corrupt'
+              ? 'قاعدة تالفة محفوظة للدعم — مش نسخة رجوع'
+              : file.kind === 'pre-upgrade'
+                ? 'لقطة قبل ترقية'
+                : file.kind === 'pre-owner'
+                  ? 'لقطة قبل إنشاء المالك'
+                  : 'أخرى',
         (file.size / 1024).toFixed(1) + ' KB',
         // وقت محلي مفهوم، لا UTC خام مضلل جنب أوقات محلية.
         file.modifiedAt
@@ -15415,7 +15663,7 @@ async function doExportAll(format) {
 
   // تحذير محتوى حساس قبل التصدير الشامل: الملف فيه سجل
   // العمليات وملاحظات الورديات وتليفونات وأسعار شراء.
-  if (!confirm(
+  if (!await appConfirmSafe(
     'الملف ده فيه بيانات صيدليتك كلها ما تبعتهوش لأي حد ' +
     'ولو البائع، إلا لو انت بنفسك قررت ولمين بالظبط.\n' +
     'التصدير الشامل فيه بيانات حساسة: سجل العمليات، ' +
@@ -15482,7 +15730,7 @@ async function doRestoreBackup() {
   const message = document.getElementById('backupMessage');
   message.textContent = '';
 
-  const confirmed = confirm(
+  const confirmed = await appConfirmSafe(
     'تحذير: الاستعادة تستبدل البيانات الحالية بالكامل ببيانات ' +
     'النسخة المختارة. سيأخذ البرنامج نسخة أمان من البيانات ' +
     'الحالية تلقائيًا قبل الاستبدال، ثم يعيد التشغيل.\n' +
@@ -15955,7 +16203,7 @@ document.getElementById('medicineForm').addEventListener('submit', async functio
  }
 
   if (medicine.selling_price < 1 &&
-      !confirm(
+      !await appConfirmSafe(
         'تنبيه: سعر بيع العلبة ' +
         formatMoney(medicine.selling_price) +
         ' جنيه — أقل من جنيه.\n' +
@@ -15997,7 +16245,7 @@ document.getElementById('medicineForm').addEventListener('submit', async functio
                   confirmable.prefix ===
                     'DUPLICATE_MEDICINE_CARD_CONFIRM'
                 ? 'confirmDuplicateMedicineCard' : null;
-          if (!flag || updatePayload[flag] || !confirm(
+          if (!flag || updatePayload[flag] || !await appConfirmSafe(
               confirmable.text + '\n\nتأكيد الحفظ؟')) {
             throw updateError;
           }
@@ -16031,7 +16279,7 @@ document.getElementById('medicineForm').addEventListener('submit', async functio
       }
       const detail = text
         .split('DUPLICATE_MEDICINE_CARD_CONFIRM:')[1].trim();
-      if (!confirm(detail + '\n\nمتأكد تنشئ بطاقة جديدة؟')) {
+      if (!await appConfirmSafe(detail + '\n\nمتأكد تنشئ بطاقة جديدة؟')) {
         return;
       }
       medicine.confirmDuplicateMedicineCard = true;
@@ -16478,9 +16726,9 @@ function importSummaryLines(summary) {
 
 // تأكيد واحد قبل الحفظ بنفس أرقام إعلان النتيجة، محسوبًا
 // خادميًا بلا كتابة — بلا شاشة ربط أعمدة (دفعة Excel).
-function confirmImportSummary(summary) {
+async function confirmImportSummary(summary) {
   const lines = importSummaryLines(summary);
-  return confirm(
+  return await appConfirmSafe(
     'استيراد ' + summary.rowCount + ' صف من الملف؟' +
     (lines.length > 0
       ? '\n\n' + lines.join('\n')
@@ -16620,6 +16868,47 @@ function purchasePriceDifferenceLines(result) {
   return lines;
 }
 
+// تنبيه فروق بطاقة الصنف في الاستيراد (جولة 00:19):
+// تصحيح الاسم العربي أو حد النواقص في الملف لصنف مسجل
+// أو مكرر داخل الملف لا يُطبَّق ولا يضيع صامتًا.
+function cardDifferenceLines(result) {
+  const diffs = (result && result.cardDifferences) || [];
+  if (diffs.length === 0) return [];
+  const lines = [
+    'تنبيه بطاقات أصناف: ' + diffs.length +
+    ' صنف اسمه العربي أو حد نواقصه في الملف مختلف عن ' +
+    'بطاقتك الحالية أو عن أول صف له داخل الملف نفسه — ' +
+    'الاستيراد لم يغيّر أي بطاقة قائمة، ' +
+    'راجعها وعدّل يدويًا لو التصحيح مقصود:'
+  ];
+  diffs.slice(0, 20).forEach(diff => {
+    const parts = [];
+    if (diff.fileArabicName) {
+      parts.push('الاسم العربي ' +
+        (diff.existingArabicName
+          ? '«' + diff.existingArabicName + '»'
+          : 'بلا اسم عربي') +
+        ' ← «' + diff.fileArabicName + '»');
+    }
+    if (diff.fileMinStock !== null &&
+        diff.fileMinStock !== undefined) {
+      parts.push('حد النواقص ' + diff.existingMinStock +
+        ' ← ' + diff.fileMinStock);
+    }
+    lines.push('• ' + diff.name +
+      (diff.source === 'file'
+        ? ' (أول صف في الملف صف ' + diff.firstRow +
+          ' ← صف لاحق صف ' + diff.row + ')'
+        : ' (صف ' + diff.row + ')') +
+      ': ' + parts.join('؛ '));
+  });
+  if (diffs.length > 20) {
+    lines.push('...و' + (diffs.length - 20) +
+      ' صنفًا آخر مختلف البطاقة.');
+  }
+  return lines;
+}
+
 // بطاقات أخ أنشأها الاستيراد بباركود مختلف تُعلن
 // بأخواتها حتى لا ينقسم المخزون صامتًا.
 function duplicateCardsCreatedLines(result) {
@@ -16676,6 +16965,9 @@ async function showImportResult(result) {
     lines.push(line);
   });
   purchasePriceDifferenceLines(result).forEach(line => {
+    lines.push(line);
+  });
+  cardDifferenceLines(result).forEach(line => {
     lines.push(line);
   });
   duplicateCardsCreatedLines(result).forEach(line => {
@@ -16742,7 +17034,7 @@ document.getElementById('importCsvBtn').addEventListener('click', async function
       const base64 = await readFileAsBase64(file);
       const summary = await api.importMedicinesXlsxSummary(base64);
 
-      if (!confirmImportSummary(summary)) {
+      if (!await confirmImportSummary(summary)) {
         showImportLines(['اتلغى الاستيراد قبل الحفظ.']);
         return;
       }
@@ -16781,7 +17073,7 @@ document.getElementById('importCsvBtn').addEventListener('click', async function
     const summary = await api.importMedicinesSummary(
       medicines, meta);
 
-    if (!confirmImportSummary(summary)) {
+    if (!await confirmImportSummary(summary)) {
       showImportLines(['اتلغى الاستيراد قبل الحفظ.']);
       return;
     }
@@ -16882,7 +17174,7 @@ async function searchDrugDirectory() {
 }
 
 async function importDrugDirectory(payload, confirmText) {
-  if (confirmText && !confirm(confirmText)) return;
+  if (confirmText && !await appConfirmSafe(confirmText)) return;
 
   try {
     const result = await api.importDrugDirectory(payload);
@@ -16899,6 +17191,9 @@ async function importDrugDirectory(payload, confirmText) {
       lines.push(line);
     });
     definitionDifferenceLines(result).forEach(line => {
+      lines.push(line);
+    });
+    cardDifferenceLines(result).forEach(line => {
       lines.push(line);
     });
     duplicateCardsCreatedLines(result).forEach(line => {
@@ -17241,7 +17536,7 @@ function renderMedicines() {
       try {
         if (!m.is_archived) {
           const info = await api.getMedicineArchiveInfo(m.id);
-          if (!confirm(
+          if (!await appConfirmSafe(
             'أرشفة «' + info.name + '»؟\n' +
             'المخزون دلوقتي: ' + info.locked_boxes +
             ' علبة مقفلة' +
@@ -17327,7 +17622,7 @@ function renderMedicines() {
           if (!confirmable ||
               confirmable.prefix !==
                 'DUPLICATE_MEDICINE_CARD_CONFIRM' ||
-              !confirm(confirmable.text +
+              !await appConfirmSafe(confirmable.text +
                 '\n\nتأكيد إلغاء الأرشفة؟')) {
             throw archiveError;
           }
@@ -17352,7 +17647,7 @@ function renderMedicines() {
     deleteButton.className = 'btn-danger';
 
     deleteButton.addEventListener('click', async () => {
-      if (!confirm(
+      if (!await appConfirmSafe(
         'حذف «' + m.name + '» نهائيًا؟\n' +
         'سعر بيعه ' + formatMoney(m.selling_price) +
         ' جنيه ومخزونه ' + (m.quantity || 0) + ' علبة.\n' +
@@ -17535,7 +17830,7 @@ async function completeSale() {
 
   // كمية معدلة والتركيز واقف في خانتها تُثبت أولًا،
   // والمرفوض منها يوقف الإتمام (دفعة رحلة البيع).
-  if (!commitFocusedCartQuantity()) {
+  if (!await commitFocusedCartQuantity()) {
     return;
   }
 
@@ -17586,7 +17881,7 @@ async function completeSale() {
       sum + Number(item.priceChangedFrom) * item.quantity, 0);
     const newTotal = priceChangedLines.reduce((sum, item) =>
       sum + item.price * item.quantity, 0);
-    if (!confirm(
+    if (!await appConfirmSafe(
       'سعر أصناف في السلة اتغير بعد إضافتها:\n' +
       priceChangedLines.map(item =>
         '«' + item.name + '» كان ' +
@@ -17600,7 +17895,7 @@ async function completeSale() {
       return;
     }
   }
-  if (saleMedicinesLoadFailed && !confirm(
+  if (saleMedicinesLoadFailed && !await appConfirmSafe(
       'الأدوية ما اتحملتش آخر مرة، فأسعار السلة المعروضة ' +
       'قد تكون قديمة والخادم هيسعّر بالحالي عند الحفظ. ' +
       'تتمم البيع كده؟')) {
@@ -17673,7 +17968,7 @@ async function completeSale() {
       (cashDue > 0 && changeDue > 500 &&
         received > cashDue * 3) ||
       (cashDue === 0 && received > 0);
-    if (receivedAbnormal && !confirm(
+    if (receivedAbnormal && !await appConfirmSafe(
         'المستلم من العميل ' + formatMoney(received) +
         ' جنيه والكاش المستحق ' + formatMoney(cashDue) +
         ' جنيه، والباقي هيبقى ' + formatMoney(changeDue) +
@@ -17702,7 +17997,7 @@ async function completeSale() {
     const discountPercent = discount / subtotalForWarn * 100;
     if (Number.isFinite(warnPercent) && warnPercent > 0 &&
         discountPercent > warnPercent) {
-      const confirmed = confirm(
+      const confirmed = await appConfirmSafe(
         'الخصم ' + formatMoney(discount) + ' جنيه (' +
         discountPercent.toFixed(1) + '٪)، متأكد؟'
       );
@@ -17869,7 +18164,7 @@ async function completeSale() {
         isBackdatedDuplicate
           ? 'BACKDATED_DUPLICATE:' : 'BELOW_COST_CONFIRM:'
       )[1].trim();
-      if (confirm(detail + ' — متأكد تكمل البيع؟')) {
+      if (await appConfirmSafe(detail + ' — متأكد تكمل البيع؟')) {
         submitting = false;
         setSaveButtonBusy(completeSaleBtn, false);
         if (isBackdatedDuplicate) {
@@ -17925,7 +18220,7 @@ async function completeSale() {
           const retryMessage =
             String(retryError.message || '');
           if (retryMessage.includes('BELOW_COST_CONFIRM:') &&
-              confirm(retryMessage
+              await appConfirmSafe(retryMessage
                 .split('BELOW_COST_CONFIRM:')[1].trim() +
                 ' — متأكد تكمل البيع؟')) {
             payload.confirmBelowCost = true;
@@ -18011,7 +18306,7 @@ function resetSaleForm() {
 
 // إلغاء الفاتورة الحالية (الإصدار 2.6.0 — و-ك6): تأكيد
 // واحد إن كانت السلة غير فارغة، ثم تصفير كامل.
-function cancelCurrentSale() {
+async function cancelCurrentSale() {
   // إلغاء أثناء إرسال الإتمام لا يلغي شيئًا (دفعة البحث
   // والباركود) وكان يمسح سلة بيع جارٍ تسجيله.
   if (submitting) {
@@ -18020,7 +18315,7 @@ function cancelCurrentSale() {
   }
 
   if (saleItems.length > 0) {
-    const confirmed = confirm(
+    const confirmed = await appConfirmSafe(
       'إلغاء الفاتورة الحالية؟ ستُمسح كل الأصناف المضافة (' +
       saleItems.length + ' صنف — ' + saleIdentityText() +
       ') ولن تُحفظ أي بيانات.'
@@ -18037,14 +18332,14 @@ function cancelCurrentSale() {
 
 // بدء فاتورة جديدة صراحة (الإصدار 2.6.0 — س-ت8): يصفّر
 // النموذج ويخفي أزرار/رسائل الفاتورة السابقة ويركّز البحث.
-function startNewSale() {
+async function startNewSale() {
   if (submitting) {
     alert('فيه إتمام بيع شغال دلوقتي — استنى نتيجته الأول.');
     return;
   }
   // بدء جديد فوق سلة قائمة لا يمسحها صامتًا (ازدحام
   // دفعة 1/2): تأكيد بهويتها أولًا.
-  if (saleItems.length > 0 && !confirm(
+  if (saleItems.length > 0 && !await appConfirmSafe(
       'فيه فاتورة حالية مفتوحة (' + saleIdentityText() +
       ')؛ بدء فاتورة جديدة هيمسحها. تكمل؟')) {
     return;
@@ -18654,14 +18949,18 @@ function renderCustomers() {
         deleteButton.className = 'btn-danger';
         deleteButton.addEventListener('click', async () => {
           // تأكيد بالاسم والمبلغ والعاقبة (الإصدار 2.6.0 — و-ت15)
-          if (!confirm(
+          if (!await appConfirmSafe(
             'حذف العميل «' + customer.name + '»؟\n' +
             'مستحقه الحالي: ' + customerBalanceLabel(customer.balance) +
             '\nلو له فواتير أو دفعات أو دين افتتاحي مسجل ' +
             'الحذف هيترفض ' +
             'حفاظًا على تاريخه المالي. ولو ما لهوش حركات ' +
             'هيتحذف نهائيًا ومش هيبقى متاح لبيع آجل أو ' +
-            'تحصيل جديد.'
+            'تحصيل جديد.' +
+            (customer.notes
+              ? '\nتنبيه: عنده ملحوظة روشتة مسجلة هتتحذف ' +
+                'معاه (هتفضل في سجل التدقيق بس).'
+              : '')
           )) return;
 
           try {
@@ -18717,7 +19016,7 @@ async function addCustomerFromForm() {
     return;
   }
 
-  if (!confirmCustomerPhoneFormat(
+  if (!await confirmCustomerPhoneFormat(
     document.getElementById('customerPhone').value
   )) {
     document.getElementById('customerPhone').focus();
@@ -18750,7 +19049,7 @@ async function addCustomerFromForm() {
     if (text.includes('DUPLICATE_CUSTOMER_CONFIRM:')) {
       const detail = text
         .split('DUPLICATE_CUSTOMER_CONFIRM:')[1].trim();
-      if (confirm(detail + ' متأكد تضيفه عميلًا جديدًا؟')) {
+      if (await appConfirmSafe(detail + ' متأكد تضيفه عميلًا جديدًا؟')) {
         try {
           customerPayload.confirmDuplicateCustomer = true;
           customerPayload.attempt_key =
@@ -18822,7 +19121,7 @@ async function editCustomer(customer) {
   const notes = await appPrompt('ملاحظات:', customer.notes || '');
   if (notes === null) return;
 
-  if (!confirmCustomerPhoneFormat(phone)) return;
+  if (!await confirmCustomerPhoneFormat(phone)) return;
 
   const updatePayload = {
     id: customer.id,
@@ -18843,7 +19142,7 @@ async function editCustomer(customer) {
     if (text.includes('DUPLICATE_CUSTOMER_CONFIRM:')) {
       const detail = text
         .split('DUPLICATE_CUSTOMER_CONFIRM:')[1].trim();
-      if (confirm(detail + ' متأكد تحفظ التعديل؟')) {
+      if (await appConfirmSafe(detail + ' متأكد تحفظ التعديل؟')) {
         try {
           updatePayload.confirmDuplicateCustomer = true;
           await api.updateCustomer(updatePayload);
@@ -19092,7 +19391,7 @@ async function showCustomerStatement(customerId) {
           ? 'حذف الدفعة' : 'عكس الدفعة التاريخية';
         deletePaymentButton.className = 'btn-danger';
         deletePaymentButton.addEventListener('click', async () => {
-          if (!confirm(customerPaymentDeleteConfirmText(
+          if (!await appConfirmSafe(customerPaymentDeleteConfirmText(
             entry, statement.customer.name
           ))) return;
 
@@ -19241,7 +19540,7 @@ async function transferPaymentToAnotherCustomer(entry, sourceCustomer) {
     return;
   }
 
-  if (!confirm(
+  if (!await appConfirmSafe(
     'نقل دفعة ' + formatMoney(amount) + ' جنيه بوسيلة ' +
     (CUSTOMER_PAYMENT_METHOD_LABELS[
       entry.payment_method || 'cash'
@@ -19810,11 +20109,14 @@ function shiftNoteRow(note, isDone) {
     reopenButton.type = 'button';
     reopenButton.textContent = 'إعادة فتح';
     reopenButton.addEventListener('click', async () => {
+      if (reopenButton.disabled) return;
+      reopenButton.disabled = true;
       try {
         await api.setShiftNoteDone({ id: note.id, done: false });
         await loadShiftNotes();
         loadHomeBadges();
       } catch (error) {
+        reopenButton.disabled = false;
         alert(friendlyErrorMessage(error));
       }
     });
@@ -19826,11 +20128,16 @@ function shiftNoteRow(note, isDone) {
     doneButton.type = 'button';
     doneButton.textContent = 'تم';
     doneButton.addEventListener('click', async () => {
+      // جولة 23:29: نقر مزدوج كان يهبط على «تم» الملاحظة
+      // التالية بعد إعادة التحميل فيُنجزها بلا قراءة.
+      if (doneButton.disabled) return;
+      doneButton.disabled = true;
       try {
         await api.setShiftNoteDone({ id: note.id });
         await loadShiftNotes();
         loadHomeBadges();
       } catch (error) {
+        doneButton.disabled = false;
         alert(friendlyErrorMessage(error));
       }
     });
@@ -19843,7 +20150,7 @@ function shiftNoteRow(note, isDone) {
     deleteButton.textContent = 'حذف';
     deleteButton.className = 'btn-danger';
     deleteButton.addEventListener('click', async () => {
-      if (!confirm(
+      if (!await appConfirmSafe(
         'حذف ملاحظة «' + String(note.text || '').slice(0, 60) +
         '» اللي كتبها ' + (note.author_name || 'غير معروف') +
         ' في ' + formatLocalDateTime(note.created_at) +
@@ -20081,6 +20388,11 @@ function renderRequestMedicineOptions() {
         normalizeArabic(medicine.barcode || '')
           .replace(/[\s\-_]+/g, '')
           .replace(/^0+(?=\d)/, '') === barcodeSearch));
+  // توأما الاسم في منتقي الطلبات بمميزهما كما البيع
+  // والشراء: خياران متطابقان حرفيًا يربطان الطلب
+  // ببطاقة غلط (جولة 01:39). التوأم من الكتالوج كله.
+  const requestTwinKeys =
+    medicineTwinKeys(requestMedicinesCache);
   matches.slice(0, 100).forEach(medicine => {
       const option = document.createElement('option');
       option.value = medicine.id;
@@ -20105,7 +20417,8 @@ function renderRequestMedicineOptions() {
               .filter(Boolean).join(' + ') + ')'
           : ' (غير متوفر)') +
         (!(medicine.selling_price > 0)
-          ? ' — صفر سعر، لا يُباع حتى يُسعَّر' : '');
+          ? ' — صفر سعر، لا يُباع حتى يُسعَّر' : '') +
+        medicineTwinSuffix(medicine, requestTwinKeys);
       select.appendChild(option);
   });
   if (matches.length > 100) {
@@ -20400,10 +20713,10 @@ async function loadRequests() {
         const cancelButton = document.createElement('button');
         cancelButton.type = 'button';
         cancelButton.textContent = 'إلغاء';
-        cancelButton.addEventListener('click', () => {
+        cancelButton.addEventListener('click', async () => {
           // تأكيد يسمّي العميل والدواء (الإصدار 2.6.0 — و-ت14)
           // حتى لا يُلغى طلب غير المقصود.
-          if (!confirm(
+          if (!await appConfirmSafe(
             'إلغاء طلب العميل «' + request.customer_name +
             '» للدواء «' + request.medicine_name + '»؟'
           )) {
@@ -20421,8 +20734,8 @@ async function loadRequests() {
         reopenButton.type = 'button';
         reopenButton.textContent =
           'إعادة فتح (أُغلق بالغلط)';
-        reopenButton.addEventListener('click', () => {
-          if (!confirm(
+        reopenButton.addEventListener('click', async () => {
+          if (!await appConfirmSafe(
             'إعادة فتح طلب العميل «' + request.customer_name +
             '» للدواء «' + request.medicine_name +
             '»؟ هيرجع معلّقًا بدوره وتاريخه، ' +
@@ -20441,7 +20754,7 @@ async function loadRequests() {
         deleteButton.textContent = 'حذف';
         deleteButton.className = 'btn-danger';
         deleteButton.addEventListener('click', async () => {
-          if (!confirm('متأكد إنك عايز تحذف طلب «' + request.customer_name + ' — ' + request.medicine_name + '» بتاريخ ' + formatLocalDateTime(request.created_at) + ' نهائيًا؟')) return;
+          if (!await appConfirmSafe('متأكد إنك عايز تحذف طلب «' + request.customer_name + ' — ' + request.medicine_name + '» بتاريخ ' + formatLocalDateTime(request.created_at) + ' نهائيًا؟')) return;
 
           try {
             await api.deleteCustomerRequest(request.id);
@@ -20507,7 +20820,7 @@ async function addRequestFromForm() {
         'الصح من قائمة الكتالوج بنفسك عشان ما يرتبطش ' +
         'بتركيز غلط.';
       return;
-    } else if (!confirm(
+    } else if (!await appConfirmSafe(
       'الاسم الحر «' + medicineName + '» مش مرتبط بصنف، ' +
       'فمش هيتنبه تلقائيًا لما الدواء يوصل. تحفظه كده؟ ' +
       'تقدر تربطه بصنف بعدين من زرار «ربط بصنف».'
@@ -20516,14 +20829,14 @@ async function addRequestFromForm() {
     }
   }
 
-  if (!confirmCustomerPhoneFormat(
+  if (!await confirmCustomerPhoneFormat(
       document.getElementById('requestPhone').value,
       'رقم تليفون طلب العميل')) {
     document.getElementById('requestPhone').focus();
     return;
   }
   if (!document.getElementById('requestPhone').value.trim() &&
-      !confirm(
+      !await appConfirmSafe(
         'من غير رقم مش هتعرف تكلّمه لما الدواء يوصل. ' +
         'تحفظ الطلب من غير رقم؟'
       )) {
@@ -20561,7 +20874,7 @@ async function addRequestFromForm() {
   } catch (error) {
     const errorText = String((error && error.message) || '');
     if (errorText.includes('DUPLICATE_REQUEST_CONFIRM:') &&
-        confirm(errorText.split(
+        await appConfirmSafe(errorText.split(
           'DUPLICATE_REQUEST_CONFIRM:')[1].trim() +
           '\nتحفظ طلبًا ثانيًا فعلًا؟')) {
       try {
@@ -20643,7 +20956,7 @@ async function editRequestPhoneQuantity(request) {
     request.phone || ''
   );
   if (phone === null) return;
-  if (!confirmCustomerPhoneFormat(
+  if (!await confirmCustomerPhoneFormat(
       phone, 'رقم تليفون طلب العميل')) return;
   const quantityText = await appPrompt(
     'الكمية المطلوبة بالعلب:', String(request.quantity));
@@ -20690,7 +21003,7 @@ async function linkRequestToMedicine(request) {
       '\nاكتب الاسم أدق.');
     return;
   }
-  if (!confirm(
+  if (!await appConfirmSafe(
       (request.medicine_id === null
         ? 'ربط الطلب بصنف «'
         : 'تصحيح ربط الطلب من «' + request.medicine_name +
@@ -22014,7 +22327,7 @@ async function savePharmacySettings() {
 
   // رقم تليفون الصيدلية يتطبع على كل فاتورة: غلطة إعداد
   // أول تتكرر على كل إيصال، فنفس تنبيه صيغة العميل.
-  if (!confirmCustomerPhoneFormat(
+  if (!await confirmCustomerPhoneFormat(
       document.getElementById('settingPharmacyPhone').value,
       'رقم تليفون الصيدلية المطبوع على الفواتير')) {
     document.getElementById('settingPharmacyPhone').focus();
@@ -22887,7 +23200,7 @@ async function printLastSale() {
   // كفاتورة أبدًا.
   if (saleItems.length > 0) {
     const info = window.lastCompletedSaleInfo || {};
-    if (!confirm(
+    if (!await appConfirmSafe(
         'هتطبع آخر فاتورة مكتملة رقم ' +
         window.lastCompletedSaleId +
         (info.customerName ? ' — ' + info.customerName : '') +
@@ -23134,8 +23447,10 @@ async function showPrintableInvoice(saleId, details) {
       identityCell.textContent =
         'صنف #' + (item.medicine_id || '—') +
         (item.arabic_name
-          ? ' — الاسم العربي: ' + item.arabic_name : '') +
-        ' — الباركود: ' + (item.barcode || 'بلا باركود');
+          ? ' — الاسم العربي الحالي: ' + item.arabic_name
+          : '') +
+        ' — الباركود الحالي: ' +
+        (item.barcode || 'بلا باركود');
       identityRow.appendChild(identityCell);
       tbody.appendChild(identityRow);
     }
@@ -23152,7 +23467,9 @@ async function showPrintableInvoice(saleId, details) {
         item.batch_allocations.map(allocation =>
           allocation.batch_number + ' (صلاحية ' +
           (allocation.expiry_date || '—') + ') × ' +
-          allocation.quantity
+          allocation.quantity +
+          (allocation.unit_label
+            ? ' ' + allocation.unit_label : '')
         ).join('، ');
       batchRow.appendChild(batchCell);
       tbody.appendChild(batchRow);
@@ -23167,7 +23484,13 @@ async function showPrintableInvoice(saleId, details) {
 function saleItemDisplayName(item) {
   const snapshot = item.medicine_name || '';
   const arabic = item.arabic_name || '';
-  return arabic &&
+  // لقطة تحمل عربيها بين قوسين وقت البيع لا يُلحق بها
+  // العربي الحي: تصحيح الاسم بعدها كان يطبع العربي
+  // مرتين وربما بتركيزين (جولة 01:39). الإلحاق الحي
+  // للبنود القديمة بلا قوس عربي فقط.
+  const snapshotHasArabic =
+    /\([^)]*[\u0600-\u06FF][^)]*\)/.test(snapshot);
+  return arabic && !snapshotHasArabic &&
       !snapshot.includes(arabic) &&
       normalizeArabic(arabic).replace(/\s+/g, ' ').trim() !==
         normalizeArabic(snapshot).replace(/\s+/g, ' ').trim()
@@ -23254,7 +23577,9 @@ function showPrintablePurchase(result) {
 
   // سطر يفسر الفرق بين الإجمالي والمدفوع والمستحق متى
   // خصم مرتجع من المستحق أو رُدّ فائضه من المورد بوسيلته.
-  const returnOffset = Number(result.purchase.due_offset || 0);
+  const offsetBreakdown =
+    purchaseOffsetBreakdown(result.purchase);
+  const returnOffset = offsetBreakdown.ownApplied;
   const returnRefundBreakdown =
     purchaseReturnRefundBreakdown(result.purchase);
   const returnRefund = returnRefundBreakdown.total;
@@ -23266,6 +23591,22 @@ function showPrintablePurchase(result) {
     offsetRow.style.display = returnOffset > 0 ? '' : 'none';
     document.getElementById('printPurchaseReturnOffset')
       .textContent = formatMoney(returnOffset);
+  }
+  // إزاحة عابرة واردة/صادرة وفائض بلا مستحق: سطور
+  // مستقلة حتى تجمع الورقة (جولة 22:39).
+  for (const [rowId, valueId, amount] of [
+    ['printPurchaseCrossInRow', 'printPurchaseCrossIn',
+      offsetBreakdown.crossIn],
+    ['printPurchaseCrossOutRow', 'printPurchaseCrossOut',
+      offsetBreakdown.crossOut],
+    ['printPurchaseExcessOffsetRow',
+      'printPurchaseExcessOffset', offsetBreakdown.excess]
+  ]) {
+    const row = document.getElementById(rowId);
+    if (!row) continue;
+    row.style.display = amount > 0 ? '' : 'none';
+    document.getElementById(valueId).textContent =
+      formatMoney(amount);
   }
   if (refundRow) {
     refundRow.style.display = returnRefund > 0 ? '' : 'none';
@@ -24982,7 +25323,7 @@ async function closeShiftCounted() {
   // 18:42): صفر زيادة (1,250←12,500) كان يحفظ فرقًا
   // وهميًا في سجل التقفيلات يتهم الكاشير، والتقفيل مرة
   // واحدة في الوردية فلا احتكاك يومي.
-  if (!confirm(
+  if (!await appConfirmSafe(
     'هتقفّل فترة التقفيل كلها بالمبلغ المعدود ' +
     formatMoney(counted) + ' جنيه.\n' +
     'التقفيل ده بيجمع فلوس كل الحسابات من آخر تقفيل/تسوية ' +
@@ -25129,7 +25470,7 @@ async function ownerSettlement() {
       return;
     }
 
-    const confirmed = confirm(
+    const confirmed = await appConfirmSafe(
       'تسوية المالك واستلام الدرج بمبلغ ' +
       formatMoney(amount) + ' جنيه؟' +
       (expected < 0
@@ -25335,7 +25676,7 @@ async function loadShiftClosings() {
           }
           const newVariance =
             counted - Number(closing.expected_cents) / 100;
-          if (!confirm(
+          if (!await appConfirmSafe(
             'تصحيح معدود آخر تقفيل من ' +
             formatReportMoney(
               Number(closing.counted_cents) / 100) +
@@ -25949,7 +26290,7 @@ async function deleteExpense(id) {
   // بدل «متأكد؟» العارية: الحاذف يرى أي مصروف وبكام وأثر
   // الحذف على الخزينة قبل ما يقرر.
   const expense = (window.expensesById || {})[id];
-  const confirmed = confirm(
+  const confirmed = await appConfirmSafe(
     expense
       ? `حذف مصروف «${expense.title}» بمبلغ ` +
         `${formatExpenseMoney(expense.amount)} جنيه` +
@@ -26198,6 +26539,8 @@ function returnSaleGroups(items) {
       group = {
         medicineId: item.medicine_id,
         name: item.arabic_name &&
+            !/\([^)]*[\u0600-\u06FF][^)]*\)/
+              .test(String(item.medicine_name || '')) &&
             !String(item.medicine_name || '')
               .includes(item.arabic_name)
           ? item.medicine_name + ' (' + item.arabic_name + ')'
@@ -26534,7 +26877,7 @@ async function searchReturnSale(keepLastReturnPrint) {
 // تعبئة كل كميات المرتجع بالمتاح: علب مقفلة متاحة
 // أولًا والباقي مفتوح بأصغر وحدة. كمية جزئية مكتوبة
 // لا تتمسح صامتًا — سؤال صريح قبل الاستبدال.
-function fillAllReturnQuantities() {
+async function fillAllReturnQuantities() {
   const result = window.currentReturnSaleData;
   if (!result || !result.returnGroups) return;
 
@@ -26554,7 +26897,7 @@ function fillAllReturnQuantities() {
     Number(input.value) > 0 &&
     Number(input.value) !== fillValueOf(input)
   );
-  if (differsFromFill && !confirm(
+  if (differsFromFill && !await appConfirmSafe(
     'في كميات مرتجع جزئية مكتوبة؛ «تعبئة الكل» هتستبدلها ' +
     'بالمتاح كله للإرجاع. أكمل؟'
   )) {
@@ -26827,7 +27170,7 @@ async function completeReturnInner() {
     Number(preview.instapayRefund) > 0 && instapayRecipientNow
       ? 'رقم مستلم إنستا باي: ' + instapayRecipientNow : ''
   ].filter(Boolean);
-  const confirmed = confirm(
+  const confirmed = await appConfirmSafe(
    `مرتجع من فاتورة بيع رقم ${result.sale.id} — ` +
    `العميل: ${result.sale.customer_name || 'عميل نقدي'} — ` +
    `تاريخها: ${formatLocalDateTime(result.sale.created_at)}\n` +
@@ -26929,7 +27272,7 @@ async function completeReturnInner() {
         : '');
 
     if (response.duplicateAttempt) {
-      const sameReturn = confirm(
+      const sameReturn = await appConfirmSafe(
         'ده نفس المرتجع رقم ' +
         (response.originalReturnId || response.returnId) +
         ' اللي اتسجل وقت ' +
@@ -27045,6 +27388,38 @@ function purchaseReturnRefundBreakdown(source) {
   };
 }
 
+// تفكيك إزاحة مرتجع الشراء لفاتورة واحدة حتى تنغلق
+// معادلتها على الشاشة والمطبوعة (جولة 22:39): الإجمالي
+// − المدفوع كله − المطبق من مرتجعاتها على مستحقها هي
+// − إزاحة عابرة واردة من مرتجع فاتورة أخرى لنفس المورد
+// = المستحق. فائض إزاحتها فوق مستحقها إما خُصم من
+// فواتير أخرى (عابرة صادرة) أو لم يجد مستحقًا بعد.
+function purchaseOffsetBreakdown(source) {
+  const total = Number(source && source.total) || 0;
+  const paidTotal = source && source.paid_total !== undefined &&
+      source.paid_total !== null
+    ? Number(source.paid_total) || 0
+    : (Number(source && source.paid_now) || 0) +
+      (Number(source && source.allocated_payments) || 0);
+  const dueOffset = Math.max(0,
+    Number(source && source.due_offset) || 0);
+  const ownApplied = Math.min(dueOffset,
+    Math.max(0, total - paidTotal));
+  const crossIn = Math.max(0,
+    Number(source && source.cross_due_offset) || 0);
+  const excess = Math.max(0,
+    Number(source && source.excess_due_offset) || 0);
+  const crossOut = Math.max(0,
+    dueOffset - ownApplied - excess);
+  const round2 = (value) => Math.round(value * 100) / 100;
+  return {
+    ownApplied: round2(ownApplied),
+    crossIn: round2(crossIn),
+    crossOut: round2(crossOut),
+    excess: round2(excess)
+  };
+}
+
 function updatePurchaseReturnRefundHint() {
   const select =
     document.getElementById('purchaseReturnRefundMethod');
@@ -27077,6 +27452,7 @@ let purchaseReturnSearchSeq = 0;
 // أثناء البحث يُبطله كما بعد وصوله، فلا تُرسم تفاصيل
 // فاتورة تحت رقم غيرها.
 let purchaseReturnPendingId = null;
+let purchaseReturnReasonForId = null;
 
 async function searchPurchaseReturn() {
   const searchSeq = ++purchaseReturnSearchSeq;
@@ -27093,6 +27469,14 @@ async function searchPurchaseReturn() {
   const deductionInput =
     document.getElementById('purchaseReturnSupplierDeduction');
   if (deductionInput) deductionInput.value = '';
+  // سبب مرتجع فاتورة لا يلزق في فاتورة تالية (جولة
+  // 20:29) كمرتجع البيع؛ تحديث نفس الفاتورة يبقيه.
+  if (purchaseReturnReasonForId !== purchaseId) {
+    const reasonInput =
+      document.getElementById('purchaseReturnReason');
+    if (reasonInput) reasonInput.value = '';
+    purchaseReturnReasonForId = purchaseId;
+  }
 
   if (!Number.isInteger(purchaseId) || purchaseId < 1) {
     purchaseReturnPendingId = null;
@@ -27448,7 +27832,7 @@ async function completePurchaseReturnInner() {
   const dueAtSearch = Number(
     result.purchase.supplier_due_amount ??
     result.purchase.due_amount ?? 0);
-  const confirmed = confirm(
+  const confirmed = await appConfirmSafe(
     'مرتجع على فاتورة شراء رقم ' + fresh.purchase.id +
       ' — المورد: ' +
       (fresh.purchase.supplier_name || 'غير محدد') + '\n' +
@@ -28040,7 +28424,7 @@ async function applyInventoryCount() {
     return;
   }
 
-  if (!confirm(
+  if (!await appConfirmSafe(
     'تسجيل جرد «' + batch.medicine_name + '» تشغيلة ' +
     batch.batch_number + ' (صلاحية ' + batch.expiry_date +
     ')؟\n' +
@@ -28148,7 +28532,7 @@ async function applyOpenedCount() {
     return;
   }
 
-  if (!confirm(
+  if (!await appConfirmSafe(
     'تسجيل جرد الدفعة المفتوحة «' + openedLot.medicine_name +
     '» دفعة #' + openedLot.id + ' من تشغيلة ' +
     openedLot.batch_number + ' (صلاحية ' +
@@ -28283,7 +28667,7 @@ async function saveBatchEdit() {
         'التاريخ على العلبة نفسها قبل التأكيد.'
       : '');
 
-  if (!confirm(
+  if (!await appConfirmSafe(
     'حفظ تعديل التشغيلة؟\n' +
     document.getElementById('batchEditSummary').textContent +
     pastWarning
@@ -28304,7 +28688,7 @@ async function saveBatchEdit() {
       const confirmable = confirmPrefixOf(error);
       if (!confirmable ||
           confirmable.prefix !== 'BATCH_EXPIRY_CONFLICT' ||
-          !confirm(confirmable.text + '\n\nتأكيد الحفظ رغم التعارض؟')) {
+          !await appConfirmSafe(confirmable.text + '\n\nتأكيد الحفظ رغم التعارض؟')) {
         throw error;
       }
       await api.updateBatch({
@@ -28443,7 +28827,7 @@ async function searchRecallBatches() {
           message.textContent = 'اكتب سبب الحجر (خبر السحب) أولًا.';
           return;
         }
-        if (!confirm(
+        if (!await appConfirmSafe(
           'حجر تشغيلة «' + batch.batch_number + '» لدواء «' +
           batch.medicine_name + '»؟\nسبب الحجر: ' + reason +
           '\nمقفل ' + batch.quantity +
@@ -28459,7 +28843,7 @@ async function searchRecallBatches() {
             const confirmable = confirmPrefixOf(error);
             if (!confirmable ||
                 confirmable.prefix !== 'RECALL_TWINS_CONFIRM' ||
-                !confirm(confirmable.text)) {
+                !await appConfirmSafe(confirmable.text)) {
               throw error;
             }
             result = await api.recallBatch({
@@ -28509,6 +28893,13 @@ async function searchRecallBatches() {
           '»؟ الخسارة اتسجلت يوم إثبات التلف، والإعدام ' +
           'هيخرج الكمية بس بلا خسارة تانية.');
         if (!reason || !reason.trim()) return;
+        if (!await appConfirmSafe(
+          'إعدام تشغيلة «' + batch.batch_number +
+          '» لدواء «' + batch.medicine_name + '»؟\nمقفل ' +
+          batch.quantity + ' علبة + مفتوح ' +
+          batch.opened_remaining + ' — الخسارة اتسجلت يوم ' +
+          'إثبات التلف والإعدام يخرج الكمية بس.\nالسبب: ' +
+          reason.trim())) return;
         try {
           const result = await api.disposeBatchLoss({
             batchId: batch.id, reason: reason.trim()
@@ -28538,6 +28929,13 @@ async function searchRecallBatches() {
           'هتتسجل النهاردة بقيمة التكلفة المتبقية، والكمية ' +
           'هتفضل محجورة لحد الإعدام.');
         if (!reason || !reason.trim()) return;
+        if (!await appConfirmSafe(
+          'إثبات تلف تشغيلة «' + batch.batch_number +
+          '» لدواء «' + batch.medicine_name + '»؟\nمقفل ' +
+          batch.quantity + ' علبة + مفتوح ' +
+          batch.opened_remaining + ' — خسارة النهاردة بقيمة ' +
+          'التكلفة المتبقية كلها، والكمية تفضل محجورة لحد ' +
+          'الإعدام.\nالسبب: ' + reason.trim())) return;
         try {
           const result = await api.writeDownBatchLoss({
             batchId: batch.id, reason: reason.trim()
@@ -28564,6 +28962,13 @@ async function searchRecallBatches() {
         const reason = await appPrompt(
           'سبب فك حجر تشغيلة «' + batch.batch_number + '»؟');
         if (!reason || !reason.trim()) return;
+        if (!await appConfirmSafe(
+          'فك حجر تشغيلة «' + batch.batch_number +
+          '» لدواء «' + batch.medicine_name + '»؟\nمقفل ' +
+          batch.quantity + ' علبة + مفتوح ' +
+          batch.opened_remaining +
+          ' هترجع قابلة للبيع.\nالسبب: ' +
+          reason.trim())) return;
         try {
           const unrecallResult = await api.unrecallBatch({
             batchId: batch.id, reason: reason.trim()
@@ -28913,7 +29318,10 @@ submitOnEnter('recallSearch', searchRecallBatches);
   <div class="invoice-info">
     <p><strong>الحالة حتى تاريخ الطباعة</strong> (المدفوع والمستحق بيتغيروا مع أي دفعة أو مرتجع بعد الطباعة):</p>
     <p>المدفوع: <span id="printPurchasePaid">0.00</span> جنيه</p>
-    <p id="printPurchaseReturnOffsetRow" style="display: none;">مرتجعات خُصمت من المستحق: <span id="printPurchaseReturnOffset">0.00</span> جنيه</p>
+    <p id="printPurchaseReturnOffsetRow" style="display: none;">مرتجعات خُصمت من مستحقها: <span id="printPurchaseReturnOffset">0.00</span> جنيه</p>
+    <p id="printPurchaseCrossInRow" style="display: none;">مرتجعات من فواتير أخرى لنفس المورد خُصمت من مستحقها: <span id="printPurchaseCrossIn">0.00</span> جنيه</p>
+    <p id="printPurchaseCrossOutRow" style="display: none;">مرتجعاتها خُصمت من مستحق فواتير أخرى لنفس المورد: <span id="printPurchaseCrossOut">0.00</span> جنيه</p>
+    <p id="printPurchaseExcessOffsetRow" style="display: none;">فائض مرتجعات لم يجد مستحقًا بعد: <span id="printPurchaseExcessOffset">0.00</span> جنيه</p>
     <p id="printPurchaseReturnRefundRow" style="display: none;">فائض مرتجعات رُدّ من المورد: <span id="printPurchaseReturnRefund">0.00</span> جنيه <span id="printPurchaseReturnRefundMethods"></span></p>
     <p>المستحق للمورد: <span id="printPurchaseDue">0.00</span> جنيه</p>
     <p id="printPurchaseOpeningRow" style="display: none;"><span id="printPurchaseOpening"></span></p>
@@ -29452,7 +29860,7 @@ submitOnEnter('recallSearch', searchRecallBatches);
 </div>
 <div class="field">
 <label>التصنيف:</label>
-    <select id="expenseCategory">
+    <select id="expenseCategory" data-kb-arrows="move">
       <option value="أخرى" selected>أخرى</option>
       <option value="إيجار">إيجار</option>
       <option value="كهرباء">كهرباء</option>
@@ -29908,7 +30316,7 @@ submitOnEnter('recallSearch', searchRecallBatches);
 </div>
 <div class="field">
 <label>نوع الحساب:</label>
-    <select id="newUserRole">
+    <select id="newUserRole" data-kb-arrows="move">
       <option value="morning">وردية صباحية</option>
       <option value="evening">وردية مسائية</option>
     </select>
@@ -29944,7 +30352,7 @@ submitOnEnter('recallSearch', searchRecallBatches);
 </div>
 <div class="field">
 <label>نوع الحساب:</label>
-    <select id="editUserRole">
+    <select id="editUserRole" data-kb-arrows="move">
       <option value="morning">وردية صباحية</option>
       <option value="evening">وردية مسائية</option>
     </select>
@@ -29957,7 +30365,7 @@ submitOnEnter('recallSearch', searchRecallBatches);
     <div id="editUserMessage"></div>
   </div>
 
-  <div class="panel hidden" id="userPermissionsPanel">
+  <div class="panel hidden" id="userPermissionsPanel" tabindex="-1">
     <h3>صلاحيات: <span id="userPermissionsUserLabel"></span></h3>
     <p class="hint">المعلّم = مسموح. أي تغيير هنا بيخص الحساب ده وبيتسجل في سجل العمليات. رصيد الدرج ودفتر ملاحظات الوردية ظاهرين لكل حساب مسجل دخوله ولا يُسحبان من هنا.</p>
 
@@ -30115,7 +30523,7 @@ submitOnEnter('recallSearch', searchRecallBatches);
 </div>
 <div class="field">
 <label>التصنيف:</label>
-  <select id="editExpenseCategory">
+  <select id="editExpenseCategory" data-kb-arrows="move">
     <option value="إيجار">إيجار</option>
     <option value="كهرباء">كهرباء</option>
     <option value="مياه">مياه</option>
@@ -30159,7 +30567,8 @@ submitOnEnter('recallSearch', searchRecallBatches);
 // والحفظ من الخانة الأخيرة أو الزر، لا قبل الوسيلة
 // أو الاتجاه أبدًا.
 enterNext('customerPaymentAmount', 'customerPaymentMethod');
-enterNext('customerPaymentMethod', 'customerPaymentNotes');
+enterNext('customerPaymentMethod', 'customerPaymentReceived');
+enterNext('customerPaymentReceived', 'customerPaymentNotes');
 submitOnEnter('customerPaymentNotes', recordCustomerPaymentFromForm);
 expenseEnterNext('expenseTitle', 'expenseAmount');
 expenseEnterNext('expenseAmount', 'expenseCategory');

@@ -160,11 +160,10 @@ __exports.setUser({ id: ownerId, username: 'owner',
 const bdir = path.join(tempDir, 'backups');
 fs.mkdirSync(path.join(bdir, 'old.db'), { recursive: true });
 fs.writeFileSync(path.join(bdir, 'pharmacy-auto-x.db'), 'x');
-let list;
-try { list = call('backup:listAuto'); } catch (e) { list = null; }
-check('backup list skips .db directory',
-  Array.isArray(list) && list.every(x => x.name !== 'old.db'),
-  JSON.stringify(list && list.map(x => x.name)));
+let list = null;
+const listPromise = Promise.resolve(call('backup:listAuto'))
+  .then((v) => { list = v; })
+  .catch((e) => { console.log('listAuto error', e); list = null; });
 // نصوص/حراس الواجهة والخادم
 check('received cash cleared with payment form',
   /clearCustomerPaymentForm[\s\S]{0,900}customerPaymentReceived/.test(INDEX_HTML));
@@ -174,8 +173,8 @@ check('opening mode cleared for non-owner + session',
   (INDEX_HTML.match(/openingBox/g) || []).length >= 4);
 check('export warns selling pauses',
   INDEX_HTML.includes('البيع هيقف أثناء التصدير'));
-check('restore reserves 3 copies',
-  INDEX_JS.includes('sourceSize * 3'));
+check('restore reserves snapshot+replacement+current',
+  INDEX_JS.includes('sourceSize * 2 + currentSize'));
 check('space warning data-dir only',
   INDEX_JS.includes('isDataDir'));
 check('emergency dialog default close',
@@ -196,5 +195,10 @@ check('audit print button by audit:view',
   INDEX_HTML.includes("printBtn.classList.toggle(\n      'hidden', !hasPerm('audit:view'))") &&
   !INDEX_HTML.includes('طباعة المفلتر (للمالك)'));
 
-console.log(checks + ' checks, ' + failures + ' failures');
-process.exit(failures ? 1 : 0);
+listPromise.then(() => {
+  check('backup list skips .db directory',
+    Array.isArray(list) && list.every(x => x.name !== 'old.db'),
+    JSON.stringify(list && list.map(x => x.name)));
+  console.log(checks + ' checks, ' + failures + ' failures');
+  process.exit(failures ? 1 : 0);
+});

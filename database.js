@@ -1175,6 +1175,12 @@ bonusAddColumn(
   'purchase_items', 'bonus_quantity',
   'INTEGER NOT NULL DEFAULT 0'
 );
+// إجمالي بند الشراء كما سُجل (جولة 20:29): يُختم عند
+// الإدخال فلا يتحرك مع مجمع تكلفة التشغيلة بعد بيع أو
+// مرتجع. NULL في صفوف سابقة/إصدار أقدم = اشتقاق احتياطي
+// عند العرض، لا حقيقة مالية، فلا رفع user_version.
+bonusAddColumn('purchase_items', 'line_total_cents', 'INTEGER');
+bonusAddColumn('purchase_items', 'loose_value_cents', 'INTEGER');
 bonusAddColumn('batches', 'received_quantity', 'INTEGER');
 bonusAddColumn('batches', 'cost_pool_cents', 'INTEGER');
 bonusAddColumn(
